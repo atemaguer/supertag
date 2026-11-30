@@ -18,6 +18,8 @@ within the pre-1.0 compatibility policy described in
 
 ### Changed
 
+- The protocol version is 8. This release's Control Plane, Gateway, Worker Hosts, and clients
+  refuse peers from 0.3.16 and earlier, so upgrade them together.
 - In a conversation, when a Work Session asks a question, the report turn may answer it with
   `continue_session` from what the person already said in that conversation, instead of always
   relaying the question to the person. It still asks when it can't answer.
@@ -30,6 +32,15 @@ within the pre-1.0 compatibility policy described in
 
 ### Removed
 
+- The E2B Workspace provider and `supertag worklet --e2b-workspace-provider`. Modal, local-vm, and
+  your own provider through `--workspace-provider` remain.
+- Shared execution: the `supertag-shared-execution` binary, the `--shared-execution-*` flags of
+  `supertag worklet`, and `supertag tag put --shared-execution-environment`. Only Cursor used it.
+- Fly.io, Railway, and Render as platforms of `supertag setup deployment` and
+  `supertag check deployment`. Compose, Cloudflare, and Modal remain.
+- Artifact publications and consumptions: the `supertag artifact-publication` and
+  `supertag artifact-consumption` commands and `supertag task submit --artifact-publication`.
+  Upgrading drops their stored records. Artifact inputs within one Objective are unchanged.
 - The Rust port's contributor records in `docs/development/` and `scripts/legacy_archive.py`, which
   archived a state directory from before 0.3.0.
 - The generated Go bindings in `sdks/go`. Nothing used them and there was no Go SDK.
