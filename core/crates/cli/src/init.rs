@@ -124,10 +124,6 @@ enum Commands {
 /// Why Claude Code's own sandbox can't run the lead's commands on this machine, or `None` when it
 /// can: it must start here, and the `claude` on PATH must be recent enough for `sandbox-commands`.
 fn claude_sandbox_problem() -> Option<String> {
-    #[cfg(feature = "test-fixtures")]
-    if let Ok(state) = std::env::var("SUPERTAG_TEST_INIT_CLAUDE_SANDBOX") {
-        return (state != "ready").then_some(state);
-    }
     if !supertag_worker_host::egress::claude_sandbox_available() {
         return Some(if cfg!(target_os = "linux") {
             "it needs bubblewrap (bwrap), socat, and unprivileged user namespaces, and this machine is missing one".to_owned()
@@ -149,10 +145,6 @@ fn claude_sandbox_problem() -> Option<String> {
 /// The container runtime local-vm would use, when one answers and the local-vm provider is
 /// installed beside this CLI.
 fn container_runtime() -> Option<&'static str> {
-    #[cfg(feature = "test-fixtures")]
-    if let Ok(runtime) = std::env::var("SUPERTAG_TEST_INIT_CONTAINER_RUNTIME") {
-        return (runtime == "docker").then_some("docker");
-    }
     crate::harness::local_vm_bridge().ok()?;
     // local-vm refuses Podman until it gives a Task the same isolation as Docker.
     ["docker"].into_iter().find(|runtime| {
@@ -607,10 +599,6 @@ impl Prompter {
 }
 
 fn interactive() -> bool {
-    #[cfg(feature = "test-fixtures")]
-    if std::env::var_os("SUPERTAG_TEST_INIT_INTERACTIVE").is_some() {
-        return true;
-    }
     io::stdin().is_terminal()
 }
 

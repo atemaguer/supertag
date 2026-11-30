@@ -28,8 +28,6 @@ use crate::{
 
 /// Where releases are published: `latest/download/NAME` and `download/vVERSION/NAME`.
 const RELEASES: &str = "https://github.com/atemaguer/supertag/releases";
-/// Replaces [`RELEASES`], for testing against a local server.
-const RELEASES_VARIABLE: &str = "SUPERTAG_RELEASES_URL";
 const INSTALL_SCRIPT: &str = "curl -fsSL https://supertag.sh/install | sh";
 const RECEIPT: &str = ".supertag-install.json";
 const RECEIPT_FORMAT: &str = "supertag-native-install-v1";
@@ -187,17 +185,22 @@ fn translated() -> bool {
 
 /// The directory holding a release's assets.
 pub(crate) fn release_url(version: Option<&str>) -> Result<String> {
-    let configured = std::env::var(RELEASES_VARIABLE).ok();
-    let base = configured
-        .as_deref()
-        .unwrap_or(RELEASES)
-        .trim_end_matches('/');
-    let url =
-        url::Url::parse(base).with_context(|| format!("invalid {RELEASES_VARIABLE} {base}"))?;
-    ensure!(
-        allowed(&url),
-        "{RELEASES_VARIABLE} must be an https: URL, or http: on this machine"
-    );
+    let base = RELEASES;
+    // A test build reads releases from a local server instead.
+    #[cfg(feature = "test-fixtures")]
+    let configured = std::env::var("SUPERTAG_RELEASES_URL").ok();
+    #[cfg(feature = "test-fixtures")]
+    let base = match &configured {
+        Some(configured) => {
+            let base = configured.trim_end_matches('/');
+            ensure!(
+                url::Url::parse(base).is_ok_and(|url| allowed(&url)),
+                "SUPERTAG_RELEASES_URL must be an https: URL, or http: on this machine"
+            );
+            base
+        }
+        None => base,
+    };
     Ok(match version {
         None => format!("{base}/latest/download"),
         Some(version) => format!("{base}/download/v{version}"),

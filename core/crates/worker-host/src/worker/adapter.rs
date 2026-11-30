@@ -1310,8 +1310,7 @@ async fn supervise(
         .context("resolve private Worker Host state")?;
     // The adapter denies the Task's commands this directory, which holds the host's credential,
     // wherever the host keeps it.
-    command.env(HOST_STATE_DIRECTORY, &state);
-    command.env(crate::worker::guardian::ADAPTER_SCRATCH_PARENT, state);
+    command.env(HOST_STATE_DIRECTORY, state);
     let provider_variables =
         crate::provider_environment_for(options.harness, options.provider_model.as_deref())?
             .iter()

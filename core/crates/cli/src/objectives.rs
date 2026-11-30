@@ -46,7 +46,7 @@ pub enum ObjectiveCommand {
         #[arg(long)]
         no_runtime_actions: bool,
         /// Post the Objective's limit notices and completion report in the thread of this
-        /// surface Task, in place of its start thread or the deployment default.
+        /// surface Task, in place of its start thread.
         #[arg(long)]
         notification_task: Option<String>,
         outcome: String,

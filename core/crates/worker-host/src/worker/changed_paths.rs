@@ -15,16 +15,19 @@ use tonic::{service::interceptor::InterceptedService, transport::Channel};
 
 use crate::HostHeaders;
 
-/// Test builds may scan more often than the default.
-const INTERVAL_VARIABLE: &str = "SUPERTAG_TEST_CHANGED_PATHS_INTERVAL_MS";
 const INTERVAL: Duration = Duration::from_secs(30);
 
 fn interval() -> Duration {
-    std::env::var(INTERVAL_VARIABLE)
+    // Test builds may scan more often than the default.
+    #[cfg(feature = "test-fixtures")]
+    if let Some(milliseconds) = std::env::var("SUPERTAG_TEST_CHANGED_PATHS_INTERVAL_MS")
         .ok()
         .and_then(|value| value.parse().ok())
         .filter(|milliseconds| *milliseconds >= 10)
-        .map_or(INTERVAL, Duration::from_millis)
+    {
+        return Duration::from_millis(milliseconds);
+    }
+    INTERVAL
 }
 
 pub(crate) async fn report(

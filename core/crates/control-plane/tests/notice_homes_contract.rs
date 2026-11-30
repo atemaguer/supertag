@@ -465,18 +465,10 @@ async fn assert_withdrawn(store: &Store, reply: &str) {
     );
 }
 
-/// An Objective with no chosen or start thread posts to the deployment default once one is
-/// configured; before that, the Inbox says no destination is configured.
-async fn deployment_default(store: &Store, host: &HostAuthority) {
-    assert!(matches!(
-        store
-            .set_default_notification_task(Some("missing-task"))
-            .await,
-        Err(StoreError::InvalidArgument(_))
-    ));
-    let thread = "1794470600.100000";
-    let default = thread_task(store, host, thread).await;
-    let turn = objective(store, host, "plain", None, 80).await;
+/// An Objective with no chosen or start thread posts no notice; the Inbox says no destination
+/// is configured.
+async fn no_thread(store: &Store, host: &HostAuthority) {
+    objective(store, host, "plain", None, 80).await;
     assert!(notices(&deliver(store).await, "plain").is_empty());
     assert_eq!(
         budget_status(store, "plain").await,
@@ -485,55 +477,6 @@ async fn deployment_default(store: &Store, host: &HostAuthority) {
             "The Objective has no thread and no operator notification destination is configured."
                 .into()
         )]
-    );
-    assert_eq!(
-        store
-            .set_default_notification_task(Some(&default))
-            .await
-            .unwrap(),
-        None
-    );
-    // Every replica shares the one row; another replica's start reports what it replaced.
-    assert_eq!(
-        store
-            .set_default_notification_task(Some(&default))
-            .await
-            .unwrap(),
-        Some(default.clone())
-    );
-    store.sweep_objectives().await.unwrap();
-    let posted = notices(&deliver(store).await, "plain");
-    assert_eq!(posted.len(), 1, "{posted:?}");
-    assert_eq!(posted[0].0.as_deref(), Some(thread));
-    assert!(posted[0].1.contains("reached 80% of the Objective budget"));
-    // Its completion report follows to the same thread.
-    store
-        .finish_task(
-            host,
-            &FinishTaskRequest {
-                task_id: turn.task_id.clone(),
-                attempt_id: turn.attempt_id.clone(),
-                lease_token: turn.lease_token.clone(),
-                succeeded: true,
-                result: "Released.".into(),
-                objective_signal: ObjectiveSignal::Completed as i32,
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    let delivered = deliver(store).await;
-    assert!(
-        delivered
-            .iter()
-            .any(|(at, text)| at.as_deref() == Some(thread)
-                && text == "Objective plain is completed: Released."),
-        "{delivered:?}"
-    );
-    // Clearing the default leaves later Objectives without a thread.
-    assert_eq!(
-        store.set_default_notification_task(None).await.unwrap(),
-        Some(default)
     );
 }
 
@@ -554,7 +497,7 @@ async fn contract(url: String, part: usize) {
     let host = support::register_host(&store, "worker").await;
     match part {
         0 => chosen_thread(&store, &url, &host, &clock).await,
-        _ => deployment_default(&store, &host).await,
+        _ => no_thread(&store, &host).await,
     }
     store.close().await;
 }

@@ -4755,7 +4755,7 @@ Options:
       --no-runtime-actions
           Create the Objective with no runtime actions
       --notification-task <NOTIFICATION_TASK>
-          Post the Objective's limit notices and completion report in the thread of this surface Task, in place of its start thread or the deployment default
+          Post the Objective's limit notices and completion report in the thread of this surface Task, in place of its start thread
   -h, --help
           Print help
 ```

@@ -1170,18 +1170,6 @@ async fn control_plane(
             now.saturating_add(offset)
         });
     }
-    // The deployment's default thread for Objective notices (TypeScript parity). It is shared
-    // by every replica, so a replica started with another value says what it replaced.
-    let default_notice_task = nonempty_env("SUPERTAG_OPERATOR_NOTIFICATION_TASK_ID");
-    let replaced = plane
-        .set_default_notification_task(default_notice_task.as_deref())
-        .await?;
-    if replaced != default_notice_task {
-        errln!(
-            "{}",
-            notice_default_change(replaced.as_deref(), default_notice_task.as_deref())
-        );
-    }
     // A single-machine deployment's own Worker Host and Gateway start enrolled.
     for (variable, role) in [
         (
@@ -2039,21 +2027,6 @@ impl SurfaceSecrets {
     }
 }
 
-/// What a Control Plane says when its `SUPERTAG_OPERATOR_NOTIFICATION_TASK_ID` replaced the default
-/// Objective notice Task that every replica shares.
-fn notice_default_change(replaced: Option<&str>, set: Option<&str>) -> String {
-    let set = match set {
-        Some(task) => format!("is now Task {task}"),
-        None => "is now unset".into(),
-    };
-    match replaced {
-        Some(task) => format!(
-            "The default Objective notice Task {set}; it was Task {task}. Every Control Plane replica shares it, so start each with the same SUPERTAG_OPERATOR_NOTIFICATION_TASK_ID."
-        ),
-        None => format!("The default Objective notice Task {set}."),
-    }
-}
-
 fn nonempty_env(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
@@ -2819,7 +2792,7 @@ fn limits_json(limits: &supertag_protocol::v2::ExecutionLimits) -> serde_json::V
 mod tests {
     use clap::{CommandFactory, Parser};
 
-    use super::{Cli, error_text, notice_default_change, usage_error_text};
+    use super::{Cli, error_text, usage_error_text};
     use crate::{observe::WATCH_EVENT_STREAMS, resources::KINDS};
 
     #[test]
@@ -2838,21 +2811,6 @@ mod tests {
         assert_eq!(
             error_text(&error),
             "outer\n\nCaused by:\n    0: middle\n    1: innermost"
-        );
-    }
-
-    #[test]
-    fn a_replica_says_when_it_replaced_the_shared_notice_default() {
-        assert_eq!(
-            notice_default_change(None, Some("t1")),
-            "The default Objective notice Task is now Task t1."
-        );
-        let cleared = notice_default_change(Some("t1"), None);
-        assert!(
-            cleared.starts_with("The default Objective notice Task is now unset; it was Task t1.")
-                && cleared
-                    .contains("start each with the same SUPERTAG_OPERATOR_NOTIFICATION_TASK_ID"),
-            "{cleared}"
         );
     }
 

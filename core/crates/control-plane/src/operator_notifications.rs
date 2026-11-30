@@ -346,8 +346,8 @@ async fn items_in(
     Ok(items)
 }
 
-/// TS `objectiveThreadCarries`: the Objective's notice home (its chosen thread, its start
-/// thread, or the deployment default) verifies, and the item's notification has not failed.
+/// TS `objectiveThreadCarries`: the Objective's notice home (its chosen thread or its start
+/// thread) verifies, and the item's notification has not failed.
 /// A failed delivery there, such as a withdrawn limit notice, falls back to the operator's Slack.
 async fn carried_in(
     tx: &mut Transaction<'_, Any>,

@@ -22,7 +22,6 @@ use descendants::Descendants;
 
 pub(crate) const MAX_BOOTSTRAP_BYTES: usize = 4096;
 pub(crate) const ADAPTER_STOP_GRACE: Duration = Duration::from_secs(2);
-pub(crate) const ADAPTER_SCRATCH_PARENT: &str = "SUPERTAG_ADAPTER_SCRATCH_PARENT";
 pub const ADAPTER_STATE_DIRECTORY: &str = "SUPERTAG_ADAPTER_STATE_DIRECTORY";
 /// The adapter's child subreaper: this guardian's PID, on Linux.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -110,7 +109,8 @@ pub fn guard_adapter(adapter: &Path, args: &[OsString]) -> Result<()> {
         })
         .context("start Worklet lifeline watcher")?;
 
-    let mut scratch = std::env::var_os(ADAPTER_SCRATCH_PARENT)
+    // The Attempt's disposable state lives in the Worker Host's private state directory.
+    let mut scratch = std::env::var_os(crate::worker::adapter::HOST_STATE_DIRECTORY)
         .map(|parent| {
             tempfile::Builder::new()
                 .prefix("adapter-attempt-")
@@ -124,7 +124,6 @@ pub fn guard_adapter(adapter: &Path, args: &[OsString]) -> Result<()> {
     command
         .args(args)
         .stdin(Stdio::piped())
-        .env_remove(ADAPTER_SCRATCH_PARENT)
         .env_remove(ADAPTER_STATE_DIRECTORY);
     // On Linux this guardian is the adapter's child subreaper (see `Descendants`): name it, so
     // the adapter's cleanup checks count only it as a parent that may hold the Attempt's orphans.
