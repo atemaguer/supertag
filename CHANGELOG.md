@@ -28,6 +28,11 @@ within the pre-1.0 compatibility policy described in
   a CA the machine doesn't trust, the Worklet logs the URL and the cause once, and
   `supertag up` names it instead of only saying the Worklet did not become ready.
 
+### Removed
+
+- The generated Go bindings in `sdks/go`. Nothing used them and there was no Go SDK.
+- The README translations.
+
 ## [0.3.16] - 2026-11-26
 
 ### Added
