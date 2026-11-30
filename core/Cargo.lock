@@ -2906,7 +2906,6 @@ dependencies = [
  "supertag-github",
  "supertag-local-state",
  "supertag-protocol",
- "supertag-shared-execution",
  "supertag-transport",
  "supertag-worker-host",
  "supertag-workspaces",
@@ -3109,31 +3108,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "supertag-shared-execution"
-version = "0.3.16"
-dependencies = [
- "anyhow",
- "clap",
- "libc",
- "prost",
- "protoc-bin-vendored",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "subtle",
- "supertag-transport",
- "tempfile",
- "tokio",
- "tokio-stream",
- "tokio-util",
- "tonic",
- "tonic-prost",
- "tonic-prost-build",
- "uuid",
-]
-
-[[package]]
 name = "supertag-transport"
 version = "0.3.16"
 dependencies = [
@@ -3185,7 +3159,6 @@ dependencies = [
  "supertag-git-delivery",
  "supertag-local-state",
  "supertag-protocol",
- "supertag-shared-execution",
  "supertag-transport",
  "supertag-workspaces",
  "tempfile",

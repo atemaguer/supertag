@@ -239,7 +239,6 @@ pub fn supports(task: &Task, harness: HarnessKind, profile: &HarnessExecutionPro
         return true;
     };
     mount_harness(harness)
-        && profile.shared_execution.is_none()
         && spec.remote.is_none()
         && mount_actions(&spec.mounts, &task.allowed_actions)
         && spec.mounts.iter().all(|mount| {

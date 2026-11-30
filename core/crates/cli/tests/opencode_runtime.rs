@@ -1228,7 +1228,6 @@ async fn opencode_claims_and_runs_the_accepted_role_model(database: String) -> R
             allow_unsandboxed_commands: false,
             remote_file_workspace: false,
             mcp_servers: vec![],
-            shared_execution: None,
             task_artifact_inputs: false,
         }),
         ..Default::default()

@@ -32,7 +32,6 @@ pub fn supports(task: &Task, harness: HarnessKind, profile: &HarnessExecutionPro
     task.input_artifacts.is_empty()
         || (profile.task_artifact_inputs
             && (!profile.remote_file_workspace || harness == HarnessKind::Cursor)
-            && profile.shared_execution.is_none()
             && supports_harness(harness)
             && task.workspace.is_some()
             && task

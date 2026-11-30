@@ -303,7 +303,6 @@ impl AdapterOptions {
             unverified_workspace_provider: false,
             remote_egress_relay: false,
             mcp_servers: vec![],
-            shared_execution: None,
             declared_task_outputs: matches!(
                 self.harness_kind(),
                 HarnessKind::Codex | HarnessKind::ClaudeCode

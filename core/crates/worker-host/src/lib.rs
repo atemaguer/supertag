@@ -26,7 +26,6 @@ pub use worker::mcp::{
 };
 pub use worker::process::{DataDialer, WorkerProcessOptions, protect_worker_channel, run_worker};
 pub use worker::remote_provider::{ProviderAuthority, ProviderConfig};
-pub use worker::shared_execution::SharedExecutionConfig;
 pub use worker::{WorkerOptions, context, egress};
 pub use worklet::artifact_direct::{ArtifactPeers, ArtifactSourceConfig};
 pub use worklet::enrollment::{

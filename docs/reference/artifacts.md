@@ -127,7 +127,7 @@ are submitted only if the result explicitly selects them. Other harnesses and re
 Declared outputs run on Codex and Claude Code Worker Hosts with local Workspaces, and on Cursor
 and Claude Code hosts whose Workspaces run in a remote sandbox (local-vm or your own
 [sandbox provider](sandbox-providers.md)). A Task that declares outputs also needs a
-Workspace and `files:read`. Shared execution environments do not collect declared outputs.
+Workspace and `files:read`.
 
 ### Git-backed files
 

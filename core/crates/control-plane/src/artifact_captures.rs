@@ -130,11 +130,10 @@ impl Store {
         let task = task_row(&row)?;
         let output_environment = task.workspace.is_some()
             && task.attempt_execution.as_ref().is_some_and(|execution| {
-                execution.shared_execution.is_none()
-                    && environment_supports_outputs(
-                        execution.harness_kind(),
-                        execution.remote_file_workspace,
-                    )
+                environment_supports_outputs(
+                    execution.harness_kind(),
+                    execution.remote_file_workspace,
+                )
             });
         let permitted = if canonical.managed_task_output {
             output_environment

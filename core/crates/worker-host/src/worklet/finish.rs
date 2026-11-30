@@ -11,7 +11,7 @@ use tonic::Status;
 
 use crate::{
     RegisteredHost, WorkerOptions, ensure_attempt, failures, lifecycle_request, request, retryable,
-    worker::{remote, shared_execution},
+    worker::remote,
     worklet::{
         authority::with_cleanup_authority,
         journal::{Attempt, Entry, Journal},
@@ -194,8 +194,7 @@ pub(crate) async fn ensure_providers_stopped(
     attempt: &Attempt,
     registration: &HostRecord,
 ) -> Result<()> {
-    remote::ensure_stopped(options, journal.for_attempt(), attempt, registration).await?;
-    shared_execution::ensure_released(options, journal.for_attempt(), attempt, registration).await
+    remote::ensure_stopped(options, journal.for_attempt(), attempt, registration).await
 }
 
 /// Writes `pending`'s Session branch into its local Workspace's repository, noting a failure.

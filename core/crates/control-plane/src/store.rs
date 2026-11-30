@@ -670,15 +670,6 @@ impl Store {
         let harness =
             HarnessKind::try_from(harness_kind).map_err(|_| invalid("unknown harness kind"))?;
         let (harness, execution) = crate::policy::normalize_tag_execution(harness, execution)?;
-        if workspace.is_some()
-            && execution
-                .as_ref()
-                .is_some_and(|settings| settings.shared_execution_environment_id.is_some())
-        {
-            return Err(invalid(
-                "shared execution cannot use a pinned Git Workspace",
-            ));
-        }
         resource_id("Tag ID", tag_id)?;
         if let Some(display_name) = &display_name {
             crate::tags::validate_display_name(display_name)?;
@@ -2160,10 +2151,6 @@ async fn insert_task_options(
     .await?;
     if let Some(previous) = sqlx::query("SELECT workspace_id,workspace_base_commit,workspace_base_ref,workspace_remote,workspace_merge_commit,workspace_mounts,workspace_mcp_servers,harness_kind,policy_snapshot FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2 ORDER BY accepted_order LIMIT 1")
         .bind(tag_id).bind(session_id).fetch_optional(&mut **transaction).await? {
-        let prior_policy = previous.try_get::<Option<Vec<u8>>,_>("policy_snapshot")?.as_deref()
-            .map(crate::policy::decode::<supertag_protocol::v2::TaskPolicySnapshot>).transpose()?;
-        let prior_shared = supertag_protocol::shared_execution::environment(prior_policy.as_ref());
-        let next_shared = supertag_protocol::shared_execution::environment(Some(&accepted.policy.snapshot));
         // A Session keeps one harness. A Tag keeps its harness, so only a Role naming the
         // harness of a Tag that names none can change it.
         let prior_harness = HarnessKind::try_from(previous.try_get::<i64, _>("harness_kind")? as i32)
@@ -2177,9 +2164,7 @@ async fn insert_task_options(
         if !crate::workspaces::same_session_workspace(
             crate::workspaces::workspace_from_row(&previous)?.as_ref(),
             accepted.workspace.as_ref(),
-        )
-            || prior_shared != next_shared
-        {
+        ) {
             return Err(StoreError::FailedPrecondition("workspace changed; start a new Session".into()));
         }
     }
@@ -2233,35 +2218,6 @@ struct AcceptedTag {
     policy: crate::policy::AdmissionPolicy,
 }
 
-impl AcceptedTag {
-    fn validate_shared_execution(&self) -> Result<()> {
-        if supertag_protocol::shared_execution::environment(Some(&self.policy.snapshot)).is_none() {
-            return Ok(());
-        }
-        if self.workspace.is_some() {
-            return Err(StoreError::FailedPrecondition(
-                "shared execution cannot use a pinned Git Workspace".into(),
-            ));
-        }
-        if self
-            .policy
-            .allowed_actions
-            .iter()
-            .any(|action| action == "commands:execute")
-            && !self
-                .policy
-                .allowed_actions
-                .iter()
-                .any(|action| action == "files:write")
-        {
-            return Err(StoreError::FailedPrecondition(
-                "shared execution commands require files:write".into(),
-            ));
-        }
-        Ok(())
-    }
-}
-
 async fn tag_policy_in(
     transaction: &mut Transaction<'_, Any>,
     tag_id: &str,
@@ -2306,7 +2262,6 @@ async fn tag_policy_in(
         workspace,
         policy,
     };
-    accepted.validate_shared_execution()?;
     Ok(accepted)
 }
 
@@ -2419,7 +2374,6 @@ pub(crate) async fn current_work_policy_in(
     }
     crate::remote_workspaces::pins::inherit(&mut accepted.workspace, &source.workspace);
     crate::workspaces::inherit_resolved_ref(&mut accepted.workspace, source.workspace.as_ref());
-    accepted.validate_shared_execution()?;
     let mut result = source.clone();
     result.instructions = accepted.policy.instructions;
     result.allowed_actions = accepted.policy.allowed_actions;
@@ -2441,7 +2395,6 @@ async fn insert_accepted_task(
     requested_execution: Option<&ExecutionSelection>,
 ) -> Result<Task> {
     text("Task prompt", prompt, MAX_TASK_PROMPT_BYTES)?;
-    accepted.validate_shared_execution()?;
     let AcceptedTag {
         revision,
         workspace,

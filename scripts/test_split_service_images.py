@@ -18,7 +18,7 @@ class SplitImagesContracts(unittest.TestCase):
         self.root = Path(temporary.name)
         self.stage = self.root / "stage"
         self.stage.mkdir()
-        for name in ("supertag", "supertag-tui", "supertag-shared-execution"):
+        for name in ("supertag", "supertag-tui"):
             path = self.stage / name
             path.write_bytes(elf() + name.encode())
             path.chmod(0o755)

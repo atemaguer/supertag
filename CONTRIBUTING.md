@@ -180,9 +180,7 @@ package and unprivileged user namespaces, with `SUPERTAG_TEST_CODEX_BINARY` set 
 Codex), `claude-sandbox` (Claude Code's sandbox runtime, installed by `pnpm install`, with
 `SUPERTAG_RUST_TEST_NODE`; on Linux also `bwrap`, `socat`, `ripgrep`, and nested user namespaces
 inside bubblewrap's, which Ubuntu's `bwrap-userns-restrict` AppArmor profile and GitHub's hosted
-runners do not allow, so CI does not require it), and `linux-root`. The `linux-root` shared execution cases need root in a disposable Linux VM or
-container, util-linux `setsid`, and `SUPERTAG_RUST_TEST_SHARED_EXECUTION_BINARY` set to a built
-`supertag-shared-execution`. The `linux-root` job in `.github/workflows/core.yml` runs them.
+runners do not allow, so CI does not require it).
 One Workspace test checks a repository of 120,000 tracked files and takes minutes, so it runs
 only when `SUPERTAG_RUST_TEST_LARGE_REPOSITORIES` is set. Run it after changing how checkouts are
 written, verified, or captured:
@@ -383,7 +381,7 @@ Discuss these changes before implementation:
 
 - public SDK interfaces or package entry points;
 - the protobuf contracts in `proto/`: `supertag.runtime.v2`, including the harness and connector
-  protocols, and `supertag.environment.v2`;
+  protocols;
 - persisted resource schemas or migration behavior;
 - Tag, Task, Session, Context Set, or Permission Set semantics;
 - extension points for collaboration surfaces, harness adapters, Workspace providers, or tool
@@ -534,8 +532,8 @@ documentation check reads the same version: docs may name only the current relea
 
 Users install SuperTag with `install.sh`, which downloads a native archive from a GitHub
 Release. The Python SDK comes from PyPI and the TypeScript SDK, `supertag-ai`, from npm (see
-[Install SuperTag](docs/operations/install.md)). Each archive holds the `supertag` command, the
-shared execution provider, and the Node.js bridges; the
+[Install SuperTag](docs/operations/install.md)). Each archive holds the `supertag` command
+and the Node.js bridges; the
 [native release platform checks](tests/native-release/README.md) build one. To install a local
 build the way users do, put the archive and a `SHA256SUMS` in one directory and point the
 installer at it:
@@ -600,7 +598,7 @@ Select `check_latest` to check the README's installer URL for the current releas
 
 ### Sign and notarize the macOS binaries
 
-The release workflow signs the `supertag` and `supertag-shared-execution`
+The release workflow signs the
 binaries of each macOS archive with a Developer ID Application certificate and the hardened
 runtime, before the archive records their digests. It submits them to Apple in a single ZIP and
 checks that Apple issued a ticket for each binary. Gatekeeper looks up tickets for standalone

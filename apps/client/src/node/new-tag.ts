@@ -43,7 +43,6 @@ function runsCommands(kind: HarnessKind, profile: HarnessExecutionProfile | unde
       profile !== undefined &&
       (profile.allowUnsandboxedCommands ||
         (kind === HarnessKind.CLAUDE_CODE && profile.commandSandbox) ||
-        profile.sharedExecution !== undefined ||
         profile.remoteFileWorkspace)
     );
   }

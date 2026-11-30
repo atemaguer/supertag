@@ -23,7 +23,6 @@ pub mod mcp;
 pub mod negotiation;
 pub mod network_scope;
 pub mod redaction;
-pub mod shared_execution;
 
 pub mod v2 {
     tonic::include_proto!("supertag.runtime.v2");

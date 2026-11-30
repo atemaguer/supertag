@@ -25,15 +25,6 @@ pub(super) fn normalize_profile(
     {
         return Err(invalid("invalid Worker Host MCP login states"));
     }
-    if let Some(shared) = profile.shared_execution.as_mut()
-        && (!supertag_protocol::shared_execution::normalize(shared)
-            || profile.remote_file_workspace
-            || profile.allow_unsandboxed_commands
-            || !profile.mcp_servers.is_empty()
-            || !profile.mcp_login_servers.is_empty())
-    {
-        return Err(invalid("invalid shared execution Worker Host capabilities"));
-    }
     if profile.unverified_workspace_provider && !profile.remote_file_workspace {
         return Err(invalid(
             "an unverified Workspace provider needs a remote file workspace",
@@ -48,7 +39,6 @@ pub(super) fn normalize_profile(
     // commands, and it needs the sandbox Claude Code reports it can start.
     if profile.command_sandbox
         && (profile.remote_file_workspace
-            || profile.shared_execution.is_some()
             || profile.allow_unsandboxed_commands
             || !profile.network_sandbox)
     {
@@ -107,7 +97,6 @@ pub(super) fn normalize_request(
             models: selection.model.iter().cloned().collect(),
             efforts: selection.effort.iter().cloned().collect(),
             harness: None,
-            shared_execution_environment_id: None,
         }))?
         .map(|range| ExecutionSelection {
             model: range.models.into_iter().next(),
@@ -156,13 +145,6 @@ pub(super) fn resolve_attempt(
     {
         return None;
     }
-    if !supertag_protocol::shared_execution::supports(
-        task,
-        harness,
-        profile.shared_execution.as_ref(),
-    ) {
-        return None;
-    }
     // Cursor, Claude Code, and OpenCode run every Workspace tool in a remote sandbox through
     // split execution; Codex through its own exec-server there.
     if profile.remote_file_workspace
@@ -200,7 +182,6 @@ pub(super) fn resolve_attempt(
         harness_kind: harness as i32,
         effort_applied,
         remote_file_workspace: profile.remote_file_workspace,
-        shared_execution: profile.shared_execution.clone(),
         mcp_servers: supertag_protocol::mcp::selected_servers(task, profile),
         task_artifact_inputs: !task.input_artifacts.is_empty(),
     })
@@ -283,11 +264,10 @@ pub(crate) fn lane_requirement(
         HarnessKind::Cursor => "cursor",
         _ => return None,
     };
-    // Shared execution and remote Workspace sandboxes run commands away from the Worker Host, and
+    // Remote Workspace sandboxes run commands away from the Worker Host, and
     // a command sandbox runs them in Claude Code's own sandbox on it.
     (!profile.allow_unsandboxed_commands
         && !profile.command_sandbox
-        && profile.shared_execution.is_none()
         && !profile.remote_file_workspace
         && task
             .allowed_actions

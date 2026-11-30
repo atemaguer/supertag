@@ -85,8 +85,6 @@ pub(super) fn require_unchanged_authority(previous: &Task, next: &Task) -> Resul
     if !same_permissions(previous, next)
         || previous.harness_kind != next.harness_kind
         || previous.workspace != next.workspace
-        || supertag_protocol::shared_execution::environment(previous.policy_snapshot.as_ref())
-            != supertag_protocol::shared_execution::environment(next.policy_snapshot.as_ref())
         || runtime_grants(previous) != runtime_grants(next)
     {
         return Err(StoreError::FailedPrecondition(

@@ -2667,18 +2667,6 @@ Options:
           
           Catalog entries expose tools only when the Task's accepted Permission Sets grant them. Calls requiring approval appear in the operator Inbox. Endpoints must use HTTPS or literal loopback HTTP.
 
-      --shared-execution-endpoint <SHARED_EXECUTION_ENDPOINT>
-          gRPC origin of a standalone shared execution provider for Cursor
-
-      --shared-execution-environment <SHARED_EXECUTION_ENVIRONMENT>
-          Environment ID expected from the provider. Set SUPERTAG_EXECUTION_ADMIN_TOKEN separately
-
-      --shared-execution-ca-file <SHARED_EXECUTION_CA_FILE>
-          CA certificate for the shared execution provider endpoint
-
-      --shared-execution-commands
-          Enable lease-bound commands on an operator-trusted Linux shared execution provider. Commands start in the fixed root with an empty credential environment and run with the provider's configured workload UID and GID. That identity's OS filesystem and network permissions also apply.
-
       --skill-catalog <SKILL_CATALOG>
           Private host allowlist of Skill packages.
           
@@ -3030,8 +3018,6 @@ Options:
           Allowed model IDs, with the default first. May be repeated
       --effort <EFFORTS>
           Allowed reasoning efforts, with the default first. May be repeated
-      --shared-execution-environment <SHARED_EXECUTION_ENVIRONMENT>
-          Require this fixed execution environment for new Cursor Sessions
       --lead [<LEAD>]
           Make this the Control Plane's lead Tag, or with false, stop it being the lead. Omit to keep it as it is. At most one Tag is the lead [possible values: true, false]
       --max-work-sessions <MAX_WORK_SESSIONS>

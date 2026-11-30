@@ -20,7 +20,6 @@ for (const name of [
   "SUPERTAG_HOST_TOKEN",
   "SUPERTAG_BOOTSTRAP_HOST_TOKEN",
   "SUPERTAG_PRIVATE_HARNESS_TOKEN",
-  "SUPERTAG_EXECUTION_ADMIN_TOKEN",
   "SUPERTAG_WORKSPACE_DIRECTORY",
   "NODE_OPTIONS",
   "PYTHONPATH",
@@ -106,9 +105,6 @@ async function runFixture() {
         "remote-copy",
         "memory",
         "memory-recall",
-        "shared-first",
-        "shared-resume",
-        "shared-command",
         "baseline",
         "cancel",
         "after-cancel",
@@ -126,10 +122,8 @@ async function runFixture() {
       });
       return;
     }
-    const shared = mode.startsWith("shared-");
-    const sharedCommand = mode === "shared-command";
     const output = mode.startsWith("remote-output-");
-    const writes = mode === "first" || mode === "remote-first" || mode === "shared-first";
+    const writes = mode === "first" || mode === "remote-first";
     const remoteInputs = mode.startsWith("remote-input-");
     const remoteMcp = mode === "remote-mcp";
     const remoteCommand = mode === "remote-command";
@@ -138,13 +132,12 @@ async function runFixture() {
     const writable =
       writes ||
       copies ||
-      shared ||
       remoteInputs ||
       remoteMcp ||
       remoteCommand ||
       sandboxLost ||
       (output && mode !== "remote-output-readonly");
-    const resumes = mode === "resume" || mode === "remote-resume" || mode === "shared-resume";
+    const resumes = mode === "resume" || mode === "remote-resume";
     // The Tag's memory folder the Worker Host keeps for Cursor: the local file tools may always
     // write it, so a local turn granted it has write and edit tools whatever its actions.
     const memory = /Memory folder \(state, not instructions\): (\/\S+)/u.exec(current)?.[1];
@@ -156,14 +149,9 @@ async function runFixture() {
     const toolNames = request.splitTools.map(({ name }) => name);
     assert.ok(toolNames.includes("read"));
     assert.equal(toolNames.includes("write"), writable || memory !== undefined);
-    assert.equal(toolNames.includes("edit"), (writable && !shared) || memory !== undefined);
-    const commands = mode === "first" || sharedCommand || remoteCommand;
+    assert.equal(toolNames.includes("edit"), writable || memory !== undefined);
+    const commands = mode === "first" || remoteCommand;
     assert.equal(toolNames.includes("command"), commands);
-    if (shared)
-      assert.deepEqual(
-        toolNames.sort(),
-        sharedCommand ? ["command", "read", "write"] : ["read", "write"],
-      );
 
     const cwd = await realpath(request.workspace);
     assert.notEqual(cwd, await realpath(process.cwd()));
@@ -232,8 +220,7 @@ async function runFixture() {
     assert.equal((await call("read", { file_path: "../outside.txt" })).isError, true);
     const command = await call("command", {
       command:
-        'test -z "$CURSOR_API_KEY$OPENAI_API_KEY$SUPERTAG_HOST_TOKEN$SUPERTAG_OPERATOR_TOKEN$SUPERTAG_EXECUTION_ADMIN_TOKEN" && printf cursor-command-safe' +
-        (sharedCommand ? " && sleep 6" : ""),
+        'test -z "$CURSOR_API_KEY$OPENAI_API_KEY$SUPERTAG_HOST_TOKEN$SUPERTAG_OPERATOR_TOKEN" && printf cursor-command-safe',
     });
     assert.equal(command.isError, !commands);
     if (commands) assert.ok(command.text.includes("cursor-command-safe"));
@@ -267,13 +254,6 @@ async function runFixture() {
         await trace({ type: "sandbox-not-replaced", mode });
         throw new Error("the remote Workspace is gone");
       }
-    }
-    if (sharedCommand) {
-      const blocked = await call("command", {
-        command: "/usr/bin/setsid /bin/sh -c 'echo $$ > lease.pid; exec /bin/sleep 60' & wait",
-        timeout: 50_000,
-      });
-      assert.equal(blocked.isError, true);
     }
     if (remoteMcp) {
       // The Task rewrites the server, its marker, and .mcp.json in its own checkout.
@@ -480,7 +460,7 @@ async function runFixture() {
       );
     text(`cursor-stream:${mode} ${key.slice(0, 13)}`);
     text(key.slice(13));
-    if (writes && !shared) await waitFor(join(fixture, `release-${process.pid}`));
+    if (writes) await waitFor(join(fixture, `release-${process.pid}`));
     if (mode === "cancel") return;
 
     const usage = {

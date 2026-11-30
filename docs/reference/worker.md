@@ -181,7 +181,7 @@ reclaims the Task Attempt with `WorkerHost.ReclaimAttempt` and discards its chec
 Plane then runs the Task again as a new Task Attempt from a fresh checkout, at most three Task
 Attempts in all, or fails it with an unknown outcome when repeating it might repeat an effect. See
 [Redelivery](scheduling-and-recovery.md#redelivery). When a recorded process may still run, and always for a Task Attempt
-that used a remote sandbox or shared execution, the Worklet waits for `supertag task resolve-attempt`. With `--wait-for-recovery`, the
+that used a remote sandbox, the Worklet waits for `supertag task resolve-attempt`. With `--wait-for-recovery`, the
 host stays connected while it waits. See [Scheduling and interrupted execution](scheduling-and-recovery.md).
 
 ## Process supervision
@@ -230,7 +230,7 @@ A Worker starts from an allowlist of its Worklet's environment, never the whole 
 | Transport | `HTTPS_PROXY`, `NO_PROXY` (either case), `SUPERTAG_SERVER_CA_FILE`, `SUPERTAG_CLIENT_CERT_FILE`, `SUPERTAG_CLIENT_KEY_FILE` |
 | SuperTag state | `SUPERTAG_STATE_DIR` |
 | Its own harness | The non-secret provider variables of its harness, such as `CODEX_HOME` for Codex |
-| Its own harness's configuration | Its sandbox provider's variables, `SUPERTAG_EXECUTION_ADMIN_TOKEN` for shared execution, the variables its MCP catalog and Workspace mount mappings name, `SUPERTAG_MCP_*` for Claude Code and Cursor, and `GITHUB_TOKEN` and `GIT_CONFIG_GLOBAL` with a Skill catalog |
+| Its own harness's configuration | Its sandbox provider's variables, the variables its MCP catalog and Workspace mount mappings name, `SUPERTAG_MCP_*` for Claude Code and Cursor, and `GITHUB_TOKEN` and `GIT_CONFIG_GLOBAL` with a Skill catalog |
 
 Another harness's variables never reach it. Its harness's provider keys and tokens, and the
 network credentials its Task may use, arrive in its assignment instead, never in its environment.
@@ -296,7 +296,7 @@ turns. Reported tokens are not a billing cap. See [Budgets and allocation](coord
 | --- | --- | --- | --- |
 | `codex` | Built into `supertag`; drives Codex's app-server | `CODEX_API_KEY`, `OPENAI_API_KEY`, and a copy of a file-backed sign-in | In Codex's sandbox, writable only in the checkout and read-write Workspace Volume copies; or, on a host with a local-vm or own-provider Workspace, in the Task's sandbox through Codex's exec-server. A code-mode-only model, such as gpt-6-sol, runs commands only when the Task also has `web:fetch`; see [Codex commands and models](../operations/requirements.md#codex-commands-and-models) |
 | `claude-code` | Node bridge on the Claude Agent SDK | `ANTHROPIC_API_KEY` or the host user's sign-in | In Claude Code's own operating-system sandbox with `--sandbox-commands`; in a container with `--local-vm`, or in the Task's sandbox on a host with an own-provider Workspace, with no built-in tool. Without a sandbox, only with `--allow-unsandboxed-commands`; a permission hook keeps file tools in the Task's roots |
-| `cursor` | Node bridge on the Cursor SDK | `CURSOR_API_KEY` | In a container with `--local-vm`; in the Task's sandbox on a host with an own-provider Workspace; in a shared execution environment; or without a sandbox, only with `--allow-unsandboxed-commands` |
+| `cursor` | Node bridge on the Cursor SDK | `CURSOR_API_KEY` | In a container with `--local-vm`; in the Task's sandbox on a host with an own-provider Workspace; or without a sandbox, only with `--allow-unsandboxed-commands` |
 | `opencode` | Node bridge | The selected provider's API key, or its entry in the file `--opencode-auth-file` names | In a container with `--local-vm`, or in the Task's sandbox on a host with an own-provider Workspace, with every built-in tool off. Without a sandbox, only with `--allow-unsandboxed-commands` |
 | `openai-agents` | The `supertag` Python package | `OPENAI_API_KEY` | The tools the Task's permissions allow |
 
@@ -396,7 +396,7 @@ back to the Volume, never deletions or links, and records a summary on the Task.
 Code, Cursor, and OpenCode Tasks take copies when they do not run commands or fetch from the web.
 A Cursor Task in a remote Workspace receives only the files inside its sandbox.
 
-## Remote sandboxes and shared execution
+## Remote sandboxes
 
 A Cursor, Claude Code, OpenCode, or Codex Task can keep its Workspace in a local-vm container (`--local-vm`), or in your own provider's sandbox
 (`--workspace-provider`; see [Run your own provider](sandbox-providers.md#run-your-own-provider)),
@@ -442,11 +442,6 @@ commands and file operations run in the sandbox, through Codex's own exec-server
   executor's connection ends, every later tool call in the turn fails. When the provider confirms
   the sandbox gone, the Task Attempt fails and says so, whatever Codex reported. Nothing runs on
   the host instead; send the request again to run it in a new sandbox.
-
-A shared execution environment, served by `supertag-shared-execution`, holds one workspace that
-several Cursor Sessions use. The host connects with `--shared-execution-endpoint` and
-`SUPERTAG_EXECUTION_ADMIN_TOKEN`. `--shared-execution-commands` allows lease-bound commands on a
-Linux provider that runs them as its configured workload user.
 
 ## Skills and MCP servers
 

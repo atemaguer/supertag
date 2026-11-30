@@ -183,8 +183,7 @@ export type ScopedHarness =
   | "opencode"
   | "opencode-remote"
   | "cursor-local"
-  | "cursor-remote"
-  | "cursor-shared";
+  | "cursor-remote";
 
 const HARNESS_NAMES: Record<ScopedHarness, string> = {
   "claude-code": "Claude Code",
@@ -194,7 +193,6 @@ const HARNESS_NAMES: Record<ScopedHarness, string> = {
   "opencode-remote": "OpenCode",
   "cursor-local": "Cursor",
   "cursor-remote": "Cursor",
-  "cursor-shared": "Cursor",
 };
 
 function listed(values: readonly string[]): string {
@@ -224,10 +222,8 @@ export function fileScopeRefusal(task: TaskLike, harness: ScopedHarness): string
   if (harness.startsWith("cursor-")) {
     if (scope.outsideWrite.length || scope.outsideRead.length)
       return "Cursor's tools reach only the Workspace, so it cannot grant additionalDirectories; run the Tag on Codex, Claude Code, or OpenCode";
-    if (harness === "cursor-shared" && commands && (restrictedWrite || scope.hidden.length))
-      return "Cursor shared execution cannot keep commands inside a path scope; remove commands:execute or the path scope from the Tag's Permission Sets";
     if (harness === "cursor-local")
-      return "Cursor's local tools cannot apply path scopes yet; run the Tag on a Worker Host with a remote Cursor Workspace or shared execution, or on Codex";
+      return "Cursor's local tools cannot apply path scopes yet; run the Tag on a Worker Host with a remote Cursor Workspace, or on Codex";
     return undefined;
   }
   // Claude Code's own sandbox keeps commands from hidden paths.

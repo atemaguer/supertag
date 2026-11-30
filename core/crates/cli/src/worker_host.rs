@@ -114,22 +114,6 @@ A file path is absolute or starts with ~/. The file must be a regular file, not 
 Catalog entries expose tools only when the Task's accepted Permission Sets grant them. Calls requiring approval appear in the operator Inbox. Endpoints must use HTTPS or literal loopback HTTP."#
     )]
     pub(crate) mcp_catalog: Option<PathBuf>,
-    /// gRPC origin of a standalone shared execution provider for Cursor.
-    #[arg(long, requires = "shared_execution_environment", conflicts_with_all = ["workspace_provider", "local_vm", "local_vm_workspace_provider", "mcp_catalog", "workspace_id", "remote_workspace", "allow_unsandboxed_commands", "sandbox_commands"])]
-    pub(crate) shared_execution_endpoint: Option<String>,
-    /// Environment ID expected from the provider. Set SUPERTAG_EXECUTION_ADMIN_TOKEN separately.
-    #[arg(long, requires = "shared_execution_endpoint")]
-    pub(crate) shared_execution_environment: Option<String>,
-    /// CA certificate for the shared execution provider endpoint.
-    #[arg(long, requires = "shared_execution_endpoint")]
-    pub(crate) shared_execution_ca_file: Option<PathBuf>,
-    /// Enable lease-bound commands on an operator-trusted Linux shared execution provider.
-    #[arg(
-        long,
-        requires = "shared_execution_endpoint",
-        long_help = "Enable lease-bound commands on an operator-trusted Linux shared execution provider. Commands start in the fixed root with an empty credential environment and run with the provider's configured workload UID and GID. That identity's OS filesystem and network permissions also apply."
-    )]
-    pub(crate) shared_execution_commands: bool,
     /// Private host allowlist of Skill packages.
     #[arg(long, long_help = SKILL_CATALOG_HELP)]
     pub(crate) skill_catalog: Option<PathBuf>,
@@ -208,10 +192,6 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
         local_vm_workspace_provider,
         local_vm_workspace_provider_arg,
         mcp_catalog,
-        shared_execution_endpoint,
-        shared_execution_environment,
-        shared_execution_ca_file,
-        shared_execution_commands,
         skill_catalog,
         attempt_timeout_seconds,
         ..
@@ -290,9 +270,8 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
         None
     };
     ensure!(
-        (remote_provider.is_none() && shared_execution_endpoint.is_none())
-            || workspaces.iter().all(|mapping| mapping.setup.is_none()),
-        "Workspace setup prepares local checkouts; remote Workspaces and shared execution cannot use it"
+        remote_provider.is_none() || workspaces.iter().all(|mapping| mapping.setup.is_none()),
+        "Workspace setup prepares local checkouts; remote Workspaces cannot use it"
     );
     if let Some(config) = remote_provider.as_mut() {
         ensure!(
@@ -335,35 +314,7 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
         supertag_worker_host::McpLoginStore::default_location().ok(),
     )?;
     execution_profile.mcp_servers = mcp_catalog.capabilities();
-    let shared_execution = if let Some((endpoint, environment)) =
-        shared_execution_endpoint.zip(shared_execution_environment)
-    {
-        ensure!(
-            harness == HarnessKind::Cursor,
-            "shared execution currently requires --harness cursor"
-        );
-        let admin = std::env::var("SUPERTAG_EXECUTION_ADMIN_TOKEN")
-            .context("set SUPERTAG_EXECUTION_ADMIN_TOKEN for shared execution")?;
-        let ca = if let Some(path) = shared_execution_ca_file {
-            Some(tokio::fs::read(path).await?)
-        } else {
-            None
-        };
-        let config = supertag_worker_host::SharedExecutionConfig::connect(
-            endpoint,
-            environment,
-            admin,
-            ca,
-            shared_execution_commands,
-        )
-        .await?;
-        execution_profile.shared_execution = Some(config.capability().clone());
-        Some(config)
-    } else {
-        None
-    };
     execution_profile.task_artifact_inputs = !workspaces.is_empty()
-        && shared_execution.is_none()
         && supertag_protocol::task_artifact_inputs::supports_harness(harness);
     let tls = match artifact_transfer_tls_cert.zip(artifact_transfer_tls_key) {
         Some((cert, key)) => Some(tonic::transport::Identity::from_pem(
@@ -421,9 +372,6 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
     if let Some(provider) = &remote_provider {
         environment.extend(provider.authority.variables());
     }
-    if shared_execution.is_some() {
-        environment.push("SUPERTAG_EXECUTION_ADMIN_TOKEN".into());
-    }
     // A GitHub-hosted Skill catalog is fetched with the host's GitHub token, or else the
     // operator's own Git configuration.
     if skill_catalog.is_some() {
@@ -453,7 +401,6 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
         execution_profile,
         attempt_timeout: Duration::from_secs(attempt_timeout_seconds),
         remote_provider,
-        shared_execution,
         // A harness that loads Skills gets the configured catalog, the Task's repository Skills,
         // and those of the user this host runs as.
         context_catalog: if !supertag_worker_host::context::harness_loads_skills(harness) {

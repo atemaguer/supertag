@@ -344,8 +344,7 @@ pub struct Host {
 pub const MAX_CONCURRENCY: u32 = 16;
 /// A Task Attempt may run for 60 minutes unless its host service says otherwise.
 pub const DEFAULT_ATTEMPT_TIMEOUT_SECONDS: u64 = 60 * 60;
-/// The longest Attempt time limit a host service may declare: one day, the longest lease a
-/// shared execution provider grants.
+/// The longest Attempt time limit a host service may declare: one day.
 pub const MAX_ATTEMPT_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
 /// Distinct built-in harnesses one named Host may serve.
 const MAX_HARNESSES: usize = 5;

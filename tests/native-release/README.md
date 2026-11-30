@@ -2,7 +2,7 @@
 
 The native archive includes the Rust CLI, the terminal UI (`supertag-tui`, compiled by the Bun
 version in `.bun-version`) with the licenses of the native library it embeds in
-`licenses/opentui/`, the shared execution provider, and all five private Node helpers.
+`licenses/opentui/`, and all four private Node helpers.
 `SHIP_TUI` in `scripts/native_archive.py` is the terminal UI's release switch, on: set to `False`,
 the archive, the installer checks, the smoke, and the desktop app carry no `supertag-tui` and no
 `licenses/opentui/`, and the smoke checks that plain `supertag` says the terminal UI isn't
@@ -69,9 +69,9 @@ idempotent reinstall through the normal managed command symlink. It tests a
 packaged `supertag message` round trip; the terminal UI's version, its embedded OpenTUI library
 loading without a terminal, and, on Linux, that it needs no glibc newer than 2.17; plain
 `supertag` starting the terminal UI beside it in a pseudo-terminal, which must draw and quit on
-Ctrl-C; a synthetic OpenCode Task, the shared provider's file
-access and restart receipts, and all five helpers' bootstrap boundaries. It checks that an old-state sentinel is preserved.
-It does not use model services, test shared-provider command containment, import legacy
+Ctrl-C; a synthetic OpenCode Task,
+and all four helpers' bootstrap boundaries. It checks that an old-state sentinel is preserved.
+It does not use model services, import legacy
 state, sign binaries, notarize applications, or publish a release.
 
 Archive, checksum, build receipt, extracted receipt, and installed receipt are published

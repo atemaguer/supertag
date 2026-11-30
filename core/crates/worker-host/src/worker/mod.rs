@@ -23,7 +23,6 @@ pub(crate) mod remote;
 pub(crate) mod remote_provider;
 pub(crate) mod run;
 pub(crate) mod setup;
-pub(crate) mod shared_execution;
 pub(crate) mod task_artifact_inputs;
 pub(crate) mod task_outputs;
 
@@ -33,9 +32,7 @@ use anyhow::{Context, Result};
 use prost::Message;
 use supertag_protocol::v2::{AttemptExecutionSelection, HarnessExecutionProfile, HarnessKind};
 
-use crate::{
-    McpCatalog, ProviderConfig, SharedExecutionConfig, WorkspaceMounts, worklet::journal::Attempt,
-};
+use crate::{McpCatalog, ProviderConfig, WorkspaceMounts, worklet::journal::Attempt};
 
 /// What a Worker reads to run one Task Attempt: its harness and adapter, the execution profile
 /// it enforces, where its Workspace runs, and its Context Item catalog. The secrets its Attempt
@@ -49,7 +46,6 @@ pub struct WorkerOptions {
     pub execution_profile: HarnessExecutionProfile,
     pub attempt_timeout: Duration,
     pub remote_provider: Option<ProviderConfig>,
-    pub shared_execution: Option<SharedExecutionConfig>,
     pub context_catalog: context::ContextCatalog,
 }
 
@@ -90,7 +86,6 @@ impl Attempt {
             .and_then(|selection| selection.model.as_ref());
         Ok(execution.harness_kind == options.harness as i32
             && execution.remote_file_workspace == options.execution_profile.remote_file_workspace
-            && execution.shared_execution == options.execution_profile.shared_execution
             && (!execution.task_artifact_inputs || options.execution_profile.task_artifact_inputs)
             && execution
                 .mcp_servers

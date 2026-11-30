@@ -78,7 +78,6 @@ fn canonical_patterns(input: &[String]) -> Result<Vec<String>, Status> {
 pub fn supports(task: &Task, harness: HarnessKind, profile: &HarnessExecutionProfile) -> bool {
     task.output_policy.is_none()
         || (profile.declared_task_outputs
-            && profile.shared_execution.is_none()
             && environment_supports_outputs(harness, profile.remote_file_workspace)
             && task.workspace.is_some()
             && task

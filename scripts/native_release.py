@@ -1,14 +1,14 @@
 # /// script
 # requires-python = ">=3.13"
-# dependencies = ["PyYAML==6.0.3", "grpcio==1.85.1", "grpcio-tools==1.85.1", "protobuf==7.36.2"]
+# dependencies = ["PyYAML==6.0.3"]
 # ///
 """Assemble a complete unpublished native release from an exact clean commit.
 
 Builds happen in disposable source, HOME, and Cargo target directories. With
 --cargo-cache, Cargo's registry and target directory live in that directory instead, so CI can
 restore third-party dependency builds; every workspace crate is still rebuilt from the snapshot.
-The output includes the CLI, the terminal UI (compiled by the Bun pinned in .bun-version), the shared
-execution provider, and all five private Node runtime helpers.
+The output includes the CLI, the terminal UI (compiled by the Bun pinned in .bun-version),
+and the private Node runtime helpers.
 Node 22.13+ (22.x), Git, and optional provider credentials remain external.
 macOS binaries, and the native library the terminal UI embeds, are signed only with --sign-command. No upload, registry publication, or state migration is performed.
 """
@@ -29,7 +29,7 @@ from native_archive import (ArchiveError, REPO, SHIP_TUI, build_cli, build_tui, 
                             copy_bounded, copy_tui_notices, digest, native_platform, publish_files, require, version_from_repo,
                             MAX_BINARY_BYTES, PLATFORMS)
 from node_bridges import PACKAGES, stage_workspace
-from release_archive import BINARIES, check_provider_version, create_release, extract_release, validate_release
+from release_archive import BINARIES, create_release, extract_release, validate_release
 
 
 def snapshot(repo, commit, scratch):
@@ -72,15 +72,6 @@ def build_environment(scratch, cargo_cache=None):
     if Path(rustup).is_dir():
         env["RUSTUP_HOME"] = rustup
     return env
-
-
-def build_shared_provider(source, env, profile):
-    command = ["cargo", "build", "--locked", "--manifest-path", str(source / "core/Cargo.toml"),
-               "-p", "supertag-shared-execution", "--bin", "supertag-shared-execution"]
-    if profile == "release":
-        command.append("--release")
-    subprocess.run(command, cwd=source, env=env, check=True)
-    return Path(env["CARGO_TARGET_DIR"]) / ("release" if profile == "release" else "debug") / "supertag-shared-execution"
 
 
 def tool_versions(source, env, platform):
@@ -130,8 +121,6 @@ def sign_binaries(command, stage, version):
     check_versions(stage / "supertag", stage / "supertag-tui" if SHIP_TUI else None, version)
     if SHIP_TUI:
         check_tui(stage / "supertag-tui", native_platform())
-    check_provider_version(stage / "supertag-shared-execution", version)
-
 
 
 def mark_sources_changed(source):
@@ -166,7 +155,6 @@ def assemble(repo, commit, output, profile="release", *, smoke=False, install_sm
         stage = scratch / "release"
         stage.mkdir()
         cli = build_cli(profile, [], source, env)
-        provider = build_shared_provider(source, env, profile)
         # The terminal UI's native library is signed with the release identity before Bun embeds it.
         sign_library = None if sign_command is None else (lambda library: subprocess.run(
             [str(sign_command), "--library", str(library)], env=signing_environment(), check=True))
@@ -176,10 +164,9 @@ def assemble(repo, commit, output, profile="release", *, smoke=False, install_sm
         check_versions(cli, tui, version)
         if tui is not None:
             check_tui(tui, platform)
-        check_provider_version(provider, version)
-        binaries = [("supertag", cli), ("supertag-shared-execution", provider)]
+        binaries = [("supertag", cli)]
         if tui is not None:
-            binaries.insert(1, ("supertag-tui", tui))
+            binaries.append(("supertag-tui", tui))
         for name, path in binaries:
             copy_bounded(path, stage / name, MAX_BINARY_BYTES)
             (stage / name).chmod(0o755)
@@ -255,7 +242,6 @@ def smoke_built_release(archive, source, env, profile, node, *, install_smoke=Fa
     for name, path, limit in (
         ("fixture", fixture, MAX_BINARY_BYTES), ("node", Path(node), MAX_BINARY_BYTES),
         ("native-opencode.mjs", source / "harnesses/opencode/fixtures/native-opencode.mjs", 1024 * 1024),
-        ("environment.proto", source / "proto/supertag/environment/v2/environment.proto", 4 * 1024 * 1024),
     ):
         retained[name] = equipment / name
         copy_bounded(path, retained[name], limit)
@@ -266,15 +252,15 @@ def smoke_built_release(archive, source, env, profile, node, *, install_smoke=Fa
     # A --cargo-cache directory is not scratch and stays for the caller to save.
     prune_build_scratch(scratch)
     fixture, node = retained["fixture"], retained["node"]
-    native_fixture, provider_proto = retained["native-opencode.mjs"], retained["environment.proto"]
+    native_fixture = retained["native-opencode.mjs"]
     from smoke_native_release import smoke_release
-    receipt = smoke_release(archive, fixture, node, native_fixture, provider_proto)
+    receipt = smoke_release(archive, fixture, node, native_fixture)
     with Path(str(archive) + ".smoke.json").open("x") as target:
         json.dump(receipt, target, indent=2, sort_keys=True)
         target.write("\n")
     if install_smoke:
         from smoke_native_install import smoke_install
-        installed = smoke_install(archive, fixture, node, native_fixture, provider_proto)
+        installed = smoke_install(archive, fixture, node, native_fixture)
         with Path(str(archive) + ".install-smoke.json").open("x") as target:
             json.dump(installed, target, indent=2, sort_keys=True)
             target.write("\n")

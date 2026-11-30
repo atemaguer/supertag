@@ -449,7 +449,7 @@ impl Journal {
     }
 
     /// A Worker's view of its slot `directory`, which its Worklet created: it records the
-    /// Attempt's processes, sandbox, shared access, and staged checkpoint there, and reads the
+    /// Attempt's processes, sandbox, and staged checkpoint there, and reads the
     /// entry its Worklet wrote.
     pub(crate) fn view(directory: &Path) -> Result<Self> {
         let metadata = directory.symlink_metadata()?;
@@ -581,66 +581,6 @@ impl Journal {
 
     fn remote_sandbox_path(&self) -> PathBuf {
         self.directory.join("remote-sandbox.json")
-    }
-
-    fn shared_access_path(&self) -> PathBuf {
-        self.directory.join("shared-execution-access.json")
-    }
-
-    pub(crate) fn shared_access(
-        &self,
-    ) -> Result<Option<crate::worker::shared_execution::AccessRecord>> {
-        let file = match OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(self.shared_access_path())
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
-        let metadata = file.metadata()?;
-        ensure!(
-            metadata.is_file()
-                && metadata.nlink() == 1
-                && metadata.mode() & 0o077 == 0
-                && metadata.uid() == unsafe { libc::geteuid() },
-            "shared execution access journal must be private"
-        );
-        let mut bytes = Vec::new();
-        file.take(4097).read_to_end(&mut bytes)?;
-        ensure!(
-            bytes.len() <= 4096,
-            "shared execution access journal exceeds its limit"
-        );
-        let record: crate::worker::shared_execution::AccessRecord =
-            serde_json::from_slice(&bytes).context("read shared execution access journal")?;
-        ensure!(
-            valid_sha256(&record.scope)
-                && record.host_generation > 0
-                && !record.host_id.is_empty()
-                && !record.task_id.is_empty()
-                && !record.attempt_id.is_empty()
-                && !record.tag_id.is_empty()
-                && supertag_protocol::shared_execution::valid_environment_id(
-                    &record.environment_id
-                )
-                && uuid::Uuid::parse_str(&record.incarnation_id).is_ok()
-                && uuid::Uuid::parse_str(&record.access_id).is_ok()
-                && (0..=2).contains(&record.command_mode)
-                && (1_000..=86_400_000).contains(&record.ttl_ms),
-            "invalid shared execution access journal"
-        );
-        Ok(Some(record))
-    }
-
-    pub(crate) fn save_shared_access(
-        &self,
-        record: &crate::worker::shared_execution::AccessRecord,
-    ) -> Result<()> {
-        self.write(&self.shared_access_path(), |file| {
-            Ok(serde_json::to_writer(file, record)?)
-        })
     }
 
     pub(crate) fn remote_scratch(&self) -> Result<PathBuf> {
@@ -838,11 +778,6 @@ impl Journal {
 
     pub(crate) fn clear(&self) -> Result<()> {
         let remote = self.remote_sandbox()?;
-        let shared = self.shared_access()?;
-        ensure!(
-            shared.as_ref().is_none_or(|access| access.ended),
-            "shared execution cleanup must be confirmed before clearing the Attempt"
-        );
         ensure!(
             remote
                 .as_ref()
@@ -858,10 +793,6 @@ impl Journal {
         }
         if remote.is_some() {
             fs::remove_file(self.remote_sandbox_path())?;
-            self.sync_directory()?;
-        }
-        if shared.is_some() {
-            fs::remove_file(self.shared_access_path())?;
             self.sync_directory()?;
         }
         match fs::remove_dir_all(self.directory.join(PROCESSES)) {
@@ -906,7 +837,7 @@ pub(crate) struct AttemptJournal<'a>(&'a Journal);
 
 impl Journal {
     /// The view of this slot a Worker writes through, also used by the Worklet's own recovery of
-    /// a Worker's sandbox and shared access.
+    /// a Worker's sandbox.
     pub(crate) fn for_attempt(&self) -> AttemptJournal<'_> {
         AttemptJournal(self)
     }
@@ -923,19 +854,6 @@ impl AttemptJournal<'_> {
 
     pub(crate) fn processes(&self, attempt: &Attempt) -> Processes {
         self.0.processes(attempt)
-    }
-
-    pub(crate) fn shared_access(
-        &self,
-    ) -> Result<Option<crate::worker::shared_execution::AccessRecord>> {
-        self.0.shared_access()
-    }
-
-    pub(crate) fn save_shared_access(
-        &self,
-        record: &crate::worker::shared_execution::AccessRecord,
-    ) -> Result<()> {
-        self.0.save_shared_access(record)
     }
 
     pub(crate) fn remote_scratch(&self) -> Result<PathBuf> {
@@ -1020,7 +938,7 @@ struct ProcessOwner {
     platform: String,
     /// The PID namespace on Linux.
     pid_namespace: Option<String>,
-    /// Whether every process ran on this host. A remote sandbox or shared execution environment
+    /// Whether every process ran on this host. A remote sandbox
     /// runs commands this record cannot see, so its Attempt is never reclaimed automatically.
     colocated: bool,
 }
@@ -1444,7 +1362,6 @@ mod tests {
                 allow_unsandboxed_commands: false,
                 remote_file_workspace: false,
                 mcp_servers: vec![],
-                shared_execution: None,
                 task_artifact_inputs: false,
                 workspace_mounts: vec![],
                 mcp_login_servers: vec![],
@@ -1479,7 +1396,6 @@ mod tests {
                 harness_kind: HarnessKind::Codex as i32,
                 effort_applied: Some(true),
                 remote_file_workspace: false,
-                shared_execution: None,
                 mcp_servers: vec![],
                 task_artifact_inputs: false,
             }

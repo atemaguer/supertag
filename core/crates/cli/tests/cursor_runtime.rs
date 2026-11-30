@@ -22,13 +22,12 @@ use supertag_protocol::negotiation::ProtocolChannel;
 
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use sqlx::Connection;
 use supertag_protocol::{
     CRASH_MARKER_ENV, CRASH_POINT_ENV, authenticated_request,
     v2::{
         AttemptCleanup, CancelTaskRequest, GetTaskRequest, HarnessKind, ListEventsRequest,
-        ListNativeUsageRequest, PolicyExecutionSettings, PutTagRequest, SubmitTaskRequest, Task,
-        TaskEvent, TaskEventKind, TaskState, WorkspaceSpec, operator_client::OperatorClient,
+        ListNativeUsageRequest, PutTagRequest, SubmitTaskRequest, Task, TaskEvent, TaskEventKind,
+        TaskState, WorkspaceSpec, operator_client::OperatorClient,
     },
     valid_sha256,
 };
@@ -37,11 +36,7 @@ use tokio::{
     process::{Child, Command},
     time::{Instant, sleep, timeout},
 };
-use tokio_stream::wrappers::TcpListenerStream;
-use tonic::{
-    Request,
-    transport::{Channel, Server},
-};
+use tonic::{Request, transport::Channel};
 use uuid::Uuid;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_supertag");
@@ -64,10 +59,6 @@ mod remote_input_runtime;
 mod remote_output_runtime;
 #[path = "support/workspace_copy_runtime.rs"]
 mod workspace_copy_runtime;
-
-#[cfg(target_os = "linux")]
-#[path = "support/shared_command_runtime.rs"]
-mod shared_command_runtime;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RemoteWorkspace {
@@ -643,8 +634,6 @@ impl<'a> Runtime<'a> {
 
 database_tests! {
     #[tokio::test]
-    cursor_shared_execution_reopens_the_fixed_root_and_revokes_each_access;
-    #[tokio::test]
     cursor_own_workspace_provider_delivers_and_resumes_with_only_named_variables;
     #[tokio::test]
     cursor_streams_scoped_tools_and_resumes_after_services_restart;
@@ -751,179 +740,6 @@ async fn cursor_remote_workspace_runs_commands_in_the_sandbox_without_the_unsand
         std::fs::read_to_string(fixture.source.join("workspace.txt"))?,
         "initial-content\n"
     );
-    Ok(())
-}
-
-async fn cursor_shared_execution_reopens_the_fixed_root_and_revokes_each_access(
-    database: String,
-) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    use supertag_shared_execution::{Config, Provider, v2::AccessState};
-
-    const ENVIRONMENT: &str = "fixture-fixed-root";
-    let directory = tempfile::tempdir()?;
-    let fixture = Fixture::prepare(directory.path()).await?;
-    let root = fixture.root.join("shared-root");
-    let state = fixture.root.join("shared-provider");
-    std::fs::create_dir(&root)?;
-    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
-    std::fs::write(root.join("workspace.txt"), "initial-content\n")?;
-    let admin = Uuid::new_v4().to_string();
-    let provider = Provider::open(Config {
-        environment_id: ENVIRONMENT.into(),
-        root: root.clone(),
-        state_directory: state.clone(),
-        admin_token: admin.clone(),
-        process_identity: None,
-    })
-    .await?;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let endpoint = format!("http://{}", listener.local_addr()?);
-    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let provider_task = tokio::spawn(async move {
-        Server::builder()
-            .add_service(provider.service())
-            .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async {
-                let _ = stopped.await;
-            })
-            .await
-    });
-    let credentials = Credentials::new();
-    let mut runtime = Runtime::start(&fixture.root, &credentials, &database).await?;
-    runtime
-        .operator
-        .put_tag(runtime.credentials.request(PutTagRequest {
-            tag_id: TAG.into(),
-            instructions: "Follow the fixed root fixture.".into(),
-            allowed_actions: vec!["files:read".into(), "files:write".into()],
-            harness_kind: HarnessKind::Cursor as i32,
-            execution: Some(PolicyExecutionSettings {
-                shared_execution_environment_id: Some(ENVIRONMENT.into()),
-                ..Default::default()
-            }),
-            ..Default::default()
-        })?)
-        .await?;
-    let mut database = sqlx::SqliteConnection::connect(&format!(
-        "sqlite://{}",
-        state.join("state.sqlite").display()
-    ))
-    .await?;
-    let host_command = |runtime: &Runtime<'_>| {
-        let mut command = runtime.worker_command(&fixture, "shared");
-        command
-            .arg("--shared-execution-endpoint")
-            .arg(&endpoint)
-            .arg("--shared-execution-environment")
-            .arg(ENVIRONMENT)
-            .env("SUPERTAG_EXECUTION_ADMIN_TOKEN", &admin);
-        command
-    };
-    let start_host = |runtime: &Runtime<'_>| host_command(runtime).spawn();
-    // A real provider storage failure during revocation must fence completion until
-    // the same Host can replay and verify cleanup. No model call should run twice.
-    sqlx::query(
-        "CREATE TRIGGER hold_revoke BEFORE UPDATE OF state ON accesses
-         BEGIN SELECT RAISE(ABORT, 'fixture holds access cleanup'); END",
-    )
-    .execute(&mut database)
-    .await?;
-    for (index, mode) in ["shared-first", "shared-resume"].into_iter().enumerate() {
-        let queued = runtime.submit(TAG, mode).await?;
-        if index == 0 {
-            // The Worker's own report of the reply is lost, as one slower than the Worker's
-            // exit or a Worker that died loses it.
-            let host = host_command(&runtime)
-                .env("SUPERTAG_TEST_DROP_HARNESS_FINISHED", "1")
-                .spawn()?;
-            let output = timeout(WAIT, host.wait_with_output()).await??;
-            assert!(!output.status.success());
-            assert!(
-                String::from_utf8_lossy(&output.stderr).contains("cleanup receipt is unavailable")
-            );
-            // The harness finished, so its reply becomes the Task's result, but completion
-            // stays fenced until cleanup is verified. The Worklet reports the reply from its
-            // journal before it tries the cleanup again, so the fenced Task shows it before its
-            // lease can lapse into Uncertain.
-            let unsettled = timeout(WAIT, async {
-                loop {
-                    let task = runtime.task(&queued.task_id).await?;
-                    if task.result.is_some() || task.state() != TaskState::Running {
-                        return Ok::<_, anyhow::Error>(task);
-                    }
-                    sleep(Duration::from_millis(50)).await;
-                }
-            })
-            .await
-            .context("the harness's reply never reached the fenced Task")??;
-            assert_eq!(unsettled.state(), TaskState::Running);
-            assert!(
-                unsettled
-                    .result
-                    .as_deref()
-                    .is_some_and(|result| result.contains("cursor-complete:shared-first")),
-                "{:?}",
-                unsettled.result
-            );
-            // Only the lost report is sent again.
-            assert_eq!(fixture.reply_resends()?.len(), 1);
-            fixture.started(mode)?;
-            sqlx::query("DROP TRIGGER hold_revoke")
-                .execute(&mut database)
-                .await?;
-        }
-        let worker = start_host(&runtime)?;
-        let output = timeout(WAIT, worker.wait_with_output()).await??;
-        ensure!(
-            output.status.success(),
-            "shared Worker Host failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let result = runtime
-            .assert_success(&queued.task_id, mode)
-            .await
-            .with_context(|| format!("Cursor runner trace: {:?}", fixture.trace()))?;
-        assert!(result.workspace.is_none() && result.workspace_delivery.is_none());
-        assert_eq!(
-            result
-                .attempt_execution
-                .and_then(|execution| execution.shared_execution)
-                .map(|shared| shared.environment_id)
-                .as_deref(),
-            Some(ENVIRONMENT),
-        );
-        let revoked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM accesses WHERE state=$1")
-            .bind(AccessState::Revoked as i64)
-            .fetch_one(&mut database)
-            .await?;
-        assert_eq!(revoked, (index + 1) as i64);
-        assert_eq!(
-            std::fs::read_to_string(root.join("workspace.txt"))?,
-            "first-turn-content\n"
-        );
-        assert_eq!(
-            std::fs::read_to_string(fixture.source.join("workspace.txt"))?,
-            "initial-content\n"
-        );
-        assert_eq!(
-            fixture
-                .trace()?
-                .iter()
-                .filter(|entry| entry["type"] == "started" && entry["mode"] == mode)
-                .count(),
-            1,
-        );
-    }
-    assert_eq!(
-        fixture.started("shared-resume")?["restoredFrom"],
-        "shared-first"
-    );
-    // The resent reply is recorded in the journal, and a Worker whose own report landed leaves
-    // nothing to send again.
-    assert_eq!(fixture.reply_resends()?.len(), 1);
-    runtime.stop().await?;
-    let _ = stop.send(());
-    timeout(WAIT, provider_task).await???;
     Ok(())
 }
 

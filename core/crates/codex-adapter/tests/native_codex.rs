@@ -242,7 +242,6 @@ impl Harness for HarnessFixture {
             may_capture_artifacts: observed.may_capture_artifacts,
             may_acquire_artifacts: observed.may_acquire_artifacts,
             may_materialize_artifacts: false,
-            shared_execution: None,
         }))
     }
     async fn confirm_execution_limits(

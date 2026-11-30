@@ -1245,14 +1245,6 @@ impl<'a> Catalog<'a> {
         }) {
             bail!("{reason}");
         }
-        ensure!(
-            value.workspace.is_none()
-                || value
-                    .execution
-                    .as_ref()
-                    .is_none_or(|settings| settings.shared_execution_environment_id.is_none()),
-            "shared execution cannot use a pinned Git Workspace"
-        );
         references(&mut spec.roles, "a Role reference")?;
         let mut role_ids = BTreeMap::new();
         for reference in spec.roles {
@@ -1507,12 +1499,11 @@ impl<'a> Catalog<'a> {
         });
         if let Some(old) = &prior {
             let set = |e: Option<&PolicyExecutionSettings>| {
-                e.map_or([false; 4], |e| {
+                e.map_or([false; 3], |e| {
                     [
                         e.harness.is_some(),
                         !e.models.is_empty(),
                         !e.efforts.is_empty(),
-                        e.shared_execution_environment_id.is_some(),
                     ]
                 })
             };

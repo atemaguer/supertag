@@ -669,7 +669,7 @@ mod tests {
             (
                 "Role",
                 json!({"roleId": "n", "purpose": "p", "permissionSets": ["a"], "contextSets": ["b"],
-                       "execution": {"sharedExecutionEnvironmentId": "e"}}),
+                       "execution": {"models": ["m"]}}),
             ),
             (
                 "PermissionSet",
@@ -692,10 +692,7 @@ mod tests {
                        "enabled": true, "permissionSets": ["a"], "contextSets": []}),
             ),
             ("Objective", json!({"ownerTagId": "t", "outcome": "o"})),
-            (
-                "Tag",
-                json!({"execution": {"sharedExecutionEnvironmentId": "e"}}),
-            ),
+            ("Tag", json!({"execution": {"models": ["m"]}})),
         ];
         for (kind, spec) in accepted {
             parse(kind, spec).unwrap_or_else(|error| panic!("{kind}: {error:#}"));
@@ -704,10 +701,6 @@ mod tests {
             ("Role", json!({"purpose": "p", "permission_set_ids": ["a"]})),
             ("Role", json!({"purpose": "p", "permissionSetIds": ["a"]})),
             ("Role", json!({"purpose": "p", "context_set_ids": ["a"]})),
-            (
-                "Role",
-                json!({"purpose": "p", "execution": {"shared_execution_environment_id": "e"}}),
-            ),
             ("PermissionSet", json!({"set_id": "n"})),
             (
                 "PermissionSet",

@@ -6,7 +6,7 @@
 # APP is the unsigned SuperTag.app from `pnpm --filter @supertag/desktop package:mac`
 # (apps/desktop/release/mac-arm64/SuperTag.app, or release/mac/SuperTag.app with --x64 for Intel),
 # its fuses already flipped. CLI_DIRECTORY is an extracted complete release archive for the same
-# architecture: supertag, supertag-shared-execution, node-bridges/, and supertag-tui when
+# architecture: supertag, node-bridges/, and supertag-tui when
 # the release ships it (SHIP_TUI in scripts/native_archive.py).
 # The CLI goes to SuperTag.app/Contents/Resources/supertag/, where the app looks for it first.
 # IMAGE is the disk image to write: a drag-to-install volume that holds SuperTag.app, a symbolic
@@ -27,7 +27,7 @@ image=${3:?Usage: package-desktop-macos.sh APP CLI_DIRECTORY IMAGE [ZIP]}
 zip=${4:-}
 signed=${SIGNED:-false}
 
-binaries=(supertag supertag-shared-execution)
+binaries=(supertag)
 [[ -e "$cli/supertag-tui" ]] && binaries+=(supertag-tui)
 for name in "${binaries[@]}"; do
   [[ -f "$cli/$name" && -x "$cli/$name" ]] || { echo "$cli has no executable $name" >&2; exit 1; }

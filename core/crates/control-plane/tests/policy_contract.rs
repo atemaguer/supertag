@@ -684,7 +684,6 @@ async fn composition(store: &Store) {
         harness: Some("claude-code".into()),
         models: vec!["claude-model".into()],
         efforts: vec!["high".into()],
-        shared_execution_environment_id: None,
     });
     let mut zulu = role("a-zulu", &["gated", "ungated"], &[]);
     let z = zulu.role.as_mut().unwrap();
@@ -693,7 +692,6 @@ async fn composition(store: &Store) {
         harness: Some("codex".into()),
         models: vec!["codex-model".into()],
         efforts: vec!["high".into()],
-        shared_execution_environment_id: None,
     });
     // On a Tag that names no harness, Roles that name different harnesses conflict, and the
     // assignment that would make the conflict is refused; no ordering rule picks one.

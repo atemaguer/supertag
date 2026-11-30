@@ -664,15 +664,8 @@ pub fn reason(
     if harness != HarnessKind::Cursor {
         return None;
     }
-    if profile.shared_execution.is_some() {
-        let restricted =
-            !scope.write.is_empty() || !scope.read_only.is_empty() || !scope.hidden.is_empty();
-        return (restricted && has(task, "commands:execute")).then(|| {
-            "Cursor shared execution cannot keep commands inside a path scope; remove commands:execute or the path scope from the Tag's Permission Sets".to_owned()
-        });
-    }
     (!profile.remote_file_workspace).then(|| {
-        "Cursor's local tools cannot apply path scopes yet; run the Tag on a Worker Host with a remote Cursor Workspace or shared execution, or on Codex".to_owned()
+        "Cursor's local tools cannot apply path scopes yet; run the Tag on a Worker Host with a remote Cursor Workspace, or on Codex".to_owned()
     })
 }
 
@@ -1037,10 +1030,6 @@ mod tests {
             remote_file_workspace: true,
             ..Default::default()
         };
-        let shared = HarnessExecutionProfile {
-            shared_execution: Some(Default::default()),
-            ..Default::default()
-        };
         let sandboxed = HarnessExecutionProfile {
             command_sandbox: true,
             ..Default::default()
@@ -1116,7 +1105,7 @@ mod tests {
                 &local
             ));
         }
-        // Cursor: refused locally, tool-level on remote and shared tools, commands only unscoped.
+        // Cursor: refused locally, tool-level on remote tools.
         let cursor = task(&tools, hidden.clone(), true);
         assert!(
             reason(&cursor, HarnessKind::Cursor, &local)
@@ -1124,12 +1113,6 @@ mod tests {
                 .contains("local tools")
         );
         assert!(supports(&cursor, HarnessKind::Cursor, &remote));
-        assert!(supports(&cursor, HarnessKind::Cursor, &shared));
-        assert!(!supports(
-            &task(&commands, writes.clone(), true),
-            HarnessKind::Cursor,
-            &shared
-        ));
         assert!(!supports(
             &task(&tools, outside.clone(), true),
             HarnessKind::Cursor,

@@ -336,7 +336,7 @@ A repository's `.devcontainer` settings add to the image; see
 
 A Codex host can use local-vm too, for Tasks with `commands:execute` and no path scope. Codex
 stays on the host with its keys, and runs its commands and file edits in the container through
-its own exec-server; see [Remote sandboxes](worker.md#remote-sandboxes-and-shared-execution).
+its own exec-server; see [Remote sandboxes](worker.md#remote-sandboxes).
 Each image gets a last layer that installs exactly the host's Codex version from npm's Linux
 package, checked against its SHA-512, so the first Task Attempt after a Codex upgrade builds the
 image again.

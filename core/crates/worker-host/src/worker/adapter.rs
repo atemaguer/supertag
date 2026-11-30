@@ -244,10 +244,6 @@ impl Harness for Bridge {
             may_capture_artifacts: self.artifact_checkout.is_some(),
             may_acquire_artifacts: true,
             may_materialize_artifacts: self.artifact_inputs.is_some(),
-            shared_execution: self
-                .workspace
-                .as_ref()
-                .and_then(workspace::RemoteWorkspace::shared_summary),
         }))
     }
 

@@ -19,8 +19,8 @@ use crate::{
     local::{Assign, Completion, Milestone, Outcome, WorkerState},
     request, retryable, wait_for_work,
     worker::{
-        adapter, changed_paths, egress, mcp, remote, remote_provider, shared_execution,
-        task_artifact_inputs, task_outputs,
+        adapter, changed_paths, egress, mcp, remote, remote_provider, task_artifact_inputs,
+        task_outputs,
     },
     worklet::{
         HostStorage, checkpoints,
@@ -314,7 +314,7 @@ impl Worker<'_> {
             }
         };
         let processes = journal.processes(&attempt);
-        processes.begin(options.remote_provider.is_none() && options.shared_execution.is_none())?;
+        processes.begin(options.remote_provider.is_none())?;
         authority.milestone(Milestone::Executing).await?;
         supertag_protocol::crash_point("worker.execute", "journaled");
         authority.link().state(WorkerState::Executing);
@@ -405,7 +405,6 @@ impl Worker<'_> {
         // need the sandbox first, since the Harness lists their tools when it starts, so then it is
         // prepared before.
         let defer_sandbox = options.remote_provider.is_some()
-            && options.shared_execution.is_none()
             && workspace_mcp.is_none()
             && supertag_protocol::mcp::grants(&task).next().is_none();
         let mut deferred = None;
@@ -604,61 +603,6 @@ impl Worker<'_> {
         } else {
             None
         };
-        let shared_access = if let Some(config) = options.shared_execution.as_ref() {
-            let cancel = shutdown.child_token();
-            match authority
-                .keep(&attempt, &cancel, async {
-                    shared_execution::prepare(
-                        config,
-                        journal,
-                        &attempt,
-                        &task,
-                        registration,
-                        options.attempt_timeout,
-                    )
-                    .await
-                    .map_err(|error| {
-                        crate::failures::noted(
-                            Status::failed_precondition(
-                                "shared execution access could not be prepared",
-                            ),
-                            &error,
-                        )
-                    })
-                })
-                .await
-            {
-                Ok((access, expires)) => {
-                    valid_until = expires;
-                    Some(access)
-                }
-                Err(error) => {
-                    failures::note(
-                        "Shared execution access could not be prepared safely",
-                        &error,
-                    );
-                    authority.finish(
-                        attempt.clone(),
-                        adapter::failed("Shared execution access could not be prepared safely"),
-                    )?;
-                    authority
-                        .keep_for_cleanup(
-                            &attempt,
-                            shared_execution::ensure_released(
-                                options,
-                                journal,
-                                &attempt,
-                                registration,
-                            ),
-                        )
-                        .await?;
-                    return Ok(());
-                }
-            }
-        } else {
-            None
-        };
-        let uses_shared_access = shared_access.is_some();
         let (sandbox_environment, sandbox_ready) = match deferred {
             Some((environment, pending, ready)) => (Some((environment, pending)), Some(ready)),
             None => (None, None),
@@ -677,8 +621,7 @@ impl Worker<'_> {
                 adapter::RemoteWorkspace::new(channel, token)
             })
             .or(pending_workspace)
-            .map(|workspace| workspace.with_replacer(replace_requests.clone()))
-            .or_else(|| shared_access.map(adapter::RemoteWorkspace::shared));
+            .map(|workspace| workspace.with_replacer(replace_requests.clone()));
         drop(replace_requests);
         let adapter_workspace = workspace
             .as_ref()
@@ -1091,14 +1034,6 @@ impl Worker<'_> {
             }
         }
         .await;
-        if uses_shared_access {
-            authority
-                .keep_for_cleanup(
-                    &attempt,
-                    shared_execution::ensure_released(options, journal, &attempt, registration),
-                )
-                .await?;
-        }
         if let Some(provider) = provider.as_mut() {
             authority
                 .keep_for_cleanup(&attempt, async {

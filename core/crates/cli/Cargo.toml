@@ -80,7 +80,6 @@ http-body = "1"
 http-body-util = "0.1"
 prost-types = "0.14"
 sqlx.workspace = true
-supertag-shared-execution = { path = "../shared-execution" }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 tokio-tungstenite = "0.28"
 tower-service = "0.3"

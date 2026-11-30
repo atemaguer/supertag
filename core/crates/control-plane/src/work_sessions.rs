@@ -128,13 +128,6 @@ fn work_session_harness(parent: &Task, requested: Option<&str>) -> Result<Option
     if harness == parent.harness_kind() {
         return Ok(None);
     }
-    if supertag_protocol::shared_execution::environment(parent.policy_snapshot.as_ref()).is_some()
-        && harness != HarnessKind::Cursor
-    {
-        return Err(StoreError::FailedPrecondition(
-            "this Tag's shared execution environment runs only Cursor; start the Work Session without a harness".into(),
-        ));
-    }
     Ok(Some(harness))
 }
 

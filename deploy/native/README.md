@@ -401,7 +401,7 @@ when the shell names a proxy the unit cannot see.
 
 Every SuperTag client and gRPC service that crosses the network sends an HTTP/2 ping every 10
 seconds, idle or not, and drops a connection whose ping goes unanswered for 10 seconds. This
-includes shared execution and direct artifact transfer between Worker Hosts. A connection that a
+includes direct artifact transfer between Worker Hosts. A connection that a
 proxy or NAT drops without closing it therefore fails within about 20 seconds, and the caller
 reconnects, instead of waiting for a call's deadline. That is within the Control Plane's
 30-second execution lease, so a running Task survives the drop.

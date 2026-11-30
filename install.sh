@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs SuperTag's native release for macOS on Apple silicon or Intel, or Linux on arm64 or
-# amd64: the supertag CLI, the shared execution provider, the Node.js bridges for Claude Code,
+# amd64: the supertag CLI, the Node.js bridges for Claude Code,
 # Cursor, OpenCode, and local-vm, and, in a release that ships it, the supertag-tui terminal UI.
 # The archive must match the release's SHA256SUMS before it is unpacked, and the CLI and any
 # terminal UI must report the release's version before the command is linked. The installer never

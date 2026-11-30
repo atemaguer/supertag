@@ -43,9 +43,9 @@ use crate::worklet::recovery::{
 };
 use crate::worklet::{HostSigner, HostStorage, background, registration, workers};
 use crate::{
-    ArtifactSourceConfig, HostHeaders, McpCatalog, RegisteredHost, SharedExecutionConfig,
-    WorkerOptions, WorkletOptions, artifact_inputs, environment, failures, lifecycle_request,
-    lost_ownership, provider_environment_for, request, retryable, wait_for_work,
+    ArtifactSourceConfig, HostHeaders, McpCatalog, RegisteredHost, WorkerOptions, WorkletOptions,
+    artifact_inputs, environment, failures, lifecycle_request, lost_ownership,
+    provider_environment_for, request, retryable, wait_for_work,
     worker::{adapter, remote},
     worklet::{
         HostToken, checkpoints, cleanup_failure, enrollment,
@@ -218,21 +218,6 @@ fn validate(options: &WorkletOptions) -> Result<()> {
             "invalid Worker Host remote Workspace profile"
         );
         ensure!(
-            worker.execution_profile.shared_execution.as_ref()
-                == worker
-                    .shared_execution
-                    .as_ref()
-                    .map(SharedExecutionConfig::capability)
-                && (worker.shared_execution.is_none()
-                    || (worker.harness == HarnessKind::Cursor
-                        && options.workspaces.is_empty()
-                        && worker.remote_provider.is_none()
-                        && worker.execution_profile.mcp_servers.is_empty()
-                        && !worker.execution_profile.allow_unsandboxed_commands
-                        && !worker.execution_profile.command_sandbox)),
-            "shared execution requires a Cursor Worker Host with the exact provider profile"
-        );
-        ensure!(
             crate::worker::context::harness_loads_skills(worker.harness)
                 || worker.context_catalog.supported_contracts().is_empty(),
             "the selected harness does not load Skills"
@@ -331,7 +316,6 @@ pub(crate) async fn run(
         ensure!(
             options.harnesses.iter().all(|harness| {
                 supertag_protocol::workspace_mounts::mount_harness(harness.worker.harness)
-                    && harness.worker.shared_execution.is_none()
             }) && !options.workspaces.is_empty()
                 && local_roots.len() == options.workspaces.len(),
             "Workspace copy mounts require a Codex, Claude Code, Cursor, or OpenCode Worker Host with local Workspace mappings"

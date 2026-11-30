@@ -13,7 +13,7 @@ Worker Hosts, in the desktop app, or in the `supertag-ai` SDK.
 | Directory | Holds |
 | --- | --- |
 | `core/` | The Rust workspace: `Cargo.toml`, `Cargo.lock`, the toolchain pin, `crates/*`, `test-support/` |
-| `proto/` | The `supertag.runtime.v2` protobuf contract every language uses, and the shared execution provider's `supertag.environment.v2` |
+| `proto/` | The `supertag.runtime.v2` protobuf contract every language uses |
 | `sdks/` | One directory per language: the hand-written SDK and its generated bindings |
 | `harnesses/` | Node harness bridges and Workspace providers a Worker Host starts, and their shared SDK |
 | `apps/` | The Electron desktop app and the client package it runs on |
@@ -33,7 +33,7 @@ Worker Hosts, in the desktop app, or in the `supertag-ai` SDK.
 | `core/crates/worker-host` | A Worker Host: `worklet/` registers, claims, holds leases, runs the Worker pool (`pool.rs`), keeps one journal with a directory per slot, recovers, and owns checkouts, checkpoints, held artifacts, and landings; `worker/` is the per-Task Attempt process: adapter, guardian, egress and provider proxies, Context Items, MCP, captures; `local.rs` is the Worklet-Worker channel. The host credential stays in the Worklet process; a Worker's calls carry only the Task Attempt credential, and it asks its Worklet for host calls |
 | `core/crates/{protocol,api,transport}` | Wire types, gRPC services, tunnel and TLS transport |
 | `core/crates/local-state` | The local state directory and local Control Plane discovery, used by the CLI |
-| `core/crates/{workspaces,github,shared-execution,credential-vault,codex-adapter}` | Workspaces, GitHub, shared execution, credential vault, native Codex adapter |
+| `core/crates/{workspaces,github,credential-vault,codex-adapter}` | Workspaces, GitHub, credential vault, native Codex adapter |
 | `proto/supertag/runtime/v2` | The public API contract; `scripts/generate-bindings.py` regenerates every binding from it |
 | `sdks/typescript` | The `supertag-ai` npm SDK (`src/`); it bundles the generated TypeScript bindings from `harnesses/sdk/src/rust-harness/gen` |
 | `sdks/python` | The `supertag` PyPI SDK (`src/supertag`), with the generated Python bindings in `src/supertag/_runtime_v2` |

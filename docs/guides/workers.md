@@ -243,7 +243,6 @@ has no built-in tool that could run on the host:
 | --- | --- |
 | `--local-vm` (`environment: local-vm`) | A container on this machine's Docker per Task Attempt |
 | `--workspace-provider` | Your own provider's sandbox per Task Attempt, given only the variables you name with `--workspace-provider-env`; see [Run your own provider](../reference/sandbox-providers.md#run-your-own-provider) |
-| `--shared-execution-endpoint` | A long-lived shared execution environment, served by `supertag-shared-execution`, that several Cursor Sessions share (Cursor only) |
 
 A Task that may run commands (`commands:execute`) runs them in its sandbox, so such a host needs
 no `allow-unsandboxed-commands` (and cannot take it). The sandbox has no network access, DNS
@@ -258,8 +257,7 @@ stops every process the Task left running there. Files your ignore rules match, 
 `node_modules/`, and any `.git` directory a command creates stay in the sandbox and are not
 returned; the Task output directory is always returned. A Task whose Permission Sets hide paths
 can't run commands there, because the sandbox holds the whole checkout. Your own provider's sandbox caps a
-Task Attempt at 3600 seconds; a local-vm container lives as long as the host's `attempt-timeout-seconds` allows. A Tag
-requires a shared environment with `tag put --shared-execution-environment ID`. A repository's
+Task Attempt at 3600 seconds; a local-vm container lives as long as the host's `attempt-timeout-seconds` allows. A repository's
 `.devcontainer` settings choose the sandbox's image, user, and setup commands; see
 [Devcontainer settings](../reference/devcontainer-subset.md).
 
@@ -335,8 +333,8 @@ the Task again from a fresh checkout when repeating it is safe, up to three Task
 Otherwise the Task fails with an unknown outcome, and the inbox shows a `task-attention` item with
 the reason. See [Redelivery](../reference/scheduling-and-recovery.md#redelivery).
 
-When a recorded process may still run, and always for a Task Attempt that used a remote sandbox
-or shared execution, an operator decides:
+When a recorded process may still run, and always for a Task Attempt that used a remote sandbox,
+an operator decides:
 
 ```sh
 supertag task resolve-attempt TASK_ID ATTEMPT_ID --decision failed \

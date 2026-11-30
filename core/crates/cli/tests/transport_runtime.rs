@@ -1515,10 +1515,8 @@ async fn reconnected(host: &Host, accepted: u64, bound: Duration) -> Result<Dura
 /// `recovered` with one Attempt and one effect. `gates.passed` is their conjunction and
 /// fails the test. `SUPERTAG_TRANSPORT_REPORT` writes the report to a file.
 ///
-/// Deliberate difference: TypeScript ran each service in its own Docker container, and a
-/// shared-execution service on a second network that the partition left connected. Here
-/// faults are injected at a TCP relay and restarts are process restarts; there is no
-/// shared-execution service, because the soak's adapter records its side effect itself.
+/// Deliberate difference: TypeScript ran each service in its own Docker container. Here
+/// faults are injected at a TCP relay and restarts are process restarts.
 async fn exercise_soak(database: String) -> Result<Value> {
     let directory = tempfile::tempdir()?;
     let root = directory.path();
@@ -2732,7 +2730,7 @@ async fn exercise_mutual_tls(database: String) -> Result<()> {
         )
         .await
         .map_err(|error| anyhow!("{error}"))?,
-        7
+        8
     );
     // With its certificate, a Gateway still authenticates with its own enrolled credential, and
     // learns who presented a credential to it from the Control Plane, never by asserting it.
@@ -2904,7 +2902,7 @@ async fn services_refuse_incompatible_protocol_peers_with_a_clear_error() -> Res
     let mut refused = Service::spawn(command, root, "gateway-old-control-plane")?;
     let failure = refused.failure().await?;
     ensure!(
-        failure.contains(&format!("Error: This Gateway speaks SuperTag protocol 7, but the Control Plane at http://{old_control_plane} runs SuperTag {VERSION} (protocol 2). Upgrade the Control Plane.")),
+        failure.contains(&format!("Error: This Gateway speaks SuperTag protocol 8, but the Control Plane at http://{old_control_plane} runs SuperTag {VERSION} (protocol 2). Upgrade the Control Plane.")),
         "unclear Gateway failure: {failure}"
     );
     old_server.abort();
@@ -2924,7 +2922,7 @@ async fn services_refuse_incompatible_protocol_peers_with_a_clear_error() -> Res
     for (target, expected) in [
         (
             old_plane,
-            format!("This Worker Host speaks SuperTag protocol 7, but the Control Plane at http://{old_plane} runs SuperTag {VERSION} (protocol 2). Upgrade the Control Plane."),
+            format!("This Worker Host speaks SuperTag protocol 8, but the Control Plane at http://{old_plane} runs SuperTag {VERSION} (protocol 2). Upgrade the Control Plane."),
         ),
         (
             foreign,
@@ -2986,7 +2984,7 @@ async fn services_refuse_incompatible_protocol_peers_with_a_clear_error() -> Res
             negotiate(plane.clone(), role, ServiceRole::ControlPlane)
                 .await
                 .map_err(|error| anyhow!("{error}"))?,
-            7
+            8
         );
     }
     let old_host = negotiate_versions(
@@ -3000,7 +2998,7 @@ async fn services_refuse_incompatible_protocol_peers_with_a_clear_error() -> Res
     .to_string();
     assert!(
         old_host.starts_with(
-            &format!("This Worker Host speaks SuperTag protocol 2, but the Control Plane runs SuperTag {VERSION} (protocol 7). Upgrade this Worker Host.")
+            &format!("This Worker Host speaks SuperTag protocol 2, but the Control Plane runs SuperTag {VERSION} (protocol 8). Upgrade this Worker Host.")
         ),
         "{old_host}"
     );
@@ -3016,7 +3014,7 @@ async fn services_refuse_incompatible_protocol_peers_with_a_clear_error() -> Res
     assert!(
         old_gateway
             == format!(
-                "This Gateway speaks SuperTag protocol 2, but the Control Plane runs SuperTag {VERSION} (protocol 7). Upgrade this Gateway."
+                "This Gateway speaks SuperTag protocol 2, but the Control Plane runs SuperTag {VERSION} (protocol 8). Upgrade this Gateway."
             ),
         "{old_gateway}"
     );
@@ -3080,7 +3078,7 @@ async fn exercise_protocol_fence(database: String) -> Result<()> {
     ensure!(
         refused.code() == tonic::Code::FailedPrecondition
             && refused.message().starts_with(
-                &format!("incompatible SuperTag protocol: this Control Plane (SuperTag {VERSION}) speaks protocol versions [7], but the call names protocol 2")
+                &format!("incompatible SuperTag protocol: this Control Plane (SuperTag {VERSION}) speaks protocol versions [8], but the call names protocol 2")
             ),
         "{refused:?}"
     );
@@ -3141,7 +3139,7 @@ async fn exercise_protocol_fence(database: String) -> Result<()> {
     let stderr = String::from_utf8_lossy(&refused.stderr);
     ensure!(
         !refused.status.success()
-            && stderr.contains(&format!("This CLI speaks SuperTag protocol 7, but the Gateway at http://{old_plane} runs SuperTag {VERSION} (protocol 2). Upgrade the Gateway.")),
+            && stderr.contains(&format!("This CLI speaks SuperTag protocol 8, but the Gateway at http://{old_plane} runs SuperTag {VERSION} (protocol 2). Upgrade the Gateway.")),
         "unclear operator failure: {stderr}"
     );
     old_server.abort();

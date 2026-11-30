@@ -1,7 +1,7 @@
 //! Prerequisite gates shared by ignored fixture tests.
 //!
 //! Ignored tests need local fixtures such as an isolated PostgreSQL server, Node, the Python
-//! agents runtime, the compiled terminal UI, an isolated Linux root, Docker, Codex's native sandbox, or
+//! agents runtime, the compiled terminal UI, Docker, Codex's native sandbox, or
 //! Claude Code's sandbox runtime (bubblewrap, socat, and ripgrep on Linux).
 //! Without one, a test reports the skip on stderr and passes, so `--include-ignored` stays usable
 //! on a partial workstation.
@@ -21,7 +21,6 @@ pub const KNOWN: &[&str] = &[
     "node",
     "agents-python",
     "tui",
-    "linux-root",
     "docker",
     "codex-sandbox",
     "claude-sandbox",
@@ -70,15 +69,4 @@ pub fn env(name: &str, variable: &str) -> Result<Option<OsString>> {
         Some(value) => Ok(Some(value)),
         None => missing(name, &format!("set {variable}")),
     }
-}
-
-/// Returns `Some(())` when the test runs as root on Linux, the isolated environment the shared
-/// execution workload cases need to switch to a distinct workload UID.
-pub fn linux_root() -> Result<Option<()>> {
-    required("linux-root")?;
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    if cfg!(target_os = "linux") && unsafe { libc::geteuid() } == 0 {
-        return Ok(Some(()));
-    }
-    missing("linux-root", "run as root in an isolated Linux environment")
 }

@@ -30,7 +30,6 @@ require changes at any time.
 | Protocol negotiation and the `x-supertag-protocol` header | Beta | A client and a Control Plane that share a protocol version interoperate |
 | The harness protocol: `AdapterBootstrap` and the `Harness` services | Experimental | [Write a harness adapter](../guides/harness-adapters.md) |
 | The connector protocol: `supertag.runtime.v2.Connector` | Experimental | [Connector contract](connector-contract.md) |
-| The shared execution protocol, `supertag.environment.v2` | Experimental | Used by `supertag-shared-execution` and Worker Hosts |
 | The sandbox provider protocol: `RemoteWorkspaceProvider`, `HarnessWorkspace`, and the SDK's `SandboxWorkspaceProvider` | Experimental | [Sandbox provider contract](sandbox-providers.md) and its conformance suite |
 | Generated TypeScript and Python bindings (`harnesses/sdk/src/rust-harness/gen`, `sdks/python/src/supertag/_runtime_v2`) | Experimental | Regenerated from the protos; not published as packages of their own |
 | Workspace Volumes (`workspace-volume put`, `get workspace-volume`), Tag `--workspace-mounts` copies, and Worker Host `--workspace-mount-mappings` | Experimental | `file://` and `s3://` sources; an `s3://` Volume holds a credential label, never a value, and each Worker Host pins its endpoint, region, and key variables. Copies only; read-only provider-native Modal Volume mounts are on the backlog |
@@ -80,7 +79,7 @@ speaks only its new version: SuperTag 0.3.0 speaks protocol 2, 0.3.1 speaks prot
 for its data calls, so a Worklet from 0.3.1 cannot connect to a 0.3.2 Control Plane, and a 0.3.2
 Worklet, CLI, or app cannot connect to a 0.3.1 one: negotiation refuses the pair and says which
 side to upgrade. Protocol 7, in 0.3.3, has a Worker Host report its capacity as the one pool its
-harnesses share instead of a sum of slots per harness, so 0.3.3 and later cannot connect to 0.3.2. `supertag version` prints this CLI's version and the running local services' versions.
+harnesses share instead of a sum of slots per harness, so 0.3.3 through 0.3.16 cannot connect to 0.3.2. The next release speaks protocol 8, which removes calls and fields that 0.3.16 uses, so it cannot connect to 0.3.16. `supertag version` prints this CLI's version and the running local services' versions.
 Release the CLI and the Control Plane together, and upgrade them together.
 
 ## Contract changes

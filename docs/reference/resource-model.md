@@ -475,7 +475,6 @@ spec:
 | `harness` | One harness name, such as `codex` or `claude-code` | Tasks run only on that harness. |
 | `models` | A list of model IDs | Each is allowed, and the first is the default. |
 | `efforts` | A list of `low`, `medium`, and `high` | Same rule as `models`. |
-| `sharedExecutionEnvironmentId` | One shared execution environment ID | New Cursor Sessions run in that environment. Requires `harness: cursor` or no harness. |
 
 A `harness` or `models` left out allows anything the Worker Host offers and uses the host's
 default. Effort is different: when neither the Tag nor its Roles set `efforts`, Tasks start at

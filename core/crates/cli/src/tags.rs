@@ -85,9 +85,6 @@ pub struct PutArgs {
     /// Allowed reasoning efforts, with the default first. May be repeated.
     #[arg(long = "effort", value_delimiter = ',')]
     efforts: Vec<String>,
-    /// Require this fixed execution environment for new Cursor Sessions.
-    #[arg(long, conflicts_with = "workspace_id")]
-    shared_execution_environment: Option<String>,
     /// Make this the Control Plane's lead Tag, or with false, stop it being the lead. Omit to keep
     /// it as it is. At most one Tag is the lead.
     #[arg(long, num_args = 0..=1, default_missing_value = "true")]
@@ -215,7 +212,6 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                 harness,
                 models,
                 efforts,
-                shared_execution_environment,
                 lead,
                 max_work_sessions,
                 work_session_harness,
@@ -271,15 +267,13 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                         max_work_sessions,
                         work_session_harness,
                         memory,
-                        execution: (!models.is_empty()
-                            || !efforts.is_empty()
-                            || shared_execution_environment.is_some())
-                        .then_some(PolicyExecutionSettings {
-                            models,
-                            efforts,
-                            harness: None,
-                            shared_execution_environment_id: shared_execution_environment,
-                        }),
+                        execution: (!models.is_empty() || !efforts.is_empty()).then_some(
+                            PolicyExecutionSettings {
+                                models,
+                                efforts,
+                                harness: None,
+                            },
+                        ),
                         start_rate,
                         volume,
                     },

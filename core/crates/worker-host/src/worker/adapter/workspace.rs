@@ -3,9 +3,8 @@ use std::{sync::Arc, time::Duration};
 use supertag_protocol::{
     MAX_MESSAGE_BYTES, MAX_WORKSPACE_TOOL_OUTPUT_BYTES, authenticated_request,
     v2::{
-        HarnessWorkspaceRequest, HarnessWorkspaceResult, SharedExecutionAccessSummary, TaskState,
+        HarnessWorkspaceRequest, HarnessWorkspaceResult, TaskState,
         harness_workspace_client::HarnessWorkspaceClient,
-        harness_workspace_request::Operation,
         harness_workspace_server::{HarnessWorkspace, HarnessWorkspaceServer},
     },
     validate_workspace_operation,
@@ -42,13 +41,12 @@ pub(crate) type Replacer = tokio::sync::mpsc::Sender<
 enum Provider {
     Sandbox {
         channel: Channel,
-        client: HarnessWorkspaceClient<Channel>,
+        client: Box<HarnessWorkspaceClient<Channel>>,
         token: String,
     },
     /// A sandbox still being prepared while the Harness already runs. A tool waits for it; if
     /// preparation fails, every tool fails with the reason, and nothing runs on the host.
     Pending(tokio::sync::watch::Receiver<Option<Result<(Channel, String), String>>>),
-    Shared(crate::worker::shared_execution::Access),
 }
 
 /// What a sandbox prepared in the background sends its pending workspace: its connection, or why
@@ -63,7 +61,7 @@ impl RemoteWorkspace {
     pub(crate) fn new(channel: Channel, token: String) -> Self {
         Self {
             provider: Provider::Sandbox {
-                client: client(channel.clone()),
+                client: Box::new(client(channel.clone())),
                 channel,
                 token,
             },
@@ -93,17 +91,7 @@ impl RemoteWorkspace {
         )
     }
 
-    pub(crate) fn shared(access: crate::worker::shared_execution::Access) -> Self {
-        Self {
-            provider: Provider::Shared(access),
-            operation: Arc::default(),
-            replacer: None,
-            replaced: Arc::default(),
-        }
-    }
-
-    /// Where the sandbox's provider helper is reached once it is staged, for Codex's executor;
-    /// None for shared execution, which has no sandbox.
+    /// Where the sandbox's provider helper is reached once it is staged, for Codex's executor.
     pub(crate) fn sandbox_ready(&self) -> Option<SandboxSource> {
         match &self.provider {
             Provider::Sandbox { channel, token, .. } => {
@@ -112,14 +100,6 @@ impl RemoteWorkspace {
                 Some(source)
             }
             Provider::Pending(ready) => Some(ready.clone()),
-            Provider::Shared(_) => None,
-        }
-    }
-
-    pub(super) fn shared_summary(&self) -> Option<SharedExecutionAccessSummary> {
-        match &self.provider {
-            Provider::Sandbox { .. } | Provider::Pending(_) => None,
-            Provider::Shared(access) => Some(access.summary.clone()),
         }
     }
 
@@ -127,7 +107,6 @@ impl RemoteWorkspace {
         &self,
         input: HarnessWorkspaceRequest,
         deadline: Instant,
-        bridge: &Bridge,
     ) -> Result<HarnessWorkspaceResult, Status> {
         let replaced = self
             .replaced
@@ -136,7 +115,7 @@ impl RemoteWorkspace {
             .clone();
         let result = match replaced {
             Some((channel, token)) => sandbox(&client(channel), &token, input, deadline).await?,
-            None => self.execute_first(input, deadline, bridge).await?,
+            None => self.execute_first(input, deadline).await?,
         };
         if !result.sandbox_lost {
             return Ok(result);
@@ -179,19 +158,8 @@ impl RemoteWorkspace {
         &self,
         input: HarnessWorkspaceRequest,
         deadline: Instant,
-        bridge: &Bridge,
     ) -> Result<HarnessWorkspaceResult, Status> {
         match &self.provider {
-            Provider::Shared(access) => match input {
-                HarnessWorkspaceRequest {
-                    operation: Some(Operation::Command(command)),
-                } => {
-                    access
-                        .command(command, deadline, || bridge.fresh_command_authority())
-                        .await
-                }
-                input => access.execute(input).await,
-            },
             Provider::Sandbox { client, token, .. } => {
                 sandbox(client, token, input, deadline).await
             }
@@ -242,40 +210,6 @@ impl Bridge {
             .max_decoding_message_size(MAX_MESSAGE_BYTES)
             .max_encoding_message_size(MAX_WORKSPACE_TOOL_OUTPUT_BYTES + 16)
     }
-
-    async fn fresh_command_authority(&self) -> Result<u64, Status> {
-        let sent = Instant::now();
-        let timeout = Duration::from_millis(1_500);
-        let authority = time::timeout(timeout, self.lease.renew(timeout))
-            .await
-            .map_err(|_| Status::deadline_exceeded("Task authority renewal timed out"))?
-            .map_err(|error| {
-                crate::failures::noted(
-                    Status::failed_precondition("Task authority renewal was refused"),
-                    &error,
-                )
-            })?;
-        if !authority.task.is_some_and(|task| {
-            task.state() == TaskState::Running
-                && task.task_id == self.task_id()
-                && task.attempt_id.as_deref() == Some(self.assignment.attempt_id.as_str())
-        }) {
-            return Err(Status::failed_precondition(
-                "Control Plane ended command authority",
-            ));
-        }
-        let elapsed = u64::try_from(sent.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let remaining = authority
-            .valid_for_ms
-            .saturating_sub(elapsed)
-            .saturating_sub(100);
-        if remaining == 0 {
-            return Err(Status::failed_precondition(
-                "Control Plane ended command authority",
-            ));
-        }
-        Ok(remaining)
-    }
 }
 
 #[tonic::async_trait]
@@ -311,7 +245,7 @@ impl HarnessWorkspace for Bridge {
                     "workspace execution authority expired",
                 ));
             }
-            let result = workspace.execute(input, tool_deadline, self).await?;
+            let result = workspace.execute(input, tool_deadline).await?;
             if result.text.len() > MAX_WORKSPACE_TOOL_OUTPUT_BYTES {
                 return Err(Status::data_loss(
                     "workspace provider returned oversized output",
@@ -341,7 +275,9 @@ impl HarnessWorkspace for Bridge {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use supertag_protocol::v2::{WorkspaceCommand, WorkspaceWrite};
+    use supertag_protocol::v2::{
+        WorkspaceCommand, WorkspaceWrite, harness_workspace_request::Operation,
+    };
     use tonic::transport::Endpoint;
 
     /// A remote sandbox that became unreachable fails its file and command tools; the Worker

@@ -557,13 +557,6 @@ pub(crate) fn normalize_execution(
     let Some(mut execution) = input else {
         return Ok(None);
     };
-    if execution
-        .shared_execution_environment_id
-        .as_deref()
-        .is_some_and(|id| !supertag_protocol::shared_execution::valid_environment_id(id))
-    {
-        return Err(invalid("invalid shared execution environment identity"));
-    }
     if let Some(harness) = execution.harness.as_mut() {
         *harness = harness.trim().to_lowercase();
         if harness.is_empty()
@@ -610,19 +603,7 @@ pub(crate) fn normalize_execution(
         efforts.push(effort);
     }
     execution.efforts = efforts;
-    if execution.shared_execution_environment_id.is_some()
-        && execution
-            .harness
-            .as_deref()
-            .is_some_and(|name| name != "cursor")
-    {
-        return Err(invalid("shared execution currently requires Cursor"));
-    }
-    if execution.harness.is_none()
-        && execution.models.is_empty()
-        && execution.efforts.is_empty()
-        && execution.shared_execution_environment_id.is_none()
-    {
+    if execution.harness.is_none() && execution.models.is_empty() && execution.efforts.is_empty() {
         Ok(None)
     } else {
         Ok(Some(execution))
@@ -634,13 +615,6 @@ pub fn normalize_tag_execution(
     input: Option<PolicyExecutionSettings>,
 ) -> Result<(HarnessKind, Option<PolicyExecutionSettings>)> {
     let execution = normalize_execution(input)?;
-    if execution
-        .as_ref()
-        .is_some_and(|settings| settings.shared_execution_environment_id.is_some())
-        && !matches!(harness, HarnessKind::Unspecified | HarnessKind::Cursor)
-    {
-        return Err(invalid("shared execution currently requires Cursor"));
-    }
     let Some(name) = execution
         .as_ref()
         .and_then(|settings| settings.harness.as_deref())
@@ -1468,7 +1442,7 @@ pub fn compose_execution(
         .find(|(kind, _)| *kind as i32 == harness_kind)
         .map(|(_, name)| (*name).to_owned())
         .or_else(|| tag.and_then(|settings| settings.harness.clone()));
-    let mut harness = match tag_harness {
+    let harness = match tag_harness {
         Some(harness) => Some(harness),
         None => single(
             tag_id,
@@ -1479,25 +1453,6 @@ pub fn compose_execution(
                 .collect(),
         )?,
     };
-    let shared_execution_environment_id = match tag
-        .and_then(|settings| settings.shared_execution_environment_id.clone())
-    {
-        Some(id) => Some(id),
-        None => single(
-            tag_id,
-            "sharedExecutionEnvironmentId",
-            roles
-                .iter()
-                .filter_map(|(role, e)| Some((*role, e.shared_execution_environment_id.clone()?)))
-                .collect(),
-        )?,
-    };
-    if shared_execution_environment_id.is_some() {
-        if harness.as_deref().is_some_and(|name| name != "cursor") {
-            return Err("shared execution currently requires Cursor".into());
-        }
-        harness = Some("cursor".into());
-    }
     // A Role's models apply only to its own harness.
     let models = match tag.filter(|settings| !settings.models.is_empty()) {
         Some(settings) => settings.models.clone(),
@@ -1534,7 +1489,6 @@ pub fn compose_execution(
         harness,
         models,
         efforts,
-        shared_execution_environment_id,
     }))
 }
 
@@ -1990,7 +1944,6 @@ pub(crate) fn effective_digest(snapshot: &TaskPolicySnapshot) -> Result<String> 
             Some((&e.models, efforts))
         }
     });
-    let shared_environment = supertag_protocol::shared_execution::environment(Some(snapshot));
     let runtime = snapshot.runtime_authority.as_ref().and_then(|authority| {
         // Executable actions are already compared on the Task. Typed gates are
         // additional authority a live-input join must match.
@@ -2021,16 +1974,12 @@ pub(crate) fn effective_digest(snapshot: &TaskPolicySnapshot) -> Result<String> 
         && execution.is_none()
         && snapshot.origin.is_none()
         && runtime.is_none()
-        && shared_environment.is_none()
         && files.is_none()
         && network.is_none()
     {
         return Ok(String::new());
     }
     let mut encoded = serde_json::to_vec(&(permissions, contexts, execution))?;
-    if let Some(environment) = shared_environment {
-        encoded.extend(serde_json::to_vec(&("shared_execution", environment))?);
-    }
     if let Some(runtime) = runtime {
         encoded.extend(serde_json::to_vec(&runtime)?);
     }
@@ -2314,7 +2263,6 @@ mod tests {
                 harness: Some("codex".into()),
                 models: vec![],
                 efforts: vec!["low".into(), "medium".into(), "high".into()],
-                shared_execution_environment_id: None,
             }),
             ..Default::default()
         };

@@ -92,10 +92,6 @@ it("refuses scopes a harness cannot apply before it starts", () => {
   expect(
     fileScopeRefusal(task(["files:read"], { outsideRead: ["/opt/data"] }), "claude-code-remote"),
   ).toContain("additionalDirectories");
-  expect(
-    fileScopeRefusal(task(["files:write", "commands:execute"], hidden), "cursor-shared"),
-  ).toContain("shared execution");
-  expect(fileScopeRefusal(task(["files:write"], hidden), "cursor-shared")).toBeUndefined();
 });
 
 it("expands, verifies, and fences outside directories", async () => {

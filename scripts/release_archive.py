@@ -3,11 +3,9 @@ from contextlib import contextmanager
 import gzip
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import stat
-import subprocess
 import tarfile
 import tempfile
 import zlib
@@ -18,16 +16,8 @@ from native_archive import (ArchiveError, BINARIES as CLI_BINARIES, MAX_BINARY_B
                             write_checksum)
 
 FORMAT = "supertag-native-release-v1"
-# The small fixture archive holds the CLI and the terminal UI.
-BINARIES = (*CLI_BINARIES, "supertag-shared-execution")
-
-
-def check_provider_version(binary, version):
-    with tempfile.TemporaryDirectory(prefix="supertag-provider-version-") as home:
-        result = subprocess.run([str(binary), "--version"], env={"PATH": os.defpath, "HOME": home},
-                                capture_output=True, text=True, timeout=10, check=False)
-        require(result.returncode == 0 and result.stdout.strip() == f"supertag-shared-execution {version}",
-                "shared execution provider does not report the package version")
+# The same binaries as the small fixture archive: the CLI and the terminal UI.
+BINARIES = CLI_BINARIES
 
 MAX_ARCHIVE_BYTES = 2 * 1024**3
 MAX_EXPANDED_BYTES = 4 * 1024**3

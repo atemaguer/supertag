@@ -943,7 +943,7 @@ pub(crate) async fn not_redelivered_in(
 /// only where every command runs in a sandbox without network: Codex's own sandbox on its
 /// Worker Host, or a Claude Code command sandbox, and only while the Task has no `web:fetch`,
 /// which opens that sandbox's network (directly for Codex, through the egress proxy for Claude
-/// Code). Unsandboxed lanes, remote Workspace sandboxes, and shared execution count as reaching
+/// Code). Unsandboxed lanes and remote Workspace sandboxes count as reaching
 /// the network.
 pub(crate) fn commands_reach_network(
     task: &Task,
@@ -956,7 +956,6 @@ pub(crate) fn commands_reach_network(
     }
     let sandboxed = !profile.allow_unsandboxed_commands
         && !profile.remote_file_workspace
-        && profile.shared_execution.is_none()
         && (harness == HarnessKind::Codex
             || (harness == HarnessKind::ClaudeCode && profile.command_sandbox));
     !sandboxed || admitted("web:fetch")

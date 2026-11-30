@@ -444,7 +444,7 @@ export interface ProcessSpec {
   readonly environment?: Readonly<Record<string, string>>;
   /**
    * Start with exactly `environment` over the provider's base, without the variables a prepared
-   * plan set. Sandbox and shared execution environments honor it.
+   * plan set. Sandbox environments honor it.
    */
   readonly replaceEnvironment?: boolean;
   readonly stdin?: string;

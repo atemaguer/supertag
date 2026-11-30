@@ -68,7 +68,7 @@ impl<'a> WorkerAuthority<'a> {
         &self.link
     }
 
-    /// This host's registration, which the Attempt's sandbox and shared-execution records name.
+    /// This host's registration, which the Attempt's sandbox records name.
     pub(crate) fn registration(&self) -> &'a HostRecord {
         self.registration
     }

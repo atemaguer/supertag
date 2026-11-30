@@ -32,7 +32,7 @@ use crate::{
 const DRAIN_GRACE: Duration = Duration::from_secs(5);
 const STOP_GRACE: Duration = Duration::from_secs(10);
 /// How long any Worker may run on after it handed over its outcome, stopping its harness, before
-/// the Worklet stops it. A Worker with a sandbox or shared execution provider gets that
+/// the Worklet stops it. A Worker with a sandbox provider gets that
 /// provider's bounded stop calls on top.
 const CLEANUP_FLOOR: Duration = Duration::from_secs(300);
 /// The shortest and longest a Worker may take past its harness's time limit to capture and hand
@@ -55,14 +55,11 @@ pub(crate) struct Limits {
 
 impl Limits {
     /// The limits of a Worker of `worker`'s harness: its time limit, and the bounded stop calls
-    /// of its sandbox or shared execution provider, if it has one.
+    /// of its sandbox provider, if it has one.
     pub(crate) fn for_attempt(worker: &crate::WorkerOptions) -> Self {
         let mut provider_stop = Duration::ZERO;
         if worker.remote_provider.is_some() {
             provider_stop += crate::worker::remote_provider::CLEANUP_BOUND;
-        }
-        if worker.shared_execution.is_some() {
-            provider_stop += crate::worker::shared_execution::CLEANUP_BOUND;
         }
         Self::derived(worker.attempt_timeout, provider_stop)
     }

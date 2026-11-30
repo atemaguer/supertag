@@ -207,7 +207,7 @@ the sandbox image or its devcontainer setup. Such a host cannot take
 
 `local.cwd` is an empty host directory. Repository rules do not load automatically, so supply
 needed instructions as Task context. Cursor's own sandbox provides no useful workspace
-protection in split mode; the bridge checks file paths and permissions. See [Cursor reference](../reference/worker.md#remote-sandboxes-and-shared-execution).
+protection in split mode; the bridge checks file paths and permissions. See [Cursor reference](../reference/worker.md#remote-sandboxes).
 
 ### Cursor local runtime details
 

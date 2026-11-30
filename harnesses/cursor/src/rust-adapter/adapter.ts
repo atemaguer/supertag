@@ -13,7 +13,6 @@ import {
   type ObjectiveSignal,
   receipt,
   redact,
-  SharedExecutionTool,
   sessionRecap,
   startCoordinationHttp,
   startTaskMcpHttp,
@@ -118,45 +117,16 @@ export async function runAdapter(
   const secrets = [bootstrap.token];
   try {
     cancellation.throwIfAborted();
-    const shared = task.attemptExecution?.sharedExecution;
-    const sharedSummary = run.sharedExecution;
-    if (
-      ((task.attemptExecution?.remoteFileWorkspace ?? false) || shared !== undefined) !==
-        run.remoteWorkspace ||
-      shared?.environmentId !== sharedSummary?.environmentId ||
-      shared?.incarnationId !== sharedSummary?.incarnationId ||
-      shared?.environmentId !== task.policySnapshot?.execution?.sharedExecutionEnvironmentId
-    )
+    if ((task.attemptExecution?.remoteFileWorkspace ?? false) !== run.remoteWorkspace)
       throw new Error("Cursor Workspace placement differs from the accepted Attempt");
-    const sharedTools = new Set<string>();
-    if (shared) {
-      if (
-        task.workspace ||
-        !shared.tools.length ||
-        !sharedSummary ||
-        !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(sharedSummary.incarnationId)
-      )
-        throw new Error("Invalid Cursor shared execution placement");
-      for (const tool of shared.tools) {
-        if (tool === SharedExecutionTool.READ) sharedTools.add("read");
-        else if (tool === SharedExecutionTool.WRITE) sharedTools.add("write");
-        else if (tool === SharedExecutionTool.COMMAND) sharedTools.add("command");
-        else throw new Error("Unknown Cursor shared execution file tool");
-      }
-      if (
-        task.allowedActions.includes("commands:execute") &&
-        (!sharedTools.has("command") || !task.allowedActions.includes("files:write"))
-      )
-        throw new Error("Invalid Cursor shared command placement");
-    }
     validateActions(
       task.allowedActions,
       run.remoteWorkspace || (configuration.allowUnsandboxedCommands ?? false),
     );
-    // Remote and shared tools apply the path scope where they run. Cursor's local tools cannot.
+    // Remote tools apply the path scope where they run. Cursor's local tools cannot.
     const scopeRefusal = fileScopeRefusal(
       task,
-      shared ? "cursor-shared" : run.remoteWorkspace ? "cursor-remote" : "cursor-local",
+      run.remoteWorkspace ? "cursor-remote" : "cursor-local",
     );
     if (scopeRefusal)
       throw new CursorProtocolError(`${scopeRefusal}. Native execution did not start.`);
@@ -197,13 +167,7 @@ export async function runAdapter(
       task.allowedActions,
       configuration.timeoutMs,
       configuration.runnerEntrypoint,
-      run.remoteWorkspace
-        ? createRemoteWorkspaceExecutor(
-            task.allowedActions,
-            bridge,
-            shared ? sharedTools : undefined,
-          )
-        : undefined,
+      run.remoteWorkspace ? createRemoteWorkspaceExecutor(task.allowedActions, bridge) : undefined,
       // A remote Workspace's copies are in its sandbox, reached through the remote tools.
       run.remoteWorkspace ? [] : (task.workspace?.mounts ?? []),
       memory?.directory,
@@ -212,7 +176,7 @@ export async function runAdapter(
     const workspaceMode = run.remoteWorkspace ? "remote" : "local";
     try {
       phase = "checkpoint restoration";
-      const restored = restoreCheckpoint(run.checkpoint, task, workspaceMode, sharedSummary);
+      const restored = restoreCheckpoint(run.checkpoint, task, workspaceMode);
       if (restored)
         await restorePortableCursorSessionState(restored, storeDirectory, nativeWorkspace);
       else await mkdir(storeDirectory, { mode: 0o700 });
@@ -248,11 +212,9 @@ export async function runAdapter(
           memoryContext(run, memory ? "cursor" : undefined),
           memory ? safeText(memory.context, secrets) : "",
           safeText(tagPortfolio(run), secrets),
-          shared
-            ? "Use paths relative to the fixed shared root in the admitted file tools."
-            : run.remoteWorkspace
-              ? "Use paths relative to the Task workspace in the admitted file and command tools."
-              : `The Task workspace is ${workspace}. Use the admitted workspace tools for files and commands.`,
+          run.remoteWorkspace
+            ? "Use paths relative to the Task workspace in the admitted file and command tools."
+            : `The Task workspace is ${workspace}. Use the admitted workspace tools for files and commands.`,
           ...(task.workspace
             ? [
                 "SuperTag delivers changes after the Attempt as one new commit that replaces any commits made here, so do not quote their IDs. Do not push or change other branches.",
@@ -408,7 +370,7 @@ export async function runAdapter(
             agentId,
             sensitive,
           );
-          checkpoint = createCheckpoint(task, portable, workspaceMode, sharedSummary);
+          checkpoint = createCheckpoint(task, portable, workspaceMode);
         } catch {
           await publish(
             TaskEventKind.ACTIVITY,

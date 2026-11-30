@@ -295,7 +295,7 @@ Runtime actions are captured separately from collaboration surface resources in 
 | `files:read` | enables `Read`, `Glob`, and `Grep` | read-only sandbox | read, grep, glob, ls, and MCP tools |
 | no write permission | removes `Write` and `Edit` | read-only sandbox | no edit tool |
 | `files:write` | enables `Write` and `Edit` | Workspace writes in the `supertag` permission profile | adds edit |
-| `commands:execute` | enables `Bash` in Claude Code's own sandbox with [`sandbox-commands: [claude-code]`](supertag-yaml.md#sandboxed-claude-code-commands), or unsandboxed with `allow-unsandboxed-commands: [claude-code]`; with a local-vm Workspace or one in your own provider's sandbox, adds the sandbox's command tool instead; otherwise a Claude Code host does not run the Task | enables shell and unified execution features, and lets commands use loopback sockets. A code-mode-only model, which is every current Codex model, runs commands only when the Task also has `web:fetch`; see [Codex commands and models](../operations/requirements.md#codex-commands-and-models) | adds shell only with `files:write`, and locally only with `allow-unsandboxed-commands: [cursor]`; with an E2B or Modal Workspace, commands run in the sandbox; otherwise the Task waits |
+| `commands:execute` | enables `Bash` in Claude Code's own sandbox with [`sandbox-commands: [claude-code]`](supertag-yaml.md#sandboxed-claude-code-commands), or unsandboxed with `allow-unsandboxed-commands: [claude-code]`; with a local-vm Workspace or one in your own provider's sandbox, adds the sandbox's command tool instead; otherwise a Claude Code host does not run the Task | enables shell and unified execution features, and lets commands use loopback sockets. A code-mode-only model, which is every current Codex model, runs commands only when the Task also has `web:fetch`; see [Codex commands and models](../operations/requirements.md#codex-commands-and-models) | adds shell only with `files:write`, and locally only with `allow-unsandboxed-commands: [cursor]`; with a local-vm Workspace or one in your own provider's sandbox, commands run in the sandbox; otherwise the Task waits |
 | `web:fetch` | enables `WebFetch` | requires `files:write`; enables outbound network in the `supertag` permission profile, for commands too, limited to the Task's [network scope](#network-scopes) | not supported: the Task waits |
 | `web:search` | enables `WebSearch` | enables live web search | adds `webSearch` |
 | `browser:use` | not supported | not supported | not supported: the Task waits |
@@ -462,7 +462,7 @@ A harness enforces a scope at one of three strengths:
 | Codex | operating system: the `supertag` permission profile | operating system, with or without `web:fetch` |
 | Claude Code | tool: SuperTag's file-tool hook and Claude Code's own deny rules | with `sandbox-commands`, operating system for read-only and hidden entries and write scope at delivery; otherwise write scope at delivery, and hidden entries not enforced, so such a Task waits |
 | OpenCode | tool: OpenCode's `edit` and `read` rules | write scope at delivery; hidden entries not enforced, so such a Task waits |
-| Cursor, remote or shared execution | tool: SuperTag's Workspace tools | write or hidden scope not enforced, so such a Task waits |
+| Cursor, remote | tool: SuperTag's Workspace tools | write or hidden scope not enforced, so such a Task waits |
 | Cursor, local | not supported yet: a scoped Task waits | — |
 
 SuperTag works out the strength a Task needs. It never asks you to declare one:
@@ -619,8 +619,7 @@ Commands get the authority's certificate in `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE
 | Codex, local Worker Host | operating system: the sandbox allows only loopback, Codex's managed network proxy allows only the scope's hosts, and it forwards every connection through the egress proxy | commands reach the network directly, and the proxy variables point at the egress proxy |
 | Claude Code | `WebFetch`: tool, SuperTag's tool hook checks each URL. Commands: operating system, Claude Code's own sandbox sends their traffic only to the egress proxy, on a host that can run it. A scope that names a credential is not supported: the Task waits | not supported: the Task waits |
 | OpenCode, Cursor, custom harnesses | not supported: the Task waits | not supported: the Task waits |
-| Cursor, Claude Code, or OpenCode with a local-vm, E2B, or Modal Workspace, Task with `commands:execute` | provider network policy: the sandbox has no network at all, DNS included. Commands reach the web only through a relay in the sandbox that carries each connection over the provider's own command channel to the egress proxy on the Worker Host | commands carry the proxy credential and the placeholders through the relay |
-| Shared execution | not supported: the Task waits | not supported: the Task waits |
+| Cursor, Claude Code, or OpenCode with a local-vm Workspace, Task with `commands:execute` | provider network policy: the sandbox has no network at all, DNS included. Commands reach the web only through a relay in the sandbox that carries each connection over the provider's own command channel to the egress proxy on the Worker Host | commands carry the proxy credential and the placeholders through the relay |
 
 A Task waits too when no Worker Host offers a credential its scope names.
 `supertag placement explain TASK` names the `network-scope` requirement and why, for example:
@@ -663,8 +662,8 @@ and paths of other people's Tasks, so only operators may read it.
 
 Unknown runtime actions do not enable anything in the built-in harnesses. A harness must fail closed when it cannot enforce an admitted policy. Permission checks select tools; execution-environment isolation, filesystem mounts, and network policy provide the hard boundary.
 
-When a Task's file and command tools run in a remote sandbox or a shared execution
-environment, a sandbox that cannot be reached or fails makes the tool return an error. The
+When a Task's file and command tools run in a remote sandbox,
+a sandbox that cannot be reached or fails makes the tool return an error. The
 Worklet never runs the operation itself instead.
 
 ### Failed write calls

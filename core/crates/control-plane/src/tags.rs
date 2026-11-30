@@ -200,13 +200,6 @@ impl Store {
                 .volume
                 .as_ref()
                 .is_some_and(|volume| volume != &current.volume)
-            || input.execution.as_ref().is_some_and(|execution| {
-                execution.shared_execution_environment_id
-                    != current
-                        .execution
-                        .as_ref()
-                        .and_then(|current| current.shared_execution_environment_id.clone())
-            })
         {
             return Err(StoreError::PermissionDenied);
         }

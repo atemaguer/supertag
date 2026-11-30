@@ -209,18 +209,6 @@ pub(crate) async fn launch(
             )
             .map(|()| None);
     }
-    if !supertag_protocol::shared_execution::supports(
-        &task,
-        options.harness,
-        options.execution_profile.shared_execution.as_ref(),
-    ) {
-        return authority
-            .finish(
-                attempt,
-                adapter::failed("Worker Host cannot enforce accepted shared execution placement"),
-            )
-            .map(|()| None);
-    }
     if !supertag_protocol::network_scope::supports(
         &task,
         options.harness,

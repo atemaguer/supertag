@@ -118,7 +118,7 @@ whether the work finished or changed anything outside SuperTag:
   either [redelivers the Task](#redelivery) or fails it. A Task Attempt whose harness had
   finished is not interrupted: a new Worker resumes capturing what it produced, and the Worklet
   finishes it.
-- Otherwise, and always for a Task Attempt that used a remote sandbox or shared execution, the
+- Otherwise, and always for a Task Attempt that used a remote sandbox, the
   Task Attempt is **uncertain**. It appears in the operator inbox as `task-attention`, whatever
   started it: a conversation turn, an Objective's turn, or a Work Session's. It also appears in
   `supertag metrics` under recovery. An uncertain Task Attempt is never redelivered; a person
@@ -140,7 +140,7 @@ was admitted with and how the host runs commands. A Task without `commands:execu
 commands and passes. A Task with it passes only when every command runs in a sandbox without
 network: Codex's own sandbox, or Claude Code with `sandbox-commands`, and only when the Task was
 not also admitted with `web:fetch`, which opens that sandbox's network. Commands that run with
-`allow-unsandboxed-commands`, in a remote Workspace sandbox, or through shared execution count as
+`allow-unsandboxed-commands` or in a remote Workspace sandbox count as
 reaching the network, as do OpenCode, Cursor, and custom harness adapters.
 
 A redelivered Task keeps its ID and gets a new Task Attempt. A Task gets at most three Task

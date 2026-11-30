@@ -6,7 +6,6 @@ permissions, and work histories, on your repositories. One installation holds ev
 | Part | What it is |
 | --- | --- |
 | `supertag` | The CLI. It also runs the **Control Plane** (the service that stores your organization and schedules work), the **Gateway** (the service clients connect to, which also connects collaboration surfaces such as Slack), and the **Worklet** (`supertag worklet`, the program that connects a machine to the Control Plane as a **Worker Host** and runs its work) |
-| `supertag-shared-execution` | An optional shared execution provider for Cursor Tasks |
 | Node bridges | The harness adapters for Claude Code, Cursor, and OpenCode, run with your Node.js |
 
 Codex runs through an adapter built into `supertag` and needs no Node.js. The installer prints a
@@ -63,7 +62,7 @@ after the new release passes its checks. The script replaces a symbolic link at
 - `supertag`, the CLI, which also runs the Control Plane, the Gateway, and the Worklet.
 - `supertag-tui`, the terminal UI. Plain `supertag` in a terminal opens it; see
   [Open the terminal UI](cli.md#open-the-terminal-ui).
-- `supertag-shared-execution` and `node-bridges/`, which Worker Hosts use to run harnesses.
+- `node-bridges/`, which Worker Hosts use to run harnesses.
   Each directory in `node-bridges/` has a `THIRD-PARTY-NOTICES.txt` with the licenses of the
   open-source packages in its files; packages in a `node_modules/` there carry their own.
 - `LICENSE`, `NOTICE`, and `licenses/opentui/`, the licenses of the OpenTUI library the terminal

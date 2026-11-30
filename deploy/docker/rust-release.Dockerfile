@@ -28,7 +28,7 @@ RUN npm install --global --ignore-scripts --no-audit --no-fund pnpm@11.18.0 \
     && /opt/uv/bin/uv python install --no-bin 3.13.9 \
     && /opt/uv/bin/uv venv /opt/release-python --python 3.13.9 \
     && /opt/uv/bin/uv pip install --python /opt/release-python/bin/python \
-        PyYAML==6.0.3 grpcio==1.85.1 grpcio-tools==1.85.1 protobuf==7.36.2 \
+        PyYAML==6.0.3 \
     && rm -rf /root/.cache /root/.npm
 COPY --chmod=0755 native_release_container.sh /usr/local/bin/native-release-container
 WORKDIR /tmp

@@ -2755,7 +2755,6 @@ fn tag_json(tag: &Tag) -> serde_json::Value {
         })),
         "workspace_mounts": tag.workspace.as_ref().map(|spec| workspace_mounts::describe(&spec.mounts)),
         "workspace_mcp_servers": tag.workspace.as_ref().map(|spec| &spec.mcp_servers),
-        "shared_execution_environment_id": tag.execution.as_ref().and_then(|settings| settings.shared_execution_environment_id.as_deref()),
         "retired_at_ms": tag.retired_at_ms,
         "runs_on": tag.runs_on,
     })
@@ -2770,7 +2769,6 @@ fn task_json(task: &Task) -> serde_json::Value {
         "task_id": task.task_id, "tag_id": task.tag_id, "session_id": task.session_id,
         "state": task.state().as_str_name(), "result": task.result, "quiet": task.quiet, "attempt_id": task.attempt_id,
         "harness": task.harness_kind().as_str_name(),
-        "shared_execution_environment_id": supertag_protocol::shared_execution::environment(task.policy_snapshot.as_ref()),
         "file_scope": supertag_protocol::file_scope::of_task(task).map(|scope| json!({
             "summary": supertag_protocol::file_scope::summary(scope),
             "write": scope.write,

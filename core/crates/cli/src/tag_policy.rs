@@ -87,7 +87,6 @@ impl TagPolicy {
                 "harness": settings.harness,
                 "models": settings.models,
                 "efforts": settings.efforts,
-                "shared_execution_environment_id": settings.shared_execution_environment_id,
             }),
             Err(conflict) => json!({ "conflict": conflict }),
         };

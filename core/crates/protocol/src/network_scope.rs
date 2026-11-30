@@ -576,9 +576,9 @@ pub fn reason(
             "this Worker Host's own sandbox provider is not verified to keep a network scope; run the Tag on a local Codex Worker Host".to_owned(),
         );
     }
-    if (profile.remote_file_workspace && !relayed) || profile.shared_execution.is_some() {
+    if profile.remote_file_workspace && !relayed {
         return Some(
-            "a remote or shared execution environment cannot send its traffic through SuperTag's egress proxy yet; run the Tag on a local Codex Worker Host".to_owned(),
+            "a remote execution environment cannot send its traffic through SuperTag's egress proxy yet; run the Tag on a local Codex Worker Host".to_owned(),
         );
     }
     let missing: Vec<&str> = credentials(scope)

@@ -29,7 +29,7 @@ python3 scripts/smoke_native_compose.py \
 
 The image builder verifies every archive entry and its checksum before copying only the
 CLI into the two service images. It records the archive digest, source commit, and version
-as image labels. Harness helpers and the shared execution provider stay
+as image labels. Harness helpers stay
 out of these images. They remain in the complete archive for their respective deployments.
 The small fixture archive, which holds `supertag` and `supertag-tui`, is accepted explicitly
 with `--archive-format cli-tui`.
