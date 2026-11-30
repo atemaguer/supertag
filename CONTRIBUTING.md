@@ -208,8 +208,6 @@ deterministic Codex subprocess.
 
 Regenerate the TypeScript and Python runtime bindings after changing the Rust protobuf
 contract. See [binding generation and conformance checks](sdks/README.md).
-The [native split-service rehearsal](tests/native-deployment/README.md) checks the
-complete-archive images, TLS, gRPC health, and restart persistence on disposable PostgreSQL.
 The [native release platform checks](tests/native-release/README.md) build and execute
 complete archives and their installed command paths without publishing them.
 

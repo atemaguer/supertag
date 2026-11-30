@@ -29,7 +29,7 @@ const answers =
 if (wanted && !answers && process.env["SUPERTAG_TEST_REQUIRE_CONTAINER"] === "1")
   throw new Error(`${runtime} is required for the local-vm provider`);
 const options = { ...localVmOptions({}), runtime };
-// local-vm refuses Podman; its CI leg runs the suite anyway, to show when Podman reaches parity.
+// local-vm refuses Podman; SUPERTAG_TEST_CONTAINER_RUNTIME=podman runs the suite on it anyway.
 const testing = { allowPodman: runtime === "podman" };
 const BUILD_MS = 20 * 60_000;
 

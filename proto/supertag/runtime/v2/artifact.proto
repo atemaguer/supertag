@@ -22,7 +22,6 @@ service ArtifactDirectory {
   rpc GetForAttempt(InspectAttemptArtifactRequest) returns (CapturedArtifact);
   rpc Acquire(AcquireArtifactRequest) returns (ArtifactAcquisition);
   rpc Settle(SettleArtifactAcquisitionRequest) returns (ArtifactAcquisition);
-  rpc LocateCopies(LocateArtifactCopiesRequest) returns (LocateArtifactCopiesResponse);
   rpc RegisterArtifactSource(RegisterArtifactSourceRequest) returns (RegisterArtifactSourceResponse);
   rpc IssueArtifactTransfer(GetAcquiredArtifactFileRequest) returns (ArtifactTransferGrant);
   rpc AuthorizeArtifactTransfer(AuthorizeArtifactTransferRequest) returns (AuthorizedArtifactTransfer);
@@ -431,23 +430,9 @@ message GetArtifactVolumeCopyRequest { string copy_id = 1; }
 message ListArtifactVolumeCopiesRequest { string volume_id = 1; uint32 limit = 2; uint64 before_order = 3; }
 message ListArtifactVolumeCopiesResponse { repeated ArtifactVolumeCopy copies = 1; uint64 next_before_order = 2; }
 
-// Internal API tier lookup. The target carries the original download authority.
-message LocateArtifactCopiesRequest {
-  oneof target {
-    DownloadArtifactFileRequest operator = 1;
-  }
-  reserved 2;
-  reserved "attempt";
-  repeated string volume_ids = 3;
-}
 message ArtifactVolumeLocation {
   ArtifactVolume volume = 1;
   string storage_key = 2;
-}
-message LocateArtifactCopiesResponse {
-  repeated ArtifactVolumeLocation locations = 1;
-  // The Worker Host holding the producing Attempt's bytes.
-  BlobHolder holder = 2;
 }
 
 // Private peer listener. A bearer grant from the Control Plane authorizes this read.

@@ -3,11 +3,8 @@
 mod support;
 use sha2::Digest;
 use sqlx::{Connection, Executor};
-use supertag_control_plane::{ControlPlane, Store, StoreError};
-use supertag_protocol::{
-    authenticated_request,
-    v2::{artifact_directory_server::ArtifactDirectory, *},
-};
+use supertag_control_plane::{Store, StoreError};
+use supertag_protocol::v2::*;
 use uuid::Uuid;
 
 const OP: &str = "operator:capture-owner";
@@ -140,34 +137,6 @@ fn capture(operation: &str, digit: char) -> CommitArtifactCaptureRequest {
     }
 }
 
-async fn located(
-    plane: &ControlPlane,
-    artifact_id: &str,
-    path: &str,
-) -> Vec<ArtifactVolumeLocation> {
-    plane
-        .locate_copies(
-            authenticated_request(
-                LocateArtifactCopiesRequest {
-                    target: Some(locate_artifact_copies_request::Target::Operator(
-                        DownloadArtifactFileRequest {
-                            artifact_id: artifact_id.into(),
-                            path: path.into(),
-                        },
-                    )),
-                    volume_ids: vec!["vault".into()],
-                },
-                "private-key",
-                Some(OP),
-            )
-            .unwrap(),
-        )
-        .await
-        .unwrap()
-        .into_inner()
-        .locations
-}
-
 async fn exercise(url: &str) {
     let store = Store::open(url).await.unwrap();
     // A Tag may name only a registered Volume.
@@ -223,9 +192,6 @@ async fn exercise(url: &str) {
             .unwrap(),
         reserved
     );
-    let plane = ControlPlane::open(url, "private-key".into(), "operator:local".into())
-        .await
-        .unwrap();
     let committed = store
         .commit_artifact_capture(
             &supertag_control_plane::AttemptAccess::new(&host, &first),
@@ -237,12 +203,6 @@ async fn exercise(url: &str) {
     assert!(committed.volume_copies.iter().all(|copy| {
         copy.state() == ArtifactVolumeCopyState::Verified && copy.verified_at_ms.is_some()
     }));
-    // Readers find the Verified copy, so the bytes outlive the capturing host.
-    for file in ["a.txt", "b.txt"] {
-        let locations = located(&plane, &artifact_id, file).await;
-        assert_eq!(locations.len(), 1, "{file}");
-        assert_eq!(locations[0].volume.as_ref(), Some(&vault));
-    }
     // A repeated commit returns the copies as they are.
     assert_eq!(
         store

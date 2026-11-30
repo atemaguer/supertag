@@ -7,7 +7,6 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkDocumentationNodeVersions } from "./check-docs-node.mjs";
 import { checkCommand, checkProseFlag, commandsIn, parseReference } from "./docs-commands.mjs";
-import { deprecatedDocProblems } from "./docs-deprecations.mjs";
 import { checkLinks, checkOrphans } from "./docs-links.mjs";
 import { versionProblems, workspaceVersion } from "./docs-versions.mjs";
 import { checkDocumentationVocabulary } from "./docs-vocabulary.mjs";
@@ -21,7 +20,6 @@ execFileSync(
       "check-install-docs",
       "check-docs-node",
       "docs-commands",
-      "docs-deprecations",
       "docs-links",
       "docs-versions",
       "docs-vocabulary",
@@ -147,7 +145,6 @@ let commandCount = 0;
 for (const file of files) {
   const name = relative(root, file);
   const text = readFileSync(file, "utf8");
-  problems.push(...deprecatedDocProblems(name, text));
   problems.push(...versionProblems(name, text, release));
   problems.push(...checkLinks(root, file, text));
   if (!checkoutFormAllowed.has(name))

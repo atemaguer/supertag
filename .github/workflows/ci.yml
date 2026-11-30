@@ -134,25 +134,15 @@ jobs:
       # Documentation and script checks under scripts/, which Vitest does not collect.
       - run: node --test scripts/*.test.mjs
 
-  # The local-vm provider and the container reference provider against real containers, on
-  # Docker and on Podman: the seal, the exec server, the relay, the dependency cache, and the
+  # The local-vm provider and the container reference provider against real containers on
+  # Docker: the seal, the exec server, the relay, the dependency cache, and the
   # refusals of root, writable root programs, and setuid programs.
   local-vm:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # local-vm refuses Podman: it fails five isolation checks (Task capabilities, relay signals,
-    # the dependency cache volume, Codex configuration). Its leg runs the full suite with the
-    # refusal bypassed (SUPERTAG_TEST_CONTAINER_RUNTIME=podman) and reports without failing the
-    # run, so it shows when Podman reaches parity.
-    continue-on-error: ${{ matrix.runtime == 'podman' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        runtime: [docker, podman]
     env:
       SUPERTAG_TEST_LOCAL_VM: "1"
       SUPERTAG_TEST_REQUIRE_CONTAINER: "1"
-      SUPERTAG_TEST_CONTAINER_RUNTIME: ${{ matrix.runtime }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -165,11 +155,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter "@supertag/worker-environment-local-vm..." build
-      - run: ${{ matrix.runtime }} info
+      - run: docker info
       # The reference provider's conformance test runs on this image and never pulls it.
       - run: |
-          ${{ matrix.runtime }} pull docker.io/library/node@sha256:9d266751ca3d7fdbe651c878ffd5ad0a42fed49a18c283509267c97f025b7496
-          ${{ matrix.runtime }} tag docker.io/library/node@sha256:9d266751ca3d7fdbe651c878ffd5ad0a42fed49a18c283509267c97f025b7496 node:24-bookworm
+          docker pull docker.io/library/node@sha256:9d266751ca3d7fdbe651c878ffd5ad0a42fed49a18c283509267c97f025b7496
+          docker tag docker.io/library/node@sha256:9d266751ca3d7fdbe651c878ffd5ad0a42fed49a18c283509267c97f025b7496 node:24-bookworm
       # The base image's tag is a digest of its Dockerfile and platform: a cached build is reused
       # only while both are unchanged, and the provider builds it otherwise.
       - name: Name the local-vm base image
@@ -187,9 +177,9 @@ jobs:
         id: cache
         with:
           path: ${{ runner.temp }}/local-vm-base.tar
-          key: local-vm-base-${{ matrix.runtime }}-${{ steps.base.outputs.tag }}
+          key: local-vm-base-docker-${{ steps.base.outputs.tag }}
       - if: steps.cache.outputs.cache-hit == 'true'
-        run: ${{ matrix.runtime }} load -i "$RUNNER_TEMP/local-vm-base.tar"
+        run: docker load -i "$RUNNER_TEMP/local-vm-base.tar"
       # The verbose reporter keeps what passing cases print, such as the Task capability sets.
       - run: >-
           pnpm exec vitest run --reporter=verbose
@@ -197,7 +187,7 @@ jobs:
           harnesses/sdk/container-provider.container.test.ts
           harnesses/sdk/process-seal.container.test.ts
       - if: steps.cache.outputs.cache-hit != 'true'
-        run: ${{ matrix.runtime }} save -o "$RUNNER_TEMP/local-vm-base.tar" "${{ steps.base.outputs.tag }}"
+        run: docker save -o "$RUNNER_TEMP/local-vm-base.tar" "${{ steps.base.outputs.tag }}"
 
   # The terminal UI, compiled by the Bun in .bun-version as the release builds it: it must report
   # the version, load its embedded OpenTUI library, need no glibc newer than 2.17 on Linux, and

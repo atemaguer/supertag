@@ -333,16 +333,6 @@ async fn a_tag_volume_keeps_each_capture_written_by_the_host_that_maps_it(
     let root = temporary.path().canonicalize()?;
     let volume_path = volume_directory(&root)?;
     let credentials = Credentials::new();
-    // The Control Plane maps no Volume: its old flags are refused, naming what replaces them.
-    let mut old = plane(&credentials, &root, &database);
-    old.arg("--artifact-volume")
-        .arg(format!("durable={}", volume_path.display()));
-    let refused = timeout(WAIT, old.output()).await??;
-    let stderr = String::from_utf8_lossy(&refused.stderr);
-    ensure!(
-        !refused.status.success() && stderr.contains("supertag worklet --volume"),
-        "{stderr}"
-    );
     let (mut control, public) = service(plane(&credentials, &root, &database)).await?;
     // A Tag may name only a registered Volume.
     let mut unknown = credentials.command(&["tag", "--gateway", &public]);

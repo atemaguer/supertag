@@ -534,33 +534,6 @@ impl artifact_directory_server::ArtifactDirectory for ControlPlane {
         ControlPlane::authorize_artifact_transfer(self, request).await
     }
 
-    async fn locate_copies(
-        &self,
-        request: Request<LocateArtifactCopiesRequest>,
-    ) -> std::result::Result<Response<LocateArtifactCopiesResponse>, Status> {
-        let input = request.get_ref();
-        use locate_artifact_copies_request::Target;
-        let result = match input.target.as_ref() {
-            Some(Target::Operator(file)) => {
-                // Operators and clients that may download the file may learn where it is held.
-                let principal = self.actor(&request)?;
-                crate::artifact_volumes::operator_locations(
-                    &self.store,
-                    &principal,
-                    file,
-                    &input.volume_ids,
-                )
-                .await?
-            }
-            None => {
-                return Err(Status::invalid_argument(
-                    "artifact download authority is required",
-                ));
-            }
-        };
-        Ok(Response::new(result))
-    }
-
     async fn reserve_capture(
         &self,
         request: Request<CommitArtifactCaptureRequest>,

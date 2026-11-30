@@ -400,12 +400,6 @@ enum Command {
         /// is reported after the gRPC address.
         #[arg(long)]
         websocket_listen: Option<SocketAddr>,
-        /// Removed: the Control Plane maps no Volume. Refused with what replaces it.
-        #[arg(long = "artifact-volume", hide = true)]
-        removed_artifact_volumes: Vec<String>,
-        /// Removed: S3 Volume credentials live in the credential vault. Refused with what replaces it.
-        #[arg(long = "artifact-s3-volumes", hide = true)]
-        removed_artifact_s3_volumes: Option<PathBuf>,
         /// Private directory of git delivery, which reads remote Workspaces and opens review
         /// pull requests: scratch for each operation and remembered SSH host keys. Default:
         /// git-delivery in SUPERTAG_STATE_DIR or ~/.supertag. Workspace Credentials come from the
@@ -990,21 +984,9 @@ async fn run(command: Command) -> Result<()> {
         Command::ControlPlane {
             listen,
             websocket_listen,
-            removed_artifact_volumes,
-            removed_artifact_s3_volumes,
             git_delivery_directory,
             audit_log,
         } => {
-            if !removed_artifact_volumes.is_empty() {
-                anyhow::bail!(
-                    "--artifact-volume is removed: the Control Plane maps no Volume. Map a file Volume on each Worker Host that writes it with `supertag worklet --volume ID=DIR` (or `volumes:` on its host service)"
-                );
-            }
-            if removed_artifact_s3_volumes.is_some() {
-                anyhow::bail!(
-                    "--artifact-s3-volumes is removed: store each S3 Volume's credential with `supertag volume credential set ID --endpoint URL --region REGION` on the Control Plane's machine"
-                );
-            }
             control_plane(
                 listen,
                 websocket_listen,

@@ -549,14 +549,6 @@ class ListArtifactVolumeCopiesResponse(_message.Message):
     next_before_order: int
     def __init__(self, copies: _Optional[_Iterable[_Union[ArtifactVolumeCopy, _Mapping]]] = ..., next_before_order: _Optional[int] = ...) -> None: ...
 
-class LocateArtifactCopiesRequest(_message.Message):
-    __slots__ = ("operator", "volume_ids")
-    OPERATOR_FIELD_NUMBER: _ClassVar[int]
-    VOLUME_IDS_FIELD_NUMBER: _ClassVar[int]
-    operator: DownloadArtifactFileRequest
-    volume_ids: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, operator: _Optional[_Union[DownloadArtifactFileRequest, _Mapping]] = ..., volume_ids: _Optional[_Iterable[str]] = ...) -> None: ...
-
 class ArtifactVolumeLocation(_message.Message):
     __slots__ = ("volume", "storage_key")
     VOLUME_FIELD_NUMBER: _ClassVar[int]
@@ -564,14 +556,6 @@ class ArtifactVolumeLocation(_message.Message):
     volume: ArtifactVolume
     storage_key: str
     def __init__(self, volume: _Optional[_Union[ArtifactVolume, _Mapping]] = ..., storage_key: _Optional[str] = ...) -> None: ...
-
-class LocateArtifactCopiesResponse(_message.Message):
-    __slots__ = ("locations", "holder")
-    LOCATIONS_FIELD_NUMBER: _ClassVar[int]
-    HOLDER_FIELD_NUMBER: _ClassVar[int]
-    locations: _containers.RepeatedCompositeFieldContainer[ArtifactVolumeLocation]
-    holder: _runtime_pb2.BlobHolder
-    def __init__(self, locations: _Optional[_Iterable[_Union[ArtifactVolumeLocation, _Mapping]]] = ..., holder: _Optional[_Union[_runtime_pb2.BlobHolder, _Mapping]] = ...) -> None: ...
 
 class RegisterArtifactSourceRequest(_message.Message):
     __slots__ = ("storage_id",)

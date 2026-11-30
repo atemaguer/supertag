@@ -195,11 +195,6 @@ class ArtifactDirectoryStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SettleArtifactAcquisitionRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.ArtifactAcquisition.FromString,
                 _registered_method=True)
-        self.LocateCopies = channel.unary_unary(
-                '/supertag.runtime.v2.ArtifactDirectory/LocateCopies',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.LocateArtifactCopiesRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.LocateArtifactCopiesResponse.FromString,
-                _registered_method=True)
         self.RegisterArtifactSource = channel.unary_unary(
                 '/supertag.runtime.v2.ArtifactDirectory/RegisterArtifactSource',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.RegisterArtifactSourceRequest.SerializeToString,
@@ -271,12 +266,6 @@ class ArtifactDirectoryServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def LocateCopies(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
     def RegisterArtifactSource(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -337,11 +326,6 @@ def add_ArtifactDirectoryServicer_to_server(servicer, server):
                     servicer.Settle,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SettleArtifactAcquisitionRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.ArtifactAcquisition.SerializeToString,
-            ),
-            'LocateCopies': grpc.unary_unary_rpc_method_handler(
-                    servicer.LocateCopies,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.LocateArtifactCopiesRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.LocateArtifactCopiesResponse.SerializeToString,
             ),
             'RegisterArtifactSource': grpc.unary_unary_rpc_method_handler(
                     servicer.RegisterArtifactSource,
@@ -578,33 +562,6 @@ class ArtifactDirectory:
             '/supertag.runtime.v2.ArtifactDirectory/Settle',
             supertag_dot_runtime_dot_v2_dot_artifact__pb2.SettleArtifactAcquisitionRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_artifact__pb2.ArtifactAcquisition.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def LocateCopies(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/supertag.runtime.v2.ArtifactDirectory/LocateCopies',
-            supertag_dot_runtime_dot_v2_dot_artifact__pb2.LocateArtifactCopiesRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_artifact__pb2.LocateArtifactCopiesResponse.FromString,
             options,
             channel_credentials,
             insecure,
