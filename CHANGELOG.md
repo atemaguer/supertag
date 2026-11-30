@@ -30,6 +30,8 @@ within the pre-1.0 compatibility policy described in
 
 ### Removed
 
+- The Rust port's contributor records in `docs/development/` and `scripts/legacy_archive.py`, which
+  archived a state directory from before 0.3.0.
 - The generated Go bindings in `sdks/go`. Nothing used them and there was no Go SDK.
 - The README translations.
 

@@ -88,8 +88,6 @@ export function checkOrphans(root, files) {
     ),
   );
   return files
-    .filter(
-      (file) => file !== index && !linked.has(file),
-    )
+    .filter((file) => file !== index && !linked.has(file))
     .map((file) => `${relative(root, file)}: not linked from docs/README.md`);
 }
