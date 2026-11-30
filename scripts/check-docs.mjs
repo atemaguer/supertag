@@ -49,35 +49,6 @@ const files = [
 const reference = "docs/reference/cli.md";
 const cli = parseReference(readFileSync(join(root, reference), "utf8"));
 
-// --- Links and anchors ------------------------------------------------------------------------
-// Long sections are hard to scan. They are reported but do not fail the check.
-const sectionWordLimit = 600;
-function longSections(name, text) {
-  const found = [];
-  let heading = "(top)";
-  let line = 1;
-  let words = 0;
-  let fenced = false;
-  const flush = () => {
-    if (words > sectionWordLimit)
-      found.push(
-        `${name}:${line}: section "${heading}" has ${words} words (over ${sectionWordLimit})`,
-      );
-  };
-  text.split("\n").forEach((content, index) => {
-    if (/^\s*(```|~~~)/u.test(content)) fenced = !fenced;
-    const match = !fenced && content.match(/^#{1,3}\s+(.+)$/u);
-    if (match) {
-      flush();
-      heading = match[1];
-      line = index + 1;
-      words = 0;
-    } else if (!fenced) words += content.split(/\s+/u).filter(Boolean).length;
-  });
-  flush();
-  return found;
-}
-
 // --- Run --------------------------------------------------------------------------------------
 const problems = [
   ...checkDocumentationNodeVersions(root),
@@ -112,7 +83,6 @@ for (const required of [
 ])
   if (!required.test(positioning))
     problems.push(`README.md: usage section must include ${required}`);
-const warnings = [];
 // The quickstart should help readers continue after their first reply.
 const quickstart =
   quickstartStart < 0
@@ -145,7 +115,6 @@ for (const file of files) {
           `${name}:${index + 1}: contributor command in user docs; move it to CONTRIBUTING.md`,
         );
     });
-  warnings.push(...longSections(name, text));
   const { commands, flags } = commandsIn(text);
   for (const found of commands) {
     commandCount++;
@@ -158,7 +127,6 @@ for (const file of files) {
     if (problem) problems.push(`${name}:${found.line}: ${problem} in ${reference}`);
   }
 }
-if (warnings.length) console.warn(`${warnings.join("\n")}\n`);
 if (problems.length) {
   console.error(problems.join("\n"));
   console.error(`\n${problems.length} documentation problem(s) in ${files.length} files.`);
