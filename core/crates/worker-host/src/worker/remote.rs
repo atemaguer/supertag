@@ -31,7 +31,7 @@ pub(crate) const REMOTE_REFUSED_ACTIONS: [&str; 3] = ["web:fetch", "web:search",
 /// `EGRESS_CLIENT_PORT`).
 const EGRESS_CLIENT_PORT: u16 = 3128;
 
-/// The longest sandbox lifetime the E2B and Modal provider sessions grant.
+/// The longest sandbox lifetime an operator's own provider session is asked for.
 pub(crate) const MAX_SANDBOX_LIFETIME: Duration = Duration::from_secs(3600);
 /// The longest a `local-vm` container lives: the longest attempt timeout a Worker Host accepts.
 /// The container runs on the Worker Host's own machine, so no provider session limits it.
@@ -599,10 +599,8 @@ mod tests {
             authority,
             codex_version: None,
         };
-        let e2b = provider(ProviderAuthority::E2b {
-            api_key: None,
-            domain: None,
-            template: None,
+        let own = provider(ProviderAuthority::Generic {
+            variables: Vec::new(),
         });
         let local_vm = provider(ProviderAuthority::LocalVm {
             settings: Vec::new(),
@@ -610,9 +608,9 @@ mod tests {
         });
         assert!(validate_time_limit(Duration::ZERO, None).is_err());
         assert!(validate_time_limit(Duration::from_secs(86_400), None).is_ok());
-        assert!(validate_time_limit(MAX_SANDBOX_LIFETIME, Some(&e2b)).is_ok());
+        assert!(validate_time_limit(MAX_SANDBOX_LIFETIME, Some(&own)).is_ok());
         assert!(
-            validate_time_limit(MAX_SANDBOX_LIFETIME + Duration::from_secs(1), Some(&e2b)).is_err()
+            validate_time_limit(MAX_SANDBOX_LIFETIME + Duration::from_secs(1), Some(&own)).is_err()
         );
         // A local-vm container runs on the Worker Host itself: no provider session caps it.
         assert!(validate_time_limit(LOCAL_VM_MAX_LIFETIME, Some(&local_vm)).is_ok());

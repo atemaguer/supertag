@@ -136,7 +136,7 @@ claim waiting. The host never holds more claims than it has free slots.
 A host claims a Task and holds a lease on its Task Attempt, renewed while the Task Attempt runs. The
 lease is fenced by the Task Attempt's generation: a host that lost its lease cannot record events,
 results, or deliveries for it. A Task Attempt may run for `--attempt-timeout-seconds`, 3600 by
-default and at most 86400; a host whose Workspace runs in an E2B or Modal sandbox accepts at most
+default and at most 86400; a host whose Workspace runs in your own provider's sandbox accepts at most
 3600 and stops the harness early enough to leave time for capture and cleanup.
 
 ## The execution journal
@@ -294,10 +294,10 @@ turns. Reported tokens are not a billing cap. See [Budgets and allocation](coord
 
 | Harness | Adapter | Credentials it receives | Commands |
 | --- | --- | --- | --- |
-| `codex` | Built into `supertag`; drives Codex's app-server | `CODEX_API_KEY`, `OPENAI_API_KEY`, and a copy of a file-backed sign-in | In Codex's sandbox, writable only in the checkout and read-write Workspace Volume copies; or, on a host with an E2B, Modal, or own-provider Workspace, in the Task's sandbox through Codex's exec-server. A code-mode-only model, such as gpt-6-sol, runs commands only when the Task also has `web:fetch`; see [Codex commands and models](../operations/requirements.md#codex-commands-and-models) |
-| `claude-code` | Node bridge on the Claude Agent SDK | `ANTHROPIC_API_KEY` or the host user's sign-in | In Claude Code's own operating-system sandbox with `--sandbox-commands`; in a container with `--local-vm`, or in the Task's sandbox on a host with an E2B or Modal Workspace, with no built-in tool. Without a sandbox, only with `--allow-unsandboxed-commands`; a permission hook keeps file tools in the Task's roots |
-| `cursor` | Node bridge on the Cursor SDK | `CURSOR_API_KEY` | In a container with `--local-vm`; in the Task's sandbox on a host with an E2B or Modal Workspace; in a shared execution environment; or without a sandbox, only with `--allow-unsandboxed-commands` |
-| `opencode` | Node bridge | The selected provider's API key, or its entry in the file `--opencode-auth-file` names | In a container with `--local-vm`, or in the Task's sandbox on a host with an E2B or Modal Workspace, with every built-in tool off. Without a sandbox, only with `--allow-unsandboxed-commands` |
+| `codex` | Built into `supertag`; drives Codex's app-server | `CODEX_API_KEY`, `OPENAI_API_KEY`, and a copy of a file-backed sign-in | In Codex's sandbox, writable only in the checkout and read-write Workspace Volume copies; or, on a host with a local-vm or own-provider Workspace, in the Task's sandbox through Codex's exec-server. A code-mode-only model, such as gpt-6-sol, runs commands only when the Task also has `web:fetch`; see [Codex commands and models](../operations/requirements.md#codex-commands-and-models) |
+| `claude-code` | Node bridge on the Claude Agent SDK | `ANTHROPIC_API_KEY` or the host user's sign-in | In Claude Code's own operating-system sandbox with `--sandbox-commands`; in a container with `--local-vm`, or in the Task's sandbox on a host with an own-provider Workspace, with no built-in tool. Without a sandbox, only with `--allow-unsandboxed-commands`; a permission hook keeps file tools in the Task's roots |
+| `cursor` | Node bridge on the Cursor SDK | `CURSOR_API_KEY` | In a container with `--local-vm`; in the Task's sandbox on a host with an own-provider Workspace; in a shared execution environment; or without a sandbox, only with `--allow-unsandboxed-commands` |
+| `opencode` | Node bridge | The selected provider's API key, or its entry in the file `--opencode-auth-file` names | In a container with `--local-vm`, or in the Task's sandbox on a host with an own-provider Workspace, with every built-in tool off. Without a sandbox, only with `--allow-unsandboxed-commands` |
 | `openai-agents` | The `supertag` Python package | `OPENAI_API_KEY` | The tools the Task's permissions allow |
 
 `supertag sign-in HARNESS` checks a harness's credentials the way a host uses them, and
@@ -394,13 +394,11 @@ starts, and removed afterwards; the Volume credential never leaves the host. A r
 requires `files:write`; after a successful Task Attempt the host writes changed and created files
 back to the Volume, never deletions or links, and records a summary on the Task. Codex, Claude
 Code, Cursor, and OpenCode Tasks take copies when they do not run commands or fetch from the web.
-A Cursor Task in an E2B or Modal Workspace receives only the files inside its sandbox. Copies are
-the only form: read-only provider-native Modal Volume mounts are on the backlog.
+A Cursor Task in a remote Workspace receives only the files inside its sandbox.
 
 ## Remote sandboxes and shared execution
 
-A Cursor, Claude Code, OpenCode, or Codex Task can keep its Workspace in an E2B or Modal sandbox
-(`--e2b-workspace-provider`, `--modal-workspace-provider`), or in your own provider's
+A Cursor, Claude Code, OpenCode, or Codex Task can keep its Workspace in a local-vm container (`--local-vm`), or in your own provider's sandbox
 (`--workspace-provider`; see [Run your own provider](sandbox-providers.md#run-your-own-provider)),
 while the harness and its credentials stay on the host. Only the checkout moves into the sandbox; keys never do. A Task with
 `commands:execute` runs its commands in the sandbox, which has no network access, so the host
@@ -412,14 +410,14 @@ cannot confirm fails the Task Attempt. Processes already running when the sandbo
 allocated, such as a `cron`, `supervisord`, or other daemon the image or a prepared artifact
 starts, count as the sandbox's own: they keep running through Capture, and whatever they write
 to the Workspace is captured like the Task's own work. This keeps an honest Task's leftovers (a dev server, a
-watcher) from changing the Workspace while it is read. It is not a security boundary: on Modal,
-and on E2B through sudo, the Task is root in its sandbox and could defeat it. What protects the
+watcher) from changing the Workspace while it is read. It is not a security boundary: where the Task
+can become root in its sandbox, it could defeat it. What protects the
 host is that nothing runs on it: the Worklet checks the returned files, and stopping the
 sandbox ends everything in it. Capture leaves out every `.git` entry and every untracked path
 the checkout's `.gitignore` files match, except the Task output directory. A Task whose
 Permission Sets hide paths does not run commands on such a host, and a Task with `web:search`,
 `browser:use`, or a `web:fetch` without a network scope does not run on it at all: those tools
-would run on the host. With a local-vm or Modal Workspace, a scoped `web:fetch` reaches its hosts through a
+would run on the host. With a local-vm Workspace, a scoped `web:fetch` reaches its hosts through a
 relay in the sandbox, for the Task's commands; see [Run a harness in a sandbox](../guides/workers.md#run-a-harness-in-a-sandbox). A repository's
 `.devcontainer` settings choose the sandbox image, user, and setup; see
 [Devcontainer settings](devcontainer-subset.md). The
@@ -429,7 +427,7 @@ A Codex host can use the same providers. Codex itself, with its keys, stays on t
 commands and file operations run in the sandbox, through Codex's own exec-server there:
 - **Image:** the sandbox image must contain a `codex` of exactly the host's version on
   `/usr/local/bin:/usr/bin:/bin`. Allocation fails otherwise, naming the version. A local-vm host
-  installs it in every image it builds; E2B templates and Modal images need it added.
+  installs it in every image it builds; your own provider's images need it added.
 - **Configuration:** Codex reads its configuration from an empty, read-only directory in the
   sandbox, so nothing a Task writes there, such as `~/.codex` or a repository's
   `.codex/config.toml`, adds MCP servers or hooks.

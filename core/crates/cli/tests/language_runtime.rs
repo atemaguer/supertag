@@ -1972,7 +1972,7 @@ async fn claude_runs_commands_only_with_the_hosts_unsandboxed_opt_in(
     services.stop().await
 }
 
-/// Claude Code on E2B hosts keeps its auto-memory on the Worker Host, never in the sandbox: one
+/// Claude Code on remote Workspace hosts keeps its auto-memory on the Worker Host, never in the sandbox: one
 /// host's remote turn writes it to the Tag's Volume with its own memory tools, and another host's
 /// remote turn, in another sandbox, reads it.
 async fn claude_keeps_native_memory_in_remote_workspaces_across_hosts(
@@ -1995,7 +1995,6 @@ async fn claude_keeps_native_memory_in_remote_workspaces_across_hosts(
         root.join("modules.json"),
         serde_json::to_vec(&serde_json::json!({ "providerTransport": transport }))?,
     )?;
-    std::fs::write(root.join("provider-kind"), "e2b")?;
     let source = root.join("source");
     std::fs::create_dir(&source)?;
     let git = |args: &[&str]| {
@@ -2087,16 +2086,16 @@ async fn claude_keeps_native_memory_in_remote_workspaces_across_hosts(
                 .arg("remote")
                 .arg("--workspace-source")
                 .arg(&source)
-                .arg("--e2b-workspace-provider")
+                .arg("--workspace-provider")
                 .arg(&interpreter)
-                .arg("--e2b-workspace-provider-arg")
+                .arg("--workspace-provider-arg")
                 .arg(&provider)
+                .arg("--workspace-provider-env")
+                .arg("FIXTURE_PROVIDER_TOKEN")
                 .arg("--volume")
                 .arg(format!("vault={}", vault.display()))
                 .env("ANTHROPIC_API_KEY", "fixture-provider-key")
-                .env("E2B_API_KEY", "synthetic-e2b-provider-key")
-                .env("E2B_DOMAIN", "fixture.e2b.invalid")
-                .env("SUPERTAG_E2B_TEMPLATE", "fixture-template");
+                .env("FIXTURE_PROVIDER_TOKEN", "synthetic-generic-provider-token");
             // The remote round trip (allocate, stage, capture, stop) outlasts WAIT under load.
             let output = timeout(Duration::from_secs(120), host.output()).await??;
             ensure!(
@@ -2131,7 +2130,7 @@ async fn claude_keeps_native_memory_in_remote_workspaces_across_hosts(
     services.stop().await
 }
 
-/// A Claude Code Task run on an E2B host through the Cursor suite's fixture provider.
+/// A Claude Code Task run on a remote Workspace host through the Cursor suite's fixture provider.
 struct ClaudeRemote {
     _directory: tempfile::TempDir,
     root: std::path::PathBuf,
@@ -2140,7 +2139,7 @@ struct ClaudeRemote {
     task_id: String,
 }
 
-/// Runs one Claude Code Task, with `allow`ed actions and `prompt`, on an E2B host through the
+/// Runs one Claude Code Task, with `allow`ed actions and `prompt`, on a remote Workspace host through the
 /// fixture provider, and waits for the host to finish it. `None` when no Node runtime is set.
 async fn claude_remote(
     database: &str,
@@ -2166,7 +2165,6 @@ async fn claude_remote(
         root.join("modules.json"),
         serde_json::to_vec(&serde_json::json!({ "providerTransport": transport }))?,
     )?;
-    std::fs::write(root.join("provider-kind"), "e2b")?;
     let source = root.join("source");
     std::fs::create_dir(&source)?;
     let git = |args: &[&str]| {
@@ -2231,14 +2229,14 @@ async fn claude_remote(
         .arg("remote")
         .arg("--workspace-source")
         .arg(&source)
-        .arg("--e2b-workspace-provider")
+        .arg("--workspace-provider")
         .arg(&interpreter)
-        .arg("--e2b-workspace-provider-arg")
+        .arg("--workspace-provider-arg")
         .arg(&provider)
+        .arg("--workspace-provider-env")
+        .arg("FIXTURE_PROVIDER_TOKEN")
         .env("ANTHROPIC_API_KEY", "fixture-provider-key")
-        .env("E2B_API_KEY", "synthetic-e2b-provider-key")
-        .env("E2B_DOMAIN", "fixture.e2b.invalid")
-        .env("SUPERTAG_E2B_TEMPLATE", "fixture-template");
+        .env("FIXTURE_PROVIDER_TOKEN", "synthetic-generic-provider-token");
     // The remote round trip (allocate, stage, capture, stop) outlasts WAIT under load.
     let output = timeout(Duration::from_secs(120), host.output()).await??;
     if !output.status.success() {
@@ -2258,7 +2256,7 @@ async fn claude_remote(
     }))
 }
 
-/// Claude Code on an E2B host: no built-in tool, and its `workspace` tools reach the sandbox
+/// Claude Code on a remote Workspace host: no built-in tool, and its `workspace` tools reach the sandbox
 /// through the Worker Host. The host never takes `--allow-unsandboxed-commands`; the command runs
 /// in the provider's checkout and its write is delivered.
 async fn claude_runs_remote_workspace_commands_in_the_sandbox_without_the_opt_in(
@@ -2310,7 +2308,7 @@ async fn claude_runs_remote_workspace_commands_in_the_sandbox_without_the_opt_in
     remote.services.stop().await
 }
 
-/// Claude Code on an E2B host writes a file to its Task output directory through the sandbox's
+/// Claude Code on a remote Workspace host writes a file to its Task output directory through the sandbox's
 /// workspace tools; Capture returns it and the Worker Host commits it as the Task's output, as for
 /// Cursor.
 async fn claude_keeps_its_remote_task_output(database: String) -> Result<()> {

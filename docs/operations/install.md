@@ -11,7 +11,7 @@ permissions, and work histories, on your repositories. One installation holds ev
 
 Codex runs through an adapter built into `supertag` and needs no Node.js. The installer prints a
 notice when the Node.js on `PATH` can't run them: Claude Code needs Node.js 22.13.0 or later, and
-Cursor, OpenCode, E2B, and Modal a 22.x release from 22.13.0.
+Cursor, OpenCode, and local-vm a 22.x release from 22.13.0.
 
 ## Before you start
 

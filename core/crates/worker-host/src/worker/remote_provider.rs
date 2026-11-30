@@ -72,19 +72,6 @@ pub struct ProviderConfig {
 
 #[derive(Clone)]
 pub enum ProviderAuthority {
-    E2b {
-        api_key: Option<String>,
-        domain: Option<String>,
-        template: Option<String>,
-    },
-    Modal {
-        token_id: String,
-        token_secret: String,
-        endpoint: String,
-        app: String,
-        environment: String,
-        image: Option<String>,
-    },
     /// An operator's own provider (`--workspace-provider`): exactly the named Worker Host
     /// variables pass through, as `(name, value)`, and nothing else.
     Generic { variables: Vec<(String, String)> },
@@ -121,15 +108,6 @@ impl ProviderAuthority {
     /// reads again.
     pub fn variables(&self) -> Vec<String> {
         let names: Vec<&str> = match self {
-            Self::E2b { .. } => vec!["E2B_API_KEY", "E2B_DOMAIN", "SUPERTAG_E2B_TEMPLATE"],
-            Self::Modal { .. } => vec![
-                "MODAL_TOKEN_ID",
-                "MODAL_TOKEN_SECRET",
-                "SUPERTAG_MODAL_WORKSPACE_APP",
-                "MODAL_SERVER_URL",
-                "SUPERTAG_MODAL_WORKSPACE_ENVIRONMENT",
-                "SUPERTAG_MODAL_WORKSPACE_IMAGE",
-            ],
             Self::Generic { variables } => {
                 return variables.iter().map(|(name, _)| name.clone()).collect();
             }
@@ -204,8 +182,7 @@ impl ProviderAuthority {
 }
 
 impl ProviderConfig {
-    /// Whether SuperTag has verified this provider: E2B, Modal, and local-vm are, an operator's own
-    /// is not.
+    /// Whether SuperTag has verified this provider: local-vm is, an operator's own is not.
     pub fn verified(&self) -> bool {
         !matches!(self.authority, ProviderAuthority::Generic { .. })
     }
@@ -213,8 +190,6 @@ impl ProviderConfig {
     /// The provider's name in operator-facing messages.
     pub(crate) fn label(&self) -> &'static str {
         match self.authority {
-            ProviderAuthority::E2b { .. } => "E2B",
-            ProviderAuthority::Modal { .. } => "Modal",
             ProviderAuthority::Generic { .. } => "Workspace provider",
             ProviderAuthority::LocalVm { .. } => "local-vm",
         }
@@ -233,8 +208,6 @@ impl ProviderConfig {
     pub(crate) fn authority_fingerprint(&self) -> String {
         let mut hash = Sha256::new();
         hash.update(match &self.authority {
-            ProviderAuthority::E2b { .. } => b"supertag-e2b-authority-v1\0".as_slice(),
-            ProviderAuthority::Modal { .. } => b"supertag-modal-authority-v1\0".as_slice(),
             ProviderAuthority::Generic { .. } => {
                 b"supertag-workspace-provider-authority-v1\0".as_slice()
             }
@@ -245,28 +218,6 @@ impl ProviderConfig {
             hash.update(value);
         };
         match &self.authority {
-            ProviderAuthority::E2b {
-                domain, api_key, ..
-            } => {
-                add(domain
-                    .as_deref()
-                    .filter(|value| !value.is_empty())
-                    .unwrap_or("e2b.app")
-                    .as_bytes());
-                add(api_key.as_deref().unwrap_or_default().as_bytes());
-            }
-            ProviderAuthority::Modal {
-                token_id,
-                token_secret,
-                endpoint,
-                app,
-                environment,
-                ..
-            } => {
-                for value in [endpoint, token_id, token_secret, app, environment] {
-                    add(value.as_bytes());
-                }
-            }
             // The passed variables are the provider's authority, credentials included.
             ProviderAuthority::Generic { variables } => {
                 add(&(variables.len() as u64).to_be_bytes());
@@ -302,41 +253,6 @@ impl ProviderConfig {
 
     fn configure_environment(&self, command: &mut Command) {
         match &self.authority {
-            ProviderAuthority::E2b {
-                api_key,
-                domain,
-                template,
-            } => {
-                for (name, value) in [
-                    ("E2B_API_KEY", api_key),
-                    ("E2B_DOMAIN", domain),
-                    ("SUPERTAG_E2B_TEMPLATE", template),
-                ] {
-                    if let Some(value) = value {
-                        command.env(name, value);
-                    }
-                }
-            }
-            ProviderAuthority::Modal {
-                token_id,
-                token_secret,
-                endpoint,
-                app,
-                environment,
-                image,
-            } => {
-                command.envs([
-                    ("MODAL_TOKEN_ID", token_id.as_str()),
-                    ("MODAL_TOKEN_SECRET", token_secret.as_str()),
-                    ("MODAL_SERVER_URL", endpoint.as_str()),
-                    ("SUPERTAG_MODAL_WORKSPACE_APP", app.as_str()),
-                    ("SUPERTAG_MODAL_WORKSPACE_ENVIRONMENT", environment.as_str()),
-                    ("MODAL_CONFIG_PATH", "/dev/null"),
-                ]);
-                if let Some(image) = image {
-                    command.env("SUPERTAG_MODAL_WORKSPACE_IMAGE", image);
-                }
-            }
             ProviderAuthority::Generic { variables } => {
                 command.envs(variables.iter().map(|(name, value)| (name, value)));
             }
@@ -1167,7 +1083,7 @@ pub(crate) enum Start {
     Prepared(String),
 }
 
-/// An E2B snapshot or template ID, or a Modal image ID: one printable token.
+/// The provider's own ID for a prepared artifact: one printable token.
 pub(crate) fn validate_artifact(artifact: &str) -> Result<()> {
     ensure!(
         !artifact.is_empty()
@@ -1403,79 +1319,25 @@ mod tests {
     }
 
     #[test]
-    fn provider_authority_binds_credentials_endpoint_and_helper() {
+    fn provider_authority_binds_credentials_and_helper() {
         let original = ProviderConfig {
             executable: "/fixture/provider".into(),
             arguments: vec!["fixture".into()],
-            authority: ProviderAuthority::E2b {
-                api_key: Some("first-test-key".into()),
-                domain: None,
-                template: None,
+            authority: ProviderAuthority::Generic {
+                variables: vec![("FIXTURE_PROVIDER_KEY".into(), "first-test-key".into())],
             },
             codex_version: None,
         };
         let scope = original.authority_fingerprint();
         assert!(valid_sha256(&scope));
         let mut changed = original.clone();
-        if let ProviderAuthority::E2b { domain, .. } = &mut changed.authority {
-            *domain = Some("e2b.app".into());
-        }
-        assert_eq!(changed.authority_fingerprint(), scope);
-        if let ProviderAuthority::E2b { domain, .. } = &mut changed.authority {
-            *domain = Some("fixture.e2b.invalid".into());
-        }
-        assert_ne!(changed.authority_fingerprint(), scope);
-        let mut changed = original.clone();
-        if let ProviderAuthority::E2b { api_key, .. } = &mut changed.authority {
-            *api_key = Some("second-test-key".into());
+        if let ProviderAuthority::Generic { variables } = &mut changed.authority {
+            variables[0].1 = "second-test-key".into();
         }
         assert_ne!(changed.authority_fingerprint(), scope);
         let mut changed = original;
         changed.arguments.push("different-helper".into());
         assert_ne!(changed.authority_fingerprint(), scope);
-    }
-
-    #[test]
-    fn modal_provider_scope_and_environment_are_explicit() {
-        let config = ProviderConfig {
-            executable: "/fixture/provider".into(),
-            arguments: vec![],
-            authority: ProviderAuthority::Modal {
-                token_id: "fixture-token-id".into(),
-                token_secret: "fixture-secret".into(),
-                endpoint: "https://api.modal.com:443".into(),
-                app: "fixture-app".into(),
-                environment: "main".into(),
-                image: None,
-            },
-            codex_version: None,
-        };
-        let scope = config.authority_fingerprint();
-        let mut changed = config.clone();
-        if let ProviderAuthority::Modal { environment, .. } = &mut changed.authority {
-            *environment = "staging".into();
-        }
-        assert_ne!(changed.authority_fingerprint(), scope);
-        let mut changed = config.clone();
-        if let ProviderAuthority::Modal { image, .. } = &mut changed.authority {
-            *image = Some("changed-image".into());
-        }
-        assert_eq!(changed.authority_fingerprint(), scope);
-        let mut command = Command::new(&config.executable);
-        config.configure_environment(&mut command);
-        let environment = command
-            .as_std()
-            .get_envs()
-            .collect::<std::collections::BTreeMap<_, _>>();
-        assert_eq!(
-            environment.get(std::ffi::OsStr::new("MODAL_CONFIG_PATH")),
-            Some(&Some(std::ffi::OsStr::new("/dev/null")))
-        );
-        assert_eq!(
-            environment.get(std::ffi::OsStr::new("MODAL_TOKEN_SECRET")),
-            Some(&Some(std::ffi::OsStr::new("fixture-secret")))
-        );
-        assert!(!environment.contains_key(std::ffi::OsStr::new("E2B_API_KEY")));
     }
     use std::os::unix::fs::PermissionsExt;
     use std::sync::{
@@ -1568,7 +1430,7 @@ mod tests {
             *self.staged.lock().unwrap() = bytes;
             Ok(Response::new(RemoteWorkspaceStageResponse::default()))
         }
-        // The copy transfer is covered through the E2B and Modal provider fixtures.
+        // The copy transfer is covered through the CLI suite's provider fixture.
         async fn stage_copy(
             &self,
             _: Request<Streaming<RemoteWorkspaceCopyUpload>>,
@@ -1767,10 +1629,8 @@ mod tests {
         ProviderConfig {
             executable: "/bin/sh".into(),
             arguments: vec!["-c".into(), "printf '%s' $$ > \"$2/pid\"; /usr/bin/env > \"$2/env\"; /bin/cat > \"$2/bootstrap\"; printf '%s\\n' \"$1\"; exec /bin/sleep 600".into(), "fixture".into(), endpoint.into(), directory.as_os_str().to_owned()],
-            authority: ProviderAuthority::E2b {
-                api_key: Some("synthetic-e2b-key".into()),
-                domain: Some("fixture.invalid".into()),
-                template: Some("fixture-template".into()),
+            authority: ProviderAuthority::Generic {
+                variables: vec![("FIXTURE_PROVIDER_KEY".into(), "synthetic-provider-key".into())],
             },
             codex_version: None,
         }
@@ -1821,20 +1681,12 @@ mod tests {
             assert!(
                 matches!(
                     key,
-                    "PATH"
-                        | "LANG"
-                        | "TMPDIR"
-                        | "E2B_API_KEY"
-                        | "E2B_DOMAIN"
-                        | "SUPERTAG_E2B_TEMPLATE"
-                        | "PWD"
-                        | "SHLVL"
-                        | "_"
+                    "PATH" | "LANG" | "TMPDIR" | "FIXTURE_PROVIDER_KEY" | "PWD" | "SHLVL" | "_"
                 ),
                 "unexpected inherited variable {key}"
             );
         }
-        assert!(env.contains("E2B_API_KEY=synthetic-e2b-key"));
+        assert!(env.contains("FIXTURE_PROVIDER_KEY=synthetic-provider-key"));
         let environment = RemoteWorkspaceEnvironment {
             image: Some("python:3.13-slim".into()),
             dockerfile_commands: vec!["USER nobody".into()],

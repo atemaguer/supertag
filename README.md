@@ -294,7 +294,7 @@ python -m pip install 'supertag==0.3.16'
 | --- | --- |
 | **Coding agents** | Claude Code · Codex · Cursor · OpenCode · OpenAI Agents · [your own harness adapter](docs/guides/harness-adapters.md) |
 | **Where you talk to Tags** | Terminal · [Slack](docs/surfaces/slack.md) · [GitHub](docs/surfaces/github.md) · [Linear](docs/surfaces/linear.md) · [Lark/Feishu](docs/surfaces/lark.md) · [Microsoft Teams](docs/surfaces/teams.md) |
-| **Where work runs** | Laptops · servers · CI runners · cloud VMs · [Modal and E2B sandboxes](docs/guides/workers.md#run-a-harness-in-a-sandbox) for short jobs |
+| **Where work runs** | Laptops · servers · CI runners · cloud VMs · [sandboxes](docs/guides/workers.md#run-a-harness-in-a-sandbox) for short jobs |
 
 ## When to choose SuperTag
 

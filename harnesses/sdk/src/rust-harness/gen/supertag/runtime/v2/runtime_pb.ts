@@ -3860,7 +3860,7 @@ export const RemoteWorkspaceSnapshotRequestSchema: GenMessage<RemoteWorkspaceSna
  */
 export type RemoteWorkspaceSnapshot = Message<"supertag.runtime.v2.RemoteWorkspaceSnapshot"> & {
   /**
-   * The provider's artifact: an E2B snapshot ID or a Modal image ID.
+   * The provider's artifact, such as a snapshot or image ID.
    *
    * @generated from field: string artifact = 1;
    */
@@ -7138,7 +7138,7 @@ export type HarnessExecutionProfile = Message<"supertag.runtime.v2.HarnessExecut
 
   /**
    * With `remote_file_workspace`: the sandbox provider is an operator's own
-   * (`--workspace-provider`), not E2B or Modal. SuperTag has not verified that it keeps a
+   * (`--workspace-provider`), not local-vm. SuperTag has not verified that it keeps a
    * network scope, so placement never gives it a Task with one.
    *
    * @generated from field: bool unverified_workspace_provider = 2000;

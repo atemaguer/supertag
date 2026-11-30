@@ -33,10 +33,9 @@ async fn submit(
         .into_inner())
 }
 
-async fn contract(provider: RemoteWorkspace, name: &str, database: &str) -> Result<()> {
+async fn contract(provider: RemoteWorkspace, database: &str) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let fixture = Fixture::prepare(directory.path()).await?;
-    std::fs::write(fixture.root.join("provider-kind"), name)?;
     let credentials = Credentials::new();
     let mut runtime = Runtime::start(&fixture.root, &credentials, database).await?;
     runtime
@@ -221,15 +220,9 @@ async fn contract(provider: RemoteWorkspace, name: &str, database: &str) -> Resu
 
 database_tests! {
     #[tokio::test]
-    cursor_stages_exact_e2b_task_artifact_inputs;
-    #[tokio::test]
-    cursor_stages_exact_modal_task_artifact_inputs;
+    cursor_stages_exact_remote_task_artifact_inputs;
 }
 
-async fn cursor_stages_exact_e2b_task_artifact_inputs(database: String) -> Result<()> {
-    Box::pin(contract(RemoteWorkspace::E2b, "e2b", &database)).await
-}
-
-async fn cursor_stages_exact_modal_task_artifact_inputs(database: String) -> Result<()> {
-    Box::pin(contract(RemoteWorkspace::Modal, "modal", &database)).await
+async fn cursor_stages_exact_remote_task_artifact_inputs(database: String) -> Result<()> {
+    Box::pin(contract(RemoteWorkspace::Generic, &database)).await
 }

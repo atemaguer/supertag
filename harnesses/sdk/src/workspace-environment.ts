@@ -110,7 +110,7 @@ export interface WorkspaceDefinition {
 export interface PreparedWorkspace {
   /** `sha256:` digest of the definition's cache key; see {@link preparedWorkspaceDigest}. */
   readonly digest: string;
-  /** The provider that owns the artifact, such as `local`, `e2b`, or `modal`. */
+  /** The provider that owns the artifact, such as `local`. */
   readonly provider: string;
   /** Provider-native artifact: a worktree path, template name, or image ID. */
   readonly artifact: string;

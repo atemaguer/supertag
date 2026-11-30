@@ -378,7 +378,7 @@ async fn git_policies(
     Ok(())
 }
 
-async fn contract(provider: RemoteWorkspace, name: &str, database: &str) -> Result<()> {
+async fn contract(provider: RemoteWorkspace, database: &str) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let mut fixture = Fixture::prepare(directory.path()).await?;
     std::fs::write(
@@ -406,7 +406,6 @@ async fn contract(provider: RemoteWorkspace, name: &str, database: &str) -> Resu
         ],
     )
     .await?;
-    std::fs::write(fixture.root.join("provider-kind"), name)?;
     let credentials = Credentials::new();
     let mut runtime = Runtime::start(&fixture.root, &credentials, database).await?;
     runtime
@@ -430,15 +429,9 @@ async fn contract(provider: RemoteWorkspace, name: &str, database: &str) -> Resu
 
 database_tests! {
     #[tokio::test]
-    cursor_freezes_e2b_outputs_before_provider_stop;
-    #[tokio::test]
-    cursor_freezes_modal_outputs_before_provider_stop;
+    cursor_freezes_remote_outputs_before_provider_stop;
 }
 
-async fn cursor_freezes_e2b_outputs_before_provider_stop(database: String) -> Result<()> {
-    Box::pin(contract(RemoteWorkspace::E2b, "e2b", &database)).await
-}
-
-async fn cursor_freezes_modal_outputs_before_provider_stop(database: String) -> Result<()> {
-    Box::pin(contract(RemoteWorkspace::Modal, "modal", &database)).await
+async fn cursor_freezes_remote_outputs_before_provider_stop(database: String) -> Result<()> {
+    Box::pin(contract(RemoteWorkspace::Generic, &database)).await
 }

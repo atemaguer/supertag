@@ -374,7 +374,7 @@ The Task Attempt's [Worker](../reference/glossary.md#worker), the process that r
 snapshots never contain the data. The Volume credential never leaves the Worker's process. A copy is
 refused when it passes its `maxBytes`, when one Task Attempt's copies together pass 20 GiB, or when
 it holds more than 10,000 files, symbolic links, or files with another hard link. A Cursor Task in
-an E2B or Modal Workspace receives only the files, uploaded to `volumes/<digest>/<name>` inside
+a remote Workspace receives only the files, uploaded to `volumes/<digest>/<name>` inside
 its checkout; the sandbox image needs `python3`.
 
 After a successful Task Attempt, its Worker writes a read-write copy's changed and created
@@ -397,9 +397,9 @@ supertag tag put builder --instructions "Implement bounded changes with tests." 
 
 The Worker reads `.mcp.json` from the Task's base commit, not from a Task's changes.
 
-## Run in E2B or Modal sandboxes
+## Run in sandboxes
 
-A host can keep Cursor and Claude Code Tasks' checkouts in an E2B or Modal sandbox while the
+A host can keep Cursor and Claude Code Tasks' checkouts in a sandbox while the
 harness stays on the host. A repository's `.devcontainer` settings choose the sandbox's image and setup. See
 [Run a harness in a sandbox](workers.md#run-a-harness-in-a-sandbox).
 
@@ -430,7 +430,7 @@ gets at most two replacements; after a third stop, the turn fails.
 - Git LFS is refused with a clear error: keep large files in a Volume.
 - A submodule is an empty directory in a Task's checkout, and no delivery changes the commit it
   pins. `setup` cannot fill one: the Task's checkout starts with it empty again.
-- A Task in an E2B or Modal sandbox needs a repository with its whole history and no submodules.
+- A Task in your own provider's sandbox needs a repository with its whole history and no submodules.
   So does a remote Workspace's git server, for the history.
 - `merge` lands only a Work Session, when its work is reported done; a conversation's own Session
   never merges, so use `branch` for it.

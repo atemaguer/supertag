@@ -1,5 +1,5 @@
-//! Workspace Volume copies for Cursor: a local Worker Host and the E2B and Modal
-//! provider fixtures. The Worker Host stages each copy on the host, a remote
+//! Workspace Volume copies for Cursor: a local Worker Host and the remote
+//! provider fixture. The Worker Host stages each copy on the host, a remote
 //! Workspace receives only its files through the provider SDK's own copy code,
 //! and read-write changes are written back.
 use super::*;
@@ -138,18 +138,6 @@ async fn contract(
 ) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let fixture = Fixture::prepare(directory.path()).await?;
-    if let Some(provider) = provider {
-        std::fs::write(
-            fixture.root.join("provider-kind"),
-            match provider {
-                RemoteWorkspace::E2b => "e2b",
-                RemoteWorkspace::Modal => "modal",
-                RemoteWorkspace::Generic => {
-                    unreachable!("only the round trip runs your own provider")
-                }
-            },
-        )?;
-    }
     let read_only = fixture.root.join("volume-ro");
     let file_rw = fixture.root.join("volume-rw");
     std::fs::create_dir_all(read_only.join("nested"))?;
@@ -271,27 +259,15 @@ async fn contract(
             .env("WSCOPY_ACCESS_KEY_ID", S3_ACCESS_KEY)
             .env("WSCOPY_SECRET_ACCESS_KEY", S3_SECRET)
             .env("WSCOPY_SESSION_TOKEN", S3_TOKEN);
-        if let Some(provider) = provider {
-            let (provider_flag, argument_flag) = match provider {
-                RemoteWorkspace::E2b => {
-                    ("--e2b-workspace-provider", "--e2b-workspace-provider-arg")
-                }
-                RemoteWorkspace::Modal => (
-                    "--modal-workspace-provider",
-                    "--modal-workspace-provider-arg",
-                ),
-                RemoteWorkspace::Generic => {
-                    unreachable!("only the round trip runs your own provider")
-                }
-            };
+        if let Some(RemoteWorkspace::Generic) = provider {
             worker
-                .arg(provider_flag)
+                .arg("--workspace-provider")
                 .arg(&fixture.node)
-                .arg(argument_flag)
+                .arg("--workspace-provider-arg")
                 .arg(fixture.root.join("remote-provider.mjs"))
-                .env("E2B_API_KEY", "synthetic-e2b-provider-key")
-                .env("E2B_DOMAIN", "fixture.e2b.invalid")
-                .env("SUPERTAG_E2B_TEMPLATE", "fixture-template");
+                .arg("--workspace-provider-env")
+                .arg("FIXTURE_PROVIDER_TOKEN")
+                .env("FIXTURE_PROVIDER_TOKEN", "synthetic-generic-provider-token");
         }
         worker
     };
@@ -518,40 +494,31 @@ database_tests! {
     #[tokio::test]
     cursor_local_workspace_copies_are_read_and_written_back;
     #[tokio::test]
-    cursor_e2b_workspace_copies_are_staged_and_written_back;
+    cursor_remote_workspace_copies_are_staged_and_written_back;
     #[tokio::test]
-    cursor_modal_workspace_copies_are_staged_and_written_back;
-    #[tokio::test]
-    cursor_e2b_s3_workspace_copies_keep_their_keys_on_the_host;
+    cursor_remote_s3_workspace_copies_keep_their_keys_on_the_host;
 }
 
 async fn cursor_local_workspace_copies_are_read_and_written_back(database: String) -> Result<()> {
     Box::pin(contract(None, ReadWrite::File, &database)).await
 }
 
-async fn cursor_e2b_workspace_copies_are_staged_and_written_back(database: String) -> Result<()> {
-    Box::pin(contract(
-        Some(RemoteWorkspace::E2b),
-        ReadWrite::File,
-        &database,
-    ))
-    .await
-}
-
-async fn cursor_modal_workspace_copies_are_staged_and_written_back(database: String) -> Result<()> {
-    Box::pin(contract(
-        Some(RemoteWorkspace::Modal),
-        ReadWrite::File,
-        &database,
-    ))
-    .await
-}
-
-async fn cursor_e2b_s3_workspace_copies_keep_their_keys_on_the_host(
+async fn cursor_remote_workspace_copies_are_staged_and_written_back(
     database: String,
 ) -> Result<()> {
     Box::pin(contract(
-        Some(RemoteWorkspace::E2b),
+        Some(RemoteWorkspace::Generic),
+        ReadWrite::File,
+        &database,
+    ))
+    .await
+}
+
+async fn cursor_remote_s3_workspace_copies_keep_their_keys_on_the_host(
+    database: String,
+) -> Result<()> {
+    Box::pin(contract(
+        Some(RemoteWorkspace::Generic),
         ReadWrite::S3,
         &database,
     ))

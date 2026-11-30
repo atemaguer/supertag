@@ -653,7 +653,7 @@ mod tests {
         let directory = snapshot(&config);
         let names = BTreeSet::from(["docs", "script", "tools"]);
         let sandboxed =
-            WorkspaceMcp::resolve(directory.path(), &names, variables, Some("E2B")).unwrap();
+            WorkspaceMcp::resolve(directory.path(), &names, variables, Some("local-vm")).unwrap();
         for (name, command) in [
             ("tools", vec!["node", "mcp-server.js"]),
             ("script", vec!["./bin/server.sh"]),
@@ -687,13 +687,13 @@ mod tests {
                 read.set(true);
                 variables(name)
             },
-            Some("Modal"),
+            Some("local-vm"),
         )
         .err()
         .unwrap()
         .to_string();
         assert!(
-            error.contains("Workspace MCP server db references host credential SUPERTAG_MCP_ABSENT, SUPERTAG_MCP_TOKEN in its env, but Modal runs Workspace stdio servers inside the Task's sandbox"),
+            error.contains("Workspace MCP server db references host credential SUPERTAG_MCP_ABSENT, SUPERTAG_MCP_TOKEN in its env, but local-vm runs Workspace stdio servers inside the Task's sandbox"),
             "{error}"
         );
         assert!(!error.contains("workspace-token-value-81c2"));

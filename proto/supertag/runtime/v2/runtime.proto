@@ -1452,7 +1452,7 @@ message RemoteWorkspaceEgress {
 message RemoteWorkspaceSnapshotRequest {}
 
 message RemoteWorkspaceSnapshot {
-  // The provider's artifact: an E2B snapshot ID or a Modal image ID.
+  // The provider's artifact, such as a snapshot or image ID.
   string artifact = 1;
 }
 
@@ -2452,7 +2452,7 @@ message HarnessExecutionProfile {
   // socat), which sends sandboxed commands' traffic only to the egress proxy.
   bool network_sandbox = 1901;
   // With `remote_file_workspace`: the sandbox provider is an operator's own
-  // (`--workspace-provider`), not E2B or Modal. SuperTag has not verified that it keeps a
+  // (`--workspace-provider`), not local-vm. SuperTag has not verified that it keeps a
   // network scope, so placement never gives it a Task with one.
   bool unverified_workspace_provider = 2000;
   // This host's remote Workspace provider relays sandbox traffic to the Attempt's egress proxy,

@@ -27,8 +27,6 @@ PACKAGES = {
     "claude-code": "@supertag/worker-claude-code",
     "cursor": "@supertag/worker-cursor",
     "opencode": "@supertag/worker-opencode",
-    "e2b": "@supertag/worker-environment-e2b",
-    "modal": "@supertag/worker-environment-modal",
     "local-vm": "@supertag/worker-environment-local-vm",
 }
 HARNESS_BRIDGES = {"claude-code", "cursor", "opencode"}
@@ -41,8 +39,6 @@ STARTUP_ERRORS = {
     "claude-code": "Claude adapter could not complete its execution safely.",
     "cursor": "Cursor adapter could not complete its execution safely.",
     "opencode": "OpenCode adapter could not complete its execution safely.",
-    "e2b": "SuperTag E2B Workspace provider stopped after an error.",
-    "modal": "SuperTag Modal Workspace provider stopped after an error.",
     "local-vm": "SuperTag local-vm Workspace provider stopped after an error.",
 }
 BUNDLER = Path("scripts/bundle-node-bridge.mjs")
@@ -54,15 +50,10 @@ SECONDARY_ENTRIES = {"cursor": ("dist/runner.js", "dist/stop-watchdog-main.js")}
 # - The Claude Agent SDK and Cursor's SDK are proprietary, so they ship as published. Cursor's
 #   also looks for its platform package (cursorsandbox, rg and native modules) by walking up
 #   from its own file.
-# - e2b imports undici, glob and tar by name when it first needs them.
-# - modal's gRPC library reads .proto files beside its code, and its CBOR decoder loads a native
-#   module from a platform package.
 # Everything else a bridge imports is inside its bundled files.
 EXTERNAL = {
     "claude-code": ("@anthropic-ai/claude-agent-sdk",),
     "cursor": ("@cursor/sdk",),
-    "e2b": ("e2b",),
-    "modal": ("modal",),
 }
 # The Agent SDK's platform packages each hold a whole Claude Code executable; the bridge runs the
 # user's installed claude instead, so they are never staged.

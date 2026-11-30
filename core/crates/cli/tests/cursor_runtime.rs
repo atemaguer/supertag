@@ -71,8 +71,6 @@ mod shared_command_runtime;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RemoteWorkspace {
-    E2b,
-    Modal,
     /// An operator's own provider, through `--workspace-provider`.
     Generic,
 }
@@ -415,7 +413,7 @@ impl<'a> Runtime<'a> {
             fixture,
             label,
             allow_commands,
-            remote.then_some(RemoteWorkspace::E2b),
+            remote.then_some(RemoteWorkspace::Generic),
         )
     }
 
@@ -448,32 +446,17 @@ impl<'a> Runtime<'a> {
             command.arg("--allow-unsandboxed-commands");
         }
         if let Some(remote) = remote {
-            let (provider_flag, argument_flag) = match remote {
-                RemoteWorkspace::E2b => {
-                    ("--e2b-workspace-provider", "--e2b-workspace-provider-arg")
-                }
-                RemoteWorkspace::Modal => (
-                    "--modal-workspace-provider",
-                    "--modal-workspace-provider-arg",
-                ),
-                RemoteWorkspace::Generic => {
-                    // Only the named variable reaches the provider, never the decoy beside it.
-                    command
-                        .arg("--workspace-provider-env")
-                        .arg("FIXTURE_PROVIDER_TOKEN")
-                        .env("FIXTURE_PROVIDER_TOKEN", "synthetic-generic-provider-token")
-                        .env("FIXTURE_PROVIDER_DECOY_SECRET", "must-not-pass");
-                    ("--workspace-provider", "--workspace-provider-arg")
-                }
-            };
+            let RemoteWorkspace::Generic = remote;
+            // Only the named variable reaches the provider, never the decoy beside it.
             command
-                .arg(provider_flag)
+                .arg("--workspace-provider-env")
+                .arg("FIXTURE_PROVIDER_TOKEN")
+                .env("FIXTURE_PROVIDER_TOKEN", "synthetic-generic-provider-token")
+                .env("FIXTURE_PROVIDER_DECOY_SECRET", "must-not-pass")
+                .arg("--workspace-provider")
                 .arg(&fixture.node)
-                .arg(argument_flag)
-                .arg(fixture.root.join("remote-provider.mjs"))
-                .env("E2B_API_KEY", "synthetic-e2b-provider-key")
-                .env("E2B_DOMAIN", "fixture.e2b.invalid")
-                .env("SUPERTAG_E2B_TEMPLATE", "fixture-template");
+                .arg("--workspace-provider-arg")
+                .arg(fixture.root.join("remote-provider.mjs"));
         }
         command
     }
@@ -510,17 +493,6 @@ impl<'a> Runtime<'a> {
             .env("CURSOR_API_KEY", PROVIDER_KEY)
             .env("OPENAI_API_KEY", "unrelated-provider-key")
             .env("ANTHROPIC_API_KEY", "unrelated-anthropic-key")
-            .env("MODAL_TOKEN_ID", "synthetic-modal-token-id")
-            .env("MODAL_TOKEN_SECRET", "synthetic-modal-token-secret")
-            .env("MODAL_SERVER_URL", "https://fixture.modal.invalid:443")
-            .env("MODAL_CONFIG_PATH", "/fixture/untrusted-modal-profile")
-            .env("MODAL_ENVIRONMENT", "unrelated-modal-profile")
-            .env("SUPERTAG_MODAL_WORKSPACE_APP", "fixture-modal-app")
-            .env(
-                "SUPERTAG_MODAL_WORKSPACE_ENVIRONMENT",
-                "fixture-modal-environment",
-            )
-            .env("SUPERTAG_MODAL_WORKSPACE_IMAGE", "fixture-modal-image")
             .env("NODE_OPTIONS", "--invalid-fixture-option")
             .env("PYTHONPATH", "unrelated-python-path")
             .env(
@@ -673,10 +645,6 @@ database_tests! {
     #[tokio::test]
     cursor_shared_execution_reopens_the_fixed_root_and_revokes_each_access;
     #[tokio::test]
-    cursor_remote_workspace_delivers_and_resumes_from_the_approved_head;
-    #[tokio::test]
-    cursor_modal_workspace_delivers_and_resumes_with_isolated_provider_credentials;
-    #[tokio::test]
     cursor_own_workspace_provider_delivers_and_resumes_with_only_named_variables;
     #[tokio::test]
     cursor_streams_scoped_tools_and_resumes_after_services_restart;
@@ -691,15 +659,11 @@ database_tests! {
     #[tokio::test]
     cursor_remote_lost_allocation_ack_keeps_work_fenced_until_absence_is_confirmed;
     #[tokio::test]
-    cursor_e2b_workspace_runs_stdio_mcp_in_the_sandbox_from_the_trusted_copy;
-    #[tokio::test]
-    cursor_modal_workspace_runs_stdio_mcp_in_the_sandbox_from_the_trusted_copy;
+    cursor_remote_workspace_runs_stdio_mcp_in_the_sandbox_from_the_trusted_copy;
     #[tokio::test]
     cursor_remote_workspace_refuses_a_stdio_mcp_credential_before_any_provider_call;
     #[tokio::test]
-    cursor_e2b_workspace_builds_and_sets_up_the_trusted_devcontainer;
-    #[tokio::test]
-    cursor_modal_workspace_builds_and_sets_up_the_trusted_devcontainer;
+    cursor_remote_workspace_builds_and_sets_up_the_trusted_devcontainer;
     #[tokio::test]
     cursor_remote_workspace_refuses_a_nonliteral_dockerfile_user_before_any_provider_call;
     #[tokio::test]
@@ -716,7 +680,7 @@ database_tests! {
     cursor_remote_sandbox_prepared_before_launch_is_replaced_from_the_starting_files;
 }
 
-/// A Cursor Task with `commands:execute` on an E2B host: the host never takes
+/// A Cursor Task with `commands:execute` on a remote Workspace host: the host never takes
 /// `--allow-unsandboxed-commands`, the provider receives the action, the command tool runs in the
 /// sandbox and its write is delivered.
 async fn cursor_remote_workspace_runs_commands_in_the_sandbox_without_the_unsandboxed_opt_in(
@@ -724,7 +688,6 @@ async fn cursor_remote_workspace_runs_commands_in_the_sandbox_without_the_unsand
 ) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let fixture = Fixture::prepare(directory.path()).await?;
-    std::fs::write(fixture.root.join("provider-kind"), "e2b")?;
     let credentials = Credentials::new();
     let mut runtime = Runtime::start(&fixture.root, &credentials, &database).await?;
     runtime
@@ -741,7 +704,7 @@ async fn cursor_remote_workspace_runs_commands_in_the_sandbox_without_the_unsand
             &fixture,
             "remote-command",
             false,
-            Some(RemoteWorkspace::E2b),
+            Some(RemoteWorkspace::Generic),
         )?,
         &fixture,
     )
@@ -964,18 +927,6 @@ async fn cursor_shared_execution_reopens_the_fixed_root_and_revokes_each_access(
     Ok(())
 }
 
-async fn cursor_remote_workspace_delivers_and_resumes_from_the_approved_head(
-    database: String,
-) -> Result<()> {
-    remote_workspace_round_trip(RemoteWorkspace::E2b, &database).await
-}
-
-async fn cursor_modal_workspace_delivers_and_resumes_with_isolated_provider_credentials(
-    database: String,
-) -> Result<()> {
-    remote_workspace_round_trip(RemoteWorkspace::Modal, &database).await
-}
-
 /// An operator's own provider (`--workspace-provider`) gets only the variable it names (the
 /// fixture provider refuses any other), and its host advertises it as unverified.
 async fn cursor_own_workspace_provider_delivers_and_resumes_with_only_named_variables(
@@ -984,16 +935,10 @@ async fn cursor_own_workspace_provider_delivers_and_resumes_with_only_named_vari
     remote_workspace_round_trip(RemoteWorkspace::Generic, &database).await
 }
 
-async fn cursor_e2b_workspace_runs_stdio_mcp_in_the_sandbox_from_the_trusted_copy(
+async fn cursor_remote_workspace_runs_stdio_mcp_in_the_sandbox_from_the_trusted_copy(
     database: String,
 ) -> Result<()> {
-    sandbox_mcp(RemoteWorkspace::E2b, &database).await
-}
-
-async fn cursor_modal_workspace_runs_stdio_mcp_in_the_sandbox_from_the_trusted_copy(
-    database: String,
-) -> Result<()> {
-    sandbox_mcp(RemoteWorkspace::Modal, &database).await
+    sandbox_mcp(&database).await
 }
 
 /// A dependency-free stdio MCP server. `read_marker` reports `marker.txt` in its working
@@ -1057,18 +1002,10 @@ async fn commit_mcp(fixture: &mut Fixture) -> Result<()> {
 /// the sandbox, from the provider's trusted copy of the base commit beside the checkout, with no
 /// Worker Host variable, behind the Worker Host's grants and approvals. The Task's own edits to
 /// the server, its marker, and `.mcp.json` change nothing it runs.
-async fn sandbox_mcp(provider: RemoteWorkspace, database: &str) -> Result<()> {
+async fn sandbox_mcp(database: &str) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let mut fixture = Fixture::prepare(directory.path()).await?;
     commit_mcp(&mut fixture).await?;
-    std::fs::write(
-        fixture.root.join("provider-kind"),
-        match provider {
-            RemoteWorkspace::E2b => "e2b",
-            RemoteWorkspace::Modal => "modal",
-            RemoteWorkspace::Generic => unreachable!("only the round trip runs your own provider"),
-        },
-    )?;
     let credentials = Credentials::new();
     let mut runtime = Runtime::start(&fixture.root, &credentials, database).await?;
     runtime
@@ -1097,21 +1034,13 @@ async fn sandbox_mcp(provider: RemoteWorkspace, database: &str) -> Result<()> {
         .arg(WORKSPACE)
         .arg("--workspace-source")
         .arg(&fixture.source)
-        .arg(match provider {
-            RemoteWorkspace::E2b => "--e2b-workspace-provider",
-            RemoteWorkspace::Modal => "--modal-workspace-provider",
-            RemoteWorkspace::Generic => unreachable!("only the round trip runs your own provider"),
-        })
+        .arg("--workspace-provider")
         .arg(&fixture.node)
-        .arg(match provider {
-            RemoteWorkspace::E2b => "--e2b-workspace-provider-arg",
-            RemoteWorkspace::Modal => "--modal-workspace-provider-arg",
-            RemoteWorkspace::Generic => unreachable!("only the round trip runs your own provider"),
-        })
+        .arg("--workspace-provider-arg")
         .arg(fixture.root.join("remote-provider.mjs"))
-        .env("E2B_API_KEY", "synthetic-e2b-provider-key")
-        .env("E2B_DOMAIN", "fixture.e2b.invalid")
-        .env("SUPERTAG_E2B_TEMPLATE", "fixture-template")
+        .arg("--workspace-provider-env")
+        .arg("FIXTURE_PROVIDER_TOKEN")
+        .env("FIXTURE_PROVIDER_TOKEN", "synthetic-generic-provider-token")
         .env("SUPERTAG_MCP_CANARY", "host-canary")
         .env("GITHUB_TOKEN", "host-canary");
     worker_finished(worker.spawn()?, &fixture).await?;
@@ -1230,20 +1159,20 @@ async fn cursor_remote_workspace_refuses_a_stdio_mcp_credential_before_any_provi
         .arg(WORKSPACE)
         .arg("--workspace-source")
         .arg(&fixture.source)
-        .arg("--e2b-workspace-provider")
+        .arg("--workspace-provider")
         .arg(&fixture.node)
-        .arg("--e2b-workspace-provider-arg")
+        .arg("--workspace-provider-arg")
         .arg(fixture.root.join("remote-provider.mjs"))
-        .env("E2B_API_KEY", "synthetic-e2b-provider-key")
-        .env("E2B_DOMAIN", "fixture.e2b.invalid")
-        .env("SUPERTAG_E2B_TEMPLATE", "fixture-template")
+        .arg("--workspace-provider-env")
+        .arg("FIXTURE_PROVIDER_TOKEN")
+        .env("FIXTURE_PROVIDER_TOKEN", "synthetic-generic-provider-token")
         .env("SUPERTAG_MCP_DB_TOKEN", "db-canary-token");
     worker_finished(worker.spawn()?, &fixture).await?;
     let task = runtime.task(&task.task_id).await?;
     assert_eq!(task.state(), TaskState::Failed, "{task:?}");
     let result = task.result.clone().unwrap_or_default();
     assert!(
-        result.contains("Workspace MCP server db references host credential SUPERTAG_MCP_DB_TOKEN in its env, but E2B runs Workspace stdio servers inside the Task's sandbox"),
+        result.contains("Workspace MCP server db references host credential SUPERTAG_MCP_DB_TOKEN in its env, but Workspace provider runs Workspace stdio servers inside the Task's sandbox"),
         "{result}"
     );
     assert!(!result.contains("db-canary-token"), "{result}");
@@ -1272,23 +1201,17 @@ async fn commit_devcontainer(fixture: &mut Fixture, json: &Value, dockerfile: &s
     Ok(())
 }
 
-async fn cursor_e2b_workspace_builds_and_sets_up_the_trusted_devcontainer(
+async fn cursor_remote_workspace_builds_and_sets_up_the_trusted_devcontainer(
     database: String,
 ) -> Result<()> {
-    remote_devcontainer(RemoteWorkspace::E2b, &database).await
-}
-
-async fn cursor_modal_workspace_builds_and_sets_up_the_trusted_devcontainer(
-    database: String,
-) -> Result<()> {
-    remote_devcontainer(RemoteWorkspace::Modal, &database).await
+    remote_devcontainer(&database).await
 }
 
 /// The base commit's devcontainer becomes the sandbox: its Dockerfile on the registry image, the
 /// Dockerfile's last USER as the image's user (so it owns the checkout and the trusted MCP copy),
 /// and all three lifecycle commands in the checkout after staging, with `${workspaceFolder}`
 /// naming the provider's checkout. Setup output the repository ignores is never delivered.
-async fn remote_devcontainer(provider: RemoteWorkspace, database: &str) -> Result<()> {
+async fn remote_devcontainer(database: &str) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let mut fixture = Fixture::prepare(directory.path()).await?;
     commit_devcontainer(
@@ -1305,14 +1228,6 @@ async fn remote_devcontainer(provider: RemoteWorkspace, database: &str) -> Resul
         "ARG PY=3.12\nFROM python:${PY}-slim\nRUN true\nUSER root\nUSER nobody\n",
     )
     .await?;
-    std::fs::write(
-        fixture.root.join("provider-kind"),
-        match provider {
-            RemoteWorkspace::E2b => "e2b",
-            RemoteWorkspace::Modal => "modal",
-            RemoteWorkspace::Generic => unreachable!("only the round trip runs your own provider"),
-        },
-    )?;
     let credentials = Credentials::new();
     let mut runtime = Runtime::start(&fixture.root, &credentials, database).await?;
     runtime
@@ -1324,7 +1239,12 @@ async fn remote_devcontainer(provider: RemoteWorkspace, database: &str) -> Resul
         )
         .await?;
     let task = runtime.submit(TAG, "remote-first").await?;
-    let worker = runtime.worker_with_remote(&fixture, "remote-first", false, Some(provider))?;
+    let worker = runtime.worker_with_remote(
+        &fixture,
+        "remote-first",
+        false,
+        Some(RemoteWorkspace::Generic),
+    )?;
     runtime
         .wait_stream(&fixture, &task.task_id, "remote-first")
         .await?;
@@ -1427,7 +1347,7 @@ async fn remote_task(
 ) -> Result<Task> {
     let task = runtime.submit_in(TAG, session, "remote-first").await?;
     let mut worker =
-        runtime.worker_with_remote(fixture, label, false, Some(RemoteWorkspace::E2b))?;
+        runtime.worker_with_remote(fixture, label, false, Some(RemoteWorkspace::Generic))?;
     let finished: std::process::ExitStatus = timeout(WAIT, async {
         loop {
             for entry in fixture.trace()? {
@@ -1627,7 +1547,7 @@ async fn cursor_remote_cleanup_failure_reaches_the_task_report_redacted(
             &fixture,
             "cleanup-failure",
             false,
-            Some(RemoteWorkspace::E2b),
+            Some(RemoteWorkspace::Generic),
         )
         .env("FIXTURE_HOST_ONLY_TOKEN", "operation")
         .spawn()?;
@@ -1665,7 +1585,7 @@ async fn cursor_remote_cleanup_failure_reaches_the_task_report_redacted(
     );
     // The provider's credential-bearing failure text never crossed the transport.
     assert!(
-        !reasons.contains("synthetic-e2b-provider-key")
+        !reasons.contains("synthetic-generic-provider-token")
             && !reasons.contains("url-password-4242")
             && !reasons.contains("Stop refused"),
         "{reasons}"
@@ -1705,8 +1625,12 @@ async fn cursor_reply_reaches_the_fenced_task_from_a_restarted_worklets_journal(
         .await?;
     let task = runtime.submit(TAG, MODE).await?;
     let host = |runtime: &Runtime<'_>| {
-        let mut command =
-            runtime.remote_worker_command(&fixture, "restart", false, Some(RemoteWorkspace::E2b));
+        let mut command = runtime.remote_worker_command(
+            &fixture,
+            "restart",
+            false,
+            Some(RemoteWorkspace::Generic),
+        );
         command
             .env("SUPERTAG_TEST_DROP_HARNESS_FINISHED", "1")
             .env(CRASH_POINT_ENV, "worker-host.finalizing.journaled")
@@ -1800,7 +1724,7 @@ async fn cursor_remote_workspace_refuses_a_nonliteral_dockerfile_user_before_any
         .await?;
     let task = runtime.submit(TAG, "remote-first").await?;
     worker_finished(
-        runtime.worker_with_remote(&fixture, "refused", false, Some(RemoteWorkspace::E2b))?,
+        runtime.worker_with_remote(&fixture, "refused", false, Some(RemoteWorkspace::Generic))?,
         &fixture,
     )
     .await?;
@@ -1822,12 +1746,6 @@ async fn cursor_remote_workspace_refuses_a_nonliteral_dockerfile_user_before_any
 async fn remote_workspace_round_trip(provider: RemoteWorkspace, database: &str) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let fixture = Fixture::prepare(directory.path()).await?;
-    let provider_name = match provider {
-        RemoteWorkspace::E2b => "e2b",
-        RemoteWorkspace::Modal => "modal",
-        RemoteWorkspace::Generic => "generic",
-    };
-    std::fs::write(fixture.root.join("provider-kind"), provider_name)?;
     let credentials = Credentials::new();
     let mut runtime = Runtime::start(&fixture.root, &credentials, database).await?;
     runtime
@@ -1899,7 +1817,7 @@ async fn remote_workspace_round_trip(provider: RemoteWorkspace, database: &str) 
             bytes.as_slice(),
         )?;
         ensure!(profile.remote_file_workspace);
-        ensure!(profile.unverified_workspace_provider == (provider == RemoteWorkspace::Generic));
+        ensure!(profile.unverified_workspace_provider);
     }
     let during_stop = runtime.task(&first.task_id).await?;
     assert_eq!(during_stop.state(), TaskState::Running);
@@ -1983,7 +1901,7 @@ async fn remote_workspace_round_trip(provider: RemoteWorkspace, database: &str) 
     assert_eq!(stages[1]["startCommit"], first_delivery.head_commit);
     assert_eq!(stages[1]["before"], "first-turn-content\n");
     for (allocation, task) in allocations.iter().zip([&first, &second]) {
-        assert_eq!(allocation["provider"], provider_name);
+        assert_eq!(allocation["provider"], "generic");
         assert_eq!(allocation["owner"]["taskId"], task.task_id);
         assert_eq!(
             allocation["owner"]["attemptId"],
@@ -2359,7 +2277,9 @@ async fn cursor_remote_lost_allocation_ack_keeps_work_fenced_until_absence_is_co
             "unexpected remote recovery error: {error}; provider: {:?}",
             fixture.provider_trace()?
         );
-        ensure!(!error.contains(PROVIDER_KEY) && !error.contains("synthetic-e2b-provider-key"));
+        ensure!(
+            !error.contains(PROVIDER_KEY) && !error.contains("synthetic-generic-provider-token")
+        );
     }
     // The Harness starts while its sandbox is prepared, so the model does not wait for it, but
     // no tool reached a sandbox whose allocation was never confirmed.
@@ -2482,7 +2402,7 @@ async fn cursor_remote_sandbox_prepared_before_launch_is_replaced_from_the_start
         &fixture,
         "sandbox-lost-early",
         false,
-        Some(RemoteWorkspace::E2b),
+        Some(RemoteWorkspace::Generic),
     )?;
     let output = timeout(WAIT, worker.wait_with_output()).await??;
     ensure!(
@@ -2556,8 +2476,12 @@ async fn cursor_remote_sandbox_lost_mid_turn_is_replaced_from_the_starting_files
     let replaced = runtime
         .submit_in(TAG, "sandbox-lost", "remote-sandbox-lost")
         .await?;
-    let worker =
-        runtime.worker_with_remote(&fixture, "sandbox-lost", false, Some(RemoteWorkspace::E2b))?;
+    let worker = runtime.worker_with_remote(
+        &fixture,
+        "sandbox-lost",
+        false,
+        Some(RemoteWorkspace::Generic),
+    )?;
     let output = timeout(WAIT, worker.wait_with_output()).await??;
     ensure!(
         output.status.success(),
@@ -2601,7 +2525,7 @@ async fn cursor_remote_sandbox_lost_mid_turn_is_replaced_from_the_starting_files
         &fixture,
         "sandbox-lost-thrice",
         false,
-        Some(RemoteWorkspace::E2b),
+        Some(RemoteWorkspace::Generic),
     )?;
     let _ = timeout(WAIT, worker.wait_with_output()).await??;
     let failed = runtime.task(&failed.task_id).await?;

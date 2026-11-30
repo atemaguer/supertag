@@ -91,16 +91,16 @@ class NativeReleaseContracts(unittest.TestCase):
                 release.check_provider_version(self.stage / "supertag-shared-execution", "0.1.0")
 
     def test_provider_entries_come_from_private_environment_packages(self):
-        for kind in ("modal", "e2b"):
-            self.assertEqual(compiled_entry(kind).as_posix(), "dist/rust-provider/main.js")
-            self.assertEqual(entry_for(kind).as_posix(), "main.js")
-            self.assertEqual(source_for(Path("source"), kind), Path("source/harnesses/environments") / kind)
+        kind = "local-vm"
+        self.assertEqual(compiled_entry(kind).as_posix(), "dist/rust-provider/main.js")
+        self.assertEqual(entry_for(kind).as_posix(), "main.js")
+        self.assertEqual(source_for(Path("source"), kind), Path("source/harnesses/environments") / kind)
         self.assertEqual(compiled_entry("cursor").as_posix(), "dist/rust-adapter/entry.js")
         self.assertEqual(staged_entries()["cursor"], "node-bridges/cursor/entry.js")
         self.assertEqual(staged_entries()["local-vm"], "node-bridges/local-vm/main.js")
 
     def test_missing_provider_entry_fails_before_publication(self):
-        (self.stage / "node-bridges/modal" / entry_for("modal")).unlink()
+        (self.stage / "node-bridges/local-vm" / entry_for("local-vm")).unlink()
         with self.assertRaisesRegex(ArchiveError, "missing a required file"):
             self.package()
         self.assertFalse((self.root / "out").exists())

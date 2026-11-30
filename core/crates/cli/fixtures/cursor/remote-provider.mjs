@@ -20,14 +20,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 const root = dirname(fileURLToPath(import.meta.url));
-const provider = await readFile(join(root, "provider-kind"), "utf8").catch(() => "e2b");
-assert.ok(["e2b", "modal", "generic"].includes(provider));
+// The traces name the provider kind: always an operator's own (`--workspace-provider`).
+const provider = "generic";
 const redact = (message) =>
-  String(message)
-    .replaceAll("synthetic-e2b-provider-key", "[REDACTED]")
-    .replaceAll("synthetic-modal-token-id", "[REDACTED]")
-    .replaceAll("synthetic-modal-token-secret", "[REDACTED]")
-    .replaceAll("synthetic-generic-provider-token", "[REDACTED]");
+  String(message).replaceAll("synthetic-generic-provider-token", "[REDACTED]");
 await appendFile(
   join(root, "provider-calls.jsonl"),
   `${JSON.stringify({ type: "boot", pid: process.pid, environment: Object.keys(process.env).sort() })}\n`,
@@ -49,24 +45,7 @@ const { createWorkspaceCopies } = await import(
   new URL("./copies.js", pathToFileURL(providerTransport)).href
 );
 // An operator's own provider (`--workspace-provider`) gets exactly the variables it names.
-const expected =
-  provider === "generic"
-    ? { FIXTURE_PROVIDER_TOKEN: "synthetic-generic-provider-token" }
-    : provider === "modal"
-      ? {
-          MODAL_TOKEN_ID: "synthetic-modal-token-id",
-          MODAL_TOKEN_SECRET: "synthetic-modal-token-secret",
-          MODAL_SERVER_URL: "https://fixture.modal.invalid:443",
-          MODAL_CONFIG_PATH: "/dev/null",
-          SUPERTAG_MODAL_WORKSPACE_APP: "fixture-modal-app",
-          SUPERTAG_MODAL_WORKSPACE_ENVIRONMENT: "fixture-modal-environment",
-          SUPERTAG_MODAL_WORKSPACE_IMAGE: "fixture-modal-image",
-        }
-      : {
-          E2B_API_KEY: "synthetic-e2b-provider-key",
-          E2B_DOMAIN: "fixture.e2b.invalid",
-          SUPERTAG_E2B_TEMPLATE: "fixture-template",
-        };
+const expected = { FIXTURE_PROVIDER_TOKEN: "synthetic-generic-provider-token" };
 for (const [key, value] of Object.entries(expected))
   assert.equal(process.env[key], value, `provider is missing expected ${key}`);
 for (const key of Object.keys(process.env))
@@ -505,7 +484,7 @@ const implementation = {
         // A provider error that quotes the Worker Host's provider credential and a URL password.
         await trace({ type: "stop-failed", ...allocation });
         throw new Error(
-          `Stop refused for ${process.env.E2B_API_KEY} at https://fixture:url-password-4242@sandbox.invalid/v1`,
+          `Stop refused for ${process.env.FIXTURE_PROVIDER_TOKEN} at https://fixture:url-password-4242@sandbox.invalid/v1`,
         );
       }
       if (await enabled("refuse-stop")) {
@@ -528,7 +507,7 @@ const implementation = {
   workspace: {
     async execute({ operation }) {
       assert.ok(staged && !allocation.stopped);
-      // The test kills the sandbox: this provider confirms it is gone, as E2B and Modal do once
+      // The test kills the sandbox: this provider confirms it is gone once
       // the sandbox no longer exists, and every later operation finds it gone too.
       if (sandboxLost || (await enabled("lose-sandbox"))) {
         if (!sandboxLost) {

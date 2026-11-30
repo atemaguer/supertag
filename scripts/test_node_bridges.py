@@ -103,8 +103,7 @@ class NodeBridgeContracts(unittest.TestCase):
     def test_every_bridge_has_an_entry_directly_under_its_own_directory(self):
         self.assertEqual(node_bridges.staged_entries(), {
             "claude-code": "node-bridges/claude-code/entry.js", "cursor": "node-bridges/cursor/entry.js",
-            "opencode": "node-bridges/opencode/entry.js", "e2b": "node-bridges/e2b/main.js",
-            "modal": "node-bridges/modal/main.js", "local-vm": "node-bridges/local-vm/main.js"})
+            "opencode": "node-bridges/opencode/entry.js", "local-vm": "node-bridges/local-vm/main.js"})
         self.assertLessEqual(set(node_bridges.EXTERNAL) | set(node_bridges.SECONDARY_ENTRIES), set(PACKAGES))
 
     def test_rejects_unrelated_external_and_dangling_links(self):

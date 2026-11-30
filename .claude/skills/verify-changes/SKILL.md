@@ -21,8 +21,8 @@ cargo clippy --manifest-path core/Cargo.toml --locked --workspace --all-targets 
 `docs/reference/cli.md`.
 
 Rust tests that start a Node bridge need it built first
-(`pnpm --filter @supertag/worker-cursor build`, and likewise for Claude Code, OpenCode, E2B, and
-Modal) and `SUPERTAG_RUST_TEST_NODE` set. PostgreSQL cases need
+(`pnpm --filter @supertag/worker-cursor build`, and likewise for Claude Code and OpenCode)
+and `SUPERTAG_RUST_TEST_NODE` set. PostgreSQL cases need
 `SUPERTAG_RUST_TEST_POSTGRES_URL_FILE` and `-- --include-ignored`. Set
 `SUPERTAG_RUST_TEST_REQUIRE` so a missing prerequisite fails instead of skipping; see
 CONTRIBUTING.md.
@@ -79,10 +79,6 @@ SUPERTAG_E2E_BINARY=core/target/debug/supertag python3 scripts/test_e2e_journeys
 CI runs the fixture journeys in the `journeys` job of `.github/workflows/ci.yml`. The script
 discovery under "After changes under `scripts/`" finds this file too but, without
 `SUPERTAG_E2E_BINARY`, skips every journey: a passing discovery says nothing about them.
-
-After changes to the Modal provider or remote Workspaces in sandboxes, add `--provider modal` to run
-one Claude Code turn in a Modal sandbox on the signed-in Modal CLI's profile instead (it costs a
-fraction of a cent of Modal time plus the turn; see `ModalJourney` for what it needs).
 
 ## Notes
 

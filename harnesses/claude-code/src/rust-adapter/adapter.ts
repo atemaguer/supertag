@@ -694,7 +694,7 @@ export async function runAdapter(
         "Claude could not verify a required Context Item or delivered Skill. Native execution did not start.",
       );
     }
-    // In a remote Workspace (E2B or Modal), Claude Code keeps no built-in file or command tool:
+    // In a remote Workspace, Claude Code keeps no built-in file or command tool:
     // its Workspace tools run in the sandbox, so commands need no unsandboxed opt-in.
     const remote = run.remoteWorkspace;
     const sandboxCommands = !remote && (configuration.sandboxCommands ?? false);
