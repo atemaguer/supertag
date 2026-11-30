@@ -376,7 +376,7 @@ for a Claude Code host wherever that sandbox can start, and says why when it can
 
 Under it, a Task's commands:
 
-- write only the Task's Workspace, its read-write Workspace copies, and its `files:write`
+- write only the Task's Workspace and its `files:write`
   `additionalDirectories`, plus a temporary folder of the Task Attempt's own. Without
   `files:write`, they write only that temporary folder.
 - never write the Workspace's `.git`, `.codex`, `.agents`, `.aws`, `.claude`, `.cursor`,

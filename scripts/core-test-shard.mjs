@@ -33,7 +33,6 @@ const RECORDED_SECONDS = {
   github_workspace_runtime: 42,
   tag_sessions_contract: 40,
   native_codex: 39,
-  workspace_mount_runtime: 37,
   host_readiness_runtime: 32,
   supertag_worker_host: 25,
   operator_runtime: 24,

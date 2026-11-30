@@ -216,8 +216,8 @@ pub(crate) enum Entry {
         /// Why the Worker failed the turn, for operators: see `failures::take_detail`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         failure_detail: Vec<String>,
-        /// Whether a Worker froze and published a successful turn's Task outputs and wrote its
-        /// Volume copies back. Until then a Worker of the Attempt does that before the Worklet
+        /// Whether a Worker froze and published a successful turn's Task outputs.
+        /// Until then a Worker of the Attempt does that before the Worklet
         /// finalizes the delivery: the Worker that ran the turn, or one started to resume it.
         #[serde(default)]
         captured: bool,
@@ -1363,7 +1363,6 @@ mod tests {
                 remote_file_workspace: false,
                 mcp_servers: vec![],
                 task_artifact_inputs: false,
-                workspace_mounts: vec![],
                 mcp_login_servers: vec![],
                 network_credentials: vec![],
                 network_sandbox: false,

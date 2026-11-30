@@ -32,7 +32,7 @@ use anyhow::{Context, Result};
 use prost::Message;
 use supertag_protocol::v2::{AttemptExecutionSelection, HarnessExecutionProfile, HarnessKind};
 
-use crate::{McpCatalog, ProviderConfig, WorkspaceMounts, worklet::journal::Attempt};
+use crate::{McpCatalog, ProviderConfig, worklet::journal::Attempt};
 
 /// What a Worker reads to run one Task Attempt: its harness and adapter, the execution profile
 /// it enforces, where its Workspace runs, and its Context Item catalog. The secrets its Attempt
@@ -50,7 +50,7 @@ pub struct WorkerOptions {
 }
 
 /// What a Worker reads: its options, the host state directory the Worklet keeps the Attempt's
-/// files under, and what the Worklet lends it of the host's secrets and Volume mounts.
+/// files under, and what the Worklet lends it of the host's secrets.
 #[derive(Clone, Copy)]
 pub(crate) struct Settings<'a> {
     pub(crate) options: &'a WorkerOptions,
@@ -59,8 +59,6 @@ pub(crate) struct Settings<'a> {
     pub(crate) mcp_catalog: &'a McpCatalog,
     /// The credentials the Attempt's egress proxy injects when its network scope names them.
     pub(crate) network_credentials: &'a [egress::HostCredential],
-    /// The Volume mounts the Attempt's Workspace copies stage from.
-    pub(crate) workspace_mounts: &'a WorkspaceMounts,
 }
 
 impl std::ops::Deref for Settings<'_> {

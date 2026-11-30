@@ -1,5 +1,5 @@
-//! One Task Attempt's run in its Worker: from the `Assign` its Worklet sent, check its Workspace
-//! copies, resolve its Context Items, stage its inputs, MCP servers, proxies, and sandbox, run the
+//! One Task Attempt's run in its Worker: from the `Assign` its Worklet sent,
+//! resolve its Context Items, stage its inputs, MCP servers, proxies, and sandbox, run the
 //! harness, capture what it produced, and hand the outcome to the Worklet, which finishes it.
 
 use std::{sync::Arc, time::Duration};
@@ -27,7 +27,6 @@ use crate::{
         journal::{self, Attempt, AttemptJournal},
         workspaces,
     },
-    workspace_mounts,
 };
 
 /// What a turn is told about its Task output directory. Changes to the repository belong in the
@@ -117,44 +116,6 @@ impl Worker<'_> {
         if workspace.is_some() && options.remote_provider.is_none() {
             report_milestone(&coordination.attempt.clone(), token, WORKSPACE_READY);
         }
-        let mount_pins = task
-            .workspace
-            .as_ref()
-            .map(|workspace| workspace.mounts.clone())
-            .unwrap_or_default();
-        if !mount_pins.is_empty() {
-            let check = match coordination
-                .workspace_mounts
-                .clone()
-                .preflight(request(
-                    supertag_protocol::v2::PreflightWorkspaceMountsRequest {},
-                    token,
-                )?)
-                .await
-            {
-                Err(error) if retryable(&error) => {
-                    wait_for_work(shutdown).await;
-                    return Ok(());
-                }
-                check => check,
-            };
-            let permitted = supertag_protocol::workspace_mounts::supports(
-                &task,
-                options.harness,
-                &options.execution_profile,
-            ) && check.ok().is_some_and(|response| {
-                options
-                    .workspace_mounts
-                    .preflight(&mount_pins, response.into_inner())
-                    .is_ok()
-            });
-            if !permitted {
-                return authority.finish(
-                    attempt,
-                    adapter::failed("Workspace Volume path admission failed"),
-                );
-            }
-        }
         let resolved_skills = if task.policy_snapshot.as_ref().is_some_and(|snapshot| {
             snapshot
                 .context_sets
@@ -235,84 +196,6 @@ impl Worker<'_> {
                 }
             }
         }
-        let mounted = if mount_pins.is_empty() {
-            None
-        } else {
-            let checkout = workspace
-                .as_ref()
-                .context("Workspace mount checkout is missing")?;
-            authority.milestone(Milestone::PreparingInputs).await?;
-            let state = options.state_directory.clone();
-            let checkout = checkout.checkout.path.clone();
-            let attempt_id = attempt.attempt_id.clone();
-            let mappings = options.workspace_mounts.clone();
-            let cancel = shutdown.child_token();
-            let copy_cancel = cancel.clone();
-            let operation = async {
-                let current = coordination
-                    .workspace_mounts
-                    .clone()
-                    .preflight(
-                        request(
-                            supertag_protocol::v2::PreflightWorkspaceMountsRequest {},
-                            token,
-                        )
-                        .map_err(|error| {
-                            crate::failures::noted(
-                                Status::internal("Workspace Volume request failed"),
-                                &error,
-                            )
-                        })?,
-                    )
-                    .await?
-                    .into_inner();
-                let protected = mappings.preflight(&mount_pins, current).map_err(|error| {
-                    crate::failures::noted(
-                        Status::failed_precondition("Workspace Volume path admission failed"),
-                        &error,
-                    )
-                })?;
-                tokio::task::spawn_blocking(move || {
-                    mappings.stage(
-                        &state,
-                        &attempt_id,
-                        &checkout,
-                        &mount_pins,
-                        &protected,
-                        &copy_cancel,
-                    )
-                })
-                .await
-                .map_err(|error| {
-                    crate::failures::noted(
-                        Status::internal("Workspace Volume staging failed"),
-                        &error,
-                    )
-                })?
-                .map_err(|error| {
-                    supertag_protocol::terminal_text::warn(&format!(
-                        "Workspace Volume staging failed: {error:#}"
-                    ));
-                    Status::failed_precondition("Workspace Volume staging failed")
-                })
-            };
-            match Box::pin(authority.keep(&attempt, &cancel, operation)).await {
-                Ok((mounted, expires)) => {
-                    // A remote Workspace names its copies where the sandbox holds them.
-                    if options.remote_provider.is_none() {
-                        task.instructions.push_str(&mounted.instructions()?);
-                    }
-                    valid_until = expires;
-                    Some(mounted)
-                }
-                Err(_) if shutdown.is_cancelled() => return Ok(()),
-                Err(error) => {
-                    failures::note("Workspace Volume staging failed", &error);
-                    return authority
-                        .finish(attempt, adapter::failed("Workspace Volume staging failed"));
-                }
-            }
-        };
         let processes = journal.processes(&attempt);
         processes.begin(options.remote_provider.is_none())?;
         authority.milestone(Milestone::Executing).await?;
@@ -400,8 +283,8 @@ impl Worker<'_> {
         };
         let mut sandbox_execution_ends = None;
         // A remote sandbox nothing needs before the Harness starts is prepared while it runs, so the
-        // model starts without waiting for it; its first tool waits instead. Task artifact inputs and
-        // Workspace copies are named by path at launch and staged in the background. MCP servers
+        // model starts without waiting for it; its first tool waits instead. Task artifact inputs
+        // are named by path at launch and staged in the background. MCP servers
         // need the sandbox first, since the Harness lists their tools when it starts, so then it is
         // prepared before.
         let defer_sandbox = options.remote_provider.is_some()
@@ -418,7 +301,7 @@ impl Worker<'_> {
             match workspaces.remote_environment(prepared, &cancel).await {
                 Ok(environment) => {
                     // Inputs download now, without the sandbox, so the Harness reads their paths.
-                    if !task.input_artifacts.is_empty() || mounted.is_some() {
+                    if !task.input_artifacts.is_empty() {
                         let downloaded = Box::pin(authority.keep(
                             &attempt,
                             &cancel,
@@ -445,23 +328,13 @@ impl Worker<'_> {
                                 );
                             }
                         };
-                        match remote::launch_instructions(&inputs, mounted.as_ref(), &attempt) {
-                            Ok(Some(instructions)) => task.instructions.push_str(&instructions),
-                            Ok(None) => {}
-                            Err(error) => {
-                                return authority.finish(
-                                    attempt,
-                                    adapter::failed(&format!(
-                                        "Remote Workspace could not be prepared: {error:#}"
-                                    )),
-                                );
-                            }
+                        if let Some(instructions) = remote::launch_instructions(&inputs) {
+                            task.instructions.push_str(&instructions);
                         }
                         deferred_inputs = Some(inputs);
                     }
                     let (pending, ready) = adapter::RemoteWorkspace::pending();
-                    sandbox_execution_ends =
-                        Some(remote::execution_ends(options, mounted.as_ref()));
+                    sandbox_execution_ends = Some(remote::execution_ends(options));
                     deferred = Some((environment, pending, ready));
                 }
                 Err(error) => {
@@ -500,7 +373,6 @@ impl Worker<'_> {
                             .filter(|resolved| resolved.sandboxed())
                             .map(|_| workspace.checkout.base_commit.as_str()),
                         environment,
-                        mounted.as_ref(),
                         None,
                     ),
                     (registration, (coordination, storage), token),
@@ -794,7 +666,6 @@ impl Worker<'_> {
                 (
                     None,
                     sandbox_environment.flatten(),
-                    mounted.as_ref(),
                     deferred_inputs.take(),
                 ),
                 (registration, (coordination, storage), token),
@@ -838,7 +709,7 @@ impl Worker<'_> {
                     journal,
                     workspaces,
                     (&attempt, prepared),
-                    (mounted.as_ref(), registration),
+                    registration,
                     &mut restart,
                     &sandbox_cancel,
                 )
@@ -951,12 +822,7 @@ impl Worker<'_> {
                                 journal,
                                 (workspace, workspaces, has_inputs),
                                 outputs.take(),
-                                (
-                                    options.state_directory,
-                                    mounted
-                                        .as_ref()
-                                        .map(|mounted| (mounted, options.workspace_mounts)),
-                                ),
+                                options.state_directory,
                                 (transfers, &attempt),
                                 &cancel,
                             ),
@@ -973,7 +839,6 @@ impl Worker<'_> {
                                     supertag_protocol::output_policy::REQUIRED_OUTPUT_MISSING
                                 }
                                 remote::OUTPUTS_FAILED => remote::OUTPUTS_FAILED,
-                                remote::COPY_CAPTURE_FAILED => remote::COPY_CAPTURE_FAILED,
                                 _ => remote::CAPTURE_FAILED,
                             };
                             outcome = adapter::failed(message);
@@ -1055,7 +920,7 @@ impl Worker<'_> {
 
 /// What the Worker kept of a turn that ended in a Workspace before it hands the outcome over.
 enum Captures {
-    /// Task outputs frozen and published, and Volume copies written back.
+    /// Task outputs frozen and published.
     Kept(Option<Box<task_outputs::PendingOutputs>>),
     /// A capture failed: the Attempt finishes failed.
     Failed(supertag_protocol::v2::HarnessCompleteRequest),
@@ -1064,9 +929,9 @@ enum Captures {
 }
 
 /// After a successful turn, freezes the Task outputs (a remote Workspace's capture froze them
-/// already), writes the Attempt's Workspace Volume copies back to their Volumes, and publishes
-/// the outputs, each under the Attempt's lease and retried while the failure is transient. The
-/// writes and the outputs are the Attempt's own records, so its credential carries them.
+/// already) and publishes
+/// the outputs, under the Attempt's lease and retried while the failure is transient. The
+/// outputs are the Attempt's own records, so its credential carries them.
 #[allow(clippy::too_many_arguments)]
 async fn captures(
     authority: &mut WorkerAuthority<'_>,
@@ -1138,72 +1003,6 @@ async fn captures(
                             "Task output files could not be captured safely"
                         },
                     ));
-                }
-            }
-        }
-    }
-    if !options.workspace_mounts.is_empty() {
-        loop {
-            // Read-write copies are written back directly to their Volumes; the Control Plane
-            // records only the summary.
-            let cancel = shutdown.child_token();
-            let mounts = options.workspace_mounts.clone();
-            let state = options.state_directory.clone();
-            let attempt_id = attempt.attempt_id.clone();
-            let copy_cancel = cancel.clone();
-            let mut client = coordination.workspace_mounts.clone();
-            let reported = authority
-                .keep(attempt, &cancel, async {
-                    let writes = tokio::task::spawn_blocking(move || {
-                        workspace_mounts::write_back(&mounts, &state, &attempt_id, &copy_cancel)
-                    })
-                    .await
-                    .map_err(|error| {
-                        failures::noted(
-                            Status::internal("Workspace Volume write-back failed"),
-                            &error,
-                        )
-                    })?
-                    .map_err(|error| {
-                        supertag_protocol::terminal_text::warn(&format!(
-                            "Workspace Volume write-back failed: {error:#}"
-                        ));
-                        Status::failed_precondition("Workspace Volume write-back failed")
-                    })?;
-                    if writes.is_empty() {
-                        return Ok(true);
-                    }
-                    let complete = writes.iter().all(|write| {
-                        write.status
-                            == supertag_protocol::v2::WorkspaceMountWriteStatus::Complete as i32
-                    });
-                    let report =
-                        supertag_protocol::v2::RecordWorkspaceMountWritesRequest { writes };
-                    client
-                        .record_writes(request(report, token).map_err(|error| {
-                            failures::noted(
-                                Status::internal("Workspace Volume write-back failed"),
-                                &error,
-                            )
-                        })?)
-                        .await
-                        .map(|_| complete)
-                })
-                .await;
-            match reported {
-                Ok((true, _)) => break,
-                // A partial or refused write-back fails the Task; its summary is recorded for
-                // `describe task`.
-                Ok((false, _)) => {
-                    return Captures::Failed(adapter::failed(
-                        "Workspace Volume write-back was partial or refused",
-                    ));
-                }
-                Err(_) if shutdown.is_cancelled() => return Captures::Stopped,
-                Err(error) if retryable(&error) => wait_for_work(shutdown).await,
-                Err(error) => {
-                    failures::note("Workspace Volume write-back failed", &error);
-                    return Captures::Failed(adapter::failed("Workspace Volume write-back failed"));
                 }
             }
         }

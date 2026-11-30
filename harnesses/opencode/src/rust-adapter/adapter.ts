@@ -31,7 +31,6 @@ import {
 } from "@supertag/worker-sdk/internal/rust-harness";
 import {
   OpenCodeAuthFileError,
-  type OpenCodeCopy,
   type OpenCodeMcpTool,
   OpenCodeReportedError,
   type OpenCodeRunRequest,
@@ -302,8 +301,6 @@ export async function nativeRequest(
   const scratch = await realpath(scratchPath);
   const workspace = await realpath(workspacePath);
   if (!(await lstat(workspace)).isDirectory()) throw new Error("OpenCode Workspace is missing");
-  // A remote Workspace's Volume copies live in its sandbox, beside the checkout.
-  const copies = remote ? [] : await workspaceCopies(task);
   const fileScope = fileScopeOf(task);
   const rules = new FileScopeRules(fileScope);
   if (!(await verifyWorkspaceLinks(workspace, signal, rules)))
@@ -439,7 +436,7 @@ export async function nativeRequest(
                   task.allowedActions,
                   tools,
                   true,
-                  copies,
+                  [],
                   workspace,
                   scope,
                   memory,
@@ -452,27 +449,6 @@ export async function nativeRequest(
       };
     },
   };
-}
-
-/**
- * The Worker Host's staged Workspace Volume copies. Each must be a canonical directory that holds
- * no OpenCode wildcard, so its permission patterns name exactly that directory.
- */
-async function workspaceCopies(task: Task): Promise<OpenCodeCopy[]> {
-  const copies: OpenCodeCopy[] = [];
-  for (const { destination, readWrite } of task.workspace?.mounts ?? []) {
-    if (
-      !isAbsolute(destination) ||
-      /[*?\p{Cc}]/u.test(destination) ||
-      (await realpath(destination)) !== destination ||
-      !(await lstat(destination)).isDirectory()
-    )
-      throw new SafeOpenCodeFailure(
-        "OpenCode cannot confine a Workspace Volume copy. Native execution did not start.",
-      );
-    copies.push({ destination, readWrite });
-  }
-  return copies;
 }
 
 /**

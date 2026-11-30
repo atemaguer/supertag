@@ -24,7 +24,7 @@ use crate::{
     Connection, artifact_publications, artifacts, auth_keys, connect_operator, enrollments,
     host_status, inbox, inputs, mailbox, memories, objectives, operator_access, policy,
     remote_workspaces, replies, request, schedules, surface_policy, tags, tasks, teams, users,
-    volumes, work_sessions, workspace_landings, workspace_mounts,
+    volumes, work_sessions, workspace_landings,
 };
 
 /// A resource kind. The singular is the canonical name; the plural is accepted too.
@@ -56,8 +56,6 @@ pub enum Kind {
     Volume,
     #[value(alias = "volume-copies")]
     VolumeCopy,
-    #[value(alias = "workspace-volumes")]
-    WorkspaceVolume,
     #[value(alias = "workspaces")]
     Workspace,
     #[value(alias = "auth-keys")]
@@ -200,13 +198,6 @@ pub(crate) const KINDS: &[KindSpec] = &[
         "volume-copies",
         "Volume Copy",
         LIST,
-    ),
-    kind(
-        Kind::WorkspaceVolume,
-        "workspace-volume",
-        "workspace-volumes",
-        "Workspace Volume",
-        READ,
     ),
     kind(
         Kind::Workspace,
@@ -427,12 +418,6 @@ pub enum GetCommand {
         id: Option<String>,
         #[command(flatten)]
         list: volumes::CopyListArgs,
-    },
-    /// Read one Workspace data Volume.
-    #[command(visible_alias = "workspace-volumes")]
-    WorkspaceVolume {
-        /// Workspace Volume ID.
-        id: String,
     },
     /// Read one remote Workspace, or list them.
     #[command(visible_alias = "workspaces")]
@@ -752,7 +737,6 @@ pub async fn get(connection: Connection, command: GetCommand) -> Result<()> {
         GetCommand::VolumeCopy { id: None, list } => {
             return print(volumes::list_copies(connection, list)).await;
         }
-        GetCommand::WorkspaceVolume { id } => (Kind::WorkspaceVolume, id),
         GetCommand::Workspace { id: Some(id), .. } => (Kind::Workspace, id),
         GetCommand::Workspace { id: None, list } => {
             return print(remote_workspaces::list(connection, list)).await;
@@ -852,7 +836,6 @@ async fn fetch(channel: ProtocolChannel, token: &str, kind: Kind, id: String) ->
         Kind::ContextSet => policy::fetch(channel, token, policy::Kind::ContextSet, id).await,
         Kind::Volume => volumes::fetch(channel, token, id).await,
         Kind::VolumeCopy => volumes::fetch_copy(channel, token, id).await,
-        Kind::WorkspaceVolume => workspace_mounts::fetch(channel, token, id).await,
         Kind::Workspace => remote_workspaces::fetch(channel, token, id).await,
         Kind::AuthKey => auth_keys::fetch(channel, token, id).await,
         Kind::User => users::fetch(channel, token, id).await,

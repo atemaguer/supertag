@@ -32,7 +32,6 @@ async fn contract(url: &str) {
             workspace: Some(WorkspaceSpec {
                 base_ref: String::new(),
                 mcp_servers: vec![],
-                mounts: vec![],
                 workspace_id: "repo".into(),
                 base_commit: "a".repeat(40),
                 remote: None,

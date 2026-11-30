@@ -246,12 +246,12 @@ pub(crate) enum WorkerState {
 #[allow(clippy::large_enum_variant)]
 #[derive(Deserialize, Serialize)]
 pub(crate) enum Milestone {
-    /// Staging the Task's artifact inputs or Workspace copies in the assigned checkout.
+    /// Staging the Task's artifact inputs in the assigned checkout.
     PreparingInputs,
     /// Launching the harness.
     Executing,
     /// The turn ended in the assigned Workspace. Durable before the Worker freezes and publishes
-    /// its Task outputs and writes its Volume copies back, so that a Worker stopped meanwhile
+    /// its Task outputs, so that a Worker stopped meanwhile
     /// leaves the captures for another to resume rather than an interrupted Attempt.
     Finalizing {
         completion: Completion,
@@ -311,7 +311,7 @@ pub(crate) enum Outcome {
         reply_reported: bool,
     },
     /// The captures of the Finalizing turn are kept: its Task outputs, now frozen and
-    /// published, and its Volume copies, written back. The Worklet finalizes and lands the
+    /// published. The Worklet finalizes and lands the
     /// delivery, then finishes with it.
     Finalizing {
         outputs: Option<Box<PendingOutputs>>,

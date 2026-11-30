@@ -261,13 +261,6 @@ class ExecutionLimitEnforcement(int, metaclass=_enum_type_wrapper.EnumTypeWrappe
     EXECUTION_LIMIT_ENFORCEMENT_INTERRUPT_ON_REPORT: _ClassVar[ExecutionLimitEnforcement]
     EXECUTION_LIMIT_ENFORCEMENT_PROVIDER_BUDGET: _ClassVar[ExecutionLimitEnforcement]
 
-class WorkspaceMountWriteStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
-    __slots__ = ()
-    WORKSPACE_MOUNT_WRITE_STATUS_UNSPECIFIED: _ClassVar[WorkspaceMountWriteStatus]
-    WORKSPACE_MOUNT_WRITE_STATUS_COMPLETE: _ClassVar[WorkspaceMountWriteStatus]
-    WORKSPACE_MOUNT_WRITE_STATUS_PARTIAL: _ClassVar[WorkspaceMountWriteStatus]
-    WORKSPACE_MOUNT_WRITE_STATUS_REFUSED: _ClassVar[WorkspaceMountWriteStatus]
-
 class WorkspaceGitPermission(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
     WORKSPACE_GIT_PERMISSION_UNSPECIFIED: _ClassVar[WorkspaceGitPermission]
@@ -497,10 +490,6 @@ EXECUTION_LIMIT_ENFORCEMENT_UNSPECIFIED: ExecutionLimitEnforcement
 EXECUTION_LIMIT_ENFORCEMENT_HARNESS_GUARD: ExecutionLimitEnforcement
 EXECUTION_LIMIT_ENFORCEMENT_INTERRUPT_ON_REPORT: ExecutionLimitEnforcement
 EXECUTION_LIMIT_ENFORCEMENT_PROVIDER_BUDGET: ExecutionLimitEnforcement
-WORKSPACE_MOUNT_WRITE_STATUS_UNSPECIFIED: WorkspaceMountWriteStatus
-WORKSPACE_MOUNT_WRITE_STATUS_COMPLETE: WorkspaceMountWriteStatus
-WORKSPACE_MOUNT_WRITE_STATUS_PARTIAL: WorkspaceMountWriteStatus
-WORKSPACE_MOUNT_WRITE_STATUS_REFUSED: WorkspaceMountWriteStatus
 WORKSPACE_GIT_PERMISSION_UNSPECIFIED: WorkspaceGitPermission
 WORKSPACE_GIT_PERMISSION_READ: WorkspaceGitPermission
 WORKSPACE_GIT_PERMISSION_PUSH: WorkspaceGitPermission
@@ -1716,70 +1705,6 @@ class HarnessWorkspaceResult(_message.Message):
     sandbox_lost: bool
     def __init__(self, text: _Optional[str] = ..., is_error: _Optional[bool] = ..., sandbox_lost: _Optional[bool] = ...) -> None: ...
 
-class RemoteWorkspaceCopyFile(_message.Message):
-    __slots__ = ("key", "size", "sha256")
-    KEY_FIELD_NUMBER: _ClassVar[int]
-    SIZE_FIELD_NUMBER: _ClassVar[int]
-    SHA256_FIELD_NUMBER: _ClassVar[int]
-    key: str
-    size: int
-    sha256: str
-    def __init__(self, key: _Optional[str] = ..., size: _Optional[int] = ..., sha256: _Optional[str] = ...) -> None: ...
-
-class RemoteWorkspaceCopyHeader(_message.Message):
-    __slots__ = ("path", "read_write")
-    PATH_FIELD_NUMBER: _ClassVar[int]
-    READ_WRITE_FIELD_NUMBER: _ClassVar[int]
-    path: str
-    read_write: bool
-    def __init__(self, path: _Optional[str] = ..., read_write: _Optional[bool] = ...) -> None: ...
-
-class RemoteWorkspaceCopyUpload(_message.Message):
-    __slots__ = ("header", "file", "payload", "directory")
-    HEADER_FIELD_NUMBER: _ClassVar[int]
-    FILE_FIELD_NUMBER: _ClassVar[int]
-    PAYLOAD_FIELD_NUMBER: _ClassVar[int]
-    DIRECTORY_FIELD_NUMBER: _ClassVar[int]
-    header: RemoteWorkspaceCopyHeader
-    file: RemoteWorkspaceCopyFile
-    payload: bytes
-    directory: str
-    def __init__(self, header: _Optional[_Union[RemoteWorkspaceCopyHeader, _Mapping]] = ..., file: _Optional[_Union[RemoteWorkspaceCopyFile, _Mapping]] = ..., payload: _Optional[bytes] = ..., directory: _Optional[str] = ...) -> None: ...
-
-class RemoteWorkspaceCopyStaged(_message.Message):
-    __slots__ = ("files",)
-    FILES_FIELD_NUMBER: _ClassVar[int]
-    files: int
-    def __init__(self, files: _Optional[int] = ...) -> None: ...
-
-class RemoteWorkspaceCaptureCopyRequest(_message.Message):
-    __slots__ = ("path", "max_bytes")
-    PATH_FIELD_NUMBER: _ClassVar[int]
-    MAX_BYTES_FIELD_NUMBER: _ClassVar[int]
-    path: str
-    max_bytes: int
-    def __init__(self, path: _Optional[str] = ..., max_bytes: _Optional[int] = ...) -> None: ...
-
-class RemoteWorkspaceCopyListed(_message.Message):
-    __slots__ = ("skipped", "error_key", "error_reason")
-    SKIPPED_FIELD_NUMBER: _ClassVar[int]
-    ERROR_KEY_FIELD_NUMBER: _ClassVar[int]
-    ERROR_REASON_FIELD_NUMBER: _ClassVar[int]
-    skipped: int
-    error_key: str
-    error_reason: str
-    def __init__(self, skipped: _Optional[int] = ..., error_key: _Optional[str] = ..., error_reason: _Optional[str] = ...) -> None: ...
-
-class RemoteWorkspaceCopyDownload(_message.Message):
-    __slots__ = ("file", "listed", "payload")
-    FILE_FIELD_NUMBER: _ClassVar[int]
-    LISTED_FIELD_NUMBER: _ClassVar[int]
-    PAYLOAD_FIELD_NUMBER: _ClassVar[int]
-    file: RemoteWorkspaceCopyFile
-    listed: RemoteWorkspaceCopyListed
-    payload: bytes
-    def __init__(self, file: _Optional[_Union[RemoteWorkspaceCopyFile, _Mapping]] = ..., listed: _Optional[_Union[RemoteWorkspaceCopyListed, _Mapping]] = ..., payload: _Optional[bytes] = ...) -> None: ...
-
 class RemoteWorkspaceProviderBootstrap(_message.Message):
     __slots__ = ("token",)
     TOKEN_FIELD_NUMBER: _ClassVar[int]
@@ -2622,7 +2547,7 @@ class ExecutionLimits(_message.Message):
     def __init__(self, max_reported_tokens: _Optional[int] = ..., max_reported_cost: _Optional[_Union[ReportedCostLimit, _Mapping]] = ..., max_native_agents: _Optional[int] = ...) -> None: ...
 
 class Task(_message.Message):
-    __slots__ = ("task_id", "tag_id", "session_id", "prompt", "instructions", "allowed_actions", "tag_revision", "state", "result", "attempt_id", "workspace", "workspace_delivery", "harness_kind", "approval_rules", "policy_snapshot", "execution_limits", "execution_selection", "attempt_execution", "artifacts", "output_policy", "input_artifacts", "quiet", "applied_execution_limits", "workspace_mount_writes", "execution_report", "network_logs", "waiting_for_holder")
+    __slots__ = ("task_id", "tag_id", "session_id", "prompt", "instructions", "allowed_actions", "tag_revision", "state", "result", "attempt_id", "workspace", "workspace_delivery", "harness_kind", "approval_rules", "policy_snapshot", "execution_limits", "execution_selection", "attempt_execution", "artifacts", "output_policy", "input_artifacts", "quiet", "applied_execution_limits", "execution_report", "network_logs", "waiting_for_holder")
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
@@ -2646,7 +2571,6 @@ class Task(_message.Message):
     INPUT_ARTIFACTS_FIELD_NUMBER: _ClassVar[int]
     QUIET_FIELD_NUMBER: _ClassVar[int]
     APPLIED_EXECUTION_LIMITS_FIELD_NUMBER: _ClassVar[int]
-    WORKSPACE_MOUNT_WRITES_FIELD_NUMBER: _ClassVar[int]
     EXECUTION_REPORT_FIELD_NUMBER: _ClassVar[int]
     NETWORK_LOGS_FIELD_NUMBER: _ClassVar[int]
     WAITING_FOR_HOLDER_FIELD_NUMBER: _ClassVar[int]
@@ -2673,11 +2597,10 @@ class Task(_message.Message):
     input_artifacts: _containers.RepeatedCompositeFieldContainer[AcceptedTaskArtifactInput]
     quiet: bool
     applied_execution_limits: AppliedExecutionLimits
-    workspace_mount_writes: _containers.RepeatedCompositeFieldContainer[AttemptWorkspaceMountWrites]
     execution_report: TaskExecutionReport
     network_logs: _containers.RepeatedCompositeFieldContainer[AttemptNetworkLog]
     waiting_for_holder: str
-    def __init__(self, task_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., prompt: _Optional[str] = ..., instructions: _Optional[str] = ..., allowed_actions: _Optional[_Iterable[str]] = ..., tag_revision: _Optional[int] = ..., state: _Optional[_Union[TaskState, str]] = ..., result: _Optional[str] = ..., attempt_id: _Optional[str] = ..., workspace: _Optional[_Union[WorkspaceSpec, _Mapping]] = ..., workspace_delivery: _Optional[_Union[WorkspaceDeliveryReference, _Mapping]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., approval_rules: _Optional[_Iterable[_Union[ApprovalRule, _Mapping]]] = ..., policy_snapshot: _Optional[_Union[_policy_pb2.TaskPolicySnapshot, _Mapping]] = ..., execution_limits: _Optional[_Union[ExecutionLimits, _Mapping]] = ..., execution_selection: _Optional[_Union[ExecutionSelection, _Mapping]] = ..., attempt_execution: _Optional[_Union[AttemptExecutionSelection, _Mapping]] = ..., artifacts: _Optional[_Iterable[_Union[ArtifactSelection, _Mapping]]] = ..., output_policy: _Optional[_Union[TaskOutputPolicy, _Mapping]] = ..., input_artifacts: _Optional[_Iterable[_Union[AcceptedTaskArtifactInput, _Mapping]]] = ..., quiet: _Optional[bool] = ..., applied_execution_limits: _Optional[_Union[AppliedExecutionLimits, _Mapping]] = ..., workspace_mount_writes: _Optional[_Iterable[_Union[AttemptWorkspaceMountWrites, _Mapping]]] = ..., execution_report: _Optional[_Union[TaskExecutionReport, _Mapping]] = ..., network_logs: _Optional[_Iterable[_Union[AttemptNetworkLog, _Mapping]]] = ..., waiting_for_holder: _Optional[str] = ...) -> None: ...
+    def __init__(self, task_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., prompt: _Optional[str] = ..., instructions: _Optional[str] = ..., allowed_actions: _Optional[_Iterable[str]] = ..., tag_revision: _Optional[int] = ..., state: _Optional[_Union[TaskState, str]] = ..., result: _Optional[str] = ..., attempt_id: _Optional[str] = ..., workspace: _Optional[_Union[WorkspaceSpec, _Mapping]] = ..., workspace_delivery: _Optional[_Union[WorkspaceDeliveryReference, _Mapping]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., approval_rules: _Optional[_Iterable[_Union[ApprovalRule, _Mapping]]] = ..., policy_snapshot: _Optional[_Union[_policy_pb2.TaskPolicySnapshot, _Mapping]] = ..., execution_limits: _Optional[_Union[ExecutionLimits, _Mapping]] = ..., execution_selection: _Optional[_Union[ExecutionSelection, _Mapping]] = ..., attempt_execution: _Optional[_Union[AttemptExecutionSelection, _Mapping]] = ..., artifacts: _Optional[_Iterable[_Union[ArtifactSelection, _Mapping]]] = ..., output_policy: _Optional[_Union[TaskOutputPolicy, _Mapping]] = ..., input_artifacts: _Optional[_Iterable[_Union[AcceptedTaskArtifactInput, _Mapping]]] = ..., quiet: _Optional[bool] = ..., applied_execution_limits: _Optional[_Union[AppliedExecutionLimits, _Mapping]] = ..., execution_report: _Optional[_Union[TaskExecutionReport, _Mapping]] = ..., network_logs: _Optional[_Iterable[_Union[AttemptNetworkLog, _Mapping]]] = ..., waiting_for_holder: _Optional[str] = ...) -> None: ...
 
 class ReportWaitingForHolderRequest(_message.Message):
     __slots__ = ("attempt", "waiting")
@@ -2930,7 +2853,7 @@ class ExecutionSelection(_message.Message):
     def __init__(self, model: _Optional[str] = ..., effort: _Optional[str] = ...) -> None: ...
 
 class HarnessExecutionProfile(_message.Message):
-    __slots__ = ("model_ids", "default_model", "allow_unsandboxed_commands", "remote_file_workspace", "mcp_servers", "declared_task_outputs", "task_artifact_inputs", "workspace_mounts", "mcp_login_servers", "network_credentials", "network_sandbox", "unverified_workspace_provider", "remote_egress_relay", "volumes", "command_sandbox")
+    __slots__ = ("model_ids", "default_model", "allow_unsandboxed_commands", "remote_file_workspace", "mcp_servers", "declared_task_outputs", "task_artifact_inputs", "mcp_login_servers", "network_credentials", "network_sandbox", "unverified_workspace_provider", "remote_egress_relay", "volumes", "command_sandbox")
     MODEL_IDS_FIELD_NUMBER: _ClassVar[int]
     DEFAULT_MODEL_FIELD_NUMBER: _ClassVar[int]
     ALLOW_UNSANDBOXED_COMMANDS_FIELD_NUMBER: _ClassVar[int]
@@ -2938,7 +2861,6 @@ class HarnessExecutionProfile(_message.Message):
     MCP_SERVERS_FIELD_NUMBER: _ClassVar[int]
     DECLARED_TASK_OUTPUTS_FIELD_NUMBER: _ClassVar[int]
     TASK_ARTIFACT_INPUTS_FIELD_NUMBER: _ClassVar[int]
-    WORKSPACE_MOUNTS_FIELD_NUMBER: _ClassVar[int]
     MCP_LOGIN_SERVERS_FIELD_NUMBER: _ClassVar[int]
     NETWORK_CREDENTIALS_FIELD_NUMBER: _ClassVar[int]
     NETWORK_SANDBOX_FIELD_NUMBER: _ClassVar[int]
@@ -2953,7 +2875,6 @@ class HarnessExecutionProfile(_message.Message):
     mcp_servers: _containers.RepeatedCompositeFieldContainer[_mcp_pb2.McpServerCapability]
     declared_task_outputs: bool
     task_artifact_inputs: bool
-    workspace_mounts: _containers.RepeatedCompositeFieldContainer[WorkspaceMountCapability]
     mcp_login_servers: _containers.RepeatedScalarFieldContainer[str]
     network_credentials: _containers.RepeatedScalarFieldContainer[str]
     network_sandbox: bool
@@ -2961,7 +2882,7 @@ class HarnessExecutionProfile(_message.Message):
     remote_egress_relay: bool
     volumes: _containers.RepeatedCompositeFieldContainer[VolumeMapping]
     command_sandbox: bool
-    def __init__(self, model_ids: _Optional[_Iterable[str]] = ..., default_model: _Optional[str] = ..., allow_unsandboxed_commands: _Optional[bool] = ..., remote_file_workspace: _Optional[bool] = ..., mcp_servers: _Optional[_Iterable[_Union[_mcp_pb2.McpServerCapability, _Mapping]]] = ..., declared_task_outputs: _Optional[bool] = ..., task_artifact_inputs: _Optional[bool] = ..., workspace_mounts: _Optional[_Iterable[_Union[WorkspaceMountCapability, _Mapping]]] = ..., mcp_login_servers: _Optional[_Iterable[str]] = ..., network_credentials: _Optional[_Iterable[str]] = ..., network_sandbox: _Optional[bool] = ..., unverified_workspace_provider: _Optional[bool] = ..., remote_egress_relay: _Optional[bool] = ..., volumes: _Optional[_Iterable[_Union[VolumeMapping, _Mapping]]] = ..., command_sandbox: _Optional[bool] = ...) -> None: ...
+    def __init__(self, model_ids: _Optional[_Iterable[str]] = ..., default_model: _Optional[str] = ..., allow_unsandboxed_commands: _Optional[bool] = ..., remote_file_workspace: _Optional[bool] = ..., mcp_servers: _Optional[_Iterable[_Union[_mcp_pb2.McpServerCapability, _Mapping]]] = ..., declared_task_outputs: _Optional[bool] = ..., task_artifact_inputs: _Optional[bool] = ..., mcp_login_servers: _Optional[_Iterable[str]] = ..., network_credentials: _Optional[_Iterable[str]] = ..., network_sandbox: _Optional[bool] = ..., unverified_workspace_provider: _Optional[bool] = ..., remote_egress_relay: _Optional[bool] = ..., volumes: _Optional[_Iterable[_Union[VolumeMapping, _Mapping]]] = ..., command_sandbox: _Optional[bool] = ...) -> None: ...
 
 class VolumeMapping(_message.Message):
     __slots__ = ("volume_id", "source")
@@ -3646,11 +3567,10 @@ class CommitCheckpointRequest(_message.Message):
     def __init__(self, attempt: _Optional[_Union[InspectAttemptRequest, _Mapping]] = ..., reference: _Optional[_Union[CheckpointReference, _Mapping]] = ...) -> None: ...
 
 class WorkspaceSpec(_message.Message):
-    __slots__ = ("workspace_id", "base_commit", "remote", "mounts", "mcp_servers", "base_ref", "merge_commit", "author_name", "author_email", "co_author")
+    __slots__ = ("workspace_id", "base_commit", "remote", "mcp_servers", "base_ref", "merge_commit", "author_name", "author_email", "co_author")
     WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
     BASE_COMMIT_FIELD_NUMBER: _ClassVar[int]
     REMOTE_FIELD_NUMBER: _ClassVar[int]
-    MOUNTS_FIELD_NUMBER: _ClassVar[int]
     MCP_SERVERS_FIELD_NUMBER: _ClassVar[int]
     BASE_REF_FIELD_NUMBER: _ClassVar[int]
     MERGE_COMMIT_FIELD_NUMBER: _ClassVar[int]
@@ -3660,90 +3580,13 @@ class WorkspaceSpec(_message.Message):
     workspace_id: str
     base_commit: str
     remote: _workspaces_pb2.Workspace
-    mounts: _containers.RepeatedCompositeFieldContainer[WorkspaceCopyMount]
     mcp_servers: _containers.RepeatedScalarFieldContainer[str]
     base_ref: str
     merge_commit: str
     author_name: str
     author_email: str
     co_author: str
-    def __init__(self, workspace_id: _Optional[str] = ..., base_commit: _Optional[str] = ..., remote: _Optional[_Union[_workspaces_pb2.Workspace, _Mapping]] = ..., mounts: _Optional[_Iterable[_Union[WorkspaceCopyMount, _Mapping]]] = ..., mcp_servers: _Optional[_Iterable[str]] = ..., base_ref: _Optional[str] = ..., merge_commit: _Optional[str] = ..., author_name: _Optional[str] = ..., author_email: _Optional[str] = ..., co_author: _Optional[str] = ...) -> None: ...
-
-class WorkspaceCopyMount(_message.Message):
-    __slots__ = ("volume_id", "destination", "max_bytes", "volume", "read_write")
-    VOLUME_ID_FIELD_NUMBER: _ClassVar[int]
-    DESTINATION_FIELD_NUMBER: _ClassVar[int]
-    MAX_BYTES_FIELD_NUMBER: _ClassVar[int]
-    VOLUME_FIELD_NUMBER: _ClassVar[int]
-    READ_WRITE_FIELD_NUMBER: _ClassVar[int]
-    volume_id: str
-    destination: str
-    max_bytes: int
-    volume: WorkspaceVolume
-    read_write: bool
-    def __init__(self, volume_id: _Optional[str] = ..., destination: _Optional[str] = ..., max_bytes: _Optional[int] = ..., volume: _Optional[_Union[WorkspaceVolume, _Mapping]] = ..., read_write: _Optional[bool] = ...) -> None: ...
-
-class WorkspaceMountCapability(_message.Message):
-    __slots__ = ("volume_id", "source", "destination_root", "credential")
-    VOLUME_ID_FIELD_NUMBER: _ClassVar[int]
-    SOURCE_FIELD_NUMBER: _ClassVar[int]
-    DESTINATION_ROOT_FIELD_NUMBER: _ClassVar[int]
-    CREDENTIAL_FIELD_NUMBER: _ClassVar[int]
-    volume_id: str
-    source: str
-    destination_root: str
-    credential: str
-    def __init__(self, volume_id: _Optional[str] = ..., source: _Optional[str] = ..., destination_root: _Optional[str] = ..., credential: _Optional[str] = ...) -> None: ...
-
-class WorkspaceVolume(_message.Message):
-    __slots__ = ("volume_id", "source", "revision", "credential")
-    VOLUME_ID_FIELD_NUMBER: _ClassVar[int]
-    SOURCE_FIELD_NUMBER: _ClassVar[int]
-    REVISION_FIELD_NUMBER: _ClassVar[int]
-    CREDENTIAL_FIELD_NUMBER: _ClassVar[int]
-    volume_id: str
-    source: str
-    revision: int
-    credential: str
-    def __init__(self, volume_id: _Optional[str] = ..., source: _Optional[str] = ..., revision: _Optional[int] = ..., credential: _Optional[str] = ...) -> None: ...
-
-class WorkspaceMountWrittenFile(_message.Message):
-    __slots__ = ("key", "size", "sha256")
-    KEY_FIELD_NUMBER: _ClassVar[int]
-    SIZE_FIELD_NUMBER: _ClassVar[int]
-    SHA256_FIELD_NUMBER: _ClassVar[int]
-    key: str
-    size: int
-    sha256: str
-    def __init__(self, key: _Optional[str] = ..., size: _Optional[int] = ..., sha256: _Optional[str] = ...) -> None: ...
-
-class WorkspaceMountWrite(_message.Message):
-    __slots__ = ("volume_id", "destination", "status", "files", "skipped", "error_key", "error_reason", "not_attempted")
-    VOLUME_ID_FIELD_NUMBER: _ClassVar[int]
-    DESTINATION_FIELD_NUMBER: _ClassVar[int]
-    STATUS_FIELD_NUMBER: _ClassVar[int]
-    FILES_FIELD_NUMBER: _ClassVar[int]
-    SKIPPED_FIELD_NUMBER: _ClassVar[int]
-    ERROR_KEY_FIELD_NUMBER: _ClassVar[int]
-    ERROR_REASON_FIELD_NUMBER: _ClassVar[int]
-    NOT_ATTEMPTED_FIELD_NUMBER: _ClassVar[int]
-    volume_id: str
-    destination: str
-    status: WorkspaceMountWriteStatus
-    files: _containers.RepeatedCompositeFieldContainer[WorkspaceMountWrittenFile]
-    skipped: int
-    error_key: str
-    error_reason: str
-    not_attempted: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, volume_id: _Optional[str] = ..., destination: _Optional[str] = ..., status: _Optional[_Union[WorkspaceMountWriteStatus, str]] = ..., files: _Optional[_Iterable[_Union[WorkspaceMountWrittenFile, _Mapping]]] = ..., skipped: _Optional[int] = ..., error_key: _Optional[str] = ..., error_reason: _Optional[str] = ..., not_attempted: _Optional[_Iterable[str]] = ...) -> None: ...
-
-class AttemptWorkspaceMountWrites(_message.Message):
-    __slots__ = ("attempt_id", "writes")
-    ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
-    WRITES_FIELD_NUMBER: _ClassVar[int]
-    attempt_id: str
-    writes: _containers.RepeatedCompositeFieldContainer[WorkspaceMountWrite]
-    def __init__(self, attempt_id: _Optional[str] = ..., writes: _Optional[_Iterable[_Union[WorkspaceMountWrite, _Mapping]]] = ...) -> None: ...
+    def __init__(self, workspace_id: _Optional[str] = ..., base_commit: _Optional[str] = ..., remote: _Optional[_Union[_workspaces_pb2.Workspace, _Mapping]] = ..., mcp_servers: _Optional[_Iterable[str]] = ..., base_ref: _Optional[str] = ..., merge_commit: _Optional[str] = ..., author_name: _Optional[str] = ..., author_email: _Optional[str] = ..., co_author: _Optional[str] = ...) -> None: ...
 
 class WorkspaceSourceBundle(_message.Message):
     __slots__ = ("workspace", "bundle", "commit", "minted_credentials_only")

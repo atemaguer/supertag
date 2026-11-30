@@ -42,7 +42,6 @@ mod teams;
 pub mod transfers;
 mod watch;
 mod work_sessions;
-mod workspace_mounts;
 mod workspaces;
 
 pub use authorize::{Caller, Role};
@@ -205,11 +204,9 @@ impl Api {
             transfers.artifact_catalog_service(),
             transfers.artifact_volumes_service(),
             transfers.volume_objects_service(),
-            self.workspace_volumes_service(),
             self.placement_service(),
             self.auth_keys_service(),
             self.users_service(),
-            self.attempt_workspace_mounts_service(),
             transfers.attempt_artifacts_service(),
             transfers.artifact_sources_service(),
             transfers.clone().service(),

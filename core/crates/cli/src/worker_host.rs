@@ -33,11 +33,6 @@ pub(crate) struct WorkerHostArgs {
     pub(crate) labels: Vec<String>,
     #[command(flatten)]
     pub(crate) adapter: Box<AdapterOptions>,
-    /// Owner-controlled JSON mappings for Workspace Volume copies: each maps a Volume to a
-    /// destination root, and an S3 Volume's credential name to an endpoint, region, and key
-    /// variables.
-    #[arg(long)]
-    pub(crate) workspace_mount_mappings: Option<PathBuf>,
     /// A file Volume this host maps, as VOLUME_ID=/absolute/private/directory. A Tag that
     /// keeps its work on it runs only on hosts that map it, and they write there directly.
     #[arg(long = "volume", value_name = "VOLUME_ID=DIRECTORY")]
@@ -166,7 +161,6 @@ struct Built {
     artifact_directory: PathBuf,
     artifact_peers: supertag_worker_host::ArtifactPeers,
     volumes: BTreeMap<String, supertag_workspaces::artifact_volumes::FileVolume>,
-    workspace_mounts: supertag_worker_host::WorkspaceMounts,
     mcp_catalog: supertag_worker_host::McpCatalog,
 }
 
@@ -176,7 +170,6 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
     let WorkerHostArgs {
         state_directory,
         adapter,
-        workspace_mount_mappings,
         host_volumes,
         artifact_transfer_listen,
         artifact_directory,
@@ -344,12 +337,6 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
     };
     let artifact_peers =
         supertag_worker_host::ArtifactPeers::configure(artifact_peers, artifact_peer_ca)?;
-    let workspace_mounts = workspace_mount_mappings
-        .as_deref()
-        .map(supertag_worker_host::WorkspaceMounts::load)
-        .transpose()?
-        .unwrap_or_default();
-    execution_profile.workspace_mounts = workspace_mounts.capabilities();
     let host_volumes = volumes::host_mappings(
         host_volumes,
         &[state_directory.as_path(), artifact_directory_root.as_path()],
@@ -389,7 +376,6 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
                 .filter(|name| name.starts_with(supertag_worker_host::MCP_VARIABLE_PREFIX)),
         );
     }
-    environment.extend(workspace_mounts.variables().iter().cloned());
     environment.sort_unstable();
     environment.dedup();
     let worker = WorkerOptions {
@@ -425,7 +411,6 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
         artifact_directory: artifact_directory_root,
         artifact_peers,
         volumes: host_volumes,
-        workspace_mounts,
         mcp_catalog,
     })
 }
@@ -514,7 +499,6 @@ pub(crate) async fn run_worklet(args: WorkerHostArgs) -> Result<()> {
         supertag_worker_host::ArtifactSourceConfig,
         supertag_worker_host::ArtifactPeers,
         BTreeMap<String, supertag_workspaces::artifact_volumes::FileVolume>,
-        supertag_worker_host::WorkspaceMounts,
         supertag_worker_host::McpCatalog,
     )> = None;
     for (arguments, args) in sets {
@@ -540,7 +524,6 @@ pub(crate) async fn run_worklet(args: WorkerHostArgs) -> Result<()> {
                     built.artifact_source,
                     built.artifact_peers,
                     built.volumes,
-                    built.workspace_mounts,
                     built.mcp_catalog,
                 ))
             }
@@ -550,7 +533,7 @@ pub(crate) async fn run_worklet(args: WorkerHostArgs) -> Result<()> {
             ),
         }
     }
-    let (workspaces, artifact_source, artifact_peers, volumes, workspace_mounts, mcp_catalog) =
+    let (workspaces, artifact_source, artifact_peers, volumes, mcp_catalog) =
         shared.context("a Worker Host runs at least one harness")?;
     let disk_space =
         supertag_worker_host::environment::DiskSpaceSource::Directory(state_directory.clone());
@@ -575,7 +558,6 @@ pub(crate) async fn run_worklet(args: WorkerHostArgs) -> Result<()> {
         artifact_source: Some(artifact_source),
         artifact_peers,
         volumes,
-        workspace_mounts,
         mcp_catalog,
         disk_space,
         keep_awake,
@@ -619,7 +601,6 @@ pub(crate) async fn run_worker(args: WorkerHostArgs) -> Result<()> {
         artifact_directory: built.artifact_directory,
         artifact_peers: built.artifact_peers,
         volumes: built.volumes,
-        workspace_mounts: built.workspace_mounts,
         mcp_catalog: built.mcp_catalog,
     })
     .await

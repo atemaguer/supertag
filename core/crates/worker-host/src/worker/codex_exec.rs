@@ -233,7 +233,6 @@ mod tests {
     #[tonic::async_trait]
     impl RemoteWorkspaceProvider for Provider {
         type CaptureStream = ReceiverStream<Result<RemoteWorkspaceCaptureChunk, Status>>;
-        type CaptureCopyStream = ReceiverStream<Result<RemoteWorkspaceCopyDownload, Status>>;
         type RunStdioServerStream = ReceiverStream<Result<RemoteStdioServerOutput, Status>>;
         async fn allocate(
             &self,
@@ -257,18 +256,6 @@ mod tests {
             &self,
             _: Request<RemoteWorkspaceStopRequest>,
         ) -> Result<Response<RemoteWorkspaceStopResponse>, Status> {
-            Err(Status::unimplemented("not used"))
-        }
-        async fn stage_copy(
-            &self,
-            _: Request<Streaming<RemoteWorkspaceCopyUpload>>,
-        ) -> Result<Response<RemoteWorkspaceCopyStaged>, Status> {
-            Err(Status::unimplemented("not used"))
-        }
-        async fn capture_copy(
-            &self,
-            _: Request<RemoteWorkspaceCaptureCopyRequest>,
-        ) -> Result<Response<Self::CaptureCopyStream>, Status> {
             Err(Status::unimplemented("not used"))
         }
         async fn snapshot(

@@ -33,7 +33,6 @@ it("gives a read-only Cursor turn its memory folder, and only that, to write", a
     10_000,
     undefined,
     undefined,
-    [],
     folder?.directory,
   );
   cleanups.push(() => executor.dispose());

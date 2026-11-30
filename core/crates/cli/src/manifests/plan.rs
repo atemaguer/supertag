@@ -1223,7 +1223,6 @@ impl<'a> Catalog<'a> {
             );
             value.workspace = Some(WorkspaceSpec {
                 mcp_servers,
-                mounts: vec![],
                 workspace_id: workspace.id,
                 base_commit,
                 base_ref,

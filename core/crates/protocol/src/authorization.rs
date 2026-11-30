@@ -73,7 +73,6 @@ pub const TABLE: &[(&str, &str, u16)] = &[
     ("Workspaces", "*", O),
     ("WorkspaceCredentials", "*", O),
     ("WorkspaceLandings", "*", O),
-    ("WorkspaceVolumes", "*", O),
     ("ArtifactVolumes", "*", O),
     ("ArtifactPublications", "*", O),
     ("Spend", "*", O),
@@ -166,8 +165,6 @@ pub const TABLE: &[(&str, &str, u16)] = &[
     ("AttemptMcpEffects", "*", ATTEMPT),
     ("AttemptChangedPaths", "*", ATTEMPT),
     ("AttemptEffects", "*", ATTEMPT),
-    // Includes a read-write Workspace copy's write-back summary.
-    ("AttemptWorkspaceMounts", "*", ATTEMPT),
     ("AttemptTaskFiles", "*", ATTEMPT),
     ("AttemptArtifacts", "*", ATTEMPT),
     // Surfaces.
@@ -320,10 +317,8 @@ mod tests {
         assert_eq!(roles("WorkerHost/AppendEvent"), ["attempt"]);
         assert_eq!(roles("WorkerHost/GetContextPins"), ["attempt"]);
         assert_eq!(roles("NetworkLogs/List"), ["operator"]);
-        assert_eq!(roles("AttemptWorkspaceMounts/RecordWrites"), ["attempt"]);
         assert_eq!(roles("AttemptMailbox/SendMessage"), ["attempt"]);
         assert_eq!(roles("ArtifactSources/RegisterArtifactSource"), ["host"]);
-        assert_eq!(roles("WorkspaceVolumes/Put"), ["operator"]);
         assert_eq!(
             roles("ManifestRelationships/ReconcileManifestFields"),
             ["operator"]

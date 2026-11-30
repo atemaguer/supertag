@@ -114,7 +114,6 @@ async fn exercise(url: &str) {
     let spec = WorkspaceSpec {
         base_ref: String::new(),
         mcp_servers: vec![],
-        mounts: vec![],
         workspace_id: REPOSITORY.into(),
         base_commit: BASE.into(),
         remote: None,

@@ -184,7 +184,7 @@ mod tests {
         begin_attempt();
         for index in 0..10 {
             note(
-                "Workspace Volume staging failed",
+                "Workspace staging failed",
                 &format!("cause {index}\nsecond line {}", "x".repeat(300)),
             );
         }
@@ -193,9 +193,9 @@ mod tests {
         let detail = take_detail();
         assert!(detail.len() <= 8, "{detail:?}");
         assert!(
-            detail.iter().any(
-                |line| line.starts_with("Workspace Volume staging failed: cause 9 second line")
-            ),
+            detail
+                .iter()
+                .any(|line| line.starts_with("Workspace staging failed: cause 9 second line")),
             "{detail:?}"
         );
         assert!(!detail.iter().any(|line| line.contains("a peer's error")));

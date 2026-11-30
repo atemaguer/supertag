@@ -312,26 +312,6 @@ pub(crate) async fn run(
         .map(Path::to_path_buf)
         .collect();
     let local_roots: Vec<&Path> = local_roots.iter().map(PathBuf::as_path).collect();
-    if !options.workspace_mounts.is_empty() {
-        ensure!(
-            options.harnesses.iter().all(|harness| {
-                supertag_protocol::workspace_mounts::mount_harness(harness.worker.harness)
-            }) && !options.workspaces.is_empty()
-                && local_roots.len() == options.workspaces.len(),
-            "Workspace copy mounts require a Codex, Claude Code, Cursor, or OpenCode Worker Host with local Workspace mappings"
-        );
-        let state_directory = options.state_directory.clone();
-        let artifact_storage = options
-            .artifact_source
-            .as_ref()
-            .map(|source| source.directory.clone())
-            .unwrap_or_else(|| state_directory.join("artifacts"));
-        options.workspace_mounts.protect(
-            &state_directory,
-            &local_roots,
-            Some(artifact_storage.as_path()),
-        )?;
-    }
     retire_stranded(&options, &journal)?;
     // Terminal proof is durable; finishing a slot's local cleanup needs neither the source
     // repository nor a new network registration.
@@ -1106,8 +1086,8 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                     Box::pin(resume_captures(worklet, slot, entry, &mut deaths)).await?;
                     continue;
                 }
-                // The Worker froze and published a successful turn's outputs, and wrote its
-                // Volume copies back, before it handed the outcome over.
+                // The Worker froze and published a successful turn's outputs
+                // before it handed the outcome over.
                 if outputs
                     .as_ref()
                     .is_some_and(|output| succeeded && (!output.frozen || output.pending()))

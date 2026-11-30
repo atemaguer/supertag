@@ -50,9 +50,8 @@ and [execution environments](glossary.md#execution-environment).
   (`operator:<id>`) and [Users](#users) (`user:<name>`) that may decide. See [IAM approval](iam.md#approval).
 - **Context Set** — reusable knowledge and [Skills](glossary.md#skill) that may enter a Task.
 - **Role** — passive reusable policy for a responsibility, combining instructions, Context Sets, and Permission Sets.
-- **Volume** — a named storage location, a directory or an S3 bucket prefix: a Workspace Volume
-  whose data Tasks receive as copies, or an artifact Volume that holds artifact copies; see
-  [Volumes](#volumes).
+- **Volume** — a named storage location, a directory or an S3 bucket prefix, that holds
+  artifact copies; see [Volumes](#volumes).
 - **Workspace** — a named repository that a Tag's Tasks work in. A Worker Host maps a local
   repository to it by name, or a remote Workspace names a repository on any git server; see
   [Workspaces](#workspaces).
@@ -622,88 +621,21 @@ the Work Session with the reason `merged`. Merge commits are authored by the Tag
 SuperTag no-reply address, with the requester as a `Co-authored-by` trailer. Content checks are the
 server's job: SuperTag runs no tests or hooks before landing.
 
-Volumes attach copies of data outside the checkout with `supertag tag put --workspace-mounts`. See
-[Work in a repository with Workspaces](../guides/workspaces.md) and
+See [Work in a repository with Workspaces](../guides/workspaces.md) and
 [Workspace staging](worker.md#workspaces).
-
-### Workspace Volume copies
-
-A Tag declares the Volume copies its Tasks receive with `supertag tag put TAG --workspace-mounts
-FILE`. The file is a JSON array; each entry places one Workspace Volume at an absolute path
-outside the checkout:
-
-```json
-[{ "volumeId": "datasets", "destination": "/srv/supertag-mounts/datasets",
-   "maxBytes": 1073741824, "access": "read-only" }]
-```
-
-| Field | Default | Meaning |
-| --- | --- | --- |
-| `volumeId` | required | A Workspace Volume registered with `supertag workspace-volume put` |
-| `destination` | required | Normalized absolute path directly inside a `destinationRoot` that serving Worker Hosts map. Not a dot name, not overlapping another copy or a protected system path. |
-| `maxBytes` | 1 GiB | The most bytes the copy holds and its write-back may change: 1 to 20 GiB |
-| `access` | `read-only` | `read-write` writes changed and created files back after a successful Task Attempt, and requires `files:write` |
-
-A Tag has at most eight copies. Its Tasks must allow `files:read`, may not allow
-`commands:execute` or `web:fetch`, and run on Codex, Claude Code, Cursor, or OpenCode. The Control
-Plane freezes each Volume's source, credential name, and revision when it accepts a Task. Only a
-Worklet whose `--workspace-mount-mappings` maps that exact Volume, credential name, and
-destination root claims the Task; a retargeted Volume leaves queued Tasks unplaceable.
-
-The Worklet stages each copy for one Task Attempt and removes it when the Task Attempt ends.
-A copy holds at most 10,000 files and visits at most 40,000 entries, and one Task Attempt copies
-at most 20 GiB across its copies. Links, hard-linked files, files on another filesystem, and the
-names `.git` and `.supertag-*` are refused. A remote Workspace receives the staged
-files at `volumes/<digest>/<name>` inside its checkout; the returned tree never includes them.
-
-### Read-write copy contract
-
-After a successful Task Attempt, the Worklet writes each changed and created regular file of a
-read-write copy directly to its Volume: to a `file://` directory without following links, or to
-`s3://` with a streamed, signed `PUT`. It never writes deletions or links, and a failed or
-cancelled Task Attempt writes nothing. Before the first write it refuses more than 1,000 changed
-files, any file over 5 GiB or the copy's `maxBytes`, a changed total above `maxBytes`, and names
-the Volume cannot hold. A refusal writes nothing. Writing in key order stops at the first failure.
-
-Each copy's summary records `volume_id`, `destination`, `status` (`complete`, `partial`, or
-`refused`), written `files` with `key`, `size`, and `sha256`, `skipped`, an `error` with `key` and
-`reason` when present, and `not_attempted`. `supertag describe task ID` shows it as the Task's
-mount writes. A `partial` or `refused` write-back fails the Task.
 
 ## Volumes
 
-A Volume names a place where data lives outside git, such as a dataset in a bucket or a directory
-on the Worker Host. Volumes are Experimental. There are two kinds, registered separately:
+A Volume names a place where data lives outside git: a directory on a Worker Host or an S3 bucket
+and prefix. Volumes are Experimental. A Volume keeps a Tag's work beyond any one Worker Host, such as a copy of every
+capture, when a Tag names it as its `volume`; see
+[Keep every capture on a Volume](artifacts.md#keep-every-capture-on-a-volume).
 
-- A **Workspace Volume** holds data Tasks receive as copies; see
-  [Workspace Volume copies](#workspace-volume-copies).
-- An **artifact Volume** keeps a Tag's work beyond any one Worker Host, such as a copy of every
-  capture, when a Tag names it as its `volume`; see
-  [Keep every capture on a Volume](artifacts.md#keep-every-capture-on-a-volume).
+A Volume's source is a canonical `file:///ABSOLUTE/PATH` on the Worker Host, or
+`s3://BUCKET/PREFIX` with a non-empty prefix and no trailing slash. A source carries no
+connection settings: query settings, `r2://`, `gs://`, and `modal-volume://` are refused.
 
-```sh
-supertag workspace-volume put datasets --source s3://acme-data/datasets/v3 --credential acme-data
-supertag workspace-volume put notes --source file:///srv/data/notes
-```
-
-| Setting | Meaning |
-| --- | --- |
-| `--source` | A canonical `file:///ABSOLUTE/PATH` on the Worker Host, or `s3://BUCKET/PREFIX` with a non-empty prefix and no trailing slash. Query settings, `r2://`, `gs://`, and `modal-volume://` are refused. |
-| `--credential` | Required for `s3://` and refused for `file://`: a label of 1-63 lowercase letters, digits, hyphens, or underscores that each serving Worker Host maps to its own keys. The Control Plane stores only the label. |
-| `--expected-revision` | The revision you last read, or 0 to create. A stale revision is refused. |
-
-A source carries no connection settings. Each Worker Host owner pins them in the host's
-`--workspace-mount-mappings` file: `endpoint` (an HTTPS origin), `region`, and
-`credentialEnvPrefix`, the prefix of the environment variables holding the keys
-(`PREFIX_ACCESS_KEY_ID`, `PREFIX_SECRET_ACCESS_KEY`, optional `PREFIX_SESSION_TOKEN`). Requests are
-path-style. So whoever registers a Volume cannot send a host's signed requests, or a read-write
-copy's Task output, to an endpoint the host did not choose. A `file://` mapping takes none of
-these; the mapping itself is the host owner's consent.
-
-`supertag get workspace-volume NAME` shows a Workspace Volume's source, credential label, and
-revision. Changing a source is a new revision.
-
-An artifact Volume is registered with `supertag volume put NAME --source SOURCE --operation-id ID`
+A Volume is registered with `supertag volume put NAME --source SOURCE --operation-id ID`
 or a manifest,
 whose only field is `spec.source`:
 
@@ -715,7 +647,7 @@ spec:
   source: s3://acme-artifacts/archive
 ```
 
-`supertag get volume` lists artifact Volumes. The Control Plane maps none of them and carries no
+`supertag get volume` lists Volumes. The Control Plane maps none of them and carries no
 Volume byte: Worklets write and read them, a file Volume through each host's own `--volume`
 mapping, an S3 Volume through URLs the Control Plane presigns with the credential `supertag volume
 credential set` stores in its vault. For what a Volume keeps when a sandbox or host dies, see
@@ -723,24 +655,9 @@ credential set` stores in its vault. For what a Volume keeps when a sandbox or h
 
 ### Volume security
 
-An artifact Volume stores captured Task files governed by artifact grants. Workspace Volume copies
-cannot expose an artifact Volume, a parent location, or any location beneath it. Placement checks
-registered artifact Volumes; dispatch checks them again. Every host that maps a file Volume, and
-anyone holding an S3 Volume's credential, can read every Tag's data on it: use one Volume per
-trust domain.
-
-SuperTag compares locations, not source URL strings. File paths compare by component, and on
-macOS also case- and Unicode-insensitively, so `/srv/Data` and `/srv/data` are one location.
-Because no source carries an endpoint, an `s3://` Workspace Volume compares with an S3 artifact
-Volume by bucket name and nested prefix on any endpoint, and SuperTag refuses an overlap in either
-direction. So an endpoint alias, such as a virtual-hosted or path-style spelling of the same store,
-cannot expose artifact storage to a Task. Distinct prefixes such as `artifacts` and
-`artifacts-other` remain separate.
-
-The Worklet checks its mappings again against its own state, its Workspaces, home
-configuration, and the artifact paths the Control Plane discloses for each Task Attempt. It
-compares real paths and directory identities, so a bind mount or link that reaches protected
-storage under another spelling is refused.
+A Volume stores captured Task files governed by artifact grants. Every host that maps a file
+Volume, and anyone holding an S3 Volume's credential, can read every Tag's data on it: use one
+Volume per trust domain.
 
 ## Field managers and apply sets
 

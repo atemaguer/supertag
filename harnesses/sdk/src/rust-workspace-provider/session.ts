@@ -1,15 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import type { ExecutionEnvironment, ProcessHandle, SplitExecutionToolResult } from "../index.js";
-import {
-  type CopyDownloadPart,
-  type CopyUploadPart,
-  cleanCommand,
-  createWorkspaceCopies,
-  digest,
-  readTransfer,
-  type WorkspaceCopies,
-} from "./copies.js";
 import { WorkspaceConfigurationError } from "./errors.js";
 import { type InputFile, inputManifest, inputRoot } from "./input-files.js";
 import { createWorkspaceOperations, type WorkspaceOperation } from "./operations.js";
@@ -19,6 +10,7 @@ import {
   type PrivilegedRun,
   type ProcessSeal,
 } from "./process-seal.js";
+import { cleanCommand, digest, readTransfer } from "./transfer.js";
 
 export const MAX_TRANSFER = 256 * 1024 * 1024;
 const API_TIMEOUT_MS = 15_000;
@@ -483,8 +475,6 @@ export function createSandboxWorkspaceSession(
   let sandboxLost = false;
   /** The Task's network through the relay; its CA is written at Stage. */
   let egress: SandboxEgress | undefined;
-  /** This Attempt's Workspace copies, once the first is staged. */
-  let copies: WorkspaceCopies | undefined;
   const stdioServers = new Set<ProcessHandle>();
   const stdioStops = new WeakMap<ProcessHandle, Promise<boolean>>();
   let uncertain = false;
@@ -664,7 +654,7 @@ export function createSandboxWorkspaceSession(
     };
   }
 
-  /** The file tools: staged inputs and read-only copies may only be read. */
+  /** The file tools: staged inputs may only be read. */
   function createTools() {
     if (!sandbox || !root) throw workspaceError("allocation is unavailable");
     const commandEnvironment = commandVariables();
@@ -677,10 +667,7 @@ export function createSandboxWorkspaceSession(
         provider.label,
       ),
       workspaceRoot: "checkout",
-      readOnlyRoots: [
-        ...(stagedInputRoot ? [`checkout/${stagedInputRoot}`] : []),
-        ...(copies?.readOnly() ?? []).map((path) => `checkout/${path}`),
-      ],
+      readOnlyRoots: stagedInputRoot ? [`checkout/${stagedInputRoot}`] : [],
       allowedActions,
       ...(fileScope ? { fileScope } : {}),
       ...(commandEnvironment ? { commandEnvironment } : {}),
@@ -688,34 +675,6 @@ export function createSandboxWorkspaceSession(
   }
 
   return {
-    /** Stages one Workspace copy the Worker Host uploads, beside the checkout. */
-    async stageCopy(
-      header: { path: string; readWrite: boolean },
-      parts: AsyncIterable<CopyUploadPart>,
-      caller?: AbortSignal,
-    ): Promise<{ files: bigint }> {
-      if (phase !== "staged" || !sandbox || !root || !owner)
-        throw workspaceError("must be staged before a copy");
-      copies ??= createWorkspaceCopies({
-        sandbox,
-        root,
-        attemptId: owner.attemptId,
-        label: provider.label,
-        lifetime: lifetime.signal,
-      });
-      const staged = await copies.stage(header, parts, caller);
-      tools = createTools();
-      return staged;
-    },
-    /** After capture, a read-write copy's changed and created files. */
-    async *captureCopy(
-      request: { path: string; maxBytes: bigint },
-      caller?: AbortSignal,
-    ): AsyncGenerator<CopyDownloadPart> {
-      if (phase !== "captured" || !copies)
-        throw workspaceError("must be captured before its copies");
-      yield* copies.capture(request, caller);
-    },
     async allocate(
       request: {
         owner: SandboxOwner;
@@ -1120,13 +1079,8 @@ export function createSandboxWorkspaceSession(
           )
         )
           throw workspaceError("capture keep list is invalid");
-        // Staged inputs and Workspace copies never return in the tree.
-        const captureArgs = [
-          stagedCommit,
-          JSON.stringify(keep),
-          stagedInputRoot,
-          ...(copies?.root() ? [copies.root() as string] : []),
-        ];
+        // Staged inputs never return in the tree.
+        const captureArgs = [stagedCommit, JSON.stringify(keep), stagedInputRoot];
         // Nothing a Task-driven process left running may change the tree while it is read: the
         // seal and the capture run as one privileged process, with no gap between them.
         let result: { exitCode: number | null; stdout: string };

@@ -781,7 +781,7 @@ export async function runAdapter(
       ...mcp.toolServers,
       ...(workspace?.tools ?? []).map((name) => [name, REMOTE_WORKSPACE_SERVER] as const),
     ]);
-    const mounts = mountRoots(task.workspace?.mounts);
+    const mounts = mountRoots();
     phase = "path scope preparation";
     let outside: OutsideDirectories;
     try {

@@ -16,7 +16,7 @@ use supertag_workspaces::artifact_volumes::FileVolume;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    ArtifactPeers, HostHeaders, McpCatalog, WorkerOptions, WorkspaceMapping, WorkspaceMounts,
+    ArtifactPeers, HostHeaders, McpCatalog, WorkerOptions, WorkspaceMapping,
     local::{CHANNEL_FD, WorkletLink},
     worker::{Settings, authority::WorkerAuthority, egress::HostCredential, run::Worker},
     worklet::{
@@ -43,7 +43,6 @@ pub struct WorkerProcessOptions {
     pub artifact_directory: PathBuf,
     pub artifact_peers: ArtifactPeers,
     pub volumes: BTreeMap<String, FileVolume>,
-    pub workspace_mounts: WorkspaceMounts,
     pub mcp_catalog: McpCatalog,
 }
 
@@ -142,7 +141,6 @@ pub async fn run_worker(options: WorkerProcessOptions) -> Result<()> {
                 state_directory: &state_directory,
                 mcp_catalog: &options.mcp_catalog,
                 network_credentials: &network,
-                workspace_mounts: &options.workspace_mounts,
             },
             journal: journal.for_attempt(),
             workspaces: &workspaces,

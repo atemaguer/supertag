@@ -269,7 +269,6 @@ async fn deliver_children(store: &Store, host: &HostAuthority) -> DeliveredChild
             Some(WorkspaceSpec {
                 base_ref: String::new(),
                 mcp_servers: vec![],
-                mounts: vec![],
                 workspace_id: "repo".into(),
                 base_commit: BASE.into(),
                 remote: None,
@@ -705,7 +704,6 @@ async fn restore_owner_binding(store: &Store) {
             Some(WorkspaceSpec {
                 base_ref: String::new(),
                 mcp_servers: vec![],
-                mounts: vec![],
                 workspace_id: "repo".into(),
                 base_commit: BASE.into(),
                 remote: None,
@@ -1127,7 +1125,6 @@ async fn prepare_gated_reports(
             workspace: Some(WorkspaceSpec {
                 base_ref: String::new(),
                 mcp_servers: vec![],
-                mounts: vec![],
                 workspace_id: "repo".into(),
                 base_commit: BASE.into(),
                 remote: None,
@@ -1251,7 +1248,6 @@ async fn approve_scoped_request(
             workspace: Some(WorkspaceSpec {
                 base_ref: String::new(),
                 mcp_servers: vec![],
-                mounts: vec![],
                 workspace_id: "repo".into(),
                 base_commit: BASE.into(),
                 remote: None,

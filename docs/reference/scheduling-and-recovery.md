@@ -16,7 +16,7 @@ a queued Task only to a host that:
 2. carries every label in the Tag's `runsOn`;
 3. serves the Task's harness and, when the Task names one, its model, and can enforce the limits
    the Task requires;
-4. maps the Task's Workspace and any Workspace Volume it copies;
+4. maps the Task's Workspace;
 5. is ready, not draining, and has a free slot for that harness.
 
 A Session stays warm for 5 minutes on the Worker Host its last Task finished on. For its first

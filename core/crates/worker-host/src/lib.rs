@@ -11,7 +11,6 @@ pub mod memory;
 pub mod memory_stats;
 mod worker;
 mod worklet;
-mod workspace_mounts;
 
 pub use credentials::{
     is_provider_secret, provider_environment, provider_environment_for, provider_variable,
@@ -35,7 +34,6 @@ pub use worklet::readiness::host_labels;
 pub use worklet::workers::{RunningState, RunningWorker, WORKERS_FILE, running_workers};
 pub use worklet::workspaces::{WORKSPACE_DIRECTORY, WorkspaceMapping, WorkspaceSource};
 pub use worklet::{HarnessService, WorkerLaunch, WorkletOptions};
-pub use workspace_mounts::WorkspaceMounts;
 
 use std::time::Duration;
 
@@ -54,7 +52,6 @@ use supertag_protocol::{
         attempt_tag_sessions_client::AttemptTagSessionsClient,
         attempt_task_files_client::AttemptTaskFilesClient,
         attempt_work_sessions_client::AttemptWorkSessionsClient,
-        attempt_workspace_mounts_client::AttemptWorkspaceMountsClient,
         attempt_workstreams_client::AttemptWorkstreamsClient, worker_host_client::WorkerHostClient,
     },
 };
@@ -109,14 +106,13 @@ pub(crate) type RegisteredHost = WorkerHostClient<InterceptedService<Channel, Ho
 pub(crate) type RegisteredInputs = AttemptInputsClient<InterceptedService<Channel, HostHeaders>>;
 /// The Attempt-scoped data clients a Worker's harness bridge and setup relay its calls through:
 /// the data half of `WorkerHost`, Mailbox, Workstreams, Memory, Tag and Work Sessions,
-/// Schedules, Effects, Task files, artifact captures and acquisition, and Workspace mounts. The
+/// Schedules, Effects, Task files, and artifact captures and acquisition. The
 /// Worker builds them on its own channel to its data endpoint; they hold no credential, and
 /// every call carries the Attempt credential. The host's own storage is `HostStorage`.
 #[derive(Clone)]
 pub(crate) struct AttemptClients {
     attempt: worklet::authority::AttemptClient,
     acquisitions: AttemptArtifactsClient<InterceptedService<Channel, HostHeaders>>,
-    workspace_mounts: AttemptWorkspaceMountsClient<InterceptedService<Channel, HostHeaders>>,
     workstreams: AttemptWorkstreamsClient<InterceptedService<Channel, HostHeaders>>,
     mailbox: AttemptMailboxClient<InterceptedService<Channel, HostHeaders>>,
     work_sessions: AttemptWorkSessionsClient<InterceptedService<Channel, HostHeaders>>,

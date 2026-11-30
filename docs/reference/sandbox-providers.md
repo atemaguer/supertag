@@ -23,7 +23,7 @@ exactly as it does for a local Task Attempt.
 
 | Way | You write | SuperTag supplies |
 | --- | --- | --- |
-| The TypeScript SDK (recommended) | `SandboxWorkspaceProvider` and `SandboxWorkspace` from `@supertag/worker-sdk/internal/rust-workspace-provider` | Staging, file tools, bounded commands, the seal, capture, Volume copies, Workspace MCP servers, and the transport |
+| The TypeScript SDK (recommended) | `SandboxWorkspaceProvider` and `SandboxWorkspace` from `@supertag/worker-sdk/internal/rust-workspace-provider` | Staging, file tools, bounded commands, the seal, capture, Workspace MCP servers, and the transport |
 | The wire protocol | A helper process in any language serving `supertag.runtime.v2.RemoteWorkspaceProvider` and `HarnessWorkspace` | Nothing; you meet every rule below yourself |
 
 The SDK is the shorter path. A provider implements these calls:
@@ -135,7 +135,7 @@ Capture returns the Workspace as one tree file:
 
 - entries in sorted order, with exact bytes and file modes;
 - symbolic links kept as links, never followed;
-- no `.git` entry, no staged input, and no Volume copy;
+- no `.git` entry and no staged input;
 - no untracked path the checkout's `.gitignore` files match, except the paths the Worker asks to
   keep, such as the Task output directory.
 
@@ -153,7 +153,6 @@ missing acknowledgement is `uncertain`, and the Worker retries. Stop on a stoppe
 
 | Call | When |
 | --- | --- |
-| `StageCopy`, `CaptureCopy` | The Worker maps [Workspace Volume](worker.md#workspace-volumes) copies |
 | `RunStdioServer` | The Workspace declares stdio MCP servers, which run from a trusted copy of the start commit; or a Codex Task Attempt runs Codex's exec-server (see below) |
 | `Snapshot`, `RemoveArtifact` | The provider keeps prepared artifacts, so later sandboxes skip the image build and setup |
 

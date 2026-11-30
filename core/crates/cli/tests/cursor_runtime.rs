@@ -57,8 +57,6 @@ const WORKSPACE: &str = "cursor-project";
 mod remote_input_runtime;
 #[path = "support/remote_output_runtime.rs"]
 mod remote_output_runtime;
-#[path = "support/workspace_copy_runtime.rs"]
-mod workspace_copy_runtime;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RemoteWorkspace {
@@ -310,7 +308,6 @@ impl<'a> Runtime<'a> {
                 workspace: Some(WorkspaceSpec {
                     base_ref: String::new(),
                     mcp_servers: mcp_servers.iter().map(|name| (*name).into()).collect(),
-                    mounts: vec![],
                     workspace_id: WORKSPACE.into(),
                     base_commit: fixture.base.clone(),
                     remote: None,

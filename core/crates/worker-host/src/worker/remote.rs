@@ -21,7 +21,6 @@ use crate::{
     worklet::HostStorage,
     worklet::journal::{Attempt, AttemptJournal, RemoteSandboxState},
     worklet::workspaces::{PreparedWorkspace, Workspaces},
-    workspace_mounts::{Mounted, WorkspaceMounts, record_remote, remote_writer},
 };
 
 /// Runtime actions a remote Workspace cannot carry: each would run on the Worker Host.
@@ -46,19 +45,6 @@ pub(crate) fn sandbox_lifetime(provider: Option<&ProviderConfig>) -> Duration {
 }
 /// Sandbox life kept after the harness stops, for capture and cleanup.
 const SANDBOX_CLEANUP_MARGIN: Duration = Duration::from_secs(180);
-/// The rate, in bytes per second, at which sandbox life is kept for capturing
-/// read-write copies: the sandbox hashes what each copy staged and up to its
-/// limit, then returns up to its limit.
-const COPY_CAPTURE_RATE: u64 = 32 * 1024 * 1024;
-
-/// Sandbox life kept after the harness stops to capture read-write copies,
-/// each given as its staged bytes and its byte limit.
-fn copy_capture_margin(read_write: impl Iterator<Item = (u64, u64)>) -> Duration {
-    let bytes = read_write
-        .map(|(staged, max_bytes)| staged.saturating_add(max_bytes.saturating_mul(2)))
-        .fold(0u64, u64::saturating_add);
-    Duration::from_secs(bytes.div_ceil(COPY_CAPTURE_RATE))
-}
 
 /// The Attempt time limit must be positive, and a remote sandbox must outlive it.
 pub(crate) fn validate_time_limit(
@@ -76,15 +62,13 @@ pub(crate) fn validate_time_limit(
 }
 
 pub(crate) const CAPTURE_FAILED: &str = "Remote Workspace output could not be captured safely";
-pub(crate) const COPY_CAPTURE_FAILED: &str =
-    "Remote Workspace Volume copies could not be captured safely";
 pub(crate) const OUTPUTS_FAILED: &str = "Task output files could not be captured safely";
 
 /// When a Harness that starts before its sandbox must stop: the sandbox's lifetime less its
 /// cleanup margin, counted from now. The sandbox is allocated later, so this is never later than
 /// the deadline `prepare` reports.
-pub(crate) fn execution_ends(options: &WorkerOptions, mounted: Option<&Mounted>) -> Instant {
-    let margin = sandbox_margin(mounted);
+pub(crate) fn execution_ends(options: &WorkerOptions) -> Instant {
+    let margin = SANDBOX_CLEANUP_MARGIN;
     let timeout = options
         .attempt_timeout
         .saturating_add(margin)
@@ -92,38 +76,10 @@ pub(crate) fn execution_ends(options: &WorkerOptions, mounted: Option<&Mounted>)
     Instant::now() + timeout.saturating_sub(margin)
 }
 
-/// What a sandbox's lifetime keeps after the Harness stops: cleanup, and time to capture its
-/// read-write Workspace copies.
-fn sandbox_margin(mounted: Option<&Mounted>) -> Duration {
-    let read_write = mounted.into_iter().flat_map(|mounted| {
-        mounted
-            .copies()
-            .iter()
-            .filter(|copy| copy.read_write)
-            .map(|copy| {
-                (
-                    copy.files.iter().map(|file| file.size).sum(),
-                    copy.max_bytes,
-                )
-            })
-    });
-    SANDBOX_CLEANUP_MARGIN.saturating_add(copy_capture_margin(read_write))
-}
-
-/// What the Harness reads about its Task artifact inputs and Workspace copies in a remote
-/// sandbox: paths only, so it can start before the sandbox is prepared.
-pub(crate) fn launch_instructions(
-    inputs: &RemoteInputs,
-    mounted: Option<&Mounted>,
-    attempt: &Attempt,
-) -> Result<Option<String>> {
-    let mut instructions = inputs.instructions();
-    if let Some(mounted) = mounted {
-        instructions
-            .get_or_insert_default()
-            .push_str(&mounted.remote_instructions(&attempt.attempt_id)?);
-    }
-    Ok(instructions)
+/// What the Harness reads about its Task artifact inputs in a remote sandbox: paths only, so it
+/// can start before the sandbox is prepared.
+pub(crate) fn launch_instructions(inputs: &RemoteInputs) -> Option<String> {
+    inputs.instructions()
 }
 
 /// Downloads a Task's artifact inputs for its remote sandbox, which stages them later.
@@ -147,10 +103,9 @@ pub(crate) async fn prepare(
     journal: AttemptJournal<'_>,
     workspaces: &Workspaces,
     (attempt, workspace, task): (&Attempt, &PreparedWorkspace, &Task),
-    (mcp_commit, environment, mounted, downloaded): (
+    (mcp_commit, environment, downloaded): (
         Option<&str>,
         Option<RemoteDevcontainer>,
-        Option<&Mounted>,
         Option<RemoteInputs>,
     ),
     (registration, (coordination, storage), token): (
@@ -228,18 +183,17 @@ pub(crate) async fn prepare(
         ),
         None => None,
     };
-    let margin = sandbox_margin(mounted);
+    let margin = SANDBOX_CLEANUP_MARGIN;
     let timeout = options
         .attempt_timeout
         .saturating_add(margin)
         .min(sandbox_lifetime(options.remote_provider.as_ref()));
     ensure!(
         timeout > margin,
-        "Workspace copies leave a remote sandbox no time for the Harness; lower their byte limits"
+        "a remote sandbox's lifetime leaves no time for the Harness"
     );
     // The sandbox's clock starts no earlier than this request, so the harness stops in time
-    // to leave the cleanup margin, and time to capture read-write copies, even when
-    // preparation took part of the lifetime.
+    // to leave the cleanup margin, even when preparation took part of the lifetime.
     let execution_ends = Instant::now() + timeout - margin;
     let (environment, start) = match prepared {
         Some(artifact) => (None, Start::Prepared(artifact)),
@@ -295,14 +249,13 @@ pub(crate) async fn prepare(
         options,
         journal,
         (attempt, &export),
-        mounted,
         registration,
         &restart,
         timeout,
         cancel,
     )
     .await?;
-    let instructions = launch_instructions(&inputs, mounted, attempt)?;
+    let instructions = launch_instructions(&inputs);
     // Delivered only once staged in the sandbox.
     inputs.delivered(&acquisition, cancel).await?;
     Ok((provider, instructions, execution_ends, restart))
@@ -342,7 +295,6 @@ async fn start_sandbox(
     options: &Settings<'_>,
     journal: AttemptJournal<'_>,
     (attempt, export): (&Attempt, &supertag_workspaces::PreparedExport),
-    mounted: Option<&Mounted>,
     registration: &HostRecord,
     restart: &Restart,
     timeout: Duration,
@@ -386,15 +338,6 @@ async fn start_sandbox(
             cancel,
         )
         .await?;
-    if let Some(mounted) = mounted {
-        // Each copy was staged on this host with its Volume's credential; only
-        // its files reach the sandbox.
-        for copy in mounted.copies() {
-            provider
-                .stage_copy(copy, &attempt.attempt_id, cancel)
-                .await?;
-        }
-    }
     Ok(provider)
 }
 
@@ -407,7 +350,7 @@ pub(crate) async fn replace(
     journal: AttemptJournal<'_>,
     workspaces: &Workspaces,
     (attempt, workspace): (&Attempt, &PreparedWorkspace),
-    (mounted, registration): (Option<&Mounted>, &HostRecord),
+    registration: &HostRecord,
     restart: &mut Restart,
     cancel: &CancellationToken,
 ) -> Result<RemoteProvider> {
@@ -436,7 +379,6 @@ pub(crate) async fn replace(
         options,
         journal,
         (attempt, &export),
-        mounted,
         registration,
         restart,
         timeout,
@@ -450,7 +392,7 @@ pub(crate) async fn capture(
     journal: AttemptJournal<'_>,
     (workspace, workspaces, has_inputs): (&PreparedWorkspace, &Workspaces, bool),
     outputs: Option<Box<PendingOutputs>>,
-    (state, copies): (&std::path::Path, Option<(&Mounted, &WorkspaceMounts)>),
+    state: &std::path::Path,
     authority: (&crate::worklet::checkpoints::Transfers, &Attempt),
     cancel: &CancellationToken,
 ) -> Result<(TransferArtifact, Option<Box<PendingOutputs>>), Status> {
@@ -473,11 +415,6 @@ pub(crate) async fn capture(
     if has_inputs {
         excluded.push(input_root(attempt_id));
     }
-    if copies.is_some() {
-        excluded.push(supertag_protocol::workspace_mounts::remote_copy_root(
-            attempt_id,
-        ));
-    }
     for root in excluded {
         let archive = tree.clone();
         let cancel = cancel.clone();
@@ -489,34 +426,6 @@ pub(crate) async fn capture(
         .map_err(|error| {
             crate::failures::noted(Status::failed_precondition(CAPTURE_FAILED), &error)
         })?;
-    }
-    if let Some((mounted, mounts)) = copies {
-        // Read-write copies come back into their host copies, which the
-        // journaled write-back then writes to their Volumes.
-        for copy in mounted.copies().iter().filter(|copy| copy.read_write) {
-            let listing = provider
-                .capture_copy(
-                    copy,
-                    attempt_id,
-                    |listing| {
-                        listing
-                            .writable(copy.max_bytes)
-                            .then(|| remote_writer(mounts, state, attempt_id, copy.index))
-                            .transpose()
-                    },
-                    cancel,
-                )
-                .await
-                .map_err(|error| {
-                    supertag_protocol::terminal_text::warn(&format!(
-                        "Remote Workspace Volume copy capture failed: {error:#}"
-                    ));
-                    Status::failed_precondition(COPY_CAPTURE_FAILED)
-                })?;
-            record_remote(state, attempt_id, copy.index, &listing).map_err(|error| {
-                crate::failures::noted(Status::failed_precondition(COPY_CAPTURE_FAILED), &error)
-            })?;
-        }
     }
     let outputs = if let Some(outputs) = outputs {
         Some(Box::new(
@@ -621,21 +530,6 @@ mod tests {
             )
             .is_err()
         );
-    }
-
-    #[test]
-    fn read_write_copies_keep_sandbox_life_for_their_capture() {
-        const GIB: u64 = 1024 * 1024 * 1024;
-        assert_eq!(copy_capture_margin(std::iter::empty()), Duration::ZERO);
-        // A default 1 GiB copy that staged 1 GiB: listing 2 GiB, returning 1 GiB.
-        assert_eq!(
-            copy_capture_margin([(GIB, GIB)].into_iter()),
-            Duration::from_secs(96)
-        );
-        // The largest copy still leaves the Harness most of a sandbox's hour.
-        let largest = copy_capture_margin([(20 * GIB, 20 * GIB)].into_iter());
-        assert_eq!(largest, Duration::from_secs(1920));
-        assert!(largest + SANDBOX_CLEANUP_MARGIN < MAX_SANDBOX_LIFETIME);
     }
 }
 

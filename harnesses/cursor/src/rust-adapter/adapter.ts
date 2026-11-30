@@ -168,8 +168,6 @@ export async function runAdapter(
       configuration.timeoutMs,
       configuration.runnerEntrypoint,
       run.remoteWorkspace ? createRemoteWorkspaceExecutor(task.allowedActions, bridge) : undefined,
-      // A remote Workspace's copies are in its sandbox, reached through the remote tools.
-      run.remoteWorkspace ? [] : (task.workspace?.mounts ?? []),
       memory?.directory,
     );
     const { executor, home, nativeWorkspace, runtime, storeDirectory, workspace } = context;

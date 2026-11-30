@@ -16,7 +16,6 @@ use crate::{
         journal::{Attempt, Journal},
         workspaces,
     },
-    workspace_mounts,
 };
 
 /// Names the uncertain Attempt that keeps this host from claiming work, and the command that
@@ -39,7 +38,6 @@ pub(crate) fn cleanup_terminal(
     attempt: &Attempt,
     prepared: Option<&workspaces::PreparedWorkspace>,
 ) -> Result<Option<std::path::PathBuf>> {
-    workspace_mounts::cleanup(state_directory, &attempt.attempt_id)?;
     let discarded = prepared
         .map(|prepared| workspaces.discard(prepared))
         .transpose()?;

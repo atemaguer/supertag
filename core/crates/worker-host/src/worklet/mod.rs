@@ -30,8 +30,8 @@ use std::{collections::BTreeMap, path::PathBuf};
 use supertag_workspaces::artifact_volumes::FileVolume;
 
 use crate::{
-    ArtifactPeers, ArtifactSourceConfig, McpCatalog, WorkerOptions, WorkspaceMapping,
-    WorkspaceMounts, environment, worker::egress,
+    ArtifactPeers, ArtifactSourceConfig, McpCatalog, WorkerOptions, WorkspaceMapping, environment,
+    worker::egress,
 };
 
 /// This Worker Host's enrolled credential, which authenticates its lease operations. Only the
@@ -141,9 +141,6 @@ pub struct WorkletOptions {
     /// File Volumes this host maps, by Volume ID. The work of a Tag that keeps it on one, such as
     /// its captures, is written there directly.
     pub volumes: BTreeMap<String, FileVolume>,
-    /// The Volume mounts this host copies into Workspaces and writes back after a successful
-    /// Attempt.
-    pub workspace_mounts: WorkspaceMounts,
     /// The MCP servers this host offers, with the logins it keeps for them.
     pub mcp_catalog: McpCatalog,
     /// Where reports sample free disk space, normally the state directory's filesystem.

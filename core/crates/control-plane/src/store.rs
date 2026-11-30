@@ -112,7 +112,7 @@ pub struct Store {
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
-        const SCHEMA_VERSION: i64 = 131;
+        const SCHEMA_VERSION: i64 = 132;
         /// `pg_advisory_xact_lock` key that serializes schema checks and migrations.
         const SCHEMA_LOCK: i64 = 0x5375_7065_7254_6167;
         sqlx::any::install_default_drivers();
@@ -368,6 +368,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0129_work_session_capacity.sql"),
                 include_str!("../migrations/sqlite/0130_work_session_harness.sql"),
                 include_str!("../migrations/sqlite/0131_personal_questions.sql"),
+                include_str!("../migrations/sqlite/0132_remove_workspace_volumes.sql"),
             ]
         } else {
             [
@@ -504,6 +505,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0129_work_session_capacity.sql"),
                 include_str!("../migrations/postgresql/0130_work_session_harness.sql"),
                 include_str!("../migrations/postgresql/0131_personal_questions.sql"),
+                include_str!("../migrations/postgresql/0132_remove_workspace_volumes.sql"),
             ]
         };
         if version < SCHEMA_VERSION {
@@ -748,7 +750,6 @@ impl Store {
         crate::remote_workspaces::follow_shared_branch_in(transaction, tag_id, &mut workspace)
             .await?;
         crate::remote_workspaces::validate_tag_in(transaction, workspace.as_ref()).await?;
-        crate::workspace_mounts::configure_in(transaction, &mut workspace).await?;
         if let Some(spec) = workspace.as_mut()
             && !supertag_protocol::mcp::normalize_workspace_servers(&mut spec.mcp_servers)
         {
@@ -779,7 +780,7 @@ impl Store {
         let memory = crate::memories::enabled_in(transaction, tag_id, memory).await?;
         let start_rate = crate::start_rates::requested_in(transaction, tag_id, start_rate).await?;
         let volume = crate::artifact_volumes::tag_volume_in(transaction, tag_id, volume).await?;
-        let row = sqlx::query("INSERT INTO supertag_v2_tags (tag_id, instructions, allowed_actions, revision, workspace_id, workspace_base_commit, harness_kind, approval_rules, execution, name, workspace_mounts, workspace_mcp_servers, workspace_base_ref, lead, max_work_sessions, memory, start_rate_starts, start_rate_per_ms, volume, work_session_harness) VALUES ($1,$2,$3,1,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) ON CONFLICT(tag_id) DO UPDATE SET instructions = excluded.instructions, allowed_actions = excluded.allowed_actions, revision = supertag_v2_tags.revision + 1, workspace_id = excluded.workspace_id, workspace_base_commit = excluded.workspace_base_commit, harness_kind = excluded.harness_kind, approval_rules = excluded.approval_rules, execution = excluded.execution, name = excluded.name, workspace_mounts=excluded.workspace_mounts, workspace_mcp_servers=excluded.workspace_mcp_servers, workspace_base_ref=excluded.workspace_base_ref, lead=excluded.lead, max_work_sessions=excluded.max_work_sessions, memory=excluded.memory, start_rate_starts=excluded.start_rate_starts, start_rate_per_ms=excluded.start_rate_per_ms, volume=excluded.volume, work_session_harness=excluded.work_session_harness RETURNING revision, memory_reviewed_at_ms, owner_user")
+        let row = sqlx::query("INSERT INTO supertag_v2_tags (tag_id, instructions, allowed_actions, revision, workspace_id, workspace_base_commit, harness_kind, approval_rules, execution, name, workspace_mcp_servers, workspace_base_ref, lead, max_work_sessions, memory, start_rate_starts, start_rate_per_ms, volume, work_session_harness) VALUES ($1,$2,$3,1,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) ON CONFLICT(tag_id) DO UPDATE SET instructions = excluded.instructions, allowed_actions = excluded.allowed_actions, revision = supertag_v2_tags.revision + 1, workspace_id = excluded.workspace_id, workspace_base_commit = excluded.workspace_base_commit, harness_kind = excluded.harness_kind, approval_rules = excluded.approval_rules, execution = excluded.execution, name = excluded.name, workspace_mcp_servers=excluded.workspace_mcp_servers, workspace_base_ref=excluded.workspace_base_ref, lead=excluded.lead, max_work_sessions=excluded.max_work_sessions, memory=excluded.memory, start_rate_starts=excluded.start_rate_starts, start_rate_per_ms=excluded.start_rate_per_ms, volume=excluded.volume, work_session_harness=excluded.work_session_harness RETURNING revision, memory_reviewed_at_ms, owner_user")
             .bind(tag_id).bind(instructions).bind(actions)
             .bind(workspace.as_ref().map(|spec| &spec.workspace_id))
             .bind(workspace.as_ref().map(|spec| &spec.base_commit))
@@ -787,7 +788,6 @@ impl Store {
             .bind(stored_rules)
             .bind(execution.as_ref().map(Message::encode_to_vec))
             .bind(&display_name)
-            .bind(crate::workspace_mounts::encode(workspace.as_ref()))
             .bind(crate::workspaces::encode_mcp_servers(workspace.as_ref()))
             .bind(crate::workspaces::encode_base_ref(workspace.as_ref()))
             .bind(i64::from(lead))
@@ -986,8 +986,6 @@ impl Store {
             .await?
             .ok_or_else(|| StoreError::NotFound("Task was not found".into()))?;
         let mut task = task_row(&row)?;
-        task.workspace_mount_writes =
-            crate::workspace_mounts::writes_for(&self.pool, task_id).await?;
         task.network_logs = crate::network_logs::logs_for(&self.pool, task_id).await?;
         Ok(task)
     }
@@ -1408,11 +1406,6 @@ impl Store {
             ));
         }
         if state == TaskState::Claimed as i64 {
-            if !crate::workspace_mounts::current_in(&mut transaction, &task_row(&row)?).await? {
-                return Err(StoreError::FailedPrecondition(
-                    "accepted Workspace Volume changed before start".into(),
-                ));
-            }
             if !crate::objectives::objective_task_can_start_in(
                 &mut transaction,
                 &task_row(&row)?,
@@ -2149,7 +2142,7 @@ async fn insert_task_options(
         &mut accepted.workspace,
     )
     .await?;
-    if let Some(previous) = sqlx::query("SELECT workspace_id,workspace_base_commit,workspace_base_ref,workspace_remote,workspace_merge_commit,workspace_mounts,workspace_mcp_servers,harness_kind,policy_snapshot FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2 ORDER BY accepted_order LIMIT 1")
+    if let Some(previous) = sqlx::query("SELECT workspace_id,workspace_base_commit,workspace_base_ref,workspace_remote,workspace_merge_commit,workspace_mcp_servers,harness_kind,policy_snapshot FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2 ORDER BY accepted_order LIMIT 1")
         .bind(tag_id).bind(session_id).fetch_optional(&mut **transaction).await? {
         // A Session keeps one harness. A Tag keeps its harness, so only a Role naming the
         // harness of a Tag that names none can change it.
@@ -2250,13 +2243,6 @@ async fn tag_policy_in(
     )
     .await?;
     crate::remote_workspaces::admission_in(transaction, &mut workspace).await?;
-    crate::workspace_mounts::admission_in(
-        transaction,
-        &mut workspace,
-        &policy.allowed_actions,
-        policy.harness_kind,
-    )
-    .await?;
     let accepted = AcceptedTag {
         revision: tag.try_get("revision")?,
         workspace,
@@ -2402,7 +2388,7 @@ async fn insert_accepted_task(
     } = accepted;
     let selection = execution::select(&policy.snapshot, requested_execution)?;
     let id = Uuid::new_v4().to_string();
-    sqlx::query("INSERT INTO supertag_v2_tasks (task_id, tag_id, session_id, prompt, instructions, allowed_actions, tag_revision, state, accepted_order, workspace_id, workspace_base_commit,harness_kind,approval_rules,policy_snapshot,policy_effective_digest,execution_selection,workspace_remote,workspace_mounts,workspace_mcp_servers,accepted_at_ms,workspace_base_ref) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)")
+    sqlx::query("INSERT INTO supertag_v2_tasks (task_id, tag_id, session_id, prompt, instructions, allowed_actions, tag_revision, state, accepted_order, workspace_id, workspace_base_commit,harness_kind,approval_rules,policy_snapshot,policy_effective_digest,execution_selection,workspace_remote,workspace_mcp_servers,accepted_at_ms,workspace_base_ref) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)")
         .bind(&id).bind(tag_id).bind(session_id).bind(prompt)
         .bind(policy.instructions).bind(serde_json::to_string(&policy.allowed_actions)?)
         .bind(revision).bind(TaskState::Queued as i64).bind(order)
@@ -2414,7 +2400,6 @@ async fn insert_accepted_task(
         .bind(policy.effective_digest)
         .bind(selection.encode_to_vec())
         .bind(workspace.as_ref().and_then(|spec| spec.remote.as_ref()).map(Message::encode_to_vec).unwrap_or_default())
-        .bind(crate::workspace_mounts::encode(workspace.as_ref()))
         .bind(crate::workspaces::encode_mcp_servers(workspace.as_ref()))
         .bind(authority::system_now_ms())
         .bind(crate::workspaces::encode_base_ref(workspace.as_ref()))
@@ -2435,9 +2420,9 @@ pub(crate) async fn insert_task_from_snapshot(
     sqlx::query(
         "INSERT INTO supertag_v2_tasks
            (task_id,tag_id,session_id,prompt,instructions,allowed_actions,tag_revision,state,accepted_order,
-            workspace_id,workspace_base_commit,harness_kind,approval_rules,policy_snapshot,policy_effective_digest,execution_limits,execution_selection,workspace_remote,workspace_mounts,workspace_mcp_servers,accepted_at_ms,workspace_base_ref)
+            workspace_id,workspace_base_commit,harness_kind,approval_rules,policy_snapshot,policy_effective_digest,execution_limits,execution_selection,workspace_remote,workspace_mcp_servers,accepted_at_ms,workspace_base_ref)
          SELECT $1, tag_id, $2, $3, instructions, allowed_actions, tag_revision, $4, $5,
-                workspace_id, workspace_base_commit, harness_kind, approval_rules, policy_snapshot, policy_effective_digest,execution_limits,execution_selection,workspace_remote,workspace_mounts,workspace_mcp_servers,$7,workspace_base_ref
+                workspace_id, workspace_base_commit, harness_kind, approval_rules, policy_snapshot, policy_effective_digest,execution_limits,execution_selection,workspace_remote,workspace_mcp_servers,$7,workspace_base_ref
          FROM supertag_v2_tasks WHERE task_id=$6",
     )
     .bind(&id).bind(session_id).bind(prompt).bind(TaskState::Queued as i64).bind(order)
@@ -2731,7 +2716,6 @@ pub(crate) fn task_row(row: &AnyRow) -> Result<Task> {
             .as_deref()
             .map(crate::policy::decode)
             .transpose()?,
-        workspace_mount_writes: vec![],
         execution_report: None,
         quiet: row.try_get::<i64, _>("quiet")? != 0,
         network_logs: vec![],

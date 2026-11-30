@@ -5,10 +5,7 @@
 //! `s3://bucket/prefix`. Unlike TypeScript, it carries no endpoint, region, path style, or
 //! credential name; each Control Plane maps a Volume ID to its storage endpoint and credentials. So
 //! the CLI and the Control Plane refuse every setting in a source, and storage that two
-//! endpoints could alias can only be reached through Control Plane mappings, never through a Volume
-//! that a Task mounts. A Workspace data Volume is a file Volume, or an S3 Volume that names the
-//! credential its Worker Hosts map; a path alias, or an S3 bucket and prefix, of artifact storage
-//! is refused in both directions.
+//! endpoints could alias can only be reached through Control Plane mappings.
 #[path = "support/children.rs"]
 mod children;
 #[path = "../../../test-support/prerequisites.rs"]
@@ -62,8 +59,6 @@ fn assert_refused(error: &str, expected: &str) {
 database_tests! {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     volume_manifests_apply_round_trip_and_refuse_source_settings;
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    workspace_data_volumes_cannot_alias_artifact_storage;
 }
 
 async fn volume_manifests_apply_round_trip_and_refuse_source_settings(
@@ -196,138 +191,5 @@ async fn volume_manifests_apply_round_trip_and_refuse_source_settings(
         assert!(error.contains("canonical"), "{error}");
     }
     assert_eq!(volume_ids(&services).await?, ["artifacts", "datasets"]);
-    services.stop().await
-}
-
-async fn workspace_data_volumes_cannot_alias_artifact_storage(database: String) -> Result<()> {
-    let services = OperatorServices::start(&database).await?;
-    let directory = tempfile::tempdir()?;
-    let path = directory.path().join("organization.yaml");
-    std::fs::write(&path, ORGANIZATION)?;
-    services
-        .ok(&["apply", "-f", path.to_str().unwrap()])
-        .await?;
-
-    let put = |id: &'static str, source: &'static str| {
-        let services = &services;
-        async move {
-            services
-                .run(&["workspace-volume", "put", id, "--source", source])
-                .await
-        }
-    };
-    // The artifact Volume itself, a directory inside it, and a directory that contains it.
-    let mut aliases = vec![
-        "file:///srv/supertag/artifacts",
-        "file:///srv/supertag/artifacts/attempts",
-        "file:///srv/supertag",
-    ];
-    if cfg!(target_os = "macos") {
-        // The usual macOS filesystem folds case and Unicode normalization.
-        aliases.extend([
-            "file:///srv/supertag/ARTIFACTS",
-            "file:///SRV/Supertag/Artifacts/attempts",
-        ]);
-    }
-    for source in aliases {
-        let output = put("data", source).await?;
-        assert!(!output.success, "{source} was registered");
-        assert!(
-            output
-                .stderr
-                .contains("Workspace Volume overlaps artifact storage"),
-            "{source}: {}",
-            output.stderr
-        );
-    }
-    // S3 Workspace data names a credential, and cannot reach S3 artifact
-    // storage by bucket and prefix on any endpoint, since sources carry none.
-    for (source, credential, reason) in [
-        (
-            "s3://acme-data/datasets/v3",
-            "",
-            "requires a credential name",
-        ),
-        (
-            "s3://acme-data/datasets/v3",
-            "acme",
-            "Workspace Volume overlaps artifact storage",
-        ),
-        (
-            "s3://acme-data/datasets",
-            "acme",
-            "Workspace Volume overlaps artifact storage",
-        ),
-        (
-            "s3://zzz?endpoint=https://acme-data.s3.amazonaws.com",
-            "acme",
-            "canonical s3://bucket/prefix",
-        ),
-        (
-            "gs://acme-data/datasets/v3",
-            "",
-            "canonical absolute file URL",
-        ),
-    ] {
-        let mut args = vec!["workspace-volume", "put", "data", "--source", source];
-        if !credential.is_empty() {
-            args.extend(["--credential", credential]);
-        }
-        let output = services.run(&args).await?;
-        assert!(!output.success, "{source} was registered");
-        assert!(
-            output.stderr.contains(reason),
-            "{source}: {}",
-            output.stderr
-        );
-    }
-
-    let output = put("data", "file:///srv/supertag/data").await?;
-    assert!(output.success, "{}", output.stderr);
-    let data: Value = serde_json::from_str(&output.stdout)?;
-    assert_eq!(data["source"], "file:///srv/supertag/data");
-
-    // Artifact storage cannot later move inside, or around, Workspace data.
-    for source in [
-        "file:///srv/supertag/data/artifacts",
-        "file:///srv/supertag",
-    ] {
-        let error = services
-            .fails(&[
-                "volume",
-                "put",
-                "late",
-                "--source",
-                source,
-                "--operation-id",
-                &format!("late-{}", source.len()),
-            ])
-            .await?;
-        assert!(
-            error.contains("artifact Volume overlaps a Workspace data Volume"),
-            "{source}: {error}"
-        );
-    }
-
-    if cfg!(target_os = "macos") {
-        // The same name composed (NFC) and decomposed (NFD) names one macOS directory.
-        let output = put("composed", "file:///srv/supertag/caf%C3%A9").await?;
-        assert!(output.success, "{}", output.stderr);
-        let error = services
-            .fails(&[
-                "volume",
-                "put",
-                "decomposed",
-                "--source",
-                "file:///srv/supertag/cafe%CC%81/artifacts",
-                "--operation-id",
-                "decomposed",
-            ])
-            .await?;
-        assert!(
-            error.contains("artifact Volume overlaps a Workspace data Volume"),
-            "{error}"
-        );
-    }
     services.stop().await
 }

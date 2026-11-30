@@ -8,7 +8,6 @@ export {
   nativePlatform,
   validCodexVersion,
 } from "./container.js";
-export { type CopySandbox, createWorkspaceCopies } from "./copies.js";
 export {
   createEgressRelayHost,
   EGRESS_RELAY_PROGRAM,
