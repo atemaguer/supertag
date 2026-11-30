@@ -166,9 +166,6 @@ impl AdapterOptions {
         Ok(version.to_owned())
     }
 
-    pub fn has_options(&self) -> bool {
-        self != &Self::default()
-    }
     pub fn is_selected(&self) -> bool {
         self.adapter.is_some() || self.harness.is_some()
     }

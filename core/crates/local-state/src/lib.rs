@@ -91,8 +91,7 @@ pub fn gateway(state_directory: &Path) -> Result<Option<LocalConnection>> {
 }
 
 /// Whether SuperTag is set up in `state_directory`: it holds the supertag.yaml `supertag init`
-/// writes, or the credentials of services `supertag up` started there before, as from flags
-/// alone.
+/// writes, or the credentials of services `supertag up` started there before, as with `--file`.
 pub fn set_up(state_directory: &Path) -> bool {
     [CONFIG, CREDENTIALS]
         .iter()

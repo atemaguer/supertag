@@ -112,6 +112,15 @@ def launch_terminal_ui(cli, env, rows=40, columns=120):
         os.close(terminal)
 
 
+def write_services(state, host):
+    """Write STATE/supertag.yaml: a local Control Plane and one Worker Host, `laptop`."""
+    state.mkdir(mode=0o700)
+    services = {"control-plane": {"type": "control-plane", "ports": ["127.0.0.1:0"]}, "laptop": host}
+    descriptor = os.open(state / "supertag.yaml", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w") as file:
+        json.dump({"services": services}, file)
+
+
 def smoke(path, fixture, checksum=None, *, validator=validate_archive, extractor=extract_archive, cli_override=None):
     path, fixture = Path(path).resolve(), Path(fixture).resolve()
     manifest = validator(path, checksum)
@@ -131,8 +140,9 @@ def smoke(path, fixture, checksum=None, *, validator=validate_archive, extractor
         home, state = root / "home", root / "state"
         home.mkdir(mode=0o700)
         env = {"PATH": os.defpath, "HOME": str(home), "LANG": "C.UTF-8"}
+        write_services(state, {"type": "host", "adapter": str(fixture)})
         with (root / "service.log").open("w") as error_log:
-            service = subprocess.Popen([str(cli), "up", "--foreground", "--adapter", str(fixture), "--state-directory", str(state)],
+            service = subprocess.Popen([str(cli), "up", "--foreground", "--state-directory", str(state)],
                 env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=error_log, start_new_session=True)
             try:
                 def ready():

@@ -72,18 +72,6 @@ const HOST_TLS_ENVIRONMENT: [&str; 3] = [
 ];
 pub const LOCAL_SERVICE_LIFELINE: &str = "SUPERTAG_LOCAL_SERVICE_LIFELINE";
 
-pub struct LocalOptions {
-    pub state_directory: PathBuf,
-    pub adapter: crate::AdapterOptions,
-    pub skill_catalog: Option<PathBuf>,
-    pub control_plane_listen: SocketAddr,
-    /// Identifies these settings so a later `supertag up` can leave an unchanged supervisor alone.
-    pub fingerprint: String,
-}
-
-/// The Worker Host ID of the host `supertag up` starts from flags.
-pub const FLAGS_HOST: &str = "local";
-
 /// Where each managed process writes its timestamped log, and whether its lines also reach this
 /// supervisor's terminal, prefixed with the service, as `supertag up --foreground` shows them.
 #[derive(Clone)]
@@ -102,116 +90,6 @@ impl Logs {
             state: state.to_owned(),
             echo: lifecycle::SupervisorMode::current() == lifecycle::SupervisorMode::Foreground,
         })
-    }
-}
-
-pub async fn up(options: LocalOptions, shutdown: impl Future<Output = ()>) -> Result<()> {
-    lifecycle::remember_build();
-    ensure!(
-        options.control_plane_listen.ip().is_loopback(),
-        "local Control Plane must listen on loopback"
-    );
-    ensure!(
-        options.adapter.is_selected(),
-        "select a harness, an adapter, or a local services file"
-    );
-    options.adapter.provider_environment()?;
-    let mut directories = DirBuilder::new();
-    directories
-        .recursive(true)
-        .mode(0o700)
-        .create(&options.state_directory)?;
-    let directory = private_directory(&options.state_directory)?;
-    let lock = open_private_file(&directory.join(STATE_LOCK), true)?;
-    lock.try_lock().context("local state is already in use")?;
-    remove_endpoint(&directory)?;
-    // A crashed supervisor leaves its status behind; it must not describe a reused PID.
-    lifecycle::forget(&directory)?;
-    let credentials = load_or_create_credentials(&directory)?;
-    let executable = std::env::current_exe()?;
-
-    let mut children = Children::new(&directory)?;
-    children.database = postgres_database(None, &Environment::default())?;
-    tokio::pin!(shutdown);
-    let start = tokio::select! {
-        result = async {
-            let endpoint = children.start(&executable, &options, &directory, &credentials).await?;
-            undrain(&directory, &endpoint, &credentials.operator).await?;
-            Ok(endpoint)
-        } => result.map(Some),
-        _ = &mut shutdown => Ok(None),
-    };
-    // Workspaces mapped from flags deliver to their repositories as Session branches.
-    let repositories: crate::delivery_branches::Repositories = options
-        .adapter
-        .workspace_mappings()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|mapping| match mapping.source {
-            supertag_worker_host::WorkspaceSource::Local(path) => Some((
-                mapping.workspace_id,
-                crate::delivery_branches::LocalLanding::new(path),
-            )),
-            supertag_worker_host::WorkspaceSource::ControlPlane => None,
-        })
-        .collect();
-    let importer = match &start {
-        Ok(Some(endpoint)) if !repositories.is_empty() => {
-            Some(tokio::spawn(crate::delivery_branches::follow(
-                endpoint.clone(),
-                credentials.operator.clone(),
-                directory.clone(),
-                repositories,
-                supervisor_log,
-            )))
-        }
-        _ => None,
-    };
-    let result = match start {
-        Ok(Some(endpoint)) => match announce(&directory, &endpoint).and_then(|()| {
-            let mut services = children.base_status(&endpoint);
-            if let Some(host) = &children.worker_host {
-                services.push(ServiceStatus {
-                    name: FLAGS_HOST.into(),
-                    kind: lifecycle::HOST.into(),
-                    pid: host.process.id(),
-                    address: Some(endpoint.clone()),
-                    host_id: Some(FLAGS_HOST.into()),
-                    remote: false,
-                    concurrency: None,
-                    state_directory: Some(directory.join("host")),
-                    fenced: None,
-                });
-            }
-            lifecycle::record(
-                &directory,
-                &options.fingerprint,
-                "",
-                lifecycle::DEFAULT_INSTANCE,
-                Some(&endpoint),
-                services,
-            )
-        }) {
-            Ok(()) => tokio::select! {
-                result = children.wait_for_exit() => result,
-                _ = &mut shutdown => Ok(()),
-            },
-            Err(error) => Err(error),
-        },
-        Ok(None) => Ok(()),
-        Err(error) => Err(error),
-    };
-    if let Some(importer) = importer {
-        importer.abort();
-    }
-    let removed = remove_endpoint(&directory).and(lifecycle::forget(&directory));
-    let stopped = children.stop().await;
-    drop(lock);
-    match (result, removed.and(stopped)) {
-        (Err(error), Err(cleanup)) => {
-            Err(error.context(format!("local service cleanup failed: {cleanup:#}")))
-        }
-        (result, cleanup) => result.and(cleanup),
     }
 }
 
@@ -251,7 +129,6 @@ struct Children {
     /// The local Gateway: the endpoint clients connect to, and any configured surfaces.
     gateway: Option<Service>,
     gateway_address: Option<String>,
-    worker_host: Option<Service>,
     /// The Gateway's `--notify` values and the environment their webhook secrets reach it in.
     notify: (Vec<String>, Vec<(String, String)>),
     /// The Control Plane's database: the state directory's SQLite file unless set.
@@ -318,7 +195,6 @@ impl Children {
             control_plane: None,
             gateway: None,
             gateway_address: None,
-            worker_host: None,
             notify: crate::local_config::Notifications::default().resolve(&Environment::default()),
             database: None,
             proxy: proxy_environment(&Environment::default()),
@@ -336,7 +212,6 @@ impl Children {
         credentials: &Credentials,
         listen: SocketAddr,
         extras: Extras<'_>,
-        bootstrap_host: bool,
     ) -> Result<String> {
         let Extras { vault, surfaces } = extras;
         // The Gateway's listener is bound first: the Control Plane names its address to Worker
@@ -369,9 +244,6 @@ impl Children {
                     plane.env("PGPASSWORD", password);
                 }
             }
-        }
-        if bootstrap_host {
-            plane.env("SUPERTAG_BOOTSTRAP_HOST_TOKEN", &credentials.host);
         }
         // Git delivery reads remote Workspaces with the Workspace Credentials in this machine's
         // credential vault.
@@ -480,59 +352,6 @@ impl Children {
         Ok(endpoint)
     }
 
-    async fn start(
-        &mut self,
-        executable: &Path,
-        options: &LocalOptions,
-        directory: &Path,
-        credentials: &Credentials,
-    ) -> Result<String> {
-        let endpoint = self
-            .start_base(
-                executable,
-                directory,
-                credentials,
-                options.control_plane_listen,
-                Extras {
-                    vault: &Environment::default(),
-                    surfaces: None,
-                },
-                true,
-            )
-            .await?;
-        let mut host = command(executable, "worklet");
-        host.envs(self.proxy.iter().cloned())
-            .args(["--control-plane", &endpoint, "--state-directory"])
-            .arg(directory.join("host"))
-            .arg("--wait-for-recovery")
-            .args(options.adapter.worker_args())
-            .env("SUPERTAG_HOST_TOKEN", &credentials.host);
-        if let Some(catalog) = &options.skill_catalog {
-            host.arg("--skill-catalog").arg(catalog);
-        }
-        let (variables, file) = provider_credentials(
-            directory,
-            "host",
-            &Environment::default(),
-            options.adapter.provider_environment()?,
-        )?;
-        host.envs(variables);
-        if let Some(file) = file {
-            host.arg("--provider-credentials-file").arg(file);
-        }
-        let ready = start_child(
-            &mut self.worker_host,
-            &mut host,
-            "Worklet",
-            &self.logs,
-            FLAGS_HOST,
-            WORKLET_START_TIMEOUT,
-        )
-        .await?;
-        ensure!(ready == "ready", "invalid Worklet readiness signal");
-        Ok(endpoint)
-    }
-
     /// The Control Plane and Gateway rows of the supervisor status file.
     fn base_status(&self, endpoint: &str) -> Vec<ServiceStatus> {
         let mut services = Vec::new();
@@ -565,37 +384,9 @@ impl Children {
         services
     }
 
-    async fn wait_for_exit(&mut self) -> Result<()> {
-        let plane = self
-            .control_plane
-            .as_mut()
-            .context("Control Plane was not started")?;
-        let host = self
-            .worker_host
-            .as_mut()
-            .context("Worklet was not started")?;
-        let gateway = async {
-            match self.gateway.as_mut() {
-                Some(gateway) => gateway.process.wait().await,
-                None => std::future::pending().await,
-            }
-        };
-        let (name, exit) = tokio::select! {
-            status = plane.process.wait() => ("Control Plane", status),
-            status = gateway => ("Gateway", status),
-            status = host.process.wait() => ("Worklet", status),
-        };
-        bail!(
-            "{name} exited unexpectedly with {}",
-            exit.with_context(|| format!("wait for {name}"))?
-        );
-    }
-
     async fn stop(&mut self) -> Result<()> {
         let mut failures = Vec::new();
-        // The Worklet needs the Control Plane while it stops execution.
         for (name, child) in [
-            ("Worklet", self.worker_host.as_mut()),
             ("Gateway", self.gateway.as_mut()),
             ("Control Plane", self.control_plane.as_mut()),
         ] {
@@ -1279,7 +1070,6 @@ pub async fn configured(
                         vault: &environment,
                         surfaces: Some((&config.surfaces, &*environment)),
                     },
-                    false,
                 )
                 .await?;
             write_private(

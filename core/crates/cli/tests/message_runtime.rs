@@ -46,15 +46,39 @@ fn command(args: &[&str]) -> Command {
     command
 }
 
-/// `supertag up` with its local Control Plane on `database`: the state directory's SQLite file
-/// for a SQLite URL, else the PostgreSQL database.
-fn up_command(database: &str, state: &Path, args: &[&str]) -> Command {
-    let mut up = command(&["up", "--foreground", "--adapter", ADAPTER]);
-    up.args(args).arg("--state-directory").arg(state);
+/// Write STATE/supertag.yaml: a local Control Plane and one Worker Host, `laptop`, on the
+/// protocol adapter `adapter`.
+fn configure(state: &Path, adapter: &Path, adapter_args: &[&str]) -> Result<()> {
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(state)?;
+    serde_json::to_writer(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(state.join("supertag.yaml"))?,
+        &serde_json::json!({"services": {
+            "control-plane": {"type": "control-plane", "ports": ["127.0.0.1:0"]},
+            "laptop": {"type": "host", "adapter": adapter, "adapter-args": adapter_args},
+        }}),
+    )?;
+    Ok(())
+}
+
+/// `supertag up` on the fixture adapter with its local Control Plane on `database`: the state
+/// directory's SQLite file for a SQLite URL, else the PostgreSQL database.
+fn up_command(database: &str, state: &Path, adapter_args: &[&str]) -> Result<Command> {
+    configure(state, Path::new(ADAPTER), adapter_args)?;
+    let mut up = command(&["up", "--foreground"]);
+    up.arg("--state-directory").arg(state);
     if database.starts_with("postgres") {
         up.env("SUPERTAG_DATABASE_URL", database);
     }
-    up
+    Ok(up)
 }
 
 async fn service(mut command: Command) -> Result<(Child, String)> {
@@ -179,8 +203,8 @@ async fn message_prints_the_reply_in_the_conversation_other_clients_show(
     let (mut runtime, endpoint) = service(up_command(
         &database,
         &state,
-        &["--adapter-arg=--conversation-fixture=200"],
-    ))
+        &["--conversation-fixture=200"],
+    )?)
     .await?;
     let put = supertag(
         &state,

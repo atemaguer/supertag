@@ -14,7 +14,7 @@ import tempfile
 from native_archive import (ArchiveError, REPO, digest, native_platform, require)
 from node_bridges import PACKAGES, smoke_entry, verify_node, verify_relocatable_tree
 from release_archive import extract_release, validate_release
-from smoke_native_archive import smoke, wait_until
+from smoke_native_archive import smoke, wait_until, write_services
 
 
 def installed_bridge(package, node, fixture_source, scratch, *, cli_override=None):
@@ -28,11 +28,13 @@ def installed_bridge(package, node, fixture_source, scratch, *, cli_override=Non
     native = vendor / "opencode.mjs"
     native.write_text(f"#!{node.resolve()}\n" + fixture_source.read_text())
     native.chmod(0o700)
+    # The host resolves `opencode` on PATH.
+    (tools / "opencode").symlink_to(native)
     cli, state = cli_override or tools / "supertag", scratch / "state"
     env = {"PATH": f"{tools}:{os.defpath}", "HOME": str(home), "LANG": "C.UTF-8"}
+    write_services(state, {"type": "host", "harnesses": ["opencode"], "models": {"opencode": "openai/fixture-model"}})
     with (scratch / "up.log").open("w+") as log:
-        service = subprocess.Popen([cli, "up", "--foreground", "--state-directory", state, "--harness", "opencode",
-                                    "--harness-model", "openai/fixture-model", "--opencode-path", native],
+        service = subprocess.Popen([cli, "up", "--foreground", "--state-directory", state],
                                    cwd=home, env={**env, "OPENAI_API_KEY": "synthetic-opencode-provider-key"},
                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log, start_new_session=True)
         def invoke(*arguments):

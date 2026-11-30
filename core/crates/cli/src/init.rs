@@ -1725,7 +1725,7 @@ pub(crate) async fn up(state: &Path, config: local_config::Config) -> Result<()>
             "--file".into(),
             config.path.clone().into_os_string(),
         ],
-        config: Some(config),
+        config,
         force: false,
     })
     .await

@@ -11,7 +11,7 @@ mod protocol;
 #[path = "support/database.rs"]
 mod database;
 
-use std::{net::SocketAddr, process::Stdio, time::Duration};
+use std::{net::SocketAddr, path::Path, process::Stdio, time::Duration};
 use supertag_protocol::negotiation::ProtocolChannel;
 
 use anyhow::{Context, Result, ensure};
@@ -408,14 +408,32 @@ async fn control_plane_holds_no_artifact_bytes(database: &str, bytes: &[u8]) -> 
     Ok(())
 }
 
-/// `supertag up` with its local Control Plane on `database`: the state directory's SQLite
-/// file for a SQLite URL, else the PostgreSQL database.
-fn up_command(database: &str, args: &[&str]) -> Command {
-    let mut up = command(args);
+/// `supertag up` on the fixture adapter with its local Control Plane on `database`: the state
+/// directory's SQLite file for a SQLite URL, else the PostgreSQL database.
+fn up_command(database: &str, state: &Path, adapter_args: &[&str]) -> Result<Command> {
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(state)?;
+    serde_json::to_writer(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(state.join("supertag.yaml"))?,
+        &serde_json::json!({"services": {
+            "control-plane": {"type": "control-plane", "ports": ["127.0.0.1:0"]},
+            "laptop": {"type": "host", "adapter": ADAPTER, "adapter-args": adapter_args},
+        }}),
+    )?;
+    let mut up = command(&["up", "--foreground"]);
+    up.arg("--state-directory").arg(state);
     if database.starts_with("postgres") {
         up.env("SUPERTAG_DATABASE_URL", database);
     }
-    up
+    Ok(up)
 }
 
 fn artifact_host_request<T>(input: T, token: &str, generation: u64) -> Result<tonic::Request<T>> {
@@ -616,17 +634,7 @@ async fn a_followed_conversation_streams_redacted_reply_text_before_the_answer(
         .prefix("stream-")
         .tempdir_in("/tmp")?;
     let state = directory.path().join("state");
-    let mut up = up_command(
-        &database,
-        &[
-            "up",
-            "--foreground",
-            "--adapter",
-            ADAPTER,
-            "--adapter-arg=--conversation-fixture=800",
-        ],
-    );
-    up.arg("--state-directory").arg(&state);
+    let up = up_command(&database, &state, &["--conversation-fixture=800"])?;
     let (mut runtime, endpoint) = service(up).await?;
     let mut put = command(&["tag", "put", "engineer", "--instructions", "Answer"]);
     put.arg("--state-directory").arg(&state);

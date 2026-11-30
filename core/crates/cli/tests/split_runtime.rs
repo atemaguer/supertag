@@ -732,6 +732,29 @@ fn local_credentials(state: &Path) -> Result<Credentials> {
     })
 }
 
+/// Write STATE/supertag.yaml: a local Control Plane and one Worker Host, `laptop`, on the
+/// protocol adapter `adapter`.
+fn configure(state: &Path, adapter: &Path, adapter_args: &[&str]) -> Result<()> {
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(state)?;
+    serde_json::to_writer(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(state.join("supertag.yaml"))?,
+        &serde_json::json!({"services": {
+            "control-plane": {"type": "control-plane", "ports": ["127.0.0.1:0"]},
+            "laptop": {"type": "host", "adapter": adapter, "adapter-args": adapter_args},
+        }}),
+    )?;
+    Ok(())
+}
+
 async fn local_up(
     database: &str,
     directory: &Path,
@@ -739,16 +762,16 @@ async fn local_up(
     adapter: &Path,
     waiting: bool,
 ) -> Result<(Process, OperatorClient<ProtocolChannel>)> {
+    configure(
+        state,
+        adapter,
+        if waiting { &["--wait-for-cancel"] } else { &[] },
+    )?;
     let mut command = local_up_command(database);
     command
         .args(["up", "--foreground"])
         .arg("--state-directory")
-        .arg(state)
-        .arg("--adapter")
-        .arg(adapter);
-    if waiting {
-        command.arg("--adapter-arg=--wait-for-cancel");
-    }
+        .arg(state);
     let mut supervisor = Process::spawn(command, directory, "up", true)?;
     let endpoint = supervisor.endpoint().await?;
     let channel = protocol::negotiated(
@@ -1297,8 +1320,9 @@ async fn local_shutdown_replays_finish_before_next_session_task_without_rerunnin
         assert!(!process_exists(pid)?, "shutdown did not reap process {pid}");
     }
     assert!(!state.join("endpoint").exists());
-    let journal: Value =
-        serde_json::from_slice(&std::fs::read(state.join("host/slots/0/attempt.json"))?)?;
+    let journal: Value = serde_json::from_slice(&std::fs::read(
+        state.join("hosts/laptop/slots/0/attempt.json"),
+    )?)?;
     assert_eq!(
         journal["stage"], "finish",
         "shutdown must durably record the stopped execution"
@@ -1364,15 +1388,9 @@ async fn local_up_runs_work_and_reaps_its_services(database: String) -> Result<(
     // Exercise state-directory paths requiring SQLite URL escaping as well as shell quoting.
     let state = directory.path().join("local state ?");
     let state_arg = state.to_str().context("temporary directory is not UTF-8")?;
+    configure(&state, Path::new(ADAPTER), &[])?;
     let mut command = local_up_command(&database);
-    command.args([
-        "up",
-        "--foreground",
-        "--state-directory",
-        state_arg,
-        "--adapter",
-        ADAPTER,
-    ]);
+    command.args(["up", "--foreground", "--state-directory", state_arg]);
     let mut supervisor = Process::spawn(command, directory.path(), "up", true)?;
     let endpoint = supervisor.endpoint().await?;
     assert_eq!(
@@ -2344,21 +2362,40 @@ async fn native_codex_records_usage_and_restores_session_after_services_restart(
         r#"{"tokens":{"access_token":"fixture-native-sign-in","refresh_token":"fixture-native-refresh"}}"#,
     )?;
     std::fs::set_permissions(&auth, std::fs::Permissions::from_mode(0o600))?;
-    let fake = directory.path().join("codex-fixture");
+    // The host resolves `codex` on PATH.
+    let bin = directory.path().join("bin");
+    std::fs::create_dir_all(&bin)?;
     executables::write_executable(
-        &fake,
+        &bin.join("codex"),
         include_str!("../../codex-adapter/tests/fixtures/cli_app_server.py"),
         0o700,
     )?;
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+        std::fs::DirBuilder::new().mode(0o700).create(&state)?;
+        serde_json::to_writer(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(state.join("supertag.yaml"))?,
+            &serde_json::json!({"services": {
+                "control-plane": {"type": "control-plane", "ports": ["127.0.0.1:0"]},
+                "laptop": {
+                    "type": "host",
+                    "harnesses": ["codex"],
+                    "models": {"codex": "fixture-model"},
+                },
+            }}),
+        )?;
+    }
 
     let start = || {
         let mut command = local_up_command(&database);
         command
             .args(["up", "--foreground", "--state-directory"])
             .arg(&state)
-            .args(["--harness", "codex", "--codex-path"])
-            .arg(&fake)
-            .args(["--codex-model", "fixture-model"])
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
             .env("HOME", &home);
         Process::spawn(command, directory.path(), "native-codex", true)
     };
@@ -2637,7 +2674,7 @@ async fn native_codex_records_usage_and_restores_session_after_services_restart(
         "ambiguous input must not be blindly replayed"
     );
     assert!(
-        std::fs::read_dir(state.join("host"))?
+        std::fs::read_dir(state.join("hosts/laptop"))?
             .collect::<std::io::Result<Vec<_>>>()?
             .iter()
             .all(|entry| !entry

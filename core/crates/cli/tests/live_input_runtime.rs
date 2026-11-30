@@ -39,13 +39,27 @@ async fn cli(state: &Path, arguments: &[&str]) -> Result<Value> {
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
-async fn up(state: &Path, adapter_flag: &str) -> Result<Child> {
-    let mut child = command(
-        state,
-        &["up", "--foreground", "--adapter", ADAPTER, adapter_flag],
-    )
-    .stdout(Stdio::piped())
-    .spawn()?;
+async fn up(state: &Path, adapter_arg: &str) -> Result<Child> {
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(state)?;
+    serde_json::to_writer(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(state.join("supertag.yaml"))?,
+        &serde_json::json!({"services": {
+            "control-plane": {"type": "control-plane", "ports": ["127.0.0.1:0"]},
+            "laptop": {"type": "host", "adapter": ADAPTER, "adapter-args": [adapter_arg]},
+        }}),
+    )?;
+    let mut child = command(state, &["up", "--foreground"])
+        .stdout(Stdio::piped())
+        .spawn()?;
     let mut stdout = BufReader::new(child.stdout.take().context("supervisor stdout")?);
     let mut endpoint = String::new();
     timeout(WAIT, stdout.read_line(&mut endpoint)).await??;
@@ -116,7 +130,7 @@ async fn wait_for_state(state: &Path, command: &[&str], expected: &str) -> Resul
 async fn local_adapter_takes_input_and_records_a_single_durable_receipt() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let state = directory.path().join("accepted");
-    let mut supervisor = up(&state, "--adapter-arg=--take-live-input").await?;
+    let mut supervisor = up(&state, "--take-live-input").await?;
     let task = submit(&state, "active").await?;
     wait_for_state(&state, &["get", "task", &task], "TASK_STATE_RUNNING").await?;
     let queue = [
@@ -149,7 +163,7 @@ async fn cancellation_releases_the_adapter_while_live_input_is_waiting_for_a_rec
 {
     let directory = tempfile::tempdir()?;
     let state = directory.path().join("cancelled");
-    let mut supervisor = up(&state, "--adapter-arg=--take-then-wait").await?;
+    let mut supervisor = up(&state, "--take-then-wait").await?;
     let first = submit(&state, "waiting-for-receipt").await?;
     wait_for_state(&state, &["get", "task", &first], "TASK_STATE_RUNNING").await?;
     let input = cli(&state, &["task", "input", &first, "One message"]).await?;

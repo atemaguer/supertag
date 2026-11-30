@@ -19,7 +19,6 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, ValueEnum};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use supertag_protocol::{
     negotiation::{NegotiationError, PROTOCOL_VERSIONS},
     v2::{GetHostRequest, SetHostDrainingRequest, operator_client::OperatorClient},
@@ -366,30 +365,12 @@ pub(crate) fn alive(pid: u32) -> bool {
 }
 
 /// The `up` arguments that select settings: without `--foreground` and `--force`, which say how
-/// to start rather than what runs. A value of `--adapter-arg` is kept even when it looks like one.
+/// to start rather than what runs.
 pub fn setting_args(args: &[OsString]) -> Vec<OsString> {
-    let mut kept: Vec<OsString> = Vec::with_capacity(args.len());
-    for arg in args {
-        let value = kept
-            .last()
-            .is_some_and(|previous| previous == "--adapter-arg");
-        if !value && (arg == "--foreground" || arg == "--force") {
-            continue;
-        }
-        kept.push(arg.clone());
-    }
-    kept
-}
-
-/// Identify flag-selected settings: everything after `up` except how to start it.
-pub fn flags_fingerprint(args: &[OsString]) -> String {
-    let mut digest = Sha256::new();
-    digest.update(b"flags\0");
-    for arg in setting_args(args) {
-        digest.update(arg.as_encoded_bytes());
-        digest.update(b"\0");
-    }
-    hex(&digest.finalize())
+    args.iter()
+        .filter(|arg| *arg != "--foreground" && *arg != "--force")
+        .cloned()
+        .collect()
 }
 
 pub fn hex(bytes: &[u8]) -> String {
@@ -399,7 +380,7 @@ pub fn hex(bytes: &[u8]) -> String {
 /// `supertag up` without `--foreground`.
 pub struct Background {
     pub state: PathBuf,
-    pub config: Option<local_config::Config>,
+    pub config: local_config::Config,
     /// The `up` arguments, re-run with `--foreground` by the background process.
     pub args: Vec<OsString>,
     pub force: bool,
@@ -409,19 +390,16 @@ pub struct Background {
 /// sets `restart: unless-stopped`, and return once it is ready. An unchanged running
 /// supervisor is left alone; a changed one is drained, stopped and started again.
 pub async fn up(options: Background) -> Result<()> {
-    let fingerprint = match &options.config {
-        Some(config) => config.digest.clone(),
-        None => flags_fingerprint(&options.args),
-    };
-    let unit = match &options.config {
-        Some(config) if config.service_unit => {
-            let definition = unit_definition(&options, config)?;
-            for warning in local_config::unit_check(config, &definition.environment)? {
-                outln!("{}", crate::terminal::text(&warning));
-            }
-            Some(definition)
+    let config = &options.config;
+    let fingerprint = config.digest.clone();
+    let unit = if config.service_unit {
+        let definition = unit_definition(&options, config)?;
+        for warning in local_config::unit_check(config, &definition.environment)? {
+            outln!("{}", crate::terminal::text(&warning));
         }
-        _ => None,
+        Some(definition)
+    } else {
+        None
     };
     let manager = ServiceManager::for_platform();
     // What `up` replaced when the running services were another build: their release.
@@ -465,17 +443,16 @@ pub async fn up(options: Background) -> Result<()> {
             } else if status.fingerprint == fingerprint && unit_current {
                 outln!("SuperTag already runs with these settings, so it was left alone.");
                 summary(&options.state, &status);
-                retire_removed_hosts(&options.state, options.config.as_ref()).await;
+                retire_removed_hosts(&options.state, config).await;
                 return Ok(());
             }
-            if let Some(config) = &options.config
-                && fenced.is_empty()
+            if fenced.is_empty()
                 && unit_current
                 && !status.shape.is_empty()
                 && status.shape == config.shape
             {
                 change_concurrency(&options.state, &status, config).await?;
-                retire_removed_hosts(&options.state, Some(config)).await;
+                retire_removed_hosts(&options.state, config).await;
                 return Ok(());
             }
             if fenced.is_empty() {
@@ -574,16 +551,13 @@ pub async fn up(options: Background) -> Result<()> {
     outln!(
         "Follow the logs with supertag logs -f, list services with supertag ps, and stop with supertag down."
     );
-    retire_removed_hosts(&state, options.config.as_ref()).await;
+    retire_removed_hosts(&state, config).await;
     Ok(())
 }
 
 /// Removes the state of host services supertag.yaml no longer names once their Worker Host is
 /// revoked, and says what retires the others. A failure here leaves SuperTag running.
-async fn retire_removed_hosts(state: &Path, config: Option<&local_config::Config>) {
-    let Some(config) = config else {
-        return;
-    };
+async fn retire_removed_hosts(state: &Path, config: &local_config::Config) {
     let configured = config.hosts.iter().map(|host| host.name.clone()).collect();
     let local = local::connection(state).ok();
     let check = async |host_id: &str| {
@@ -2152,40 +2126,6 @@ mod tests {
         assert_eq!(timestamp(UNIX_EPOCH), "1970-01-01T00:00:00.000Z");
         let leap = UNIX_EPOCH + Duration::from_secs(951_782_400);
         assert_eq!(timestamp(leap), "2000-02-29T00:00:00.000Z");
-    }
-
-    #[test]
-    fn flags_fingerprint_ignores_only_how_up_starts() {
-        let a = flags_fingerprint(&["up".into(), "--adapter".into(), "x".into()]);
-        let b = flags_fingerprint(&[
-            "up".into(),
-            "--force".into(),
-            "--adapter".into(),
-            "x".into(),
-            "--foreground".into(),
-        ]);
-        let c = flags_fingerprint(&["up".into(), "--adapter".into(), "y".into()]);
-        assert_eq!(a, b);
-        assert_ne!(a, c);
-        // An adapter argument that looks like a start flag is a setting.
-        let args: Vec<OsString> = [
-            "up",
-            "--adapter",
-            "x",
-            "--adapter-arg",
-            "--force",
-            "--force",
-        ]
-        .into_iter()
-        .map(OsString::from)
-        .collect();
-        assert_eq!(
-            setting_args(&args),
-            ["up", "--adapter", "x", "--adapter-arg", "--force"]
-                .map(OsString::from)
-                .to_vec()
-        );
-        assert_ne!(flags_fingerprint(&args), a);
     }
 
     #[test]

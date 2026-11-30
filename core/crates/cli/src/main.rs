@@ -74,7 +74,7 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, ensure};
 use clap::{Args, Parser, Subcommand};
-use harness::{AdapterOptions, CodexAdapterArgs};
+use harness::CodexAdapterArgs;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use supertag_api::{Api, transfers::ApiTransfers};
@@ -176,14 +176,6 @@ enum Command {
         /// When restarting changed services, do not wait for running Task Attempts.
         #[arg(long, conflicts_with = "foreground")]
         force: bool,
-        #[command(flatten)]
-        adapter: AdapterOptions,
-        /// Private host allowlist of Skill packages.
-        #[arg(long, long_help = SKILL_CATALOG_HELP)]
-        skill_catalog: Option<PathBuf>,
-        /// Address the local Control Plane listens on. Port 0 picks a free port.
-        #[arg(long, default_value = "127.0.0.1:0")]
-        control_plane_listen: SocketAddr,
     },
     /// Open the terminal UI; plain supertag opens it too.
     ///
@@ -937,47 +929,23 @@ async fn run(command: Command) -> Result<()> {
             state_directory,
             foreground,
             force,
-            adapter,
-            skill_catalog,
-            control_plane_listen,
         } => {
             let state_directory = local_config::state_directory(state_directory)?;
-            let config = local_config::load(file, &state_directory)?;
-            let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-            if config.is_none() {
-                ensure!(
-                    adapter.is_selected(),
-                    "{} Or name a local services file with --file, or a harness with --harness.",
+            let Some(config) = local_config::load(file, &state_directory)? else {
+                anyhow::bail!(
+                    "{} Or name a local services file with --file.",
                     supertag_local_state::not_set_up(&state_directory)
                 );
-            }
-            if !foreground {
+            };
+            if foreground {
+                local::configured(config, state_directory, termination_signal()).await?;
+            } else {
                 lifecycle::up(lifecycle::Background {
                     state: state_directory,
                     config,
-                    args,
+                    args: std::env::args_os().skip(1).collect(),
                     force,
                 })
-                .await?;
-            } else if let Some(config) = config {
-                ensure!(
-                    !adapter.has_options()
-                        && skill_catalog.is_none()
-                        && control_plane_listen == "127.0.0.1:0".parse::<SocketAddr>()?,
-                    "configure adapters and listeners in the services file when using local configuration"
-                );
-                local::configured(config, state_directory, termination_signal()).await?;
-            } else {
-                local::up(
-                    local::LocalOptions {
-                        state_directory,
-                        adapter,
-                        skill_catalog,
-                        control_plane_listen,
-                        fingerprint: lifecycle::flags_fingerprint(&args),
-                    },
-                    termination_signal(),
-                )
                 .await?;
             }
         }

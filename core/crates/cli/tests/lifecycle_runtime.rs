@@ -117,6 +117,22 @@ impl Machine {
         Ok(String::from_utf8(output.stderr)?)
     }
 
+    /// Write a supertag.yaml that runs a Control Plane and one Worker Host, `laptop`, on the
+    /// fixture adapter.
+    fn configure(&self, adapter_args: &[&str]) -> Result<()> {
+        fs::create_dir_all(&self.state)?;
+        fs::set_permissions(&self.state, fs::Permissions::from_mode(0o700))?;
+        write_yaml(
+            &self.state.join("supertag.yaml"),
+            &json!({
+                "services": {
+                    "control-plane": {"type": "control-plane", "ports": ["127.0.0.1:0"]},
+                    "laptop": {"type": "host", "adapter": ADAPTER, "adapter-args": adapter_args},
+                },
+            }),
+        )
+    }
+
     fn ps(&self) -> Result<Value> {
         Ok(serde_json::from_str(
             &self.ok(&["ps", "--output", "json"])?,
@@ -201,7 +217,8 @@ fn background_up_runs_until_down_and_reports_through_ps_logs_status_and_version(
             .ok(&["down"])?
             .contains("SuperTag is not running on this machine.")
     );
-    let up = ["up", "--adapter", ADAPTER];
+    machine.configure(&[])?;
+    let up = ["up"];
 
     let started = machine.ok(&up)?;
     assert!(
@@ -211,10 +228,10 @@ fn background_up_runs_until_down_and_reports_through_ps_logs_status_and_version(
     let ps = machine.ps()?;
     assert_eq!(ps["supervisor"]["mode"], "background");
     // Even without a surface or notify destination, `up` runs the Gateway clients connect to.
-    for name in ["control-plane", "gateway", "local"] {
+    for name in ["control-plane", "gateway", "laptop"] {
         assert_eq!(service(&ps, name)?["state"], "running", "{ps}");
     }
-    let host = service(&ps, "local")?;
+    let host = service(&ps, "laptop")?;
     assert_eq!(host["connected"], true, "{ps}");
     assert_eq!(host["draining"], false, "{ps}");
     // The supervisor, the Control Plane, the Gateway, and the Worker Host.
@@ -223,7 +240,7 @@ fn background_up_runs_until_down_and_reports_through_ps_logs_status_and_version(
     assert!(first.iter().all(|pid| alive(*pid)));
     let text = machine.ok(&["ps"])?;
     assert!(
-        text.contains("SERVICE") && text.contains("local") && text.contains("connected"),
+        text.contains("SERVICE") && text.contains("laptop") && text.contains("connected"),
         "{text}"
     );
 
@@ -242,11 +259,11 @@ fn background_up_runs_until_down_and_reports_through_ps_logs_status_and_version(
     .concat())?;
     assert!(tag.contains("\"lead\""), "{tag}");
     let status: Value = serde_json::from_str(&machine.ok(&["status", "--output", "json"])?)?;
-    assert_eq!(status["worker_hosts"][0]["id"], "local", "{status}");
+    assert_eq!(status["worker_hosts"][0]["id"], "laptop", "{status}");
     assert_eq!(status["tags"][0]["id"], "lead", "{status}");
     assert_eq!(status["inbox"]["items"], 0);
     let text = machine.ok(&["status"])?;
-    assert!(text.starts_with("Worker Hosts\n  local  ready"), "{text}");
+    assert!(text.starts_with("Worker Hosts\n  laptop  ready"), "{text}");
     assert!(text.contains("\nTags\n  lead  any harness\n"), "{text}");
 
     let version: Value = serde_json::from_str(&machine.ok(&["version", "--output", "json"])?)?;
@@ -264,7 +281,7 @@ fn background_up_runs_until_down_and_reports_through_ps_logs_status_and_version(
     let logs = machine.ok(&["logs"])?;
     assert!(logs.contains(&format!("supervisor | {endpoint}")), "{logs}");
     assert_eq!(machine.ok(&["logs", "supervisor"])?.trim(), endpoint);
-    assert!(machine.state.join("logs/hosts/local.log").exists());
+    assert!(machine.state.join("logs/hosts/laptop.log").exists());
     assert!(
         machine
             .fails(&["logs", "nope"])?
@@ -294,24 +311,12 @@ fn background_up_runs_until_down_and_reports_through_ps_logs_status_and_version(
 
     machine.ok(&up)?;
     let ps = machine.ps()?;
-    assert_eq!(service(&ps, "local")?["draining"], false, "{ps}");
+    assert_eq!(service(&ps, "laptop")?["draining"], false, "{ps}");
     assert!(!machine.state.join("drained-hosts").exists());
     let second = pids(&ps);
     assert!(second.iter().all(|pid| !first.contains(pid)));
-
-    // Changed flags restart the supervisor.
-    let restarted = machine.ok(&[
-        "up",
-        "--adapter",
-        ADAPTER,
-        "--control-plane-listen",
-        "127.0.0.1:0",
-    ])?;
-    assert!(restarted.contains("settings changed"), "{restarted}");
-    wait_gone(&second)?;
-    let third = pids(&machine.ps()?);
     machine.ok(&["down", "--force"])?;
-    wait_gone(&third)?;
+    wait_gone(&second)?;
     Ok(())
 }
 
@@ -1272,12 +1277,8 @@ fn down_drains_running_work_and_leaves_services_running_until_forced() -> Result
         .extra
         .push(("SUPERTAG_TEST_DOWN_DRAIN_SECONDS".into(), "2".into()));
     let state = machine.state.to_str().unwrap().to_owned();
-    machine.ok(&[
-        "up",
-        "--adapter",
-        ADAPTER,
-        "--adapter-arg=--wait-for-cancel",
-    ])?;
+    machine.configure(&["--wait-for-cancel"])?;
+    machine.ok(&["up"])?;
     machine.ok(&[
         "tag",
         "put",
@@ -1299,7 +1300,7 @@ fn down_drains_running_work_and_leaves_services_running_until_forced() -> Result
         "Wait.",
     ])?)?;
     let deadline = Instant::now() + WAIT;
-    while service(&machine.ps()?, "local")?["attempts"] != 1 {
+    while service(&machine.ps()?, "laptop")?["attempts"] != 1 {
         ensure!(
             Instant::now() < deadline,
             "the Task Attempt never started: {task}"
@@ -1311,13 +1312,13 @@ fn down_drains_running_work_and_leaves_services_running_until_forced() -> Result
     // Down drains the host, waits its bound, then refuses and leaves everything running.
     let refused = machine.fails(&["down"])?;
     assert!(
-        refused.contains("still run Task Attempts: local (1 Task Attempts)"),
+        refused.contains("still run Task Attempts: laptop (1 Task Attempts)"),
         "{refused}"
     );
     assert!(refused.contains("supertag down --force"), "{refused}");
     let ps = machine.ps()?;
     assert_eq!(pids(&ps), running);
-    assert_eq!(service(&ps, "local")?["draining"], true, "{ps}");
+    assert_eq!(service(&ps, "laptop")?["draining"], true, "{ps}");
 
     // Ctrl-C while down waits stops waiting, not the command: everything stops.
     let mut down = machine
@@ -1348,12 +1349,12 @@ fn down_drains_running_work_and_leaves_services_running_until_forced() -> Result
         "interrupted down failed: {text}{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(text.contains("Stopped waiting for local"), "{text}");
+    assert!(text.contains("Stopped waiting for laptop"), "{text}");
     assert!(text.contains("Stopped SuperTag"), "{text}");
     wait_gone(&running)?;
     // The next up returns the drained host to service, with --force passed through cleanly.
-    machine.ok(&["up", "--adapter", ADAPTER, "--force"])?;
-    assert_eq!(service(&machine.ps()?, "local")?["draining"], false);
+    machine.ok(&["up", "--force"])?;
+    assert_eq!(service(&machine.ps()?, "laptop")?["draining"], false);
     machine.ok(&["down", "--force"])?;
     Ok(())
 }
@@ -1510,6 +1511,8 @@ fn previous_schema(machine: &Machine) -> Result<i64> {
     for suffix in ["", "-wal", "-shm", ".lock"] {
         let _ = fs::remove_file(format!("{}{suffix}", database.display()));
     }
+    // The new database has no record of the Worker Host, so it enrolls again.
+    let _ = fs::remove_dir_all(machine.state.join("hosts"));
     tokio::runtime::Runtime::new()?.block_on(async {
         let mut connection = sqlx::SqliteConnection::connect_with(
             &sqlx::sqlite::SqliteConnectOptions::new()
@@ -1535,7 +1538,8 @@ fn previous_schema(machine: &Machine) -> Result<i64> {
 #[test]
 fn down_and_up_replace_services_from_an_older_release() -> Result<()> {
     let machine = Machine::new()?;
-    let up = ["up", "--adapter", ADAPTER];
+    machine.configure(&[])?;
+    let up = ["up"];
     machine.ok(&up)?;
     let mut status: Value =
         serde_json::from_str(&fs::read_to_string(machine.state.join("supervisor.json"))?)?;
@@ -1616,10 +1620,10 @@ fn down_and_up_replace_services_from_an_older_release() -> Result<()> {
     let ps = machine.ps()?;
     assert_eq!(ps["supervisor"]["matches_cli"], true, "{ps}");
     // Even without a surface or notify destination, `up` runs the Gateway clients connect to.
-    for name in ["control-plane", "gateway", "local"] {
+    for name in ["control-plane", "gateway", "laptop"] {
         assert_eq!(service(&ps, name)?["state"], "running", "{ps}");
     }
-    assert_eq!(service(&ps, "local")?["connected"], true, "{ps}");
+    assert_eq!(service(&ps, "laptop")?["connected"], true, "{ps}");
     let running = pids(&ps);
 
     // This build is what runs now, so the next `up` leaves it alone.
