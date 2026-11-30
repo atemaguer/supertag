@@ -92,12 +92,7 @@ export function checkOrphans(root, files) {
   );
   return files
     .filter(
-      (file) =>
-        file !== index &&
-        !linked.has(file) &&
-        !isContributorRecord(relative(root, file)) &&
-        // Translated READMEs are linked from README.md's language row instead.
-        !relative(root, file).startsWith("docs/readme/"),
+      (file) => file !== index && !linked.has(file) && !isContributorRecord(relative(root, file)),
     )
     .map((file) => `${relative(root, file)}: not linked from docs/README.md`);
 }
