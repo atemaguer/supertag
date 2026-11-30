@@ -3356,7 +3356,7 @@ async fn native_codex_plan_replaces_the_slack_acknowledgement_in_place(
     let mut command = credentials.command();
     command
         .args(["worklet", "--control-plane", &services.endpoint, "--once"])
-        .args(["--harness", "codex", "--codex-model", "fixture-model"])
+        .args(["--harness", "codex", "--harness-model", "fixture-model"])
         .arg("--codex-path")
         .arg(&fake)
         .arg("--state-directory")
@@ -3468,7 +3468,7 @@ async fn native_codex_takes_a_folded_slack_message_into_its_running_turn(
     let mut command = credentials.command();
     command
         .args(["worklet", "--control-plane", &services.endpoint, "--once"])
-        .args(["--harness", "codex", "--codex-model", "fixture-model"])
+        .args(["--harness", "codex", "--harness-model", "fixture-model"])
         .arg("--codex-path")
         .arg(&fake)
         .arg("--state-directory")

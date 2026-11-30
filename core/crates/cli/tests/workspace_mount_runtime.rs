@@ -275,7 +275,7 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
             &public,
             "--harness",
             "codex",
-            "--codex-model",
+            "--harness-model",
             "fixture-model",
             "--once",
         ]);

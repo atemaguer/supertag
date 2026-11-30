@@ -497,9 +497,9 @@ impl<'a> Runtime<'a> {
             "fixture-model",
         ]);
         command
-            .arg("--cursor-node")
+            .arg("--harness-runtime")
             .arg(&fixture.node)
-            .arg("--cursor-adapter")
+            .arg("--harness-entrypoint")
             .arg(&fixture.adapter)
             .arg("--state-directory")
             .arg(fixture.root.join(format!("host-{label}")))

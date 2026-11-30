@@ -289,9 +289,9 @@ impl Runtime {
             "--harness-model",
             default_model,
         ])
-        .arg("--opencode-node")
+        .arg("--harness-runtime")
         .arg(&self.node)
-        .arg("--opencode-adapter")
+        .arg("--harness-entrypoint")
         .arg(&self.entry)
         .arg("--opencode-path")
         .arg(&self.native)
@@ -335,9 +335,9 @@ impl Runtime {
             FIXTURE_MODEL,
             "--allow-unsandboxed-commands",
         ])
-        .arg("--opencode-node")
+        .arg("--harness-runtime")
         .arg(&self.node)
-        .arg("--opencode-adapter")
+        .arg("--harness-entrypoint")
         .arg(&self.entry)
         .arg("--opencode-path")
         .arg(&self.native)
@@ -538,9 +538,9 @@ async fn opencode_runs_commands_in_a_local_vm_container(database: String) -> Res
     ])
     .arg("--workspace-source")
     .arg(&source)
-    .arg("--opencode-node")
+    .arg("--harness-runtime")
     .arg(&runtime.node)
-    .arg("--opencode-adapter")
+    .arg("--harness-entrypoint")
     .arg(&runtime.entry)
     .arg("--opencode-path")
     .arg(&runtime.native)

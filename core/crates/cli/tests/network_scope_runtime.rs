@@ -228,7 +228,7 @@ spec:
             &public,
             "--harness",
             "codex",
-            "--codex-model",
+            "--harness-model",
             "fixture-model",
             "--once",
         ]);

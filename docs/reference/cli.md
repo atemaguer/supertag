@@ -2456,18 +2456,6 @@ Options:
       --harness-models <HARNESS_MODELS>
           Additional model IDs this Worker Host can run
 
-      --cursor-node <CURSOR_NODE>
-          Node interpreter for the Cursor SDK adapter application
-
-      --cursor-adapter <CURSOR_ADAPTER>
-          Override the compiled Cursor SDK adapter entrypoint
-
-      --opencode-node <OPENCODE_NODE>
-          Node interpreter for the OpenCode adapter application
-
-      --opencode-adapter <OPENCODE_ADAPTER>
-          Override the compiled OpenCode adapter entrypoint
-
       --opencode-path <OPENCODE_PATH>
           Absolute OpenCode executable path. Otherwise resolve opencode on PATH
 
@@ -2488,12 +2476,6 @@ Options:
 
       --codex-path <CODEX_PATH>
           Codex executable. Otherwise resolve codex on PATH
-
-      --codex-model <CODEX_MODEL>
-          Default Codex model ID
-
-      --codex-workspace <CODEX_WORKSPACE>
-          Existing directory for read-only Tasks. Otherwise each Task gets its own directory
 
       --workspace-id <WORKSPACE_ID>
           Local Workspace that this host can prepare for accepted Tasks. Repeat it, each followed by its --workspace-source, to map several Workspaces

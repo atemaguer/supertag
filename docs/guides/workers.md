@@ -223,9 +223,9 @@ binary they use.
 
 ### Claude Code, Cursor, and OpenCode
 
-These run through Node bridges that the release archive installs. `--claude-path`,
-`--opencode-path`, and `--cursor-node` name other executables. A CLI built without the archive
-needs `--harness-entrypoint` pointing at a built adapter.
+These run through Node bridges that the release archive installs. `--claude-path` and
+`--opencode-path` name other executables, and `--harness-runtime` another Node. A CLI built
+without the archive needs `--harness-entrypoint` pointing at a built adapter.
 
 ### Your own harness
 

@@ -68,18 +68,6 @@ pub struct AdapterOptions {
     /// Additional model IDs this Worker Host can run.
     #[arg(long, requires = "harness", value_delimiter = ',')]
     harness_models: Vec<String>,
-    /// Node interpreter for the Cursor SDK adapter application.
-    #[arg(long, requires = "harness", conflicts_with = "harness_runtime")]
-    cursor_node: Option<PathBuf>,
-    /// Override the compiled Cursor SDK adapter entrypoint.
-    #[arg(long, requires = "harness", conflicts_with = "harness_entrypoint")]
-    cursor_adapter: Option<PathBuf>,
-    /// Node interpreter for the OpenCode adapter application.
-    #[arg(long, requires = "harness", conflicts_with = "harness_runtime")]
-    opencode_node: Option<PathBuf>,
-    /// Override the compiled OpenCode adapter entrypoint.
-    #[arg(long, requires = "harness", conflicts_with = "harness_entrypoint")]
-    opencode_adapter: Option<PathBuf>,
     /// Absolute OpenCode executable path. Otherwise resolve opencode on PATH.
     #[arg(long, requires = "harness")]
     opencode_path: Option<PathBuf>,
@@ -109,12 +97,6 @@ pub struct AdapterOptions {
     /// Codex executable. Otherwise resolve codex on PATH.
     #[arg(long, requires = "harness")]
     codex_path: Option<PathBuf>,
-    /// Default Codex model ID.
-    #[arg(long, requires = "harness")]
-    codex_model: Option<String>,
-    /// Existing directory for read-only Tasks. Otherwise each Task gets its own directory.
-    #[arg(long, requires = "harness", conflicts_with_all = ["workspace_id", "remote_workspace"])]
-    codex_workspace: Option<PathBuf>,
     /// Local Workspace that this host can prepare for accepted Tasks. Repeat it, each
     /// followed by its --workspace-source, to map several Workspaces.
     #[arg(long, requires = "workspace_source")]
@@ -248,10 +230,7 @@ impl AdapterOptions {
     }
 
     pub fn execution_profile(&self) -> Result<supertag_protocol::v2::HarnessExecutionProfile> {
-        let default_model = self
-            .codex_model
-            .clone()
-            .or_else(|| self.harness_model.clone());
+        let default_model = self.harness_model.clone();
         let mut model_ids = self.harness_models.clone();
         model_ids.extend(default_model.iter().cloned());
         model_ids.sort_unstable();
@@ -374,10 +353,6 @@ impl AdapterOptions {
             }
         }
         for (flag, value) in [
-            ("--cursor-node", self.cursor_node.as_ref()),
-            ("--cursor-adapter", self.cursor_adapter.as_ref()),
-            ("--opencode-node", self.opencode_node.as_ref()),
-            ("--opencode-adapter", self.opencode_adapter.as_ref()),
             ("--opencode-path", self.opencode_path.as_ref()),
             ("--opencode-auth-file", self.opencode_auth_file.as_ref()),
         ] {
@@ -399,15 +374,6 @@ impl AdapterOptions {
         }
         if let Some(path) = &self.codex_path {
             args.extend([OsString::from("--codex-path"), path.as_os_str().to_owned()]);
-        }
-        if let Some(model) = &self.codex_model {
-            args.extend([OsString::from("--codex-model"), OsString::from(model)]);
-        }
-        if let Some(workspace) = &self.codex_workspace {
-            args.extend([
-                OsString::from("--codex-workspace"),
-                workspace.as_os_str().to_owned(),
-            ]);
         }
         self.mapping_args(&mut args);
         args
@@ -449,16 +415,8 @@ impl AdapterOptions {
         let auth_file = self.opencode_auth_file.clone();
         ensure!(
             matches!(self.harness, Some(Harness::Opencode))
-                || (self.opencode_node.is_none()
-                    && self.opencode_adapter.is_none()
-                    && self.opencode_path.is_none()
-                    && auth_file.is_none()),
+                || (self.opencode_path.is_none() && auth_file.is_none()),
             "OpenCode-specific options require --harness opencode"
-        );
-        ensure!(
-            matches!(self.harness, Some(Harness::Cursor))
-                || (self.cursor_node.is_none() && self.cursor_adapter.is_none()),
-            "Cursor-specific options require --harness cursor"
         );
         ensure!(
             !self.allow_unsandboxed_commands
@@ -487,10 +445,6 @@ impl AdapterOptions {
                         && self.claude_path.is_none(),
                     "use --codex-path to configure the Codex executable"
                 );
-                ensure!(
-                    self.codex_model.is_none() || self.harness_model.is_none(),
-                    "select one Codex model"
-                );
                 let mut args = vec![
                     "__codex-adapter".into(),
                     "--executable".into(),
@@ -499,29 +453,20 @@ impl AdapterOptions {
                     "--timeout-seconds".into(),
                     timeout_seconds.to_string().into(),
                 ];
-                if let Some(model) = self.codex_model.or(self.harness_model) {
+                if let Some(model) = self.harness_model {
                     args.extend(["--model".into(), model.into()]);
-                }
-                if let Some(workspace) = self.codex_workspace {
-                    args.extend([
-                        "--workspace".into(),
-                        workspace.canonicalize()?.into_os_string(),
-                    ]);
                 }
                 Ok((std::env::current_exe()?, args))
             }
             Harness::Opencode => {
                 ensure!(
-                    self.codex_path.is_none()
-                        && self.codex_model.is_none()
-                        && self.codex_workspace.is_none()
-                        && self.claude_path.is_none(),
+                    self.codex_path.is_none() && self.claude_path.is_none(),
                     "other harness options cannot configure OpenCode"
                 );
                 let (runtime, entrypoint) = node_adapter(
                     NodeBridge::Opencode,
-                    self.opencode_adapter.or(self.harness_entrypoint),
-                    self.opencode_node.or(self.harness_runtime),
+                    self.harness_entrypoint,
+                    self.harness_runtime,
                     installed_executable,
                 )?;
                 let executable = opencode_executable(self.opencode_path)?;
@@ -552,16 +497,13 @@ impl AdapterOptions {
             }
             Harness::Cursor => {
                 ensure!(
-                    self.codex_path.is_none()
-                        && self.codex_model.is_none()
-                        && self.codex_workspace.is_none()
-                        && self.claude_path.is_none(),
+                    self.codex_path.is_none() && self.claude_path.is_none(),
                     "other harness options cannot configure Cursor"
                 );
                 let (runtime, entrypoint) = node_adapter(
                     NodeBridge::Cursor,
-                    self.cursor_adapter.or(self.harness_entrypoint),
-                    self.cursor_node.or(self.harness_runtime),
+                    self.harness_entrypoint,
+                    self.harness_runtime,
                     installed_executable,
                 )?;
                 let mut args = vec![entrypoint.into_os_string()];
@@ -585,9 +527,7 @@ impl AdapterOptions {
             }
             harness => {
                 ensure!(
-                    self.codex_path.is_none()
-                        && self.codex_model.is_none()
-                        && self.codex_workspace.is_none(),
+                    self.codex_path.is_none(),
                     "Codex-specific options require --harness codex"
                 );
                 let mut args = Vec::new();
@@ -804,8 +744,6 @@ pub struct CodexAdapterArgs {
     #[arg(long)]
     executable: PathBuf,
     #[arg(long)]
-    workspace: Option<PathBuf>,
-    #[arg(long)]
     model: Option<String>,
     #[arg(long)]
     timeout_seconds: u64,
@@ -826,15 +764,9 @@ pub async fn run_codex(args: CodexAdapterArgs) -> Result<()> {
     let state_directory = std::env::var_os(ADAPTER_STATE_DIRECTORY)
         .map(PathBuf::from)
         .context("guarded Codex Attempt state is required")?;
-    let isolated = std::env::var_os(WORKSPACE_DIRECTORY)
+    let workspace = std::env::var_os(WORKSPACE_DIRECTORY)
         .map(PathBuf::from)
         .context("guarded Codex workspace is required")?;
-    ensure!(
-        args.workspace.is_none() || isolated == state_directory.join("workspace"),
-        "a prepared Task workspace cannot be overridden"
-    );
-    let allow_workspace_write = args.workspace.is_none();
-    let workspace = args.workspace.unwrap_or(isolated);
     let environment = provider_environment(HarnessKind::Codex)
         .iter()
         .copied()
@@ -853,7 +785,7 @@ pub async fn run_codex(args: CodexAdapterArgs) -> Result<()> {
             state_directory,
             timeout: Duration::from_secs(args.timeout_seconds),
             environment,
-            allow_workspace_write,
+            allow_workspace_write: true,
         },
         bootstrap,
     )
@@ -892,9 +824,9 @@ mod tests {
             "opencode".into(),
             "--opencode-path".into(),
             binary.into(),
-            "--opencode-adapter".into(),
+            "--harness-entrypoint".into(),
             entry.into(),
-            "--opencode-node".into(),
+            "--harness-runtime".into(),
             node.into(),
             "--harness-model".into(),
             "openai/fixture-model".into(),
@@ -1065,9 +997,9 @@ mod tests {
             OsString::from("test"),
             "--harness".into(),
             "cursor".into(),
-            "--cursor-node".into(),
+            "--harness-runtime".into(),
             node.clone().into_os_string(),
-            "--cursor-adapter".into(),
+            "--harness-entrypoint".into(),
             entry.clone().into_os_string(),
             "--harness-model".into(),
             "fixture-model".into(),
@@ -1119,9 +1051,9 @@ mod tests {
                 OsString::from("test"),
                 "--harness".into(),
                 "cursor".into(),
-                "--cursor-adapter".into(),
+                "--harness-entrypoint".into(),
                 entry.clone().into_os_string(),
-                "--cursor-node".into(),
+                "--harness-runtime".into(),
                 node.clone().into_os_string(),
                 flag.into(),
                 value.clone().into_os_string(),
@@ -1133,7 +1065,7 @@ mod tests {
             OsString::from("test"),
             "--harness".into(),
             "codex".into(),
-            "--cursor-adapter".into(),
+            "--harness-entrypoint".into(),
             entry.into_os_string(),
         ])
         .unwrap();
