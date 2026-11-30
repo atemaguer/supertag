@@ -526,7 +526,7 @@ async fn capacity_wait_contract(url: &str) {
 
 /// A removed ephemeral host's cancelled Attempt finishes its cleanup without running again, and
 /// nothing is written into the Task's reply text (TypeScript's typed `task.worker-host-removed`
-/// event has no Rust counterpart; see the capability ledger).
+/// event has no Rust counterpart).
 async fn removed_host_cancelled_attempt_contract(url: &str) {
     let clock = Arc::new(AtomicI64::new(NOW));
     let store = open(url, &clock).await;

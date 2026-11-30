@@ -210,8 +210,6 @@ deterministic Codex subprocess.
 
 Regenerate the TypeScript and Python runtime bindings after changing the Rust protobuf
 contract. See [binding generation and conformance checks](sdks/README.md).
-The [capability ledger](docs/development/rust-port-capability-ledger.md) check beside it keeps the
-frozen port ledger's Rust citations current; it reads the freeze commit, so it needs full history.
 The [native split-service rehearsal](tests/native-deployment/README.md) checks the
 complete-archive images, TLS, gRPC health, and restart persistence on disposable PostgreSQL.
 The [native release platform checks](tests/native-release/README.md) build and execute
@@ -412,11 +410,7 @@ under those terms.
 `docs/` explains how to use, operate, integrate with, and understand SuperTag.
 Contributor workflows, test procedures, simulation reports, repository internals, and design
 proposals belong outside it. Keep contributor guidance in this file, the protocol contract in
-`proto/`, and generated test reports in the chosen output directory. The one exception is
-`docs/development/`: tracked contributor records of the Rust port (the cutover runbook, the
-capability ledger, the TypeScript removal inventory, Control Plane replica notes, and the
-[messaging migration benchmark](docs/development/messaging-migration-benchmark.md)), which no user
-page links to.
+`proto/`, and generated test reports in the chosen output directory.
 
 ### Execution lifecycle conformance
 

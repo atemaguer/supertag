@@ -2960,8 +2960,7 @@ mod durability_tests {
     /// that is still in the operating system's cache. With `synchronous = FULL` SQLite
     /// syncs the journal and the database file before a commit returns. This guards the
     /// setting (sqlx's default, and SQLite's as TypeScript used it) against a regression;
-    /// it does not observe an `fsync`, and a real power cut is not simulated: see
-    /// "Hard-crash durability" in `docs/development/rust-port-capability-ledger.md`.
+    /// it does not observe an `fsync`, and a real power cut is not simulated.
     #[tokio::test]
     async fn sqlite_store_opens_with_full_synchronous_commits() {
         let directory = tempfile::tempdir().unwrap();

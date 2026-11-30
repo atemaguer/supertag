@@ -80,8 +80,7 @@ at connect with an error naming both releases.
 
 **`docs/` is for users and integrators.** Explain how to use SuperTag and how it works.
 Put contributor workflows, repository layout, testing, and simulation instructions in
-`CONTRIBUTING.md`; do not add internal progress or validation reports to public docs. The
-exception is `docs/development/`, the Rust port's contributor records; user pages never link there.
+`CONTRIBUTING.md`; do not add internal progress or validation reports to public docs.
 
 **Record user-facing changes in `CHANGELOG.md` at integration.** Whoever integrates a change onto
 `main` adds one concise bullet under `## [Unreleased]` in `Added`, `Changed`, `Fixed`, or `Removed`.

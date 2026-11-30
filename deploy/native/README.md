@@ -281,8 +281,7 @@ that connection is down, streams catch up within about a second.
 Each Worker Host's Worklet, the program that connects the host, keeps its relay stream on one
 replica, so only that replica relays the host's artifacts and Workspace deliveries; a read
 through another replica fails as if the host were offline. A SQLite
-database serves one Control Plane process; a second one on the same file refuses to start. See
-[Control Plane replicas](../../docs/development/control-plane-replicas.md) for the concurrency audit.
+database serves one Control Plane process; a second one on the same file refuses to start.
 
 ## Render
 

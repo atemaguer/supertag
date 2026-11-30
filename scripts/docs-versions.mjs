@@ -9,7 +9,7 @@ const illustrativeVersions = new Set([
   "docs/reference/control-plane-api.md",
 ]);
 // History names the releases it happened in.
-const historical = (name) => name === "CHANGELOG.md" || name.startsWith("docs/development/");
+const historical = (name) => name === "CHANGELOG.md";
 // Contributors pack and install the package to test it.
 const archiveAllowed = new Set(["CONTRIBUTING.md"]);
 

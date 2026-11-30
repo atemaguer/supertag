@@ -1518,8 +1518,7 @@ async fn reconnected(host: &Host, accepted: u64, bound: Duration) -> Result<Dura
 /// Deliberate difference: TypeScript ran each service in its own Docker container, and a
 /// shared-execution service on a second network that the partition left connected. Here
 /// faults are injected at a TCP relay and restarts are process restarts; there is no
-/// shared-execution service, because the soak's adapter records its side effect itself
-/// (see the capability ledger).
+/// shared-execution service, because the soak's adapter records its side effect itself.
 async fn exercise_soak(database: String) -> Result<Value> {
     let directory = tempfile::tempdir()?;
     let root = directory.path();

@@ -1,4 +1,4 @@
-//! Hard-crash durability matrix (capability ledger gap G2).
+//! Hard-crash durability matrix.
 //!
 //! Every case runs the shipped `supertag` Control Plane, Gateway (with a Slack
 //! connector against a mock Slack API), and Worker Host as independent OS processes,

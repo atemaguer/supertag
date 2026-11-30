@@ -52,7 +52,7 @@ test("ignores other tools' versions and dotted addresses", () => {
   const text = [
     "- **Node.js 22.13.0 or a later 22.x release**",
     "| `codex` | 0.156.0. Install or upgrade |",
-    "uv run --with PyYAML==6.0.3 scripts/legacy_archive.py",
+    "uv run --with PyYAML==6.0.3 scripts/node_bridges.py",
     "npm install -g pnpm@11.18.0",
     "export SUPERTAG_CONTROL_PLANE_PUBLISH=0.0.0.0:443",
     "listens on `127.0.0.1:3434` for supertag 127.0.0.1",
@@ -63,7 +63,6 @@ test("ignores other tools' versions and dotted addresses", () => {
 test("leaves history its releases", () => {
   const text = "SuperTag 0.2.0 shipped the first Rust Control Plane. 0.3.0-alpha.1 followed.";
   assert.deepEqual(versionProblems("CHANGELOG.md", text, "0.3.0"), []);
-  assert.deepEqual(versionProblems("docs/development/cutover-runbook.md", text, "0.3.0"), []);
   assert.deepEqual(
     versionProblems("docs/guides/x.md", "Verified in SuperTag 0.2.0 on macOS.", "0.3.0"),
     [],

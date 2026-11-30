@@ -19,7 +19,7 @@ Worker Hosts, in the desktop app, or in the `supertag-ai` SDK.
 | `apps/` | The Electron desktop app and the client package it runs on |
 | `scripts/` | Repository checks, binding generation, and release, packaging, and install scripts |
 | `deploy/` | Container images and platform definitions for the native services |
-| `docs/` | User documentation; `docs/development/` holds contributor records |
+| `docs/` | User documentation |
 | `examples/`, `skills/` | Examples, and instructions for agents that use SuperTag |
 | `tests/` | Repository-level checks and native release and deployment smoke notes |
 
