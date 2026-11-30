@@ -223,7 +223,7 @@ class ReleasePlatformContracts(unittest.TestCase):
         dockerfile = (native_archive.REPO / 'deploy/docker/rust-release.Dockerfile').read_text()
         self.assertIn(f'/bun-v{pin}/', dockerfile)
         self.assertEqual(dockerfile.count('bun_sha='), 2, 'both Linux builders verify their download')
-        for workflow in ('ci.yml', 'core.yml', 'native-release-check.yml'):
+        for workflow in ('e2e.yml', 'core.yml', 'native-release-check.yml'):
             text = (native_archive.REPO / '.github/workflows' / workflow).read_text()
             self.assertIn('bun-version-file: .bun-version', text, workflow)
 

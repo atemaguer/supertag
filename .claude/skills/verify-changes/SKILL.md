@@ -35,7 +35,7 @@ After terminal UI, `.bun-version`, or release packaging changes, run
 `python3 scripts/native_archive.py tui --output DIR/supertag-tui` (Bun from `.bun-version` on
 `PATH`) and `python3 scripts/smoke_native_archive.py --terminal-ui DIR/supertag-tui`. CI runs
 them, with `bun test .test.tsx` and `bun run bench/perf.tsx` in `apps/tui`, in the `tui` job of
-`.github/workflows/ci.yml`.
+`.github/workflows/e2e.yml`.
 
 After desktop or `apps/client` changes, run `pnpm --filter @supertag/desktop build` and
 `pnpm vitest run apps/client apps/desktop`. CI runs the suites in the `typescript` job of `.github/workflows/ci.yml`, and the integration suites against a built CLI in `.github/workflows/desktop.yml`.
@@ -76,7 +76,7 @@ cargo build --manifest-path core/Cargo.toml -p supertag-cli --features test-fixt
 SUPERTAG_E2E_BINARY=core/target/debug/supertag python3 scripts/test_e2e_journeys.py
 ```
 
-CI runs the fixture journeys in the `journeys` job of `.github/workflows/ci.yml`. The script
+CI runs the fixture journeys in the `journeys` job of `.github/workflows/e2e.yml`. The script
 discovery under "After changes under `scripts/`" finds this file too but, without
 `SUPERTAG_E2E_BINARY`, skips every journey: a passing discovery says nothing about them.
 

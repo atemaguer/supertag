@@ -40,8 +40,8 @@ machine's own CLI sign-in; Cursor needs CURSOR_API_KEY; OpenCode runs SUPERTAG_E
 making it) with its provider's API-key variable, such as OPENAI_API_KEY. A harness without its
 credential skips. Claude Code, Cursor, and OpenCode need their bridges staged beside the CLI
 (scripts/node_bridges.py). Without SUPERTAG_E2E_BINARY every journey is skipped. CI runs the
-fixture journeys in the `journeys` job of `.github/workflows/ci.yml`; its `release-tooling` job
-also discovers this file, without a CLI, and skips them.
+fixture journeys in the `journeys` job of `.github/workflows/e2e.yml`; the `release-tooling` job
+of `ci.yml` also discovers this file, without a CLI, and skips them.
 
 `--provider modal` runs only ModalJourney instead: one Claude Code turn in a Modal sandbox on the
 signed-in Modal CLI's profile (see its docstring for what it needs). `--provider codex-local-vm`
