@@ -45,8 +45,8 @@ which every host offers); `labels`; `sandbox-commands` for `claude-code`;
 (Claude Code 2.1.323 or later; macOS, or Linux with bubblewrap and socat), and `supertag init` sets
 it where that sandbox can start. Cursor and OpenCode run commands without a sandbox, so their
 Tasks that may run commands (`commands:execute`) run only on a host with `environment: local-vm`
-or the harness in `allow-unsandboxed-commands`; so do Claude Code's without `sandbox-commands`. Cursor and Claude Code on a host with your own
-Workspace provider (`--workspace-provider`) run commands in the Task's sandbox instead and need no opt-in.
+or the harness in `allow-unsandboxed-commands`; so do Claude Code's without `sandbox-commands`. Cursor and Claude Code on a host with a
+Modal Workspace provider, or your own (`--workspace-provider`), run commands in the Task's sandbox instead and need no opt-in.
 
 ## Join a shared Control Plane
 

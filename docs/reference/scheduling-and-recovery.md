@@ -98,7 +98,7 @@ without holding back turns of other Sessions, of the same Tag or another.
 ## Task Attempt limits
 
 A Task Attempt may run for 60 minutes; a host service's `attempt-timeout-seconds`, or
-`--attempt-timeout-seconds`, changes that, up to 86400. A host whose Workspaces run in your own
+`--attempt-timeout-seconds`, changes that, up to 86400. A host whose Workspaces run in Modal or your own
 provider's sandboxes accepts at most 3600 seconds. The Worklet stops a Task Attempt that reaches its limit.
 
 ## Leases and unknown outcomes

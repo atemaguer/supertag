@@ -72,6 +72,14 @@ pub struct ProviderConfig {
 
 #[derive(Clone)]
 pub enum ProviderAuthority {
+    Modal {
+        token_id: String,
+        token_secret: String,
+        endpoint: String,
+        app: String,
+        environment: String,
+        image: Option<String>,
+    },
     /// An operator's own provider (`--workspace-provider`): exactly the named Worker Host
     /// variables pass through, as `(name, value)`, and nothing else.
     Generic { variables: Vec<(String, String)> },
@@ -108,6 +116,14 @@ impl ProviderAuthority {
     /// reads again.
     pub fn variables(&self) -> Vec<String> {
         let names: Vec<&str> = match self {
+            Self::Modal { .. } => vec![
+                "MODAL_TOKEN_ID",
+                "MODAL_TOKEN_SECRET",
+                "SUPERTAG_MODAL_WORKSPACE_APP",
+                "MODAL_SERVER_URL",
+                "SUPERTAG_MODAL_WORKSPACE_ENVIRONMENT",
+                "SUPERTAG_MODAL_WORKSPACE_IMAGE",
+            ],
             Self::Generic { variables } => {
                 return variables.iter().map(|(name, _)| name.clone()).collect();
             }
@@ -182,7 +198,8 @@ impl ProviderAuthority {
 }
 
 impl ProviderConfig {
-    /// Whether SuperTag has verified this provider: local-vm is, an operator's own is not.
+    /// Whether SuperTag has verified this provider: Modal and local-vm are, an operator's own
+    /// is not.
     pub fn verified(&self) -> bool {
         !matches!(self.authority, ProviderAuthority::Generic { .. })
     }
@@ -190,6 +207,7 @@ impl ProviderConfig {
     /// The provider's name in operator-facing messages.
     pub(crate) fn label(&self) -> &'static str {
         match self.authority {
+            ProviderAuthority::Modal { .. } => "Modal",
             ProviderAuthority::Generic { .. } => "Workspace provider",
             ProviderAuthority::LocalVm { .. } => "local-vm",
         }
@@ -208,6 +226,7 @@ impl ProviderConfig {
     pub(crate) fn authority_fingerprint(&self) -> String {
         let mut hash = Sha256::new();
         hash.update(match &self.authority {
+            ProviderAuthority::Modal { .. } => b"supertag-modal-authority-v1\0".as_slice(),
             ProviderAuthority::Generic { .. } => {
                 b"supertag-workspace-provider-authority-v1\0".as_slice()
             }
@@ -218,6 +237,18 @@ impl ProviderConfig {
             hash.update(value);
         };
         match &self.authority {
+            ProviderAuthority::Modal {
+                token_id,
+                token_secret,
+                endpoint,
+                app,
+                environment,
+                ..
+            } => {
+                for value in [endpoint, token_id, token_secret, app, environment] {
+                    add(value.as_bytes());
+                }
+            }
             // The passed variables are the provider's authority, credentials included.
             ProviderAuthority::Generic { variables } => {
                 add(&(variables.len() as u64).to_be_bytes());
@@ -253,6 +284,26 @@ impl ProviderConfig {
 
     fn configure_environment(&self, command: &mut Command) {
         match &self.authority {
+            ProviderAuthority::Modal {
+                token_id,
+                token_secret,
+                endpoint,
+                app,
+                environment,
+                image,
+            } => {
+                command.envs([
+                    ("MODAL_TOKEN_ID", token_id.as_str()),
+                    ("MODAL_TOKEN_SECRET", token_secret.as_str()),
+                    ("MODAL_SERVER_URL", endpoint.as_str()),
+                    ("SUPERTAG_MODAL_WORKSPACE_APP", app.as_str()),
+                    ("SUPERTAG_MODAL_WORKSPACE_ENVIRONMENT", environment.as_str()),
+                    ("MODAL_CONFIG_PATH", "/dev/null"),
+                ]);
+                if let Some(image) = image {
+                    command.env("SUPERTAG_MODAL_WORKSPACE_IMAGE", image);
+                }
+            }
             ProviderAuthority::Generic { variables } => {
                 command.envs(variables.iter().map(|(name, value)| (name, value)));
             }
@@ -1083,7 +1134,7 @@ pub(crate) enum Start {
     Prepared(String),
 }
 
-/// The provider's own ID for a prepared artifact: one printable token.
+/// The provider's own ID for a prepared artifact, such as a Modal image ID: one printable token.
 pub(crate) fn validate_artifact(artifact: &str) -> Result<()> {
     ensure!(
         !artifact.is_empty()
@@ -1338,6 +1389,47 @@ mod tests {
         let mut changed = original;
         changed.arguments.push("different-helper".into());
         assert_ne!(changed.authority_fingerprint(), scope);
+    }
+    #[test]
+    fn modal_provider_scope_and_environment_are_explicit() {
+        let config = ProviderConfig {
+            executable: "/fixture/provider".into(),
+            arguments: vec![],
+            authority: ProviderAuthority::Modal {
+                token_id: "fixture-token-id".into(),
+                token_secret: "fixture-secret".into(),
+                endpoint: "https://api.modal.com:443".into(),
+                app: "fixture-app".into(),
+                environment: "main".into(),
+                image: None,
+            },
+            codex_version: None,
+        };
+        let scope = config.authority_fingerprint();
+        let mut changed = config.clone();
+        if let ProviderAuthority::Modal { environment, .. } = &mut changed.authority {
+            *environment = "staging".into();
+        }
+        assert_ne!(changed.authority_fingerprint(), scope);
+        let mut changed = config.clone();
+        if let ProviderAuthority::Modal { image, .. } = &mut changed.authority {
+            *image = Some("changed-image".into());
+        }
+        assert_eq!(changed.authority_fingerprint(), scope);
+        let mut command = Command::new(&config.executable);
+        config.configure_environment(&mut command);
+        let environment = command
+            .as_std()
+            .get_envs()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(
+            environment.get(std::ffi::OsStr::new("MODAL_CONFIG_PATH")),
+            Some(&Some(std::ffi::OsStr::new("/dev/null")))
+        );
+        assert_eq!(
+            environment.get(std::ffi::OsStr::new("MODAL_TOKEN_SECRET")),
+            Some(&Some(std::ffi::OsStr::new("fixture-secret")))
+        );
     }
     use std::os::unix::fs::PermissionsExt;
     use std::sync::{

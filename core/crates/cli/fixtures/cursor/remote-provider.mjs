@@ -20,10 +20,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 const root = dirname(fileURLToPath(import.meta.url));
-// The traces name the provider kind: always an operator's own (`--workspace-provider`).
-const provider = "generic";
+// Which provider this stands for: Modal, or an operator's own (`--workspace-provider`).
+const provider = await readFile(join(root, "provider-kind"), "utf8").catch(() => "generic");
+assert.ok(["modal", "generic"].includes(provider));
 const redact = (message) =>
-  String(message).replaceAll("synthetic-generic-provider-token", "[REDACTED]");
+  String(message)
+    .replaceAll("synthetic-modal-token-id", "[REDACTED]")
+    .replaceAll("synthetic-modal-token-secret", "[REDACTED]")
+    .replaceAll("synthetic-generic-provider-token", "[REDACTED]");
 await appendFile(
   join(root, "provider-calls.jsonl"),
   `${JSON.stringify({ type: "boot", pid: process.pid, environment: Object.keys(process.env).sort() })}\n`,
@@ -45,7 +49,18 @@ const { createWorkspaceCopies } = await import(
   new URL("./copies.js", pathToFileURL(providerTransport)).href
 );
 // An operator's own provider (`--workspace-provider`) gets exactly the variables it names.
-const expected = { FIXTURE_PROVIDER_TOKEN: "synthetic-generic-provider-token" };
+const expected =
+  provider === "generic"
+    ? { FIXTURE_PROVIDER_TOKEN: "synthetic-generic-provider-token" }
+    : {
+        MODAL_TOKEN_ID: "synthetic-modal-token-id",
+        MODAL_TOKEN_SECRET: "synthetic-modal-token-secret",
+        MODAL_SERVER_URL: "https://fixture.modal.invalid:443",
+        MODAL_CONFIG_PATH: "/dev/null",
+        SUPERTAG_MODAL_WORKSPACE_APP: "fixture-modal-app",
+        SUPERTAG_MODAL_WORKSPACE_ENVIRONMENT: "fixture-modal-environment",
+        SUPERTAG_MODAL_WORKSPACE_IMAGE: "fixture-modal-image",
+      };
 for (const [key, value] of Object.entries(expected))
   assert.equal(process.env[key], value, `provider is missing expected ${key}`);
 for (const key of Object.keys(process.env))

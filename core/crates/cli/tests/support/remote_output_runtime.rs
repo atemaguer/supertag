@@ -381,6 +381,7 @@ async fn git_policies(
 async fn contract(provider: RemoteWorkspace, database: &str) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let mut fixture = Fixture::prepare(directory.path()).await?;
+    provider.name_for(&fixture)?;
     std::fs::write(
         fixture.source.join("stable.txt"),
         b"unchanged tracked bytes\n",
@@ -430,6 +431,12 @@ async fn contract(provider: RemoteWorkspace, database: &str) -> Result<()> {
 database_tests! {
     #[tokio::test]
     cursor_freezes_remote_outputs_before_provider_stop;
+    #[tokio::test]
+    cursor_freezes_modal_outputs_before_provider_stop;
+}
+
+async fn cursor_freezes_modal_outputs_before_provider_stop(database: String) -> Result<()> {
+    Box::pin(contract(RemoteWorkspace::Modal, &database)).await
 }
 
 async fn cursor_freezes_remote_outputs_before_provider_stop(database: String) -> Result<()> {

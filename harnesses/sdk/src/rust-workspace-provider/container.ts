@@ -60,7 +60,7 @@ import {
 } from "./session.js";
 
 // The longest attempt timeout a Worker Host accepts. A container runs on the Worker Host's own
-// machine, so no provider session limits its life.
+// machine, so unlike a Modal sandbox no provider session limits its life.
 const MAX_LIFETIME_MS = 86_400_000;
 
 export interface ContainerProviderOptions {

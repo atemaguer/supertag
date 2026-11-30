@@ -18,7 +18,7 @@ Two more terms come up below:
 | --- | --- |
 | Task Attempt | One execution of a Task on a Worker Host. A retry is another Task Attempt |
 | Harness adapter | The process a Worker starts for its Task Attempt to drive the harness |
-| Execution environment | Where the Task's files and commands live: a local checkout, a local-vm container, or your own provider's sandbox |
+| Execution environment | Where the Task's files and commands live: a local checkout, a local-vm container, or a Modal or your own provider's sandbox |
 
 The Worklet handles control: what to run, and whether it is still allowed to. The Worker handles
 the work. A Worker's own calls never carry the Worker Host's credential. It reports with a
@@ -107,7 +107,7 @@ no network. Otherwise Claude Code, OpenCode, and Cursor run commands in a local 
 the host opts in with `allow-unsandboxed-commands`, because those commands run as the host's user
 without an operating-system sandbox.
 
-They can also keep a Workspace in a local-vm container or your own provider's sandbox.
+They can also keep a Workspace in a local-vm container, a Modal sandbox, or your own provider's sandbox.
 Either way, the harness and its credentials stay on the host. See [Run a harness in a sandbox](../guides/workers.md#run-a-harness-in-a-sandbox).
 
 ## What a Worker Host keeps

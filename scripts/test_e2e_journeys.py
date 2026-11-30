@@ -43,8 +43,10 @@ credential skips. Claude Code, Cursor, and OpenCode need their bridges staged be
 fixture journeys in the `journeys` job of `.github/workflows/ci.yml`; its `release-tooling` job
 also discovers this file, without a CLI, and skips them.
 
-`--provider codex-local-vm` runs only CodexLocalVmJourney instead: one Codex turn whose commands
-and edits run in a local-vm container through Codex's exec-server.
+`--provider modal` runs only ModalJourney instead: one Claude Code turn in a Modal sandbox on the
+signed-in Modal CLI's profile (see its docstring for what it needs). `--provider codex-local-vm`
+runs only CodexLocalVmJourney: one Codex turn whose commands and edits run in a local-vm
+container through Codex's exec-server.
 """
 from __future__ import annotations
 
@@ -873,16 +875,148 @@ spec:
         self.assertEqual(left.strip(), "")
 
 
+class ModalJourney(Stack):
+    """A remote Workspace on a Worker Host whose Workspaces run in Modal sandboxes: one Claude Code
+    turn (a Modal host takes Claude Code, Cursor, or OpenCode, not Codex or an adapter) whose
+    Session branch lands on an HTTPS-token server.
+
+    The git server stays on loopback: the Worker Host reads the source and pushes the Session's
+    branch itself, and only the checkout's files travel to the sandbox, so Modal never reaches it.
+    It needs the Modal CLI signed in (`~/.modal.toml`; MODAL_PROFILE picks a profile other than
+    the active one), an existing Modal app (SUPERTAG_E2E_MODAL_APP, default supertag-conformance),
+    the Modal provider built (`pnpm --filter @supertag/worker-environment-modal build`), Node on
+    PATH, the Claude Code bridge staged beside the CLI, and a Claude Code sign-in. One sandbox,
+    for one turn of a few seconds; the provider takes no filesystem snapshot without a setup.
+    """
+
+    timeout = 900
+
+    @classmethod
+    def setUpClass(cls):
+        if not (BINARY and PROVIDER == "modal"):
+            raise unittest.SkipTest("run with --provider modal; it spends Modal and Claude Code credit")
+        provider = REPOSITORY / "harnesses/environments/modal/dist/rust-provider/main.js"
+        node = shutil.which("node")
+        if not provider.exists() or node is None:
+            raise unittest.SkipTest(f"build {provider} and put node on PATH")
+        token_id, token_secret = cls.modal_token()
+        cls.binary = Path(BINARY).resolve()
+        cls.temporary = tempfile.TemporaryDirectory(prefix="st-e2e-modal-")
+        cls.root = Path(cls.temporary.name)
+        cls.state = cls.root / "state"
+        cls.state.mkdir(mode=0o700)
+        seed = cls.root / "seed"
+        seed.mkdir()
+        git(seed, "init", "-q", "-b", "main")
+        (seed / "workspace.txt").write_text(BASE)
+        git(seed, "add", "-A")
+        git(seed, "commit", "-qm", "Initial")
+        cls.http_root = cls.root / "http"
+        cls.http_root.mkdir()
+        git(cls.root, "init", "-q", "--bare", "-b", "main", str(cls.http_root / "handbook.git"))
+        git(seed, "push", "-q", str(cls.http_root / "handbook.git"), "main")
+        cls.http_remote = cls.serve_git_http(cls.http_root) + "/handbook.git"
+
+        port = free_port()
+        (cls.state / "supertag.yaml").write_text(f"""version: 1
+name: st-e2e-modal
+services:
+  control-plane:
+    type: control-plane
+    ports: ["127.0.0.1:{port}"]
+    provision:
+      - apiVersion: supertag/v1
+        kind: PermissionSet
+        metadata: {{ name: edit }}
+        spec:
+          permissions:
+            - {{ target: runtime, action: files:read }}
+            - {{ target: runtime, action: files:write }}
+            - {{ target: runtime, action: commands:execute }}
+      - apiVersion: supertag/v1
+        kind: Role
+        metadata: {{ name: builder }}
+        spec:
+          purpose: "Make small, bounded repository changes and report what changed."
+          permissionSets: [edit]
+""")
+        cls.cli("up")
+        cls.addClassCleanup(cls.down)
+        cls.cli("workspace", "credential", "add", "https-token", "--https-token", "--username", "supertag",
+                extra={"SUPERTAG_WORKSPACE_TOKEN": TOKEN})
+        cls.cli("workspace", "put", "handbook-modal", "--remote", cls.http_remote, "--ref", "main",
+                "--credential", "https-token")
+        manifest = cls.root / "tag.yaml"
+        manifest.write_text("""apiVersion: supertag/v1
+kind: Tag
+metadata: { name: modal }
+spec:
+  instructions: "Make the smallest change that does what is asked. Commit nothing yourself. Be brief."
+  roles: [builder]
+  execution: { harness: claude-code }
+  workspace: { id: handbook-modal }
+""")
+        cls.cli("apply", "-f", str(manifest))
+
+        key = cls.cli("auth-key", "create", "modal-host", "--role", "host", "--all-tags")["auth_key"]
+        cls.host_state = cls.root / "modal-host"
+        cls.host_state.mkdir(mode=0o700)
+        control_plane = f"http://127.0.0.1:{port}"
+        cls.cli("host", "enroll", "modal-host", "--control-plane", control_plane,
+                "--state-directory", str(cls.host_state), extra={"SUPERTAG_AUTH_KEY": key})
+        environment = {key: value for key, value in os.environ.items() if not key.startswith(("SUPERTAG_", "MODAL_"))}
+        environment.update({
+            "MODAL_TOKEN_ID": token_id, "MODAL_TOKEN_SECRET": token_secret,
+            "SUPERTAG_MODAL_WORKSPACE_APP": os.environ.get("SUPERTAG_E2E_MODAL_APP", "supertag-conformance"),
+        })
+        cls.host_log = (cls.root / "modal-host.log").open("w")
+        host = subprocess.Popen(
+            [str(cls.binary), "worklet", "--control-plane", control_plane,
+             "--state-directory", str(cls.host_state), "--harness", "claude-code",
+             "--remote-workspace", "handbook-modal",
+             "--modal-workspace-provider", node, "--modal-workspace-provider-arg", str(provider)],
+            env=environment, stdout=cls.host_log, stderr=subprocess.STDOUT)
+        cls.addClassCleanup(cls.host_log.close)
+        cls.addClassCleanup(host.wait, 60)
+        cls.addClassCleanup(host.terminate)
+        cls.modal_secrets = [token_secret]
+
+    @staticmethod
+    def modal_token() -> tuple[str, str]:
+        """The Modal CLI's token for MODAL_PROFILE or its active profile, never printed."""
+        import tomllib
+        path = Path.home() / ".modal.toml"
+        if not path.exists():
+            raise unittest.SkipTest("sign in with the Modal CLI first (~/.modal.toml)")
+        profiles = tomllib.loads(path.read_text())
+        name = os.environ.get("MODAL_PROFILE") or next(
+            (name for name, profile in profiles.items() if profile.get("active")), None)
+        profile = profiles.get(name or "", {})
+        if not profile.get("token_id") or not profile.get("token_secret"):
+            raise unittest.SkipTest("no Modal token in the selected profile")
+        return profile["token_id"], profile["token_secret"]
+
+    def test_a_modal_sandbox_turn_lands_its_session_branch(self):
+        task = self.finished(self.submit("modal", "journey-modal", edit_text("kappa"), harness="claude-code"))
+        self.assertTrue(task["workspace_delivery"]["committed"], task["result"])
+        landing = self.landing("journey-modal", "branch")
+        self.assertEqual(landing["state"], "landed", landing)
+        self.assertEqual(landing["landed_commit"], task["workspace_delivery"]["head_commit"])
+        self.assertIn("kappa", self.read(self.http_root / "handbook.git", landing["branch"]))
+        # Neither the git token nor the Modal token reaches the host's state (every checkout).
+        self.assert_no_secret_on_disk(self.host_state, [TOKEN, *self.modal_secrets])
+
+
 if __name__ == "__main__":
     if "--provider" in sys.argv:
         index = sys.argv.index("--provider")
         os.environ["SUPERTAG_E2E_PROVIDER"] = sys.argv[index + 1]
         del sys.argv[index:index + 2]
         PROVIDER = os.environ["SUPERTAG_E2E_PROVIDER"]
-        if PROVIDER != "codex-local-vm":
-            sys.exit("--provider takes codex-local-vm")
+        if PROVIDER not in ("modal", "codex-local-vm"):
+            sys.exit("--provider takes modal or codex-local-vm")
         # The provider journey runs alone; the other journeys keep their own flags.
-        sys.argv.append("CodexLocalVmJourney")
+        sys.argv.append("ModalJourney" if PROVIDER == "modal" else "CodexLocalVmJourney")
     if "--harness" in sys.argv:
         index = sys.argv.index("--harness")
         os.environ["SUPERTAG_E2E_HARNESS"] = sys.argv[index + 1]

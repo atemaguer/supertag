@@ -286,8 +286,8 @@ retry limits apply. See [Leases and unknown outcomes](scheduling-and-recovery.md
 A Worker Host's storage is ephemeral or persistent, and its `ephemeral` field decides it. An
 ephemeral host's Task files and artifact copies go with it when it is removed. Every other host
 is persistent: [host services](glossary.md#host-service) that `supertag up` starts on your
-machine, and hosts that enrolled without an ephemeral key. A remote sandbox from your own
-provider is always ephemeral: its Task files are lost when the sandbox stops, whatever host started
+machine, and hosts that enrolled without an ephemeral key. A remote sandbox, such as on Modal,
+is always ephemeral: its Task files are lost when the sandbox stops, whatever host started
 it.
 
 The Control Plane stores no artifact bytes, so an ephemeral host's artifacts are lost with it
@@ -438,7 +438,7 @@ provides MCP server sentry`.
 
 A Task granted `commands:execute` also skips an **unsandboxed harness**: one that runs commands
 as the host's user, without an operating-system sandbox: Claude Code, Cursor, or OpenCode on a
-local host (any of them on a local-vm host, or with a Workspace in your own provider's sandbox, runs
+local host (any of them on a local-vm host, or with a Workspace in a Modal or your own provider's sandbox, runs
 commands in its container or sandbox instead, and so does Claude Code on a host with
 `sandbox-commands`). It
 runs on one only when the host service lists it in `allow-unsandboxed-commands`. Otherwise it runs
@@ -653,8 +653,9 @@ destination root claims the Task; a retargeted Volume leaves queued Tasks unplac
 The Worklet stages each copy for one Task Attempt and removes it when the Task Attempt ends.
 A copy holds at most 10,000 files and visits at most 40,000 entries, and one Task Attempt copies
 at most 20 GiB across its copies. Links, hard-linked files, files on another filesystem, and the
-names `.git` and `.supertag-*` are refused. A remote Workspace receives the staged
+names `.git` and `.supertag-*` are refused. A remote Modal Workspace receives the staged
 files at `volumes/<digest>/<name>` inside its checkout; the returned tree never includes them.
+Read-only provider-native Modal Volume mounts are on the backlog.
 
 ### Read-write copy contract
 

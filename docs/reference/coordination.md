@@ -787,7 +787,7 @@ Each harness keeps its [memory](#memory) this way:
 - **Claude Code** keeps its auto-memory folder. A read-only turn may still write to its memory
   folder, and nowhere else. The folder belongs to the store, not to the checkout, so a turn in
   another checkout path, or on another host, finds the same memory. In a remote Workspace (a local-vm
-  container or your own provider's sandbox) the folder stays on the Worker Host, where Claude Code runs:
+  container, or a Modal or your own provider's sandbox) the folder stays on the Worker Host, where Claude Code runs:
   Claude Code keeps its memories there with its own file tools, confined to the folder, while
   every tool that touches the Workspace runs in the sandbox, which never reaches the folder.
 - **Codex** keeps its memory folder: notes it saves with its memory tools, and the summary it

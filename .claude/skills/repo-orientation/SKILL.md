@@ -38,6 +38,7 @@ Worker Hosts, in the desktop app, or in the `supertag-ai` SDK.
 | `sdks/typescript` | The `supertag-ai` npm SDK (`src/`); it bundles the generated TypeScript bindings from `harnesses/sdk/src/rust-harness/gen` |
 | `sdks/python` | The `supertag` PyPI SDK (`src/supertag`), with the generated Python bindings in `src/supertag/_runtime_v2` |
 | `harnesses/{claude-code,cursor,opencode}` | Node harness bridges a Worker Host starts |
+| `harnesses/environments/modal` | Node Workspace provider a Worker Host starts |
 | `harnesses/sdk` | `@supertag/worker-sdk`, the code those bridges share; its domain types are in `src/domain` |
 | `apps/desktop` | Electron desktop app: main process in `electron/` (IPC channels, window, local services), React renderer in `src/`; it reaches SuperTag through `@supertag/client` and the `supertag` CLI |
 | `apps/client` | `@supertag/client`, private, what SuperTag's TypeScript front ends share: `/model` (view types, the `Gateway` interface, transcript and notification rules; no DOM or Node.js), `/react` (hooks, with a `Platform` in place of `window`), `/node` (`GatewayState`, Gateway sessions on `supertag-ai`'s Gateway client, Watch and follows, the conversation cache, the desktop's saved Gateways store and the CLI's (`supertag connect`), `supertag __local-gateway` discovery) |

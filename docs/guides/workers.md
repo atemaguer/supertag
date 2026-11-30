@@ -242,13 +242,14 @@ has no built-in tool that could run on the host:
 | Option | Runs the Workspace in |
 | --- | --- |
 | `--local-vm` (`environment: local-vm`) | A container on this machine's Docker per Task Attempt |
+| `--modal-workspace-provider` | A Modal sandbox per Task Attempt, in the existing Modal app named by `SUPERTAG_MODAL_WORKSPACE_APP` (the Worker never creates one; a missing app fails the Task naming it), with optionally `SUPERTAG_MODAL_WORKSPACE_IMAGE` and the token in `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` |
 | `--workspace-provider` | Your own provider's sandbox per Task Attempt, given only the variables you name with `--workspace-provider-env`; see [Run your own provider](../reference/sandbox-providers.md#run-your-own-provider) |
 
 A Task that may run commands (`commands:execute`) runs them in its sandbox, so such a host needs
 no `allow-unsandboxed-commands` (and cannot take it). The sandbox has no network access, DNS
 included, and a Task with `web:search`, or with a `web:fetch` that has no
 [network scope](../reference/iam.md#network-scopes), doesn't run on such a host. With a
-local-vm Workspace, a Task whose commands have a scoped `web:fetch` reaches the hosts it
+local-vm or Modal Workspace, a Task whose commands have a scoped `web:fetch` reaches the hosts it
 allows: a relay in the sandbox carries each connection over the provider's command channel to
 the Attempt's egress proxy on the Worker Host, and nothing else leaves the sandbox. Such a host can also take
 `--network-credential`. Each
@@ -256,8 +257,8 @@ command stops at its own time limit inside the sandbox. Before the Workspace ret
 stops every process the Task left running there. Files your ignore rules match, such as
 `node_modules/`, and any `.git` directory a command creates stay in the sandbox and are not
 returned; the Task output directory is always returned. A Task whose Permission Sets hide paths
-can't run commands there, because the sandbox holds the whole checkout. Your own provider's sandbox caps a
-Task Attempt at 3600 seconds; a local-vm container lives as long as the host's `attempt-timeout-seconds` allows. A repository's
+can't run commands there, because the sandbox holds the whole checkout. A Modal or own-provider sandbox caps a
+Task Attempt at 3600 seconds, the longest Modal grants; a local-vm container lives as long as the host's `attempt-timeout-seconds` allows. A repository's
 `.devcontainer` settings choose the sandbox's image, user, and setup commands; see
 [Devcontainer settings](../reference/devcontainer-subset.md).
 
@@ -286,7 +287,7 @@ none of them. By default the Worklet keeps them in
 `STATE_DIRECTORY/artifacts`; `--artifact-directory` names another owner-only directory. Keep that
 directory on persistent storage: losing it loses those artifacts and deliveries, unless an
 artifact also has a Volume copy. On a host that does not last, such as a CI runner or one whose Tasks run
-in your own provider's sandboxes, give its Tags a `volume`: every capture then gets a Volume copy, written
+in Modal sandboxes, give its Tags a `volume`: every capture then gets a Volume copy, written
 by the Worklet, before it succeeds. A file Volume also needs `--volume VOLUME_ID=DIRECTORY` on each
 host that writes it. See [Keep every capture on a Volume](../reference/artifacts.md#keep-every-capture-on-a-volume).
 

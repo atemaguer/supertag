@@ -1,5 +1,5 @@
-//! Workspace Volume copies for Cursor: a local Worker Host and the remote
-//! provider fixture. The Worker Host stages each copy on the host, a remote
+//! Workspace Volume copies for Cursor: a local Worker Host and the Modal and
+//! own-provider fixtures. The Worker Host stages each copy on the host, a remote
 //! Workspace receives only its files through the provider SDK's own copy code,
 //! and read-write changes are written back.
 use super::*;
@@ -138,6 +138,9 @@ async fn contract(
 ) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let fixture = Fixture::prepare(directory.path()).await?;
+    if let Some(provider) = provider {
+        provider.name_for(&fixture)?;
+    }
     let read_only = fixture.root.join("volume-ro");
     let file_rw = fixture.root.join("volume-rw");
     std::fs::create_dir_all(read_only.join("nested"))?;
@@ -259,15 +262,25 @@ async fn contract(
             .env("WSCOPY_ACCESS_KEY_ID", S3_ACCESS_KEY)
             .env("WSCOPY_SECRET_ACCESS_KEY", S3_SECRET)
             .env("WSCOPY_SESSION_TOKEN", S3_TOKEN);
-        if let Some(RemoteWorkspace::Generic) = provider {
-            worker
-                .arg("--workspace-provider")
-                .arg(&fixture.node)
-                .arg("--workspace-provider-arg")
-                .arg(fixture.root.join("remote-provider.mjs"))
-                .arg("--workspace-provider-env")
-                .arg("FIXTURE_PROVIDER_TOKEN")
-                .env("FIXTURE_PROVIDER_TOKEN", "synthetic-generic-provider-token");
+        match provider {
+            Some(RemoteWorkspace::Modal) => {
+                worker
+                    .arg("--modal-workspace-provider")
+                    .arg(&fixture.node)
+                    .arg("--modal-workspace-provider-arg")
+                    .arg(fixture.root.join("remote-provider.mjs"));
+            }
+            Some(RemoteWorkspace::Generic) => {
+                worker
+                    .arg("--workspace-provider")
+                    .arg(&fixture.node)
+                    .arg("--workspace-provider-arg")
+                    .arg(fixture.root.join("remote-provider.mjs"))
+                    .arg("--workspace-provider-env")
+                    .arg("FIXTURE_PROVIDER_TOKEN")
+                    .env("FIXTURE_PROVIDER_TOKEN", "synthetic-generic-provider-token");
+            }
+            None => {}
         }
         worker
     };
@@ -497,6 +510,17 @@ database_tests! {
     cursor_remote_workspace_copies_are_staged_and_written_back;
     #[tokio::test]
     cursor_remote_s3_workspace_copies_keep_their_keys_on_the_host;
+    #[tokio::test]
+    cursor_modal_workspace_copies_are_staged_and_written_back;
+}
+
+async fn cursor_modal_workspace_copies_are_staged_and_written_back(database: String) -> Result<()> {
+    Box::pin(contract(
+        Some(RemoteWorkspace::Modal),
+        ReadWrite::File,
+        &database,
+    ))
+    .await
 }
 
 async fn cursor_local_workspace_copies_are_read_and_written_back(database: String) -> Result<()> {

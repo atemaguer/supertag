@@ -2,8 +2,8 @@
 
 A sandbox provider runs a Task's Workspace in a sandbox away from the
 [Worker Host](worker.md), while the harness and its credentials stay on the host. SuperTag calls
-this split execution. The local-vm container provider is built in. This page is the contract a new
-provider, such as Fly, Firecracker, or Modal, implements, and the conformance suite it passes.
+this split execution. Modal and the local-vm container provider are built in. This page is the contract a new
+provider, such as Fly, Firecracker, or Docker, implements, and the conformance suite it passes.
 
 What moves and what stays:
 
@@ -26,7 +26,8 @@ exactly as it does for a local Task Attempt.
 | The TypeScript SDK (recommended) | `SandboxWorkspaceProvider` and `SandboxWorkspace` from `@supertag/worker-sdk/internal/rust-workspace-provider` | Staging, file tools, bounded commands, the seal, capture, Volume copies, Workspace MCP servers, and the transport |
 | The wire protocol | A helper process in any language serving `supertag.runtime.v2.RemoteWorkspaceProvider` and `HarnessWorkspace` | Nothing; you meet every rule below yourself |
 
-The SDK is the shorter path. A provider implements these calls:
+The SDK is the shorter path: Modal is a few hundred lines on top of it. A provider
+implements these calls:
 
 | Call | Does |
 | --- | --- |
@@ -127,7 +128,8 @@ lost sandbox and replaces it from the turn's starting files, at most twice per T
 tells the harness that its earlier changes in the turn are gone. Set `sandbox_lost` only on the
 provider's own confirmation: a timeout, a network error, or a sandbox that is merely unresponsive
 is an ordinary tool error. On the SDK path, `sandboxGone` is asked only after a call failed, and
-any error or a wait over 10 seconds counts as not gone.
+any error or a wait over 10 seconds counts as not gone. Modal counts only a terminal exit code
+from the exact sandbox, reattached with its owner's tags.
 
 ### Capture
 
@@ -188,7 +190,7 @@ an outside caller can observe.
    limit, with a receipt. It never follows a link out of the checkout.
 6. **Network rules.** The sandbox has no network access, DNS included. Egress, if offered, must
    go only to the Worker's egress proxy, with no other egress, DNS included. SuperTag's own
-   local-vm provider offers it through an egress relay in the sandbox, carried
+   Modal and local-vm providers offer it through an egress relay in the sandbox, carried
    over the provider's own command channel. A Task with `web:search`, `browser:use`, or a
    `web:fetch` without a [network scope](iam.md#network-scopes) never runs on such a host,
    because those tools would run on the host.
@@ -249,7 +251,7 @@ supertag worklet --harness claude-code --workspace-id repository \
   a sandbox the earlier one made.
 - SuperTag has not verified your provider's network rules, so placement never gives such a host
   a Task with a [network scope](iam.md#network-scopes). `supertag placement explain` names this
-  as `network-scope`. Only SuperTag's own local-vm provider carries the egress
+  as `network-scope`. Only SuperTag's own Modal and local-vm providers carry the egress
   relay.
 - Your provider must pass the [conformance suite](#conformance-suite) with `isolated` set before
   a Worklet runs it. SuperTag does not check this at start.
@@ -294,7 +296,8 @@ and after a lost sandbox, and that a host directory the suite watches never chan
 process running. With `egress`, they check that a command gets the proxy variables and that a
 connection's bytes cross the relay intact, both ways. The cases need `git` on the machine running them.
 
-A provider must pass the suite with `isolated` set. The container provider behind the `local-vm` environment
+A provider must pass the suite with `isolated` set. Modal runs it against its test
+double. The container provider behind the `local-vm` environment
 ([`harnesses/sdk/src/rust-workspace-provider/container.ts`](../../harnesses/sdk/src/rust-workspace-provider/container.ts))
 runs it against real containers with `isolated` set: the seal stops real processes, and a lost
 container fails every call. It is the shortest complete provider to start from.

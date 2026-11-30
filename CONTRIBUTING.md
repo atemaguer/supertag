@@ -85,8 +85,8 @@ The staged directory is what a release ships. Each bridge has its own directory,
 Workspace provider) as one file bundled by esbuild (`scripts/bundle-node-bridge.mjs`) from the
 compiled `dist/`, with every dependency inside it, and `THIRD-PARTY-NOTICES.txt`, the licenses of
 the packages in the bundle. A package whose code finds other files by path or by name while it
-runs is not bundled: `EXTERNAL` in `scripts/node_bridges.py` lists those (the Claude Agent SDK
-and Cursor's SDK with its native executables) and says why, and each is copied
+runs is not bundled: `EXTERNAL` in `scripts/node_bridges.py` lists those (the Claude Agent SDK,
+Cursor's SDK with its native executables, and `modal`) and says why, and each is copied
 unmodified, with the packages it depends on, into the bridge's own flat `node_modules/`. Keeping
 the tree to a few files matters to the desktop app: macOS checks the signature of every file in
 the app before an update restarts it. `core/crates/cli/src/node_bridges.rs` finds the entries, and
@@ -645,3 +645,29 @@ To test the signing credentials without publishing, dispatch **Release SuperTag*
 existing tag with `upload_assets` false; the archives remain workflow artifacts for seven days.
 Only the signing release run passes the Apple secrets to the build; pull request and manual
 checks of `native-release-check.yml` build unsigned archives without them.
+
+## Live Modal mounts
+
+`harnesses/environments/modal/modal-mounts-live.test.ts` checks the Modal provider's native mounts
+against real storage. Both cases skip unless their gate equals `1`, always skip in CI, and cost
+real Modal usage. Normal tests use fake clients and make no cloud calls. Authenticate with Modal's
+usual host credentials: `~/.modal.toml`, or `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`.
+
+The read-only case reads `fixture.txt` from a bucket prefix and a Modal Volume subdirectory, then
+checks that writes to both fail. Put a nonempty `fixture.txt` in each before running it. Set:
+
+- `SUPERTAG_MODAL_MOUNTS_BUCKET`: the full `s3://`, `r2://`, or `gs://` source URL.
+- `SUPERTAG_MODAL_MOUNTS_SECRET`: an existing Modal Secret name, never a credential value.
+- `SUPERTAG_MODAL_MOUNTS_VOLUME`: the full `modal-volume://NAME/PREFIX/` source URL.
+
+```sh
+SUPERTAG_MODAL_MOUNTS_LIVE=1 pnpm exec vitest run harnesses/environments/modal/modal-mounts-live.test.ts
+```
+
+The read-write case writes a probe file through both mounts, reads it back, and removes it. Point
+`SUPERTAG_MODAL_RW_BUCKET`, `SUPERTAG_MODAL_RW_SECRET`, and `SUPERTAG_MODAL_RW_VOLUME` at dedicated
+writable fixtures in the same forms, and set `SUPERTAG_LIVE_MODAL=1` instead.
+
+Each case creates its app if needed (`supertag-mounts-live` or `supertag-rw-mounts-live`) and one
+sandbox with a 180-second lifetime, which it terminates when it finishes. Neither creates a
+bucket, Modal Secret, or Modal Volume.

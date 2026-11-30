@@ -31,7 +31,7 @@ pub(crate) const REMOTE_REFUSED_ACTIONS: [&str; 3] = ["web:fetch", "web:search",
 /// `EGRESS_CLIENT_PORT`).
 const EGRESS_CLIENT_PORT: u16 = 3128;
 
-/// The longest sandbox lifetime an operator's own provider session is asked for.
+/// The longest sandbox lifetime a Modal or an operator's own provider session is asked for.
 pub(crate) const MAX_SANDBOX_LIFETIME: Duration = Duration::from_secs(3600);
 /// The longest a `local-vm` container lives: the longest attempt timeout a Worker Host accepts.
 /// The container runs on the Worker Host's own machine, so no provider session limits it.

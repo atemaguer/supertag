@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs SuperTag's native release for macOS on Apple silicon or Intel, or Linux on arm64 or
 # amd64: the supertag CLI, the Node.js bridges for Claude Code,
-# Cursor, OpenCode, and local-vm, and, in a release that ships it, the supertag-tui terminal UI.
+# Cursor, OpenCode, Modal, and local-vm, and, in a release that ships it, the supertag-tui terminal UI.
 # The archive must match the release's SHA256SUMS before it is unpacked, and the CLI and any
 # terminal UI must report the release's version before the command is linked. The installer never
 # starts services or reads SuperTag state.
@@ -199,11 +199,11 @@ node_version=$(node --version 2>/dev/null || true)
 case "$node_version" in
   v22.1[3-9].* | v22.[2-9][0-9].*) ;;
   v2[3-9].* | v[3-9][0-9].*)
-    printf 'Claude Code runs on this Node.js (%s). Cursor, OpenCode, and local-vm need Node.js 22.13 or a later 22.x on PATH.\n' \
+    printf 'Claude Code runs on this Node.js (%s). Cursor, OpenCode, Modal, and local-vm need Node.js 22.13 or a later 22.x on PATH.\n' \
       "$node_version"
     ;;
   *)
-    printf 'Claude Code needs Node.js 22.13 or later on PATH, and Cursor, OpenCode, and local-vm a 22.x release from 22.13%s.\n' \
+    printf 'Claude Code needs Node.js 22.13 or later on PATH, and Cursor, OpenCode, Modal, and local-vm a 22.x release from 22.13%s.\n' \
       "${node_version:+; this is $node_version}"
     ;;
 esac

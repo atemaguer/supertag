@@ -4,7 +4,7 @@ A few terms first:
 
 - A **Task** is one unit of work an agent runs, such as a code change or a review.
 - A **Worker Host** is a machine that runs Tasks: a laptop, a server, or a cloud machine. A remote
-  sandbox is a short-lived machine started for one Task, away from its Worker Host.
+  sandbox (Modal, for example) is a short-lived machine started for one Task, away from its Worker Host.
 - A **harness** is the agent system a Task runs on, such as Codex, Claude Code, or Cursor. On
   the Worker Host, a **Worker** drives it through a harness adapter for one Task Attempt, and
   the host's **Worklet** keeps what outlasts that Worker.
@@ -23,7 +23,7 @@ dies.
 
 | Where it lives | Survives the sandbox or host dying? |
 | --- | --- |
-| Files in a remote sandbox | No |
+| Files in a remote sandbox (Modal, for example) | No |
 | A cloud Worker Host's state: Task worktrees, undelivered branches, staged outputs, caches | No, unless that state is on a Volume |
 | Artifacts stored on a Worker Host that isn't persistent | No |
 | Artifacts stored on a persistent Worker Host | Yes, while that host's disk lasts |
@@ -54,7 +54,7 @@ a dataset from a bucket without adding it to git.
 A Task always receives a copy. The Task Attempt's Worker makes it fresh, after the
 checkout and `setup`, so prepared images and snapshots never contain the data. The Worker
 reads the source with the Worker Host's own credential, and the Task and its harness see only the files. In a
-remote Workspace, only the files enter the sandbox.
+remote Modal Workspace, only the files enter the sandbox.
 
 A copy pins what the Task read: a later change to the source does not reach a running Task. A
 read-only copy cannot preserve Task output. A read-write copy can: after a successful Task

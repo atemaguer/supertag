@@ -49,8 +49,8 @@ Slack / GitHub / Linear / Lark / Teams     CLI / desktop app / your application
                           - starts a Worker per Task Attempt: a harness adapter
                             for Codex, Claude Code, Cursor, OpenCode, OpenAI
                             Agents, or your own
-                          - local processes, local-vm containers, or your own
-                            provider's sandboxes
+                          - local processes, local-vm containers, or Modal or
+                            your own provider's sandboxes
 ```
 
 On a laptop, `supertag up` runs a Control Plane, a Gateway, and this machine's Worklet side by

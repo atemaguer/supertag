@@ -65,8 +65,18 @@ pub(crate) struct WorkerHostArgs {
     /// start, so they stay out of this process's environment. `supertag up` writes it.
     #[arg(long, value_name = "PATH")]
     pub(crate) provider_credentials_file: Option<PathBuf>,
-    /// Executable for your own sandbox provider, which must pass the conformance suite in docs/reference/sandbox-providers.md.
+    /// Executable for a private Modal Workspace provider used by Cursor.
     #[arg(long)]
+    pub(crate) modal_workspace_provider: Option<PathBuf>,
+    /// Argument to the Modal provider, such as the compiled helper entrypoint.
+    #[arg(
+        long,
+        requires = "modal_workspace_provider",
+        allow_hyphen_values = true
+    )]
+    pub(crate) modal_workspace_provider_arg: Vec<std::ffi::OsString>,
+    /// Executable for your own sandbox provider, which must pass the conformance suite in docs/reference/sandbox-providers.md.
+    #[arg(long, conflicts_with = "modal_workspace_provider")]
     pub(crate) workspace_provider: Option<PathBuf>,
     /// Argument to your own sandbox provider, such as its entrypoint.
     #[arg(long, requires = "workspace_provider", allow_hyphen_values = true)]
@@ -77,13 +87,13 @@ pub(crate) struct WorkerHostArgs {
     /// Run each Task's commands and file tools in a container on this machine's Docker, through the installed local-vm provider.
     #[arg(
         long,
-        conflicts_with_all = ["workspace_provider"]
+        conflicts_with_all = ["modal_workspace_provider", "workspace_provider"]
     )]
     pub(crate) local_vm: bool,
     /// Executable for the local-vm provider instead of the installed one, such as Node from a source checkout.
     #[arg(
         long,
-        conflicts_with_all = ["workspace_provider", "local_vm"]
+        conflicts_with_all = ["modal_workspace_provider", "workspace_provider", "local_vm"]
     )]
     pub(crate) local_vm_workspace_provider: Option<PathBuf>,
     /// Argument to the local-vm provider executable, such as its entrypoint.
@@ -96,7 +106,7 @@ pub(crate) struct WorkerHostArgs {
     /// Owner-only JSON catalog of HTTP and stdio MCP tools for Claude Code Tasks.
     #[arg(
         long,
-        conflicts_with_all = ["workspace_provider", "local_vm", "local_vm_workspace_provider"],
+        conflicts_with_all = ["modal_workspace_provider", "workspace_provider", "local_vm", "local_vm_workspace_provider"],
         long_help = r#"Owner-only JSON catalog of HTTP and stdio MCP tools for Claude Code Tasks.
 
 Use {"version":1,"servers":[{"name":"catalog","url":"https://example.com/mcp","headerEnv":{"Authorization":"CATALOG_AUTH"}}]}. Set CATALOG_AUTH to the full header value in the Worker Host environment, or use "headerFile":{"Authorization":"/PATH"} to read it from a file. An HTTP server with "oauth":true instead uses the login `supertag mcp login NAME --mcp-catalog PATH` stores on this host.
@@ -185,6 +195,8 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
         artifact_peers,
         artifact_peer_ca_file,
         provider_credentials_file,
+        modal_workspace_provider,
+        modal_workspace_provider_arg,
         workspace_provider,
         workspace_provider_arg,
         workspace_provider_env,
@@ -238,13 +250,39 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
     ensure!(
         network_names.is_empty()
             || harness == HarnessKind::Codex
+            || modal_workspace_provider.is_some()
             || local_vm
             || local_vm_workspace_provider.is_some(),
-        "network credentials are injected only for Codex, or through a local-vm Workspace's egress relay, in this release"
+        "network credentials are injected only for Codex, or through a Modal or local-vm Workspace's egress relay, in this release"
     );
     let workspaces = adapter.workspace_mappings()?;
     use supertag_worker_host::{ProviderAuthority, ProviderConfig};
-    let mut remote_provider = if let Some(executable) = workspace_provider {
+    let mut remote_provider = if let Some(executable) = modal_workspace_provider {
+        let required = |name| {
+            let value = std::env::var(name)
+                .with_context(|| format!("set {name} for the Modal Workspace provider"))?;
+            ensure!(
+                !value.trim().is_empty(),
+                "set {name} for the Modal Workspace provider"
+            );
+            Ok::<_, anyhow::Error>(value)
+        };
+        Some(ProviderConfig {
+            executable,
+            arguments: modal_workspace_provider_arg,
+            authority: ProviderAuthority::Modal {
+                token_id: required("MODAL_TOKEN_ID")?,
+                token_secret: required("MODAL_TOKEN_SECRET")?,
+                app: required("SUPERTAG_MODAL_WORKSPACE_APP")?,
+                endpoint: std::env::var("MODAL_SERVER_URL")
+                    .unwrap_or_else(|_| "https://api.modal.com:443".into()),
+                environment: std::env::var("SUPERTAG_MODAL_WORKSPACE_ENVIRONMENT")
+                    .unwrap_or_else(|_| "main".into()),
+                image: std::env::var("SUPERTAG_MODAL_WORKSPACE_IMAGE").ok(),
+            },
+            codex_version: None,
+        })
+    } else if let Some(executable) = workspace_provider {
         Some(ProviderConfig {
             executable,
             arguments: workspace_provider_arg,
@@ -300,11 +338,11 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
         execution_profile.unverified_workspace_provider = remote_provider
             .as_ref()
             .is_some_and(|provider| !provider.verified());
-        // local-vm carries the egress relay over its exec stream while the sandbox has no
-        // network, DNS included (verified live 2026-11-17).
+        // Modal and local-vm carry the egress relay over their exec stream while the sandbox
+        // has no network, DNS included (verified live 2026-11-17).
         execution_profile.remote_egress_relay = matches!(
             remote_provider.as_ref().map(|config| &config.authority),
-            Some(ProviderAuthority::LocalVm { .. })
+            Some(ProviderAuthority::Modal { .. } | ProviderAuthority::LocalVm { .. })
         );
     }
     let (adapter, adapter_args) = adapter.launch(attempt_timeout_seconds)?;

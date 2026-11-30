@@ -13,7 +13,7 @@ Check this page before [installing SuperTag](install.md).
 ## System and tools
 
 - **Node.js 22.13.0 or later** on `PATH` for Claude Code Tasks, and **Node.js 22.13.0 or a later
-  22.x release** for Cursor, OpenCode, and local-vm Tasks: all run through bridges in the
+  22.x release** for Cursor, OpenCode, Modal, and local-vm Tasks: all run through bridges in the
   release, and Cursor's has native modules built for the 22 line. Codex Tasks don't need it. The
   TypeScript SDK's [package](../../sdks/typescript/package.json) states its own supported
   runtime in `engines.node`.
@@ -190,7 +190,7 @@ client. Sandboxed SDK runs reject inline MCP server tools because they cannot as
 
 ### Cursor with a remote environment
 
-A Worklet run with `--local-vm` or `--workspace-provider` runs Cursor's
+A Worklet run with `--local-vm`, `--modal-workspace-provider`, or `--workspace-provider` runs Cursor's
 SDK on the host and keeps the Workspace in a sandbox; see
 [Run a harness in a sandbox](../guides/workers.md#run-a-harness-in-a-sandbox). Its API key and native Session state stay there; provider keys never enter
 the sandbox's files, environment variables, or processes. Install your project's command
@@ -332,7 +332,7 @@ configuration, and uses a Task-local home directory. Editing your personal `open
 does not configure SuperTag's OpenCode Tasks. See [OpenCode configuration](https://opencode.ai/docs/config/);
 your selected model provider also has its own data policy.
 
-On a host with `environment: local-vm`, or a Workspace in your own provider's sandbox, SuperTag turns off every
+On a host with `environment: local-vm`, or a Workspace in a Modal or your own provider's sandbox, SuperTag turns off every
 built-in OpenCode tool and its subagents. The Task's read, write, edit, search, and command tools
 are a `workspace` MCP server whose calls run in the Task's container or sandbox. OpenCode itself,
 and its provider key, stay on the host, in an empty directory.

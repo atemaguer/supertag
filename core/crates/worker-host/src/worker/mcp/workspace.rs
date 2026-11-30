@@ -687,13 +687,13 @@ mod tests {
                 read.set(true);
                 variables(name)
             },
-            Some("local-vm"),
+            Some("Modal"),
         )
         .err()
         .unwrap()
         .to_string();
         assert!(
-            error.contains("Workspace MCP server db references host credential SUPERTAG_MCP_ABSENT, SUPERTAG_MCP_TOKEN in its env, but local-vm runs Workspace stdio servers inside the Task's sandbox"),
+            error.contains("Workspace MCP server db references host credential SUPERTAG_MCP_ABSENT, SUPERTAG_MCP_TOKEN in its env, but Modal runs Workspace stdio servers inside the Task's sandbox"),
             "{error}"
         );
         assert!(!error.contains("workspace-token-value-81c2"));

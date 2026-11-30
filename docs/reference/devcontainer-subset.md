@@ -2,7 +2,7 @@
 
 A workspace is a repository that a [Task](glossary.md#task) can change on its own branch. A
 [Worker Host](glossary.md#worker-host)'s [Worklet](glossary.md#worklet) prepares that
-repository for a Task. When a Worklet keeps Cursor Tasks' checkouts in a remote sandbox,
+repository for a Task. When a Worklet keeps Cursor Tasks' checkouts in a Modal or other remote sandbox,
 SuperTag reads a `devcontainer.json` from the Task's base commit to choose the sandbox's image and
 setup. Use this when the repository needs a specific image or setup steps. Local workspaces ignore
 the file and use the workspace's `setup` command instead; a remote workspace cannot use `setup`.

@@ -548,7 +548,7 @@ async function terminate(sandbox: SandboxInstance): Promise<void> {
   }
 }
 
-/** Linux/Python implementation.
+/** Linux/Python implementation used by the built-in Modal adapter.
  * Custom backends may implement the SandboxInstance operation without Python. */
 export async function materializeSandboxArtifactFiles(
   sandbox: SandboxInstance,

@@ -36,6 +36,7 @@ async fn submit(
 async fn contract(provider: RemoteWorkspace, database: &str) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let fixture = Fixture::prepare(directory.path()).await?;
+    provider.name_for(&fixture)?;
     let credentials = Credentials::new();
     let mut runtime = Runtime::start(&fixture.root, &credentials, database).await?;
     runtime
@@ -221,6 +222,12 @@ async fn contract(provider: RemoteWorkspace, database: &str) -> Result<()> {
 database_tests! {
     #[tokio::test]
     cursor_stages_exact_remote_task_artifact_inputs;
+    #[tokio::test]
+    cursor_stages_exact_modal_task_artifact_inputs;
+}
+
+async fn cursor_stages_exact_modal_task_artifact_inputs(database: String) -> Result<()> {
+    Box::pin(contract(RemoteWorkspace::Modal, &database)).await
 }
 
 async fn cursor_stages_exact_remote_task_artifact_inputs(database: String) -> Result<()> {

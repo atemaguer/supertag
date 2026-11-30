@@ -2626,6 +2626,12 @@ Options:
       --provider-credentials-file <PATH>
           Private JSON file of the harness's provider keys and tokens, read and deleted at start, so they stay out of this process's environment. `supertag up` writes it
 
+      --modal-workspace-provider <MODAL_WORKSPACE_PROVIDER>
+          Executable for a private Modal Workspace provider used by Cursor
+
+      --modal-workspace-provider-arg <MODAL_WORKSPACE_PROVIDER_ARG>
+          Argument to the Modal provider, such as the compiled helper entrypoint
+
       --workspace-provider <WORKSPACE_PROVIDER>
           Executable for your own sandbox provider, which must pass the conformance suite in docs/reference/sandbox-providers.md
 

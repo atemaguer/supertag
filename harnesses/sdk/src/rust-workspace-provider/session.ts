@@ -208,7 +208,7 @@ export const PREPARED_ROOT = "/tmp/supertag-workspace-prepared";
 /** How long the provider may take to say whether a sandbox still exists. */
 const SANDBOX_GONE_CHECK_MS = 10_000;
 
-/** The provider's own ID for a prepared artifact, such as a snapshot or image ID. */
+/** The provider's own ID for a prepared artifact, such as a Modal image ID. */
 export function validPreparedArtifact(artifact: string): boolean {
   return /^[A-Za-z0-9._:/-]{1,256}$/u.test(artifact);
 }
