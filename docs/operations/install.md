@@ -201,7 +201,7 @@ python -m pip install 'supertag==0.3.16'
 
 Each SDK connects to SuperTag and lets a custom harness adapter talk to the [Worker](../reference/glossary.md#worker) that started it;
 see [API stability](../reference/api-stability.md#package-entry-points). Generated
-TypeScript and Python bindings live beside the SDKs in [`sdks/`](../../sdks/README.md). See
+TypeScript and Python bindings are checked in; [`sdks/`](../../sdks/README.md) says where. See
 [Control Plane API](../reference/control-plane-api.md) for how to connect.
 
 ## Upgrade

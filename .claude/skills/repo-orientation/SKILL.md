@@ -35,8 +35,8 @@ Worker Hosts, in the desktop app, or in the `supertag-ai` SDK.
 | `core/crates/local-state` | The local state directory and local Control Plane discovery, used by the CLI |
 | `core/crates/{workspaces,github,shared-execution,credential-vault,codex-adapter}` | Workspaces, GitHub, shared execution, credential vault, native Codex adapter |
 | `proto/supertag/runtime/v2` | The public API contract; `scripts/generate-bindings.py` regenerates every binding from it |
-| `sdks/typescript` | The `supertag-ai` npm SDK (`src/`) and the generated TypeScript bindings (`gen/`) |
-| `sdks/python` | The `supertag` PyPI SDK (`src/supertag`, which ships its own `_runtime_v2` bindings) and the generated bindings (`gen/`) |
+| `sdks/typescript` | The `supertag-ai` npm SDK (`src/`); it bundles the generated TypeScript bindings from `harnesses/sdk/src/rust-harness/gen` |
+| `sdks/python` | The `supertag` PyPI SDK (`src/supertag`), with the generated Python bindings in `src/supertag/_runtime_v2` |
 | `harnesses/{claude-code,cursor,opencode}` | Node harness bridges a Worker Host starts |
 | `harnesses/environments/{e2b,modal}` | Node Workspace providers a Worker Host starts |
 | `harnesses/sdk` | `@supertag/worker-sdk`, the code those bridges share; its domain types are in `src/domain` |

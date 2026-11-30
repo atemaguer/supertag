@@ -12,15 +12,14 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SDKS = REPO / "sdks"
 
 
 def main() -> None:
     sys.dont_write_bytecode = True
-    sys.path.insert(0, str(SDKS / "python" / "gen"))
-    wire = importlib.import_module("supertag.runtime.v2.runtime_pb2")
-    importlib.import_module("supertag.runtime.v2.runtime_pb2_grpc")
-    importlib.import_module("supertag.runtime.v2.policy_pb2_grpc")
+    sys.path.insert(0, str(REPO / "sdks/python/src"))
+    wire = importlib.import_module("supertag._runtime_v2.runtime_pb2")
+    importlib.import_module("supertag._runtime_v2.runtime_pb2_grpc")
+    importlib.import_module("supertag._runtime_v2.policy_pb2_grpc")
 
     task = wire.Task(
         task_id="first-task",
@@ -50,7 +49,7 @@ def main() -> None:
         },
     )
     typescript_bytes = subprocess.run(
-        ["pnpm", "exec", "tsx", str(SDKS / "typescript" / "gen" / "conformance.mjs")],
+        ["pnpm", "exec", "tsx", str(REPO / "scripts/wire-roundtrip.mjs")],
         cwd=REPO,
         input=task.SerializeToString(),
         stdout=subprocess.PIPE,

@@ -396,7 +396,7 @@ Each uses the same machinery with other Roles, tools, and events.
 
 - **Your own interface.** Create Tags, send work, and follow progress through the
   [Control Plane API](../reference/control-plane-api.md). Generated TypeScript and Python
-  bindings live in [`sdks/`](../../sdks/README.md).
+  bindings are listed in [`sdks/`](../../sdks/README.md).
 - **SDKs.** The TypeScript SDK is `supertag-ai` on npm, and the Python SDK is `supertag` on PyPI.
   See [API stability](../reference/api-stability.md).
 - **A connector for your tools.** A Connector carries messages between SuperTag and a chat or

@@ -21,28 +21,20 @@ REPO = Path(__file__).resolve().parents[1]
 PROTO_ROOT = REPO / "proto"
 MODULES = ("runtime", "policy", "workspaces", "workspace_landings", "mcp", "artifact", "workspace_volume", "negotiation", "access", "placement", "reply_progress", "spend", "metrics", "changed_paths", "effects", "operator_notifications", "objective_overview", "tag_sessions", "schedules", "memories")
 PROTO_FILES = tuple(f"supertag/runtime/v2/{module}.proto" for module in MODULES)
-# Generated output, relative to sdks/: each SDK's gen/ directory.
-SDKS = REPO / "sdks"
-PYTHON_SDK = SDKS / "python" / "src" / "supertag" / "_runtime_v2"
-PYTHON_PROTO = Path("python/gen/supertag/runtime/v2")
-TYPESCRIPT_PROTO = Path("typescript/gen/supertag/runtime/v2")
-ADAPTER_PROTO = (
-    REPO / "harnesses/sdk/src/rust-harness/gen"
-    / "supertag/runtime/v2"
-)
-OUTPUTS = (
-    (TYPESCRIPT_PROTO, ("_pb.ts",)),
-    (PYTHON_PROTO, ("_pb2.py", "_pb2.pyi", "_pb2_grpc.py")),
-)
+# Where each language's one checked-in copy lives: inside the package that ships it.
+PYTHON_SDK = REPO / "sdks/python/src/supertag/_runtime_v2"
+TYPESCRIPT_SDK = REPO / "harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2"
+PYTHON_SUFFIXES = ("_pb2.py", "_pb2.pyi", "_pb2_grpc.py")
 
 
-def generate(output: Path) -> None:
+def generate(output: Path) -> dict[Path, bytes]:
+    """Generate into `output` and return each checked-in path with its content."""
     template = {
         "version": "v2",
         "plugins": [
             {
                 "local": "protoc-gen-es",
-                "out": str(output / "typescript/gen"),
+                "out": str(output / "typescript"),
                 "opt": ["target=ts", "import_extension=js"],
             },
         ],
@@ -56,10 +48,7 @@ def generate(output: Path) -> None:
         cwd=REPO,
         check=True,
     )
-    for binding in (output / "typescript/gen").rglob("*_pb.ts"):
-        binding.write_bytes(binding.read_bytes().rstrip(b"\n") + b"\n")
-
-    python_output = output / "python/gen"
+    python_output = output / "python"
     python_output.mkdir(parents=True)
     subprocess.run(
         [
@@ -76,31 +65,28 @@ def generate(output: Path) -> None:
         check=True,
     )
 
-
-def inventory(root: Path) -> dict[Path, bytes]:
-    return {
-        path.relative_to(root): path.read_bytes()
-        for directory, suffixes in OUTPUTS
-        for path in (root / directory).rglob("*")
-        if path.is_file() and path.name.endswith(suffixes)
-    }
-
-
-def python_sdk_messages(expected: dict[Path, bytes]) -> dict[Path, bytes]:
     files = {}
+    for binding in (output / "typescript").rglob("*_pb.ts"):
+        files[TYPESCRIPT_SDK / binding.name] = binding.read_bytes().rstrip(b"\n") + b"\n"
+    # The Python package ships the bindings as supertag._runtime_v2, so they import each other
+    # relatively and register under that module name.
     for module in MODULES:
         original = f"'supertag.runtime.v2.{module}_pb2'".encode()
-        for suffix in ("_pb2.py", "_pb2.pyi", "_pb2_grpc.py"):
-            path = f"{module}{suffix}"
-            messages = expected[PYTHON_PROTO / path]
+        for suffix in PYTHON_SUFFIXES:
+            name = f"{module}{suffix}"
+            messages = (python_output / "supertag/runtime/v2" / name).read_bytes()
             if suffix == "_pb2.py":
                 if messages.count(original) != 1:
-                    raise SystemExit(f"Unexpected Python protobuf module name in {path}")
+                    raise SystemExit(f"Unexpected Python protobuf module name in {name}")
                 messages = messages.replace(original, f"'supertag._runtime_v2.{module}_pb2'".encode())
-            files[PYTHON_SDK / path] = messages.replace(
+            files[PYTHON_SDK / name] = messages.replace(
                 b"from supertag.runtime.v2 import ", b"from . import "
             )
     return files
+
+
+def checked_in() -> set[Path]:
+    return {*TYPESCRIPT_SDK.glob("*_pb.ts"), *PYTHON_SDK.glob("*_pb2*")}
 
 
 def main() -> None:
@@ -109,29 +95,16 @@ def main() -> None:
     args = parser.parse_args()
 
     with TemporaryDirectory(prefix="supertag-runtime-bindings-") as temporary:
-        output = Path(temporary)
-        generate(output)
-        expected = inventory(output)
+        expected = generate(Path(temporary))
     if len(expected) != 4 * len(MODULES):
         raise SystemExit(f"unexpected generated file count: {len(expected)}")
-    checked_in = inventory(SDKS)
-    package_bindings = {
-        **python_sdk_messages(expected),
-        **{ADAPTER_PROTO / f"{module}_pb.ts": expected[TYPESCRIPT_PROTO / f"{module}_pb.ts"]
-           for module in MODULES},
-    }
-    sdk_inventory = set(PYTHON_SDK.glob("*_pb2*"))
+    stale = checked_in() - expected.keys()
     if args.check:
         changed = sorted(
-            SDKS.relative_to(REPO) / path for path in expected.keys() | checked_in.keys()
-            if expected.get(path) != checked_in.get(path)
-        )
-        changed.extend(
             path.relative_to(REPO)
-            for path, content in package_bindings.items()
-            if not path.is_file() or path.read_bytes() != content
+            for path in expected.keys() | stale
+            if not path.is_file() or path.read_bytes() != expected.get(path)
         )
-        changed.extend(path.relative_to(REPO) for path in sorted(sdk_inventory - package_bindings.keys()))
         if changed:
             raise SystemExit(
                 "Stale runtime bindings: " + ", ".join(map(str, changed))
@@ -140,15 +113,9 @@ def main() -> None:
         print("TypeScript and Python runtime bindings match the protobuf source.")
         return
 
-    for path in checked_in.keys() - expected.keys():
-        (SDKS / path).unlink()
-    for path in sdk_inventory - package_bindings.keys():
+    for path in stale:
         path.unlink()
     for path, content in expected.items():
-        target = SDKS / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(content)
-    for path, content in package_bindings.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
 

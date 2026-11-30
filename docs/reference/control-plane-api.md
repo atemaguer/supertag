@@ -124,8 +124,8 @@ The other services in the package serve Worklets, Gateways, and harness adapters
 
 ## Call it from your application
 
-Generated bindings for TypeScript and Python live in
-[`sdks/`](../../sdks/README.md). TypeScript exports protobuf-es messages and service descriptors, and Python
+Generated bindings for TypeScript and Python are checked in;
+[`sdks/`](../../sdks/README.md) says where. TypeScript exports protobuf-es messages and service descriptors, and Python
 exposes messages and gRPC stubs.
 
 ```text

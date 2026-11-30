@@ -121,7 +121,7 @@ Install its runtime extra, `supertag[runtime]`, from the [Python package](../../
 ## Write one in another language
 
 Generate a gRPC client from the protos, or use the generated TypeScript or Python bindings
-in [`sdks/`](../../sdks/README.md). Read the whole bootstrap from standard input,
+listed in [`sdks/`](../../sdks/README.md). Read the whole bootstrap from standard input,
 refuse an endpoint that is not loopback, and send `authorization: Bearer TOKEN` on each call.
 
 ## Run it
