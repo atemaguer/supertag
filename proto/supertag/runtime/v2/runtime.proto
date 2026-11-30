@@ -1309,11 +1309,72 @@ service RemoteWorkspaceProvider {
   // inputs are its stdin. Outputs are its stdout. Ending or cancelling the call stops the server
   // process, never the sandbox.
   rpc RunStdioServer(stream RemoteStdioServerInput) returns (stream RemoteStdioServerOutput);
+  // One Workspace Volume copy the Worker Host staged, uploaded after Stage and before the
+  // Harness starts: the header, then for each file its record and exactly its bytes, and each
+  // empty directory. The provider seals a read-only copy, and Capture leaves every copy out of
+  // the returned tree.
+  rpc StageCopy(stream RemoteWorkspaceCopyUpload) returns (RemoteWorkspaceCopyStaged);
+  // After a successful Capture, a read-write copy's changed and created regular files: each
+  // record, then the summary, then each recorded file's bytes in record order.
+  rpc CaptureCopy(RemoteWorkspaceCaptureCopyRequest) returns (stream RemoteWorkspaceCopyDownload);
   // Records the staged preparation sandbox as a prepared artifact, which later allocations start
   // from. Only a sandbox allocated with `prepare` is snapshotted, never a Task sandbox.
   rpc Snapshot(RemoteWorkspaceSnapshotRequest) returns (RemoteWorkspaceSnapshot);
   // Deletes a prepared artifact; deleting one that is already gone succeeds.
   rpc RemoveArtifact(RemoteWorkspaceRemoveArtifactRequest) returns (RemoteWorkspaceRemoveArtifactResponse);
+}
+
+// A Volume-relative file of a copy and its exact bytes' length and SHA-256.
+message RemoteWorkspaceCopyFile {
+  string key = 1;
+  uint64 size = 2;
+  string sha256 = 3;
+}
+
+message RemoteWorkspaceCopyHeader {
+  // `volumes/<SHA-256 of the Attempt ID>/<name>`, relative to the checkout.
+  string path = 1;
+  bool read_write = 2;
+}
+
+message RemoteWorkspaceCopyUpload {
+  oneof part {
+    RemoteWorkspaceCopyHeader header = 1;
+    RemoteWorkspaceCopyFile file = 2;
+    bytes payload = 3;
+    // An empty directory of the copy, by its Volume-relative path.
+    string directory = 4;
+  }
+}
+
+message RemoteWorkspaceCopyStaged {
+  uint64 files = 1;
+}
+
+message RemoteWorkspaceCaptureCopyRequest {
+  string path = 1;
+  // The copy's byte limit. Listing refuses a change set over it, or a changed file over it or
+  // 5 GiB, before reading that file, so it hashes at most the staged bytes and this limit.
+  uint64 max_bytes = 2;
+}
+
+// What the provider found in a read-write copy, after its changed and created file records.
+message RemoteWorkspaceCopyListed {
+  // Unchanged files, links, and other entries that are never written back.
+  uint64 skipped = 1;
+  // The first entry that refuses the copy: an unwritable name, a hard link, a directory
+  // nested too deeply, too many entries, or a change over the copy's byte limits. No bytes
+  // follow a refusal.
+  string error_key = 2;
+  string error_reason = 3;
+}
+
+message RemoteWorkspaceCopyDownload {
+  oneof part {
+    RemoteWorkspaceCopyFile file = 1;
+    RemoteWorkspaceCopyListed listed = 2;
+    bytes payload = 3;
+  }
 }
 
 message RemoteWorkspaceProviderBootstrap {
@@ -2107,8 +2168,9 @@ message Task {
   reserved 3500;
   // Limits the current Attempt's adapter confirmed it applies, and how; absent until it does.
   AppliedExecutionLimits applied_execution_limits = 5001;
-  reserved 5100;
-  reserved "workspace_mount_writes";
+  // What each Attempt's read-write Workspace copies wrote back to their Volumes. Set only by
+  // GetTask; the Control Plane records the summary, never the bytes.
+  repeated AttemptWorkspaceMountWrites workspace_mount_writes = 5100;
   // What the current Attempt's durable records show about its limits and its cleanup. Set only
   // by GetTask.
   TaskExecutionReport execution_report = 5200;
@@ -2380,8 +2442,7 @@ message HarnessExecutionProfile {
   reserved "shared_execution";
   bool declared_task_outputs = 7;
   bool task_artifact_inputs = 8;
-  reserved 9;
-  reserved "workspace_mounts";
+  repeated WorkspaceMountCapability workspace_mounts = 9;
   // OAuth MCP servers whose login lapsed on this host. They are advertised here instead of in
   // `mcp_servers`, so Tasks that need them wait for `supertag mcp login NAME`.
   repeated string mcp_login_servers = 1800;
@@ -2953,8 +3014,7 @@ message WorkspaceSpec {
   // A remote Workspace's settings, set by admission from the catalog, never accepted from PutTag
   // input. Absent for a Workspace a Worker Host maps from a local repository.
   Workspace remote = 3;
-  reserved 4;
-  reserved "mounts";
+  repeated WorkspaceCopyMount mounts = 4;
   // Servers the Workspace's `.mcp.json` declares that its Tasks may use. Each Attempt reads them
   // from a Worker-owned snapshot of `base_commit`, never from the Task worktree.
   repeated string mcp_servers = 1800;
@@ -2971,6 +3031,74 @@ message WorkspaceSpec {
   string author_name = 7;
   string author_email = 8;
   string co_author = 9;
+}
+
+message WorkspaceCopyMount {
+  string volume_id = 1;
+  string destination = 2;
+  uint64 max_bytes = 3;
+  // Resolved and frozen by the Control Plane at Task admission.
+  WorkspaceVolume volume = 4;
+  // The Worker Host writes changed and created files back to the Volume after a successful
+  // Attempt. Requires `files:write`.
+  bool read_write = 5100;
+}
+
+message WorkspaceMountCapability {
+  string volume_id = 1;
+  string source = 2;
+  string destination_root = 3;
+  // The credential name an object-store mapping holds; empty for file Volumes.
+  string credential = 5100;
+}
+
+message WorkspaceVolume {
+  string volume_id = 1;
+  string source = 2;
+  uint64 revision = 3;
+  // The name of the credential each Worker Host maps to reach an object-store source, never its
+  // value. Empty for file Volumes, whose host mapping is the consent.
+  string credential = 5100;
+}
+
+enum WorkspaceMountWriteStatus {
+  WORKSPACE_MOUNT_WRITE_STATUS_UNSPECIFIED = 0;
+  // Every changed and created file was written.
+  WORKSPACE_MOUNT_WRITE_STATUS_COMPLETE = 1;
+  // Writing stopped at the first failure; `files` lists what was written.
+  WORKSPACE_MOUNT_WRITE_STATUS_PARTIAL = 2;
+  // The change set exceeded a bound, so nothing was written.
+  WORKSPACE_MOUNT_WRITE_STATUS_REFUSED = 3;
+}
+
+message WorkspaceMountWrittenFile {
+  // Path relative to the Volume source, with `/` separators.
+  string key = 1;
+  uint64 size = 2;
+  // Lowercase hex SHA-256 of the written bytes.
+  string sha256 = 3;
+}
+
+// One read-write copy's write-back, reported by the Worker Host that ran the Attempt.
+message WorkspaceMountWrite {
+  string volume_id = 1;
+  string destination = 2;
+  WorkspaceMountWriteStatus status = 3;
+  repeated WorkspaceMountWrittenFile files = 4;
+  // Files unchanged since the copy.
+  uint64 skipped = 5;
+  // The failed or refused key and why; empty when complete. A refusal
+  // whose entry has no Volume key names its nearest directory, or none
+  // for the copy root.
+  string error_key = 6;
+  string error_reason = 7;
+  // Changed keys not written, including a non-empty `error_key`.
+  repeated string not_attempted = 8;
+}
+
+message AttemptWorkspaceMountWrites {
+  string attempt_id = 1;
+  repeated WorkspaceMountWrite writes = 2;
 }
 
 message WorkspaceSourceBundle {

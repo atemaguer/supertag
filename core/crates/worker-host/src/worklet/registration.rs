@@ -21,6 +21,7 @@ use supertag_protocol::{
         attempt_tag_sessions_client::AttemptTagSessionsClient,
         attempt_task_files_client::AttemptTaskFilesClient,
         attempt_work_sessions_client::AttemptWorkSessionsClient,
+        attempt_workspace_mounts_client::AttemptWorkspaceMountsClient,
         attempt_workstreams_client::AttemptWorkstreamsClient, worker_host_client::WorkerHostClient,
     },
 };
@@ -242,6 +243,12 @@ pub(crate) fn attempt_clients(channel: &Channel, headers: &HostHeaders) -> Attem
         effects: AttemptEffectsClient::with_interceptor(channel.clone(), headers.clone())
             .max_decoding_message_size(MAX_MESSAGE_BYTES)
             .max_encoding_message_size(MAX_MESSAGE_BYTES),
+        workspace_mounts: AttemptWorkspaceMountsClient::with_interceptor(
+            channel.clone(),
+            headers.clone(),
+        )
+        .max_decoding_message_size(MAX_MESSAGE_BYTES)
+        .max_encoding_message_size(MAX_MESSAGE_BYTES),
     }
 }
 

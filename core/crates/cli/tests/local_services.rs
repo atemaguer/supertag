@@ -2153,6 +2153,7 @@ async fn shared_host_slots_use_separate_workspace_checkouts(database: String) ->
                     base_ref: String::new(),
                     workspace_id: "repo".into(),
                     base_commit: base.clone(),
+                    mounts: vec![],
                     remote: None,
                     merge_commit: String::new(),
                     author_name: String::new(),

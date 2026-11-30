@@ -7,11 +7,13 @@ publish.workspace = true
 rust-version.workspace = true
 
 [features]
-# Test-only hooks and fixtures.
+# Accepts loopback HTTP S3 endpoints for Workspace Volume fixtures.
 test-fixtures = []
 
 [dependencies]
 anyhow.workspace = true
+aws-credential-types = "1.2.14"
+aws-sigv4 = { version = "1.4.2", default-features = false, features = ["sign-http", "http1"] }
 hmac.workspace = true
 libc.workspace = true
 prost.workspace = true

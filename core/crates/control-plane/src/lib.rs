@@ -63,6 +63,7 @@ mod watch;
 mod work_sessions;
 mod workspace_credentials;
 mod workspace_landings;
+mod workspace_mounts;
 mod workspaces;
 
 pub use audit::{AuditChange, AuditChanges, AuditLayer, AuditService};

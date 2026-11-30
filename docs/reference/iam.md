@@ -327,7 +327,7 @@ may run commands, the Codex adapter therefore allows loopback and nothing more:
 Every Codex Task with `files:write`, `commands:execute`, or a path scope runs under a
 SuperTag-owned Codex permission profile named `supertag`, in place of Codex's `--sandbox` mode.
 The profile extends Codex's `:workspace` or `:read-only` profile and adds the same filesystem
-rules whatever the network access: [Git metadata](#git-metadata-stays-read-only)
+rules whatever the network access: [Git metadata](#git-metadata-stays-read-only), Volume copies,
 and the Task's [path scope](#path-scopes).
 
 For loopback, the profile's network section sets `allow_local_binding = true`. It also turns
@@ -357,6 +357,7 @@ The `supertag` profile grants read-only access to:
   there is no `.git`, the grant also stops a command from creating one.
 - the Workspace's `.codex`, `.agents`, and `.aws`, which Codex's built-in profiles also protect.
 - the Git directory a `gitdir:` file names, and a linked worktree's common Git directory.
+- the same four entries in each read-write Volume copy.
 
 Codex protects these entries in its built-in profiles. A profile that extends `:workspace` loses
 that protection when the Workspace sits under another writable root, such as `/tmp` or
@@ -364,7 +365,7 @@ that protection when the Workspace sits under another writable root, such as `/t
 `apply_patch` tool refuses `.git` and paths outside the writable roots on its own.
 
 Claude Code's, OpenCode's, and Cursor's file tools refuse a write to any `.git` path in the
-worktree, in any letter case, since macOS treats `.GIT` as `.git`. Cursor's
+worktree or a Volume copy, in any letter case, since macOS treats `.GIT` as `.git`. Cursor's
 file tools are SuperTag's own, and its native sandbox never sees the Workspace. Their commands,
 which need `allow-unsandboxed-commands`, can still write anything the Worker Host's user can.
 
@@ -443,7 +444,7 @@ under `file_scope`, for example
 `Writes src/, tests/, ~/.cache/pip · Read-only src/generated/ · Hidden **/.env, secrets/`.
 
 Path scopes govern the agent's tools and commands, not the harness itself. The harness's private
-home, the Task Attempt's output directory, Skill files, and the temporary
+home, the Task Attempt's output directory, Skill files, Volume copies, and the temporary
 directory keep their usual access.
 
 ### Path scope enforcement

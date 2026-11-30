@@ -951,6 +951,26 @@ async fn exercise(database_url: &str) -> Result<()> {
         None,
     )
     .await?;
+    let data = temporary.path().join("data");
+    std::fs::create_dir(&data)?;
+    let data_url = format!(
+        "file://{}",
+        data.canonicalize()?.to_str().context("data path")?
+    );
+    ok(
+        &home,
+        &[
+            "--gateway",
+            "local",
+            "workspace-volume",
+            "put",
+            "data",
+            "--source",
+            &data_url,
+        ],
+        None,
+    )
+    .await?;
     let account = spec(
         "account.json",
         json!({"accountId":"github-source","identity":{"provider":"github","externalAccountId":"installation:42"},"enabled":true,"gateway":"local"}),
@@ -1026,6 +1046,12 @@ async fn exercise(database_url: &str) -> Result<()> {
             "shared",
             "Volume",
             vec!["get", "volume", "shared"],
+        ),
+        (
+            "workspace-volume",
+            "data",
+            "Workspace Volume",
+            vec!["get", "workspace-volume", "data"],
         ),
         (
             "workspace",

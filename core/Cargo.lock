@@ -3135,6 +3135,8 @@ name = "supertag-worker-host"
 version = "0.3.16"
 dependencies = [
  "anyhow",
+ "aws-credential-types",
+ "aws-sigv4",
  "axum",
  "base64 0.22.1",
  "bytes",

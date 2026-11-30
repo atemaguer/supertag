@@ -60,6 +60,7 @@ mod volumes;
 mod work_sessions;
 mod worker_host;
 mod workspace_landings;
+mod workspace_mounts;
 
 const SKILL_CATALOG_HELP: &str = r#"Private host allowlist of Skill packages.
 
@@ -605,6 +606,13 @@ enum Command {
         connection: Connection,
         #[command(subcommand)]
         command: volumes::VolumeCommand,
+    },
+    /// Register a Volume whose files Tasks receive as Workspace copies.
+    WorkspaceVolume {
+        #[command(flatten)]
+        connection: Connection,
+        #[command(subcommand)]
+        command: workspace_mounts::VolumeCommand,
     },
     /// Close a Work Session so it no longer counts toward its Tag's limit.
     Session {
@@ -1155,6 +1163,10 @@ async fn run(command: Command) -> Result<()> {
             connection,
             command,
         } => volumes::run(connection, command).await?,
+        Command::WorkspaceVolume {
+            connection,
+            command,
+        } => workspace_mounts::run(connection, command).await?,
         Command::Input {
             connection,
             command,
@@ -1538,7 +1550,9 @@ async fn state_owner(
         .add_service(plane.operator_access_service())
         .add_service(plane.credential_directory_service())
         .add_service(plane.enrollments_service())
-        .add_service(Negotiator::new(ServiceRole::ControlPlane, &[ServiceRole::Gateway]).service())
+        .add_service(
+            Negotiator::new(ServiceRole::ControlPlane, &[ServiceRole::Gateway]).service(),
+        )
         .add_service(
             OperatorServer::new(plane.clone())
                 .max_decoding_message_size(MAX_MESSAGE_BYTES)
@@ -1564,11 +1578,11 @@ async fn state_owner(
                 .max_decoding_message_size(MAX_MESSAGE_BYTES)
                 .max_encoding_message_size(MAX_MESSAGE_BYTES),
         )
+        .add_service(supertag_protocol::v2::workspace_volumes_server::WorkspaceVolumesServer::new(plane.clone()))
         .add_service(supertag_protocol::v2::placement_server::PlacementServer::new(plane.clone()))
         .add_service(supertag_protocol::v2::auth_keys_server::AuthKeysServer::new(plane.clone()))
-        .add_service(supertag_protocol::v2::users_server::UsersServer::new(
-            plane.clone(),
-        ))
+        .add_service(supertag_protocol::v2::users_server::UsersServer::new(plane.clone()))
+        .add_service(supertag_protocol::v2::attempt_workspace_mounts_server::AttemptWorkspaceMountsServer::new(plane.clone()))
         .add_service(
             ArtifactDirectoryServer::new(plane.clone())
                 .max_decoding_message_size(MAX_MESSAGE_BYTES)
@@ -2739,6 +2753,7 @@ fn tag_json(tag: &Tag) -> serde_json::Value {
             "base_commit": (!spec.base_commit.is_empty()).then_some(&spec.base_commit),
             "ref": (!spec.base_ref.is_empty()).then_some(&spec.base_ref),
         })),
+        "workspace_mounts": tag.workspace.as_ref().map(|spec| workspace_mounts::describe(&spec.mounts)),
         "workspace_mcp_servers": tag.workspace.as_ref().map(|spec| &spec.mcp_servers),
         "retired_at_ms": tag.retired_at_ms,
         "runs_on": tag.runs_on,
@@ -2796,10 +2811,12 @@ fn task_json(task: &Task) -> serde_json::Value {
             // Session's first Attempt started (empty until then).
             "base_commit": spec.base_commit,
             "ref": (!spec.base_ref.is_empty()).then_some(&spec.base_ref),
+            "mounts": workspace_mounts::describe(&spec.mounts),
             "mcp_servers": spec.mcp_servers,
             "remote": spec.remote.clone().map(remote_workspaces::describe),
             "merge_commit": (!spec.merge_commit.is_empty()).then_some(&spec.merge_commit),
         })),
+        "workspace_mount_writes": workspace_mounts::describe_writes(&task.workspace_mount_writes),
         "workspace_delivery": task.workspace_delivery.as_ref().map(artifacts::describe),
         "artifacts": task.artifacts.iter().map(|selection| json!({
             "artifact_id": selection.artifact_id,

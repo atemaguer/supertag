@@ -280,6 +280,13 @@ async fn execute(
     let mut policy =
         config::Policy::from_actions(&task.allowed_actions, options.allow_workspace_write)?;
     policy.remote = exec_socket.is_some();
+    policy.writable_roots = task
+        .workspace
+        .iter()
+        .flat_map(|workspace| &workspace.mounts)
+        .filter(|mount| mount.read_write)
+        .map(|mount| PathBuf::from(&mount.destination))
+        .collect();
     let output_directory = options
         .environment
         .get(&OsString::from("SUPERTAG_OUTPUT_DIR"))

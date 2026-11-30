@@ -368,6 +368,7 @@ async fn contract(url: &str) {
         unverified_workspace_provider: false,
         volumes: vec![],
         remote_egress_relay: false,
+        workspace_mounts: vec![],
         declared_task_outputs: false,
         model_ids: vec!["fixture-model".into()],
         default_model: Some("fixture-model".into()),

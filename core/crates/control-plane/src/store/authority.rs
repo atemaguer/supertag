@@ -653,6 +653,7 @@ impl ClaimScope {
                 .runs_on
                 .admits(transaction, &task.tag_id, &placement.labels)
                 .await?
+            && crate::workspace_mounts::current_in(transaction, task).await?
             && task.workspace.as_ref().is_none_or(|spec| {
                 supertag_protocol::valid_git_commit(&spec.base_commit)
                         // A followed branch is resolved by the host that runs the Attempt.
@@ -1054,6 +1055,10 @@ pub(crate) async fn held_for_person_in(
         (
             "SELECT 1 FROM supertag_v2_workspace_landings WHERE task_id=$1",
             "it started delivering the Session's changes",
+        ),
+        (
+            "SELECT 1 FROM supertag_v2_workspace_mount_writes WHERE task_id=$1",
+            "it wrote to a Volume",
         ),
         (
             "SELECT 1 FROM supertag_v2_artifact_captures WHERE task_id=$1",

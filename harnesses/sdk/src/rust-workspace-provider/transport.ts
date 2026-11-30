@@ -21,6 +21,11 @@ import { WorkspaceConfigurationError } from "./errors.js";
 const HOST = "127.0.0.1";
 const MAX_BOOTSTRAP_BYTES = 4096;
 const MAX_STREAM_MESSAGES = 65_536;
+/**
+ * A Workspace copy stream carries up to 20 GiB in 256 KiB chunks, with a record for each of up
+ * to 20,000 files listed or 40,000 entries staged.
+ */
+const COPY_STREAM = { bytes: 20 * 1024 ** 3, messages: 20 * 4096 + 2 * 20_000 + 40_000 + 16 };
 const MAXIMUM = {
   messageBytes: 1024 * 1024,
   chunkBytes: 256 * 1024,
@@ -269,6 +274,29 @@ export async function startRemoteWorkspaceTransport(
           },
           stop: (request, context) =>
             invoke(context, () => options.provider.stop(request, context), report),
+          stageCopy: (stream, context) =>
+            invoke(
+              context,
+              () =>
+                options.provider.stageCopy(
+                  boundedParts(stream, limits, context, report, COPY_STREAM),
+                  context,
+                ),
+              report,
+            ),
+          captureCopy: async function* (request, context) {
+            try {
+              yield* boundedParts(
+                options.provider.captureCopy(request, context),
+                limits,
+                context,
+                report,
+                COPY_STREAM,
+              );
+            } catch (error) {
+              throw safeError(error, context, report);
+            }
+          },
           snapshot: (request, context) =>
             invoke(context, () => options.provider.snapshot(request, context), report),
           removeArtifact: (request, context) =>

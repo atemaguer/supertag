@@ -62,6 +62,7 @@ Commands:
   artifact-publication  Publish completed artifact files for named destination Objectives, and withdraw them
   artifact-consumption  Approve and withdraw a destination Objective's use of a publication
   volume                Register Volumes and copy immutable artifact files into explicitly mapped storage
+  workspace-volume      Register a Volume whose files Tasks receive as Workspace copies
   session               Close a Work Session so it no longer counts toward its Tag's limit
   schedule              Wake a Tag later in your conversation with it, or pause and resume a Schedule
   input                 Resolve a message whose delivery to a running Task is uncertain
@@ -2598,6 +2599,9 @@ Options:
       --remote-workspace <ID>
           ID of a remote Workspace this host serves, read from and pushed to its git server with a credential the Control Plane grants for each operation. Repeat it for several; it may be combined with local Workspaces
 
+      --workspace-mount-mappings <WORKSPACE_MOUNT_MAPPINGS>
+          Owner-controlled JSON mappings for Workspace Volume copies: each maps a Volume to a destination root, and an S3 Volume's credential name to an endpoint, region, and key variables
+
       --volume <VOLUME_ID=DIRECTORY>
           A file Volume this host maps, as VOLUME_ID=/absolute/private/directory. A Tag that keeps its work on it runs only on hosts that map it, and they write there directly
 
@@ -2998,6 +3002,8 @@ Options:
           Full local Git base commit every Session starts from. Omit for a remote Workspace
       --workspace-ref <WORKSPACE_REF>
           Local Git branch whose current commit each new Session starts from, such as main
+      --workspace-mounts <WORKSPACE_MOUNTS>
+          JSON array of {volumeId,destination,maxBytes,access} for Workspace Volume copies; maxBytes defaults to 1 GiB (at most 20 GiB); access is read-only (default) or read-write
       --workspace-mcp <WORKSPACE_MCP>
           A server the Workspace's `.mcp.json` declares that this Tag's Tasks may use, read from the Task's base commit. May be repeated
       --harness <HARNESS>
@@ -3540,6 +3546,51 @@ Options:
           Print help
 ```
 
+## `supertag workspace-volume`
+
+```text
+Register a Volume whose files Tasks receive as Workspace copies
+
+Usage: supertag workspace-volume [OPTIONS] <COMMAND>
+
+Commands:
+  put   Register a Volume for Workspace data: a host directory or an S3 bucket and prefix
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag workspace-volume put`
+
+```text
+Register a Volume for Workspace data: a host directory or an S3 bucket and prefix
+
+Usage: supertag workspace-volume put [OPTIONS] --source <SOURCE> <VOLUME_ID>
+
+Arguments:
+  <VOLUME_ID>  
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --source <SOURCE>
+          Canonical file:///absolute/path of the data directory, or s3://bucket/prefix
+      --credential <CREDENTIAL>
+          For an s3:// source, the credential name each serving Worker Host maps; never a secret
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --expected-revision <EXPECTED_REVISION>
+          The revision you last read, or 0 to create. The change is refused when it no longer matches [default: 0]
+  -h, --help
+          Print help
+```
+
 ## `supertag session`
 
 ```text
@@ -3828,6 +3879,7 @@ Commands:
   context-set           Read a Context Set by ID or name, or list Context Sets [alias: context-sets]
   volume                Read one Volume, or list registered Volumes [alias: volumes]
   volume-copy           Read one recorded artifact copy, or list them newest first, optionally for one Volume [alias: volume-copies]
+  workspace-volume      Read one Workspace data Volume [alias: workspace-volumes]
   workspace             Read one remote Workspace, or list them [alias: workspaces]
   auth-key              Read one Auth Key without its secret, or list Auth Keys, revoked, expired and used ones included [alias: auth-keys]
   user                  Read one User, or list Users: the people admitted to the Control Plane [alias: users]
@@ -4173,6 +4225,25 @@ Options:
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --before-order <BEFORE_ORDER>
           Continue from the next_before_order the previous page returned [default: 0]
+  -h, --help
+          Print help
+```
+
+## `supertag get workspace-volume`
+
+```text
+Read one Workspace data Volume
+
+Usage: supertag get workspace-volume [OPTIONS] <ID>
+
+Arguments:
+  <ID>  Workspace Volume ID
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
   -h, --help
           Print help
 ```
@@ -4683,7 +4754,7 @@ Describe one resource in readable text
 Usage: supertag describe [OPTIONS] <KIND> <ID>
 
 Arguments:
-  <KIND>  The kind of resource. Only kinds read by ID can be described [possible values: tag, task, objective, team, host, gateway, client, session, role, permission-set, context-set, volume, volume-copy, workspace, auth-key, user, operator-token, artifact, artifact-publication, artifact-consumption, landing, reply, input, surface-account, surface-location, approval, question, schedule, memory]
+  <KIND>  The kind of resource. Only kinds read by ID can be described [possible values: tag, task, objective, team, host, gateway, client, session, role, permission-set, context-set, volume, volume-copy, workspace-volume, workspace, auth-key, user, operator-token, artifact, artifact-publication, artifact-consumption, landing, reply, input, surface-account, surface-location, approval, question, schedule, memory]
   <ID>    The resource's ID or name
 
 Options:

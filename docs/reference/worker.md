@@ -45,7 +45,7 @@ credential:
 | Record the Task Attempt's events, streamed text, usage, milestones, and network log | Claim, start, renew, reclaim, or finish any Task Attempt |
 | Ask a question and take live input | Read or write another Task Attempt's data |
 | Read the Task Attempt's history, capabilities, and Context Item pins | Register the host or move checkpoints and deliveries |
-| Use the Task Attempt's Mailbox, Workstreams, work Sessions, Schedules, notes, MCP effects, and artifacts | Work after the lease ends, other than a cancelled Task Attempt's last reports |
+| Use the Task Attempt's Mailbox, Workstreams, work Sessions, Schedules, notes, MCP effects, Workspace Volumes, and artifacts | Work after the lease ends, other than a cancelled Task Attempt's last reports |
 
 Renewing the lease extends the credential. Finishing or reclaiming the Task Attempt, a lapsed
 lease, revoking the host, or a new registration of the host ends it. Cancelling the Task ends its
@@ -53,7 +53,8 @@ data calls, but the Task Attempt's usage, milestones, and network log are still 
 the Worklet reports that its execution stopped. A Worklet that starts the
 same Task Attempt again after a restart receives a new credential, and the old one stops working.
 The Worklet passes the credential to the Worker in its assignment and keeps no copy, in memory or
-in its journal. The Worker records the Task Attempt's captures before it hands over its outcome, so the Worklet never needs the credential for
+in its journal. The Worker records the Task Attempt's captures and writes back its Workspace
+Volume copies before it hands over its outcome, so the Worklet never needs the credential for
 them. The Worklet records that the Task Attempt is finalizing before the Worker starts them. A Worker that
 stops before it finishes them, or a Worklet restarted meanwhile, leaves them to a new Worker,
 which the Worklet starts for them with a new credential. After three such Workers die, the Task
@@ -115,7 +116,7 @@ can start now. `supertag ps` shows the pool's use, such as `1/3 Task Attempts`, 
   host in the same `supertag.yaml` as its local Control Plane;
 - carries every label in the Tag's `runsOn`;
 - serves the Task's harness and model, and the limits the Task requires;
-- maps the Tag's Workspace;
+- maps the Tag's Workspace, and any Workspace Volume the Task copies;
 - is ready and not draining, with a free slot its harness's limit leaves room for.
 
 `supertag placement explain TASK_ID` reports which of these keeps a Task queued. A host whose
@@ -229,7 +230,7 @@ A Worker starts from an allowlist of its Worklet's environment, never the whole 
 | Transport | `HTTPS_PROXY`, `NO_PROXY` (either case), `SUPERTAG_SERVER_CA_FILE`, `SUPERTAG_CLIENT_CERT_FILE`, `SUPERTAG_CLIENT_KEY_FILE` |
 | SuperTag state | `SUPERTAG_STATE_DIR` |
 | Its own harness | The non-secret provider variables of its harness, such as `CODEX_HOME` for Codex |
-| Its own harness's configuration | Its sandbox provider's variables, the variables its MCP catalog names, `SUPERTAG_MCP_*` for Claude Code and Cursor, and `GITHUB_TOKEN` and `GIT_CONFIG_GLOBAL` with a Skill catalog |
+| Its own harness's configuration | Its sandbox provider's variables, the variables its MCP catalog and Workspace mount mappings name, `SUPERTAG_MCP_*` for Claude Code and Cursor, and `GITHUB_TOKEN` and `GIT_CONFIG_GLOBAL` with a Skill catalog |
 
 Another harness's variables never reach it. Its harness's provider keys and tokens, and the
 network credentials its Task may use, arrive in its assignment instead, never in its environment.
@@ -293,7 +294,7 @@ turns. Reported tokens are not a billing cap. See [Budgets and allocation](coord
 
 | Harness | Adapter | Credentials it receives | Commands |
 | --- | --- | --- | --- |
-| `codex` | Built into `supertag`; drives Codex's app-server | `CODEX_API_KEY`, `OPENAI_API_KEY`, and a copy of a file-backed sign-in | In Codex's sandbox, writable only in the checkout; or, on a host with a local-vm or own-provider Workspace, in the Task's sandbox through Codex's exec-server. A code-mode-only model, such as gpt-6-sol, runs commands only when the Task also has `web:fetch`; see [Codex commands and models](../operations/requirements.md#codex-commands-and-models) |
+| `codex` | Built into `supertag`; drives Codex's app-server | `CODEX_API_KEY`, `OPENAI_API_KEY`, and a copy of a file-backed sign-in | In Codex's sandbox, writable only in the checkout and read-write Workspace Volume copies; or, on a host with a local-vm or own-provider Workspace, in the Task's sandbox through Codex's exec-server. A code-mode-only model, such as gpt-6-sol, runs commands only when the Task also has `web:fetch`; see [Codex commands and models](../operations/requirements.md#codex-commands-and-models) |
 | `claude-code` | Node bridge on the Claude Agent SDK | `ANTHROPIC_API_KEY` or the host user's sign-in | In Claude Code's own operating-system sandbox with `--sandbox-commands`; in a container with `--local-vm`, or in the Task's sandbox on a host with an own-provider Workspace, with no built-in tool. Without a sandbox, only with `--allow-unsandboxed-commands`; a permission hook keeps file tools in the Task's roots |
 | `cursor` | Node bridge on the Cursor SDK | `CURSOR_API_KEY` | In a container with `--local-vm`; in the Task's sandbox on a host with an own-provider Workspace; or without a sandbox, only with `--allow-unsandboxed-commands` |
 | `opencode` | Node bridge | The selected provider's API key, or its entry in the file `--opencode-auth-file` names | In a container with `--local-vm`, or in the Task's sandbox on a host with an own-provider Workspace, with every built-in tool off. Without a sandbox, only with `--allow-unsandboxed-commands` |
@@ -382,6 +383,18 @@ any host, use a remote Workspace.
 
 A Task with no commits delivers nothing. A remote Workspace's changes land on its git server;
 `supertag get landings` follows them. See [Landing](resource-model.md#landing).
+
+### Workspace Volumes
+
+A Tag may copy data from a **Volume**, a registered directory or S3 prefix, into its Tasks:
+`supertag workspace-volume put` registers it, `tag put --workspace-mounts` binds it, and each
+serving host maps it with `--workspace-mount-mappings FILE`, which pins an S3 Volume's endpoint,
+region, and key variables. A copy is staged after the checkout and `setup`, before the harness
+starts, and removed afterwards; the Volume credential never leaves the host. A read-write copy
+requires `files:write`; after a successful Task Attempt the host writes changed and created files
+back to the Volume, never deletions or links, and records a summary on the Task. Codex, Claude
+Code, Cursor, and OpenCode Tasks take copies when they do not run commands or fetch from the web.
+A Cursor Task in a remote Workspace receives only the files inside its sandbox.
 
 ## Remote sandboxes
 

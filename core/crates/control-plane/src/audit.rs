@@ -535,6 +535,12 @@ fn rule(path: &str) -> Option<Rule> {
                 named("ArtifactVolume", &value.volume_id)
             }
         ),
+        ("WorkspaceVolumes", "Put") => rule!(
+            "workspace-volume.put",
+            "WorkspaceVolume",
+            PutWorkspaceVolumeRequest,
+            |value| named("WorkspaceVolume", &value.volume_id)
+        ),
         ("ArtifactPublications", "Publish") => rule!(
             "artifact-publication.publish",
             "ArtifactPublication",

@@ -527,6 +527,7 @@ pub(crate) fn workspace_from_row(row: &AnyRow) -> Result<Option<WorkspaceSpec>> 
             base_commit,
             remote,
             merge_commit,
+            mounts: crate::workspace_mounts::decode(row.try_get("workspace_mounts")?)?,
             mcp_servers: decode_mcp_servers(row.try_get("workspace_mcp_servers")?)?,
             base_ref: base_ref.unwrap_or_default(),
             ..Default::default()

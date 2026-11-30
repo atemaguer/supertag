@@ -45,6 +45,26 @@ dies.
 Docker doesn't refuse to run a container without a volume. SuperTag doesn't refuse either.
 Temporary output is a valid choice, as long as it's a known one.
 
+## Copies of Volume data
+
+A **Workspace** names a git repository. A Task can also receive data from a **Volume**, a host
+directory or an S3 bucket and prefix, outside its checkout. For example, an analysis Task can read
+a dataset from a bucket without adding it to git.
+
+A Task always receives a copy. The Task Attempt's Worker makes it fresh, after the
+checkout and `setup`, so prepared images and snapshots never contain the data. The Worker
+reads the source with the Worker Host's own credential, and the Task and its harness see only the files. In a
+remote Workspace, only the files enter the sandbox.
+
+A copy pins what the Task read: a later change to the source does not reach a running Task. A
+read-only copy cannot preserve Task output. A read-write copy can: after a successful Task
+Attempt, the Worklet writes changed and created files back to the Volume, and records what it
+wrote. A failed Task Attempt writes nothing, and deletions are never written.
+
+SuperTag offers no live read-write mounts: a write through one would bypass the Worklet's
+bounded, recorded write-back. See
+[Attach data outside the repository](../guides/workspaces.md#attach-data-outside-the-repository).
+
 ## Where artifacts are kept
 
 The Control Plane keeps the artifact catalog: what each artifact is, who made it, who may use it,

@@ -1,5 +1,7 @@
 //! `supertag tag put|retire`, and the Tag reads behind `supertag get tag`.
 
+use std::path::PathBuf;
+
 use anyhow::Result;
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
@@ -66,6 +68,10 @@ pub struct PutArgs {
     /// Local Git branch whose current commit each new Session starts from, such as main.
     #[arg(long, requires = "workspace_id")]
     workspace_ref: Option<String>,
+    /// JSON array of {volumeId,destination,maxBytes,access} for Workspace Volume copies; maxBytes
+    /// defaults to 1 GiB (at most 20 GiB); access is read-only (default) or read-write.
+    #[arg(long, requires = "workspace_id")]
+    workspace_mounts: Option<PathBuf>,
     /// A server the Workspace's `.mcp.json` declares that this Tag's Tasks may use, read
     /// from the Task's base commit. May be repeated.
     #[arg(long = "workspace-mcp", requires = "workspace_id")]
@@ -201,6 +207,7 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                 workspace_id,
                 workspace_base,
                 workspace_ref,
+                workspace_mounts,
                 workspace_mcp,
                 harness,
                 models,
@@ -212,11 +219,17 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                 start_rate,
                 volume,
             } = *args;
+            let mounts = workspace_mounts
+                .as_deref()
+                .map(crate::workspace_mounts::read_declarations)
+                .transpose()?
+                .unwrap_or_default();
             let workspace = workspace_id.map(|workspace_id| WorkspaceSpec {
                 mcp_servers: workspace_mcp,
                 workspace_id,
                 base_commit: workspace_base.unwrap_or_default(),
                 base_ref: workspace_ref.unwrap_or_default(),
+                mounts,
                 ..Default::default()
             });
             let mut approval_rules = Vec::new();

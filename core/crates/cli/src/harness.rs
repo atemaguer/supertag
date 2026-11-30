@@ -308,6 +308,7 @@ impl AdapterOptions {
                 HarnessKind::Codex | HarnessKind::ClaudeCode
             ),
             task_artifact_inputs: false,
+            workspace_mounts: vec![],
             volumes: vec![],
         })
     }

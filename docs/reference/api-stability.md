@@ -32,6 +32,7 @@ require changes at any time.
 | The connector protocol: `supertag.runtime.v2.Connector` | Experimental | [Connector contract](connector-contract.md) |
 | The sandbox provider protocol: `RemoteWorkspaceProvider`, `HarnessWorkspace`, and the SDK's `SandboxWorkspaceProvider` | Experimental | [Sandbox provider contract](sandbox-providers.md) and its conformance suite |
 | Generated TypeScript and Python bindings (`harnesses/sdk/src/rust-harness/gen`, `sdks/python/src/supertag/_runtime_v2`) | Experimental | Regenerated from the protos; not published as packages of their own |
+| Workspace Volumes (`workspace-volume put`, `get workspace-volume`), Tag `--workspace-mounts` copies, and Worker Host `--workspace-mount-mappings` | Experimental | `file://` and `s3://` sources; an `s3://` Volume holds a credential label, never a value, and each Worker Host pins its endpoint, region, and key variables. Copies only; read-only provider-native Modal Volume mounts are on the backlog |
 | `deploy/` definitions and the `hosted` image's environment | Beta | The role contract in [Configure a deployment](../guides/deployment-setup.md) |
 
 ## Package entry points

@@ -324,6 +324,64 @@ pull request is merged, the Work Session that opened it closes, provided the
 [GitHub surface](../surfaces/github.md) receives the repository's `pull_request` webhooks.
 `supertag get landings` shows the pull request of each landed review.
 
+## Attach data outside the repository
+
+A **Volume** registers a host directory or an S3 bucket and prefix of data. A Task receives it as
+a fresh copy beside its checkout, never as a live mount. Three parties agree on each copy:
+
+1. The operator registers the Volume. An `s3://` source names a credential label, never a secret:
+
+   ```sh
+   supertag workspace-volume put datasets --source file:///srv/data/datasets
+   supertag workspace-volume put reports --source s3://acme-data/reports --credential team-data
+   ```
+
+2. Each Worker Host owner maps the Volume in a file passed to
+   `supertag worklet --workspace-mount-mappings FILE`. For `s3://`, only the host owner picks
+   the endpoint, region, and the variables that hold the keys:
+
+   ```json
+   [
+     { "volumeId": "datasets", "source": "file:///srv/data/datasets",
+       "destinationRoot": "/srv/supertag-mounts" },
+     { "volumeId": "reports", "source": "s3://acme-data/reports", "credential": "team-data",
+       "endpoint": "https://s3.eu-west-2.amazonaws.com", "region": "eu-west-2",
+       "credentialEnvPrefix": "REPORTS", "destinationRoot": "/srv/supertag-mounts" }
+   ]
+   ```
+
+   The host reads `REPORTS_ACCESS_KEY_ID`, `REPORTS_SECRET_ACCESS_KEY`, and optionally
+   `REPORTS_SESSION_TOKEN` from its own environment. `destinationRoot` must be an existing,
+   owner-only directory.
+
+3. The Tag declares its copies in a file passed to `supertag tag put TAG --workspace-mounts FILE`:
+
+   ```json
+   [
+     { "volumeId": "datasets", "destination": "/srv/supertag-mounts/datasets" },
+     { "volumeId": "reports", "destination": "/srv/supertag-mounts/reports",
+       "maxBytes": 5368709120, "access": "read-write" }
+   ]
+   ```
+
+Each destination sits directly in a mapped `destinationRoot`. `maxBytes` defaults to 1 GiB and may
+be at most 20 GiB. Copies require the Tag's `files:read` action, and a `read-write` copy also needs
+`files:write`. A Tag with copies may not run commands or fetch from the web. Codex, Claude Code,
+Cursor, and OpenCode Tasks take copies. The Control Plane freezes each Volume's revision when it
+accepts the Task; `supertag get workspace-volume datasets` shows the source and revision.
+
+The Task Attempt's [Worker](../reference/glossary.md#worker), the process that runs it, makes each copy after the checkout and `setup`, so prepared images and
+snapshots never contain the data. The Volume credential never leaves the Worker's process. A copy is
+refused when it passes its `maxBytes`, when one Task Attempt's copies together pass 20 GiB, or when
+it holds more than 10,000 files, symbolic links, or files with another hard link. A Cursor Task in
+a remote Workspace receives only the files, uploaded to `volumes/<digest>/<name>` inside
+its checkout; the sandbox image needs `python3`.
+
+After a successful Task Attempt, its Worker writes a read-write copy's changed and created
+files back to the Volume, never deletions or links. A failed or cancelled Task Attempt writes
+nothing. `supertag describe task ID` shows what was written: `complete`, `partial`, or `refused`.
+A Workspace Volume must stay outside artifact storage. See [Worker Host reference](../reference/worker.md#workspace-volumes).
+
 ## Select repository Skills and MCP servers
 
 A Context Set can select **Skills**, reusable instruction packages, including the repository's
@@ -367,7 +425,9 @@ gets at most two replacements; after a third stop, the turn fails.
   so update the checkout, or put a newer `baseCommit`, to move new Sessions forward.
 - The Worklet's own Git commands ignore repository hooks, filters, and configuration, and a Task
   Attempt fails when the repository's Git configuration changes while it runs.
-- Git LFS is refused with a clear error.
+- Workspace Volumes arrive as copies only; a Tag with copies may not run commands or fetch from
+  the web.
+- Git LFS is refused with a clear error: keep large files in a Volume.
 - A submodule is an empty directory in a Task's checkout, and no delivery changes the commit it
   pins. `setup` cannot fill one: the Task's checkout starts with it empty again.
 - A Task in your own provider's sandbox needs a repository with its whole history and no submodules.
