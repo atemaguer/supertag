@@ -47,23 +47,16 @@ look like.
 
 ## Decide what to build: five steps, in order
 
-Apply these steps to every design and every change, in this order. A later step done early is
-wasted: don't simplify, speed up, or automate something that should not exist.
+Apply these to every design and change. The order matters: don't optimize, speed up, or automate
+something that should not exist.
 
-1. **Question the requirement.** Name the person who asked for it and the user problem it solves.
-   A requirement with no named owner, or with no real user behind it, is a candidate for removal.
-   That includes requirements in this file and in design notes, whoever wrote them.
-2. **Delete.** Remove the part or the step: the flag, field, resource kind, command, service, doc
-   page, or process. Prefer a change that removes code to one that adds it. If nothing deleted ever
-   has to come back, we are not deleting enough.
-3. **Simplify.** Simplify only what survived step 2: fewer parameters, fewer concepts, one way to
-   do each thing.
-4. **Shorten the cycle.** Make the loop from a change to a user's hands faster: test time, CI time,
-   release time, and the time from install to a first reply.
-5. **Automate.** Automate last, and only a step that was questioned, kept, simplified, and run by
-   hand often enough to be understood.
-
-When you report a change or write a design, say what it deletes, or why it deletes nothing.
+1. **Question every requirement.** Each one has a named person behind it, not "the design note" or
+   "security". Question hardest the ones from the people you trust most, the operator included.
+2. **Delete any part or process you can.** If you don't have to add back at least a tenth of what
+   you deleted, you didn't delete enough.
+3. **Simplify and optimize** what survived.
+4. **Shorten the cycle** from a change to a user's hands.
+5. **Automate** last.
 
 ## Rules that are easy to violate
 
