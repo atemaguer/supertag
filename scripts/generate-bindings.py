@@ -6,7 +6,7 @@
 #   "protobuf==7.36.2",
 # ]
 # ///
-"""Generate the Go, TypeScript, and Python bindings for the Rust runtime API."""
+"""Generate the TypeScript and Python bindings for the Rust runtime API."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ REPO = Path(__file__).resolve().parents[1]
 PROTO_ROOT = REPO / "proto"
 MODULES = ("runtime", "policy", "workspaces", "workspace_landings", "mcp", "artifact", "workspace_volume", "negotiation", "access", "placement", "reply_progress", "spend", "metrics", "changed_paths", "effects", "operator_notifications", "objective_overview", "tag_sessions", "schedules", "memories")
 PROTO_FILES = tuple(f"supertag/runtime/v2/{module}.proto" for module in MODULES)
-# Generated output, relative to sdks/: the Go module root, and each SDK's gen/ directory.
+# Generated output, relative to sdks/: each SDK's gen/ directory.
 SDKS = REPO / "sdks"
 PYTHON_SDK = SDKS / "python" / "src" / "supertag" / "_runtime_v2"
 PYTHON_PROTO = Path("python/gen/supertag/runtime/v2")
@@ -30,17 +30,13 @@ ADAPTER_PROTO = (
     REPO / "harnesses/sdk/src/rust-harness/gen"
     / "supertag/runtime/v2"
 )
-GO_MODULE = "github.com/atemaguer/supertag/sdks/go"
-GO_TOOLS = SDKS / "go"
 OUTPUTS = (
-    (Path("go/runtimev2"), (".pb.go", ".connect.go")),
     (TYPESCRIPT_PROTO, ("_pb.ts",)),
     (PYTHON_PROTO, ("_pb2.py", "_pb2.pyi", "_pb2_grpc.py")),
 )
 
 
 def generate(output: Path) -> None:
-    go_options = [*(f"M{file}={GO_MODULE}/runtimev2" for file in PROTO_FILES), f"module={GO_MODULE}"]
     template = {
         "version": "v2",
         "plugins": [
@@ -49,14 +45,6 @@ def generate(output: Path) -> None:
                 "out": str(output / "typescript/gen"),
                 "opt": ["target=ts", "import_extension=js"],
             },
-            *(
-                {
-                    "local": ["go", "-C", str(GO_TOOLS), "tool", plugin],
-                    "out": str(output / "go"),
-                    "opt": go_options,
-                }
-                for plugin in ("protoc-gen-go", "protoc-gen-connect-go")
-            ),
         ],
     }
     subprocess.run(
@@ -124,7 +112,7 @@ def main() -> None:
         output = Path(temporary)
         generate(output)
         expected = inventory(output)
-    if len(expected) != 6 * len(MODULES):
+    if len(expected) != 4 * len(MODULES):
         raise SystemExit(f"unexpected generated file count: {len(expected)}")
     checked_in = inventory(SDKS)
     package_bindings = {
@@ -149,7 +137,7 @@ def main() -> None:
                 "Stale runtime bindings: " + ", ".join(map(str, changed))
                 + ". Run uv run --python 3.13 --script scripts/generate-bindings.py."
             )
-        print("Go, TypeScript, and Python runtime bindings match the protobuf source.")
+        print("TypeScript and Python runtime bindings match the protobuf source.")
         return
 
     for path in checked_in.keys() - expected.keys():

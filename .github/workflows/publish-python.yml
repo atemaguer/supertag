@@ -51,10 +51,6 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: sdks/go/go.mod
-          cache-dependency-path: sdks/go/go.sum
       - run: python -m pip install --upgrade build twine uv==0.9.5
       - run: pnpm install --frozen-lockfile
       - name: Check the generated bindings match the protobuf source

@@ -29,7 +29,7 @@ TypeScript. The terminal UI runs on Bun, pinned in its README; nothing else does
 language, each with its SDK and generated bindings, and `scripts/` holds the repository checks and
 the release, packaging, and install scripts. Install the tools listed in
 [Requirements](docs/operations/requirements.md), the Rust toolchain pinned by
-`core/rust-toolchain.toml`, Go 1.26 or later, Python 3.13 with `uv`, the pnpm version pinned by
+`core/rust-toolchain.toml`, Python 3.13 with `uv`, the pnpm version pinned by
 `packageManager` in the root `package.json`, and, to build the terminal UI, the Bun version in
 `.bun-version`:
 
@@ -149,8 +149,7 @@ version in `NOTICE`; `scripts/test_ffmpeg_source.py` checks the version and tag.
 ### Protobuf contracts
 
 The protobuf contract lives in `proto`; see [binding generation](sdks/README.md).
-`scripts/generate-bindings.py` writes the Go, TypeScript, and Python bindings, using the
-protoc Go plugins pinned as tools in the `sdks/go` module, so it needs Go 1.26 or later.
+`scripts/generate-bindings.py` writes the TypeScript and Python bindings.
 
 ## Rust runtime development
 
@@ -220,7 +219,7 @@ The adapter uses native sign-in or a configured provider key. Give the test Tag 
 and submit a short text Task. The integration suite exercises the same launch path with a
 deterministic Codex subprocess.
 
-Regenerate the Go, TypeScript, and Python runtime bindings after changing the Rust protobuf
+Regenerate the TypeScript and Python runtime bindings after changing the Rust protobuf
 contract. See [binding generation and conformance checks](sdks/README.md).
 The [capability ledger](docs/development/rust-port-capability-ledger.md) check beside it keeps the
 frozen port ledger's Rust citations current; it reads the freeze commit, so it needs full history.

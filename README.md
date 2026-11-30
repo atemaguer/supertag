@@ -277,8 +277,8 @@ sales, customer support, finance operations, recruiting, or research.
 
 SuperTag is also the base for a product of your own, such as your own alternative to Devin Bots,
 OpenAI dots, or Grok Bot. Put your own interface on top: the Control Plane's gRPC API lets your application
-create and direct Tags, send them work, and inspect their progress, with generated Go,
-TypeScript, and Python bindings in the repository. [Explore the API](docs/reference/control-plane-api.md)
+create and direct Tags, send them work, and inspect their progress, with generated
+TypeScript and Python bindings in the repository. [Explore the API](docs/reference/control-plane-api.md)
 To run another agent system underneath, write a **harness adapter**; the built-in Python and
 TypeScript adapters are working examples. The TypeScript SDK, `supertag-ai` on npm, and the
 Python SDK, `supertag` on PyPI, connect your application or adapter to SuperTag:

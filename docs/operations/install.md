@@ -74,7 +74,7 @@ after the new release passes its checks. The script replaces a symbolic link at
 ### Build an archive from a checkout
 
 To install a commit that has no release, build the archive for your machine from a clean
-checkout. The build needs the Rust toolchain pinned in `core/rust-toolchain.toml`, Go, Node.js
+checkout. The build needs the Rust toolchain pinned in `core/rust-toolchain.toml`, Node.js
 with pnpm, [Bun](https://bun.sh) at the version in `.bun-version`, Python 3.13, and
 [uv](https://docs.astral.sh/uv/):
 
@@ -200,8 +200,8 @@ python -m pip install 'supertag==0.3.16'
 ```
 
 Each SDK connects to SuperTag and lets a custom harness adapter talk to the [Worker](../reference/glossary.md#worker) that started it;
-see [API stability](../reference/api-stability.md#package-entry-points). Generated Go,
-TypeScript, and Python bindings live beside the SDKs in [`sdks/`](../../sdks/README.md). See
+see [API stability](../reference/api-stability.md#package-entry-points). Generated
+TypeScript and Python bindings live beside the SDKs in [`sdks/`](../../sdks/README.md). See
 [Control Plane API](../reference/control-plane-api.md) for how to connect.
 
 ## Upgrade

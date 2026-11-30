@@ -53,7 +53,6 @@ After changes under `proto/` or `sdks/`, regenerate and check the bindings and r
 ```sh
 uv run --python 3.13 --script scripts/generate-bindings.py --check
 uv run --python 3.13 --script scripts/wire-roundtrip.py
-go -C sdks/go test ./...
 ```
 
 After changes under `scripts/`, run the script tests and the release version gate:

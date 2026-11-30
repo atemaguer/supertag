@@ -2,7 +2,7 @@
 # requires-python = ">=3.10"
 # dependencies = ["grpcio==1.85.1", "protobuf==7.36.2"]
 # ///
-"""Exercise the same protobuf Task across Python, Go, and TypeScript bindings."""
+"""Exercise the same protobuf Task across the Python and TypeScript bindings."""
 
 from __future__ import annotations
 
@@ -49,28 +49,22 @@ def main() -> None:
             "effort_applied": True,
         },
     )
-    go_bytes = subprocess.run(
-        ["go", "-C", str(SDKS / "go"), "run", "./conformance"],
-        input=task.SerializeToString(),
-        stdout=subprocess.PIPE,
-        check=True,
-    ).stdout
     typescript_bytes = subprocess.run(
         ["pnpm", "exec", "tsx", str(SDKS / "typescript" / "gen" / "conformance.mjs")],
         cwd=REPO,
-        input=go_bytes,
+        input=task.SerializeToString(),
         stdout=subprocess.PIPE,
         check=True,
     ).stdout
 
     task.tag_revision += 1
-    task.attempt_id = "go-attempt"
+    task.attempt_id = "typescript-attempt"
     task.state = wire.TASK_STATE_SUCCEEDED
     task.result = "✓ verified"
     actual = wire.Task.FromString(typescript_bytes)
     if actual != task:
         raise AssertionError(f"protobuf Task changed unexpectedly: {actual}")
-    print("Python, Go, and TypeScript preserved the Task, policy, limits, execution selection, and optional fields.")
+    print("Python and TypeScript preserved the Task, policy, limits, execution selection, and optional fields.")
 
 
 if __name__ == "__main__":

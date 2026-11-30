@@ -37,7 +37,6 @@ Worker Hosts, in the desktop app, or in the `supertag-ai` SDK.
 | `proto/supertag/runtime/v2` | The public API contract; `scripts/generate-bindings.py` regenerates every binding from it |
 | `sdks/typescript` | The `supertag-ai` npm SDK (`src/`) and the generated TypeScript bindings (`gen/`) |
 | `sdks/python` | The `supertag` PyPI SDK (`src/supertag`, which ships its own `_runtime_v2` bindings) and the generated bindings (`gen/`) |
-| `sdks/go` | The Go module `github.com/atemaguer/supertag/sdks/go`: generated messages and Connect clients |
 | `harnesses/{claude-code,cursor,opencode}` | Node harness bridges a Worker Host starts |
 | `harnesses/environments/{e2b,modal}` | Node Workspace providers a Worker Host starts |
 | `harnesses/sdk` | `@supertag/worker-sdk`, the code those bridges share; its domain types are in `src/domain` |

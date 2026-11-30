@@ -265,10 +265,6 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: sdks/go/go.mod
-          cache-dependency-path: sdks/go/go.sum
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -276,4 +272,3 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: uv run --python 3.13 --script scripts/generate-bindings.py --check
       - run: uv run --python 3.13 --script scripts/wire-roundtrip.py
-      - run: go -C sdks/go test ./...
