@@ -60,6 +60,7 @@ as_gateway="env -u SUPERTAG_DATABASE_URL -u SUPERTAG_OPERATOR_TOKEN
 # name that is not set, which changes nothing.
 surface_settings=$(env | sed -n \
   -e 's/^\(SUPERTAG_SLACK_[A-Z0-9_]*\)=.*/-u \1/p' \
+  -e 's/^\(SUPERTAG_GITHUB_[A-Z0-9_]*\)=.*/-u \1/p' \
   -e 's/^\(SUPERTAG_LARK_[A-Z0-9_]*\)=.*/-u \1/p' \
   -e 's/^\(SUPERTAG_LINEAR_[A-Z0-9_]*\)=.*/-u \1/p' \
   -e 's/^\(SUPERTAG_MICROSOFT_TEAMS_[A-Z0-9_]*\)=.*/-u \1/p' \
