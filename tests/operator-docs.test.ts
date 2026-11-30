@@ -12,7 +12,6 @@ function destinations(source: string): string[] {
 describe("operator documentation discovery", () => {
   const guide = "docs/guides/coding-agent-operator.md";
   const skill = "skills/operate-supertag/SKILL.md";
-  const operatorPages = [guide, skill];
   it("makes the guide reachable from the docs index and the skill from the guide", () => {
     expect(destinations("docs/README.md")).toContain(resolve(root, guide));
     expect(destinations(guide)).toContain(resolve(root, skill));
@@ -22,8 +21,9 @@ describe("operator documentation discovery", () => {
     const text = readFileSync(resolve(root, skill), "utf8");
     expect(text).toMatch(/^---\nname: operate-supertag\ndescription: .+\n---/u);
   });
-  it.each(operatorPages)("guards pending-question replies in %s", (page) => {
-    const content = readFileSync(resolve(root, page), "utf8");
+  // The skill owns the procedure; the guide links to it.
+  const content = readFileSync(resolve(root, skill), "utf8");
+  it("guards pending-question replies in the skill", () => {
     // The operator reads and quotes the pending question and answers the exact Task that asked,
     // keeping the answer text in a private file.
     expect(content).toMatch(/quote\s+the\s+question/iu);
@@ -32,14 +32,12 @@ describe("operator documentation discovery", () => {
     expect(content).toMatch(/text read from the\s+private file/u);
     expect(content).not.toMatch(/supertag message (?:tag|objective)/u);
   });
-  it.each(operatorPages)("guards administrator credentials in %s", (page) => {
-    const content = readFileSync(resolve(root, page), "utf8");
+  it("guards administrator credentials in the skill", () => {
     expect(content).toMatch(/administrator CLI credential/iu);
     expect(content).toMatch(/never read or print `~\/.supertag`/iu);
     expect(content).toMatch(/secrets in Objective or message text/iu);
   });
-  it.each(operatorPages)("keeps message and outcome text out of shell heredocs in %s", (page) => {
-    const content = readFileSync(resolve(root, page), "utf8");
+  it("keeps message and outcome text out of shell heredocs in the skill", () => {
     expect(content).not.toMatch(/<<-?\s*['"]?(?:MESSAGE|OUTCOME)['"]?/u);
     expect(content).toContain("mktemp");
   });
