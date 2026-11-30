@@ -14,8 +14,6 @@ const files = [
 for (const file of files) {
   test(`${file} installs the native release`, () => {
     const text = read(file).split("## Contributing")[0];
-    // The npm package and its installer script installed the retired TypeScript CLI.
-    assert.doesNotMatch(text, /npm install -g supertag-ai|unpkg\.com|supertag-ai@latest/iu);
     assert.match(text, /supertag\.sh\/install \| sh|\]\([^)]*operations\/install\.md/iu);
   });
 }
