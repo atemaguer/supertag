@@ -54,26 +54,31 @@ cd ~/code/app
 supertag init --harness opencode --model opencode-go/glm-5.3
 ```
 
-Without `--model`, `init` runs `opencode models` and offers a model you can use now. It prefers one
-SuperTag has tested, from the table above.
+Without `--model`, `init` runs `opencode models` and chooses for you. Asked in a terminal, it lists
+the models you can use now and offers that choice as the default. It prefers a model from the
+table above (`opencode-go/kimi-k3`, `opencode-go/glm-5.3`, then
+`opencode/deepseek-v4.1-flash-free`), then any model of a provider you are signed in to, then a
+free `opencode/...` model.
 
 `init` finds the provider's key the way the **Worker Host**, the machine that runs Tasks, will:
 
-1. An API key for the provider in OpenCode's sign-in file, `~/.local/share/opencode/auth.json`.
-   `init` reads only which providers the file holds, never a key. It writes the path as the host's
-   `opencode-auth-file`. The file must be readable only by you; `init` stops with `chmod 600`
-   otherwise.
+1. An API key for the provider in OpenCode's sign-in file, `~/.local/share/opencode/auth.json`
+   (`$XDG_DATA_HOME/opencode/auth.json` when that is set). `init` reads only which providers the
+   file holds, never a key. It writes the path as the host's `opencode-auth-file`. The file must be
+   readable only by you; `init` stops with `chmod 600` otherwise.
 2. The provider's key variable, such as `DEEPSEEK_API_KEY`, in your environment or
-   `~/.supertag/.env`.
+   `~/.supertag/.env`. No file is written.
 3. No key, for OpenCode Zen's `opencode/...` models.
 
-With none of these, `init` stops before writing anything and says to run `opencode auth login`.
-Then it runs one short OpenCode turn with that key, and stops with the `opencode run` command to
-try when the turn fails.
+With none of these, or with an OAuth sign-in, `init` stops before writing anything and says to
+run `opencode auth login` with an API key. It then runs one OpenCode turn with that key, which can
+use no tool, to check the sign-in. When that turn fails, `init` stops and says to try the model
+with `opencode run -m PROVIDER/MODEL` to see the provider's error.
 
-OpenCode has no sandbox of its own, so `init` asks how the lead may run commands. Choose Docker
-containers; see [Run commands in containers](#run-commands-in-containers). With `--yes`, the lead
-reads and edits files but runs no commands.
+OpenCode has no sandbox of its own, so `init` asks how the lead may run commands, and says what
+running them without a sandbox allows. Choose Docker containers; see
+[Run commands in containers](#run-commands-in-containers). With `--yes`, the lead reads and edits
+files but runs no commands.
 
 `init` writes `~/.supertag/supertag.yaml` and starts SuperTag. The host service it writes looks
 like this, with `environment: local-vm` only when you chose containers. `harnesses` also lists
@@ -100,8 +105,7 @@ supertag message lead "Read this repository and tell me what you would improve f
 ```
 
 `init` with `--harness opencode` applies to a new setup only. See
-[Start on open-weight models with OpenCode](../operations/cli.md#start-on-open-weight-models-with-opencode)
-for every `init` detail.
+[Start in a repository](../operations/cli.md#start-in-a-repository) for what else `init` sets up.
 
 ## Add open models to an existing setup
 

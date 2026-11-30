@@ -234,28 +234,51 @@ another member. See [Define and complete an Objective](objectives.md).
 
 `supertag message` sends to your conversation with a Tag from a terminal or a script. It is the
 conversation the desktop app shows, so the message and the reply appear there
-too. The command waits for the reply and prints it; without the text, it reads standard input.
-When the Tag needs your approval or asks you a question, the command says so on standard error
-and names the command that answers:
+too. The command waits for the reply and prints the Tag's messages as they arrive; without the
+text, it reads standard input. It fails when the Tag's turn fails, and prints why.
 
 ```sh
 supertag message lead "Draft the release notes for 2.4."
 cat failing-test.log | supertag message lead
 ```
 
+The reply goes to standard output. Anything else goes to standard error, with the command to run
+next:
+
+- The Tag's turn waits for your approval. Decide it with `supertag approval approve ID` or
+  `supertag approval deny ID --reason TEXT`, and the command keeps waiting for the reply.
+- The turn finished by asking you a question. The command prints the reply, names
+  `supertag question answer TASK_ID TEXT`, and exits 0.
+- The message was sent into a turn that was already running, and its delivery is uncertain. The
+  command keeps waiting, because operator recovery may still deliver it.
+- The connection to the Gateway is lost. The command says so, and says again when the connection
+  is back. After 5 minutes without the Gateway, it exits non-zero. The reply still shows in
+  the conversation.
+
 Scripts that keep separate threads send a turn with `supertag task submit`. A Session name is the
 thread: a new name starts one, and reusing it continues it. These Sessions don't appear in the
-desktop app, and `task submit` refuses your conversation's own Session.
+desktop app, and `task submit` refuses your conversation's own Session and suggests `message`
+instead. It prints the Task as JSON, including its `task_id`. Follow and steer it:
 
 ```sh
 supertag task submit --tag lead --session release-notes "Draft the release notes for 2.4."
+supertag watch task
 supertag task events TASK_ID
+supertag task input TASK_ID "Focus on the payment module."
+supertag task cancel TASK_ID
 ```
 
+`task input` delivers a message to a running Task, or queues it as the Session's next turn when
+the Task cannot take it. `describe task TASK_ID` explains a Task that is waiting, such as one
+with no Worker Host that may run its Tag, and `placement explain TASK_ID` lists which bound
+Worker Hosts can take it and why the others cannot.
+
+`task submit` also takes execution limits, such as `--max-reported-tokens`. A limit the Tag's
+harness cannot enforce is refused at submission, with the limits that harness supports.
+
 To give a working Objective a follow-up, submit to its owner in the Objective's Session, the
-`session_id` that `supertag get objective ID` prints. `supertag task input TASK_ID TEXT` steers a
-Task that is still running. Applications call the same operations through the
-[Control Plane API](../reference/control-plane-api.md).
+`session_id` that `supertag get objective ID` prints. Applications call the same operations
+through the [Control Plane API](../reference/control-plane-api.md).
 
 For a coding agent that operates SuperTag from a separate conversation, see
 [Run SuperTag from your coding agent](coding-agent-operator.md).

@@ -216,4 +216,4 @@ from the provider's API-key entry in OpenCode's sign-in file, which the user mak
 comes from the provider's variable, such as `OPENAI_API_KEY`, in `~/.supertag/.env`. OpenCode
 Zen's free `opencode/...` models need neither. Without any, `init` stops and says to run
 `opencode auth login`. Never read the sign-in file or ask for a key in chat. See
-[Start on open-weight models with OpenCode](../../docs/operations/cli.md#start-on-open-weight-models-with-opencode).
+[Run SuperTag on open-weight models](../../docs/guides/open-models.md#start-with-supertag-init).
