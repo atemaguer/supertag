@@ -276,7 +276,6 @@ One variable carries at most 4,096 characters, which fits the smallest platform 
 | --- | --- |
 | Cloudflare Workers | 5 KB |
 | Modal | 32,768 characters |
-| Fly.io, Railway, Render | None documented; Linux allows 128 KiB for one variable |
 
 A longer document is split. The variable then holds `parts:N`, and
 `SUPERTAG_GATEWAY_CREDENTIALS_1` to `_N` hold the parts, up to eight. A part left over from an

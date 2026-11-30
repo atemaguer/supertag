@@ -126,12 +126,9 @@ Choose the tool your team already uses:
 
 ## Operate SuperTag
 
-- [Self-host SuperTag](guides/self-hosting.md) — choose Docker Compose, Fly.io, Railway, Render, Cloudflare, or Modal
+- [Self-host SuperTag](guides/self-hosting.md) — choose Docker Compose, Cloudflare, or Modal
 - [Run a Worker Host on a persistent machine](guides/persistent-worker-host.md) — a Linux server that stays on, with sandboxes on the same machine
 - [Configure a deployment](guides/deployment-setup.md) — `setup`, `check`, and `verify deployment` for every platform
-- [Fly.io](guides/deploy-fly.md) — Control Plane and optional Gateway as Machines, with PostgreSQL
-- [Railway](guides/deploy-railway.md) — Control Plane behind a TCP Proxy, with PostgreSQL
-- [Render](guides/deploy-render.md) — Blueprint-managed Control Plane, optional Gateway, and PostgreSQL, over the WebSocket tunnel
 - [Modal](guides/deploy-modal.md) — always-on Control Plane behind a web endpoint, deployed from one file with `supertag deploy`, with external PostgreSQL
 - [supertag-deploy.yaml](reference/supertag-deploy-yaml.md) — the configuration `supertag deploy` reads: target, release, Gateway, settings, and TLS
 - [Cloudflare](guides/deploy-cloudflare.md) — Control Plane in a Container behind a Worker, with external PostgreSQL and Vault

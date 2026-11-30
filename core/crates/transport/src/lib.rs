@@ -48,7 +48,7 @@ pub use proxy::Proxy;
 pub use websocket::{HEALTH_PATH, Replayed, WebSocketIo};
 
 /// How often each end of a tunnel pings the other. Platform proxies close idle
-/// connections (about 100 seconds on Cloudflare, five minutes on Render), and a
+/// connections (about 100 seconds on Cloudflare), and a
 /// peer that stops answering for three intervals is treated as gone.
 pub const PING_INTERVAL: Duration = Duration::from_secs(20);
 

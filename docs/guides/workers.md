@@ -146,7 +146,7 @@ supertag worklet --control-plane https://supertag.example.com \
 ```
 
 `supertag worklet` runs the Worklet. It reads the host's credential from the state directory
-and stays connected until you stop it. Use the `wss://` URL for a Control Plane behind Render, Cloudflare, or Modal. The host needs
+and stays connected until you stop it. Use the `wss://` URL for a Control Plane behind Cloudflare or Modal. The host needs
 no inbound port. `--once` exits after one Task Attempt, for a disposable runner.
 
 ## Keep a Tag's Tasks on the right hosts

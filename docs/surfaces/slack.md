@@ -95,7 +95,7 @@ supertag setup surface slack --gateway team --serving-gateway local
 
 Then start that Gateway with `--slack-socket-mode --slack-state-directory
 /var/lib/supertag/slack`. It reads the app-level token from `SUPERTAG_SLACK_APP_TOKEN` or the
-credential vault, and needs no inbound traffic, so it also runs on Render, Modal, and Cloudflare.
+credential vault, and needs no inbound traffic, so it also runs on Modal and Cloudflare.
 For HTTP events, use `--slack-listen 127.0.0.1:3480` instead, behind a reverse proxy that forwards
 `/slack/events`. See [Self-host SuperTag](../guides/self-hosting.md).
 

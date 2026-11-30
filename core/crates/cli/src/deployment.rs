@@ -34,7 +34,7 @@ use uuid::Uuid;
 /// The Control Plane's native gRPC port inside its container in every definition.
 pub const CONTROL_PLANE_PORT: u16 = 3434;
 /// The WebSocket tunnel listener's port inside the container on platforms that forward only
-/// HTTP (Render, Cloudflare, and Modal). Its plain `GET /healthz` serves platform health checks.
+/// HTTP (Cloudflare and Modal). Its plain `GET /healthz` serves platform health checks.
 pub const TUNNEL_PORT: u16 = 8080;
 /// The Gateway's test notification listener, reachable only inside its container.
 #[cfg(test)]
@@ -111,13 +111,6 @@ pub(crate) const SECRET_KEYS: [&str; 6] = [
 pub enum Platform {
     /// Docker Compose on your own server: deploy/compose.native.yaml.
     Compose,
-    /// Two Fly.io apps: deploy/native/fly.
-    Fly,
-    /// Two Railway services: deploy/native/railway.
-    Railway,
-    /// A Render Blueprint with a web service, PostgreSQL, and an optional Gateway worker:
-    /// deploy/render.
-    Render,
     /// A Cloudflare Worker in front of one Container that runs the Control Plane and the
     /// optional Gateway: deploy/cloudflare.
     Cloudflare,
@@ -128,21 +121,11 @@ pub enum Platform {
 
 impl Platform {
     #[cfg(test)]
-    pub const ALL: [Self; 6] = [
-        Self::Compose,
-        Self::Fly,
-        Self::Railway,
-        Self::Render,
-        Self::Cloudflare,
-        Self::Modal,
-    ];
+    pub const ALL: [Self; 3] = [Self::Compose, Self::Cloudflare, Self::Modal];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Compose => "compose",
-            Self::Fly => "fly",
-            Self::Railway => "railway",
-            Self::Render => "render",
             Self::Cloudflare => "cloudflare",
             Self::Modal => "modal",
         }
@@ -153,10 +136,6 @@ impl Platform {
     pub fn gateway_upstream(self) -> &'static str {
         match self {
             Self::Compose => "https://control-plane:3434",
-            Self::Fly => "https://supertag-control-plane.internal:3434",
-            Self::Railway => "https://supertag-control-plane.railway.internal:3434",
-            // Render's Gateway is a separate service that crosses the platform edge.
-            Self::Render => "wss://supertag-control-plane.onrender.com",
             // The Gateway shares the Control Plane's container.
             Self::Cloudflare | Self::Modal => "https://127.0.0.1:3434",
         }
@@ -168,12 +147,7 @@ impl Platform {
 
     /// Platforms whose ingress forwards only HTTP, so clients use a `wss://` URL.
     pub fn tunnelled(self) -> bool {
-        matches!(self, Self::Render | Self::Cloudflare | Self::Modal)
-    }
-
-    /// The platform's own definition supplies the database URL (Render's Blueprint).
-    fn database_from_platform(self) -> bool {
-        self == Self::Render
+        matches!(self, Self::Cloudflare | Self::Modal)
     }
 
     /// Platforms with no disk the Gateway's file credential vault can rely on: Cloudflare
@@ -197,15 +171,6 @@ impl Platform {
         match self {
             Self::Compose => {
                 "Put each role's TLS files in its own directory (see deploy/native/README.md), then start deploy/compose.native.yaml with deploy/compose.native.ingress.yaml, passing these files as SUPERTAG_CONTROL_ENV_FILE and SUPERTAG_GATEWAY_ENV_FILE. When setup wrote postgres.env, also add deploy/compose.native.postgres.yaml and pass that file as SUPERTAG_POSTGRES_ENV_FILE. Add --profile gateway to run the Gateway for collaboration surfaces."
-            }
-            Self::Fly => {
-                "Import control-plane.env into the supertag-control-plane app with `fly secrets import`, set its TLS PEM secrets, then deploy deploy/native/fly/control-plane.toml. For collaboration surfaces, also import gateway.env into the supertag-gateway app and deploy deploy/native/fly/gateway.toml (see deploy/native/README.md)."
-            }
-            Self::Railway => {
-                "Paste control-plane.env into the supertag-control-plane service's variables, add its TLS PEM variables, and use deploy/native/railway/control-plane.json as its config file. For collaboration surfaces, also paste gateway.env into a supertag-gateway service configured by deploy/native/railway/gateway.json (see deploy/native/README.md)."
-            }
-            Self::Render => {
-                "Set the hosted image digest in deploy/render/render.yaml and create the Blueprint; its database supplies SUPERTAG_DATABASE_URL. Render subdomains are global, so read the Control Plane's hostname on its service page; if it is not supertag-control-plane.onrender.com, issue the certificate for it and change the Gateway's --control-plane. Then add control-plane.env and the TLS PEM variables to supertag-control-plane, and, for Lark or webhook notifications, gateway.env, its connector settings, and its PEM variables to supertag-gateway, with its connector flags appended to its dockerCommand (see docs/guides/deploy-render.md)."
             }
             Self::Cloudflare => {
                 "Tag the hosted image as supertag-hosted:local, upload control-plane.env and the TLS PEM values as Worker secrets with `wrangler secret bulk`, then run `wrangler deploy` in deploy/cloudflare. For Lark, Slack Socket Mode, or webhook notifications, also upload gateway.env and the connector settings and set SUPERTAG_GATEWAY to on and SUPERTAG_GATEWAY_FLAGS in wrangler.json (see docs/guides/deploy-cloudflare.md)."
@@ -237,7 +202,7 @@ pub enum VerifyCommand {
 
 #[derive(Args)]
 #[command(
-    after_help = "Setup reads SUPERTAG_DATABASE_URL, SUPERTAG_GATEWAY_CREDENTIAL, SUPERTAG_OPERATOR_TOKEN, SUPERTAG_OPERATOR_PRINCIPAL, and, with --credential-vault vault, VAULT_* from the environment and prompts for missing required values (secrets are masked). Tokens that are not supplied are generated. Secrets are never accepted as flags or printed. Compose generates its own PostgreSQL password when SUPERTAG_DATABASE_URL is not set, and Render's Blueprint supplies the database URL itself. Cloudflare and Modal have no disk for the file credential vault, so they default to env. Setup never replaces an existing directory. Upload the files through your provider's secret controls; do not shell-source them."
+    after_help = "Setup reads SUPERTAG_DATABASE_URL, SUPERTAG_GATEWAY_CREDENTIAL, SUPERTAG_OPERATOR_TOKEN, SUPERTAG_OPERATOR_PRINCIPAL, and, with --credential-vault vault, VAULT_* from the environment and prompts for missing required values (secrets are masked). Tokens that are not supplied are generated. Secrets are never accepted as flags or printed. Compose generates its own PostgreSQL password when SUPERTAG_DATABASE_URL is not set. Cloudflare and Modal have no disk for the file credential vault, so they default to env. Setup never replaces an existing directory. Upload the files through your provider's secret controls; do not shell-source them."
 )]
 pub struct SetupArgs {
     platform: Platform,
@@ -291,7 +256,7 @@ pub struct CheckArgs {
 )]
 pub struct VerifyArgs {
     /// The Control Plane's public URL: an https://HOST origin for native gRPC, or a wss:// tunnel
-    /// URL behind a platform that forwards only HTTP (Render, Cloudflare, Modal).
+    /// URL behind a platform that forwards only HTTP (Cloudflare, Modal).
     url: String,
     /// Private env file that holds SUPERTAG_OPERATOR_TOKEN.
     #[arg(long)]
@@ -425,10 +390,6 @@ pub fn configure(
     };
     let mut postgres = None;
     let database = match (platform, supplied("SUPERTAG_DATABASE_URL")) {
-        (Platform::Render, Some(_)) => bail!(
-            "Render's Blueprint sets SUPERTAG_DATABASE_URL from its own database; unset it before running setup"
-        ),
-        (Platform::Render, None) => None,
         (_, Some(url)) => Some(url),
         // Compose runs its own PostgreSQL service; give it a generated password.
         (Platform::Compose, None) => {
@@ -563,11 +524,6 @@ pub fn validate(platform: Platform, files: &Files) -> Result<()> {
     let gateway = |key: &str| files.gateway.get(key).map(String::as_str);
 
     match control("SUPERTAG_DATABASE_URL") {
-        Some(_) if platform.database_from_platform() => issues.push(format!(
-            "{CONTROL_PLANE_FILE}: SUPERTAG_DATABASE_URL is set by the {} definition from its own database; remove it",
-            platform.name()
-        )),
-        None if platform.database_from_platform() => {}
         None => issues.push(format!("{CONTROL_PLANE_FILE}: Missing SUPERTAG_DATABASE_URL")),
         Some(url) if !postgres_url(url) => issues.push(format!(
             "{CONTROL_PLANE_FILE}: SUPERTAG_DATABASE_URL must be a PostgreSQL URL; hosted deployments require PostgreSQL"
@@ -846,8 +802,8 @@ fn origin(value: &str, scheme: &str, path_allowed: bool) -> bool {
         && (path_allowed || path.is_empty() || path == "/")
 }
 
-/// One `KEY=VALUE` per line. Values that need quoting are single-quoted, which Docker Compose,
-/// `fly secrets import`, and Railway all read literally. A single quote cannot appear inside
+/// One `KEY=VALUE` per line. Values that need quoting are single-quoted, which Docker Compose
+/// reads literally. A single quote cannot appear inside
 /// such a value, and the double-quoted form is never written because Compose expands `$` and
 /// backslash escapes inside it; nothing in a value is ever evaluated.
 pub fn serialize(environment: &Environment) -> Result<String> {
@@ -1319,14 +1275,10 @@ mod tests {
         configure(platform, &supplied(values), &mut refuse)
     }
 
-    /// The values each platform needs from the operator: a database URL unless the platform
-    /// supplies it. No platform needs HashiCorp Vault.
-    fn minimal(platform: Platform) -> Vec<(&'static str, &'static str)> {
-        let mut values = Vec::new();
-        if !platform.database_from_platform() {
-            values.push(("SUPERTAG_DATABASE_URL", DATABASE));
-        }
-        values
+    /// The values each platform needs from the operator: a database URL. No platform needs
+    /// HashiCorp Vault.
+    fn minimal(_platform: Platform) -> Vec<(&'static str, &'static str)> {
+        vec![("SUPERTAG_DATABASE_URL", DATABASE)]
     }
 
     #[test]
@@ -1335,7 +1287,7 @@ mod tests {
             let files = configured(platform, &minimal(platform))?;
             assert_eq!(
                 files.control_plane.get("SUPERTAG_DATABASE_URL").cloned(),
-                (!platform.database_from_platform()).then(|| DATABASE.to_owned()),
+                Some(DATABASE.to_owned()),
                 "{platform:?}"
             );
             // The deployment's Gateway is gateway:local: the Control Plane seeds the credential
@@ -1449,7 +1401,7 @@ mod tests {
 
     #[test]
     fn hosted_platforms_require_a_database_and_vault_values() {
-        for platform in [Platform::Fly, Platform::Railway] {
+        for platform in [Platform::Cloudflare, Platform::Modal] {
             let error = configured(platform, &[]).unwrap_err().to_string();
             assert_eq!(error, "Missing SUPERTAG_DATABASE_URL");
             let error = configured(
@@ -1464,7 +1416,7 @@ mod tests {
             assert_eq!(error, "Missing VAULT_ADDR");
         }
         let files = configured(
-            Platform::Fly,
+            Platform::Modal,
             &[
                 ("SUPERTAG_DATABASE_URL", DATABASE),
                 ("SUPERTAG_CREDENTIAL_VAULT", "vault"),
@@ -1479,29 +1431,6 @@ mod tests {
 
     #[test]
     fn http_only_platforms_take_the_database_and_vault_their_disks_allow() -> Result<()> {
-        // Render's Blueprint supplies the database URL, so setup refuses one and check refuses
-        // a file that names one.
-        let error = configured(Platform::Render, &[("SUPERTAG_DATABASE_URL", DATABASE)])
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("Render's Blueprint sets SUPERTAG_DATABASE_URL"),
-            "{error}"
-        );
-        assert!(!error.contains("private-password"), "{error}");
-        let mut files = configured(Platform::Render, &[])?;
-        assert_eq!(files.gateway["SUPERTAG_CREDENTIAL_VAULT"], "file");
-        files
-            .control_plane
-            .insert("SUPERTAG_DATABASE_URL".into(), DATABASE.into());
-        let error = validate(Platform::Render, &files).unwrap_err().to_string();
-        assert!(
-            error.contains("SUPERTAG_DATABASE_URL is set by the render definition"),
-            "{error}"
-        );
-        assert!(!error.contains("private-password"), "{error}");
-        // The same file set is valid where the operator supplies the database.
-        validate(Platform::Fly, &files)?;
         // Cloudflare and Modal default to their own secrets, take Vault when asked, and refuse
         // the file credential vault.
         for platform in [Platform::Cloudflare, Platform::Modal] {
@@ -1590,14 +1519,14 @@ mod tests {
             let mut values = vec![("SUPERTAG_DATABASE_URL", DATABASE)];
             values.retain(|(name, _)| *name != key);
             values.push((key, value));
-            let error = configured(Platform::Railway, &values)
+            let error = configured(Platform::Modal, &values)
                 .unwrap_err()
                 .to_string();
             assert!(error.contains(message), "{error}");
             assert!(!error.contains("private-"), "{error}");
         }
         let error = configured(
-            Platform::Fly,
+            Platform::Modal,
             &[
                 ("SUPERTAG_DATABASE_URL", DATABASE),
                 ("SUPERTAG_CREDENTIAL_VAULT", "vault"),
@@ -1611,7 +1540,7 @@ mod tests {
         assert!(!error.contains("private-"), "{error}");
         let issued = format!("stop_{}", "b".repeat(64));
         let error = configured(
-            Platform::Fly,
+            Platform::Modal,
             &[
                 ("SUPERTAG_DATABASE_URL", DATABASE),
                 ("SUPERTAG_OPERATOR_TOKEN", &issued),
@@ -1629,7 +1558,7 @@ mod tests {
     fn checks_keys_per_role_and_platform() -> Result<()> {
         let mut files = configured(Platform::Compose, &[("SUPERTAG_DATABASE_URL", DATABASE)])?;
         // A Compose file set is not a hosted one: hosted TLS comes from _PEM secrets.
-        let error = validate(Platform::Fly, &files).unwrap_err().to_string();
+        let error = validate(Platform::Modal, &files).unwrap_err().to_string();
         assert!(
             error.contains("SUPERTAG_TLS_CERT_FILE is set by the hosted entrypoint"),
             "{error}"
@@ -1652,7 +1581,7 @@ mod tests {
         ] {
             assert!(error.contains(expected), "{expected}: {error}");
         }
-        let mut files = configured(Platform::Fly, &[("SUPERTAG_DATABASE_URL", DATABASE)])?;
+        let mut files = configured(Platform::Modal, &[("SUPERTAG_DATABASE_URL", DATABASE)])?;
         files
             .operator
             .insert("SUPERTAG_OPERATOR_TOKEN".into(), "c".repeat(40));
@@ -1660,13 +1589,13 @@ mod tests {
             "SUPERTAG_BOOTSTRAP_GATEWAY_CREDENTIAL".into(),
             format!("stcr_{}", "d".repeat(64)),
         );
-        let error = validate(Platform::Fly, &files).unwrap_err().to_string();
+        let error = validate(Platform::Modal, &files).unwrap_err().to_string();
         assert!(error.contains(
             "SUPERTAG_GATEWAY_CREDENTIAL differs from the Control Plane's SUPERTAG_BOOTSTRAP_GATEWAY_CREDENTIAL"
         ));
         assert!(error.contains("operator.env: SUPERTAG_OPERATOR_TOKEN differs"));
         files.postgres = Some(Environment::new());
-        assert!(validate(Platform::Fly, &files).is_err());
+        assert!(validate(Platform::Modal, &files).is_err());
         Ok(())
     }
 
@@ -1831,10 +1760,10 @@ mod tests {
         assert!(!error.contains("private"), "{error}");
 
         // Only an env deployment is exported, and both services use env or neither does.
-        let fly = root.path().join("fly");
-        let mut files = configured(Platform::Fly, &minimal(Platform::Fly))?;
-        write_directory(&fly, &files)?;
-        let error = export_credentials(&fly).unwrap_err().to_string();
+        let compose = root.path().join("compose");
+        let mut files = configured(Platform::Compose, &minimal(Platform::Compose))?;
+        write_directory(&compose, &files)?;
+        let error = export_credentials(&compose).unwrap_err().to_string();
         assert!(
             error.contains("gateway.env sets the file credential vault"),
             "{error}"
@@ -1842,7 +1771,7 @@ mod tests {
         files
             .gateway
             .insert("SUPERTAG_CREDENTIAL_VAULT".into(), "env".into());
-        let error = validate(Platform::Fly, &files).unwrap_err().to_string();
+        let error = validate(Platform::Compose, &files).unwrap_err().to_string();
         for expected in [
             "must both set SUPERTAG_CREDENTIAL_VAULT=env, or neither",
             "gateway.env: SUPERTAG_GATEWAY_CREDENTIALS is required when SUPERTAG_CREDENTIAL_VAULT=env",
@@ -1851,7 +1780,7 @@ mod tests {
         }
         // A platform with a disk may read credentials from its environment too.
         let files = configured(
-            Platform::Fly,
+            Platform::Compose,
             &[
                 ("SUPERTAG_DATABASE_URL", DATABASE),
                 ("SUPERTAG_CREDENTIAL_VAULT", "env"),
@@ -1935,8 +1864,8 @@ mod tests {
                 "https://supertag.example.com",
             ),
             (
-                "wss://supertag-control-plane.onrender.com",
-                "wss://supertag-control-plane.onrender.com",
+                "wss://supertag.example.workers.dev",
+                "wss://supertag.example.workers.dev",
             ),
             (
                 "wss://workspace--supertag.modal.run/",
@@ -2183,40 +2112,12 @@ mod tests {
         let read = |path: &str| {
             fs::read_to_string(root.join(path)).unwrap_or_else(|error| panic!("{path}: {error}"))
         };
-        let fly_control = read("native/fly/control-plane.toml");
-        let fly_gateway = read("native/fly/gateway.toml");
-        let railway_control = read("native/railway/control-plane.json");
-        let railway_gateway = read("native/railway/gateway.json");
         let compose = read("compose.native.yaml");
         let ingress = read("compose.native.ingress.yaml");
         let postgres = read("compose.native.postgres.yaml");
         let entrypoint = read("docker/rust-hosted-entrypoint.sh");
         let dockerfile = read("docker/rust-service.Dockerfile");
 
-        let listen_control = format!("control-plane --listen [::]:{CONTROL_PLANE_PORT}");
-        let listen_gateway = format!("gateway --listen {GATEWAY_LISTEN}");
-        for (platform, control, gateway) in [
-            (Platform::Fly, &fly_control, &fly_gateway),
-            (Platform::Railway, &railway_control, &railway_gateway),
-        ] {
-            let upstream = format!("--control-plane {}", platform.gateway_upstream());
-            assert!(control.contains(&listen_control), "{platform:?}");
-            assert!(gateway.contains(&listen_gateway), "{platform:?}");
-            assert!(gateway.contains(&upstream), "{platform:?}");
-        }
-        // Fly: the Control Plane is public and passes raw TLS through; the Gateway has no
-        // public service.
-        assert!(fly_control.contains(&format!("internal_port = {CONTROL_PLANE_PORT}")));
-        assert!(fly_control.contains("handlers = []"));
-        assert!(!fly_control.contains("http_service") && !fly_control.contains("\"tls\""));
-        assert!(fly_control.contains(&format!("destination = \"{STATE_DIRECTORY}\"")));
-        assert!(!fly_gateway.contains("[[services]]") && !fly_gateway.contains("http_service"));
-        assert!(fly_gateway.contains(&format!("destination = \"{STATE_DIRECTORY}\"")));
-        // Railway: the start command replaces the image entrypoint, so it names it.
-        for definition in [&railway_control, &railway_gateway] {
-            assert!(definition.contains("/usr/local/bin/supertag-hosted-entrypoint"));
-            assert!(!definition.contains("healthcheckPath"));
-        }
         // The hosted entrypoint writes exactly the files setup and Compose name.
         for (key, name) in [
             ("TLS_CERT", "server.pem"),
@@ -2307,7 +2208,6 @@ mod tests {
         let read = |path: &str| {
             fs::read_to_string(root.join(path)).unwrap_or_else(|error| panic!("{path}: {error}"))
         };
-        let render = read("render/render.yaml");
         let wrangler: serde_json::Value =
             serde_json::from_str(&read("cloudflare/wrangler.json")).unwrap();
         let routing = read("cloudflare/src/routing.ts");
@@ -2324,53 +2224,6 @@ mod tests {
             "{hosted} control-plane --listen 127.0.0.1:{CONTROL_PLANE_PORT} --websocket-listen 0.0.0.0:{TUNNEL_PORT}"
         );
         let pair_command = format!("{hosted} pair 0.0.0.0:{TUNNEL_PORT}");
-
-        // Render: a web service on the tunnel port with the health route, PostgreSQL from the
-        // Blueprint, a state disk, and a Gateway worker dialing the public wss:// URL.
-        let commands: Vec<&str> = render
-            .lines()
-            .filter_map(|line| line.trim().strip_prefix("dockerCommand: "))
-            .collect();
-        assert_eq!(
-            commands,
-            [
-                control_plane.as_str(),
-                &format!(
-                    "{hosted} gateway --listen {GATEWAY_LISTEN} --control-plane {}",
-                    Platform::Render.gateway_upstream()
-                ),
-            ]
-        );
-        assert!(Platform::Render.gateway_upstream().starts_with("wss://"));
-        for expected in [
-            "type: web",
-            "type: worker",
-            "runtime: image",
-            "healthCheckPath: /healthz",
-            "- key: PORT\n        value: \"8080\"",
-            "property: connectionString",
-            "ipAllowList: []",
-        ] {
-            assert!(render.contains(expected), "{expected}");
-        }
-        assert_eq!(render.matches("healthCheckPath").count(), 1);
-        assert_eq!(render.matches("numInstances: 1").count(), 2);
-        assert_eq!(
-            render
-                .matches(&format!("mountPath: {STATE_DIRECTORY}"))
-                .count(),
-            2
-        );
-        assert!(
-            !render.contains("_CREDENTIAL")
-                && !render.contains("_TOKEN")
-                && !render.contains("_PEM")
-        );
-        assert_eq!(
-            render.matches("@sha256:").count(),
-            2,
-            "images are pinned by digest"
-        );
 
         // Cloudflare: one Container instance built from the hosted image, kept awake by cron,
         // running the Control Plane alone or the pair.
@@ -2396,7 +2249,7 @@ mod tests {
         assert_eq!(
             supertag_transport::HEALTH_PATH,
             "/healthz",
-            "the Worker, Render, and the listener name one health route"
+            "the Worker and the listener name one health route"
         );
         // A client cannot pick another container port.
         assert!(routing.contains("headers.delete(\"cf-container-target-port\")"));
@@ -2518,10 +2371,7 @@ mod tests {
         for platform in Platform::ALL {
             assert_eq!(
                 platform.tunnelled(),
-                matches!(
-                    platform,
-                    Platform::Render | Platform::Cloudflare | Platform::Modal
-                )
+                matches!(platform, Platform::Cloudflare | Platform::Modal)
             );
         }
     }

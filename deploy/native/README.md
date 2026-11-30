@@ -1,8 +1,8 @@
 # Native service deployments
 
-Definitions for the native SuperTag services: Docker Compose, Fly.io, and Railway here, and
-Render, Cloudflare, and Modal in [`../render/`](../render/README.md),
-[`../cloudflare/`](../cloudflare/README.md), and [`../modal/`](../modal/README.md).
+Definitions for the native SuperTag services: Docker Compose here, and
+Cloudflare and Modal in
+[`../cloudflare/`](../cloudflare/README.md) and [`../modal/`](../modal/README.md).
 
 A deployment runs these roles:
 
@@ -30,7 +30,7 @@ The Gateway runs collaboration surfaces: Slack, GitHub, Linear, Lark, and Micros
 reply delivery, and operator notifications. Deploy it only when you use a surface or notification.
 It runs only the connectors its flags name. Its webhook listeners are loopback only, so put a
 reverse proxy for them in the same container or host; Lark, Slack in Socket Mode, and webhook
-notifications connect outbound and need none. Render, Cloudflare, and Modal route no inbound
+notifications connect outbound and need none. Cloudflare and Modal route no inbound
 traffic to the Gateway, so there it serves only those outbound connectors. Its own gRPC listener
 serves only `supertag test notification`, on loopback inside its container. It holds no operator credential.
 
@@ -47,13 +47,10 @@ Gateway named `local`.
 | Platform | Definitions | Public Control Plane path | Gateway to Control Plane |
 | --- | --- | --- | --- |
 | Docker Compose | [`../compose.native.yaml`](../compose.native.yaml), [`../compose.native.postgres.yaml`](../compose.native.postgres.yaml), [`../compose.native.ingress.yaml`](../compose.native.ingress.yaml) | Published port on the Control Plane only | Internal Compose network, `control-plane:3434` |
-| Fly.io | [`fly/control-plane.toml`](fly/control-plane.toml), [`fly/gateway.toml`](fly/gateway.toml) | TCP service on 443 with `handlers = []` | 6PN, `supertag-control-plane.internal:3434` |
-| Railway | [`railway/control-plane.json`](railway/control-plane.json), [`railway/gateway.json`](railway/gateway.json) | TCP Proxy to port 3434 | Private network, `supertag-control-plane.railway.internal:3434` |
-| Render | [`../render/render.yaml`](../render/render.yaml) | Web service: the WebSocket tunnel on port 8080 | Background worker, through the public `wss://` URL |
 | Cloudflare | [`../cloudflare/`](../cloudflare/README.md): Worker, Wrangler configuration, container image | Worker forwarding the tunnel to one Container on port 8080 | Same container, `127.0.0.1:3434` |
 | Modal | [`../modal/app.py`](../modal/app.py), deployed by `supertag deploy` | Web endpoint forwarding the tunnel to port 8080 | Same container, `127.0.0.1:3434` |
 
-Render, Cloudflare, and Modal forward only HTTP, so their Control Plane serves the
+Cloudflare and Modal forward only HTTP, so their Control Plane serves the
 [WebSocket tunnel](#websocket-tunnel-for-http-only-platforms) and keeps native gRPC on loopback.
 Cloudflare and Modal give a deployment one container with no network to another, so the optional
 Gateway runs beside the Control Plane in it (see [One container](#one-container-cloudflare-and-modal)).
@@ -62,8 +59,8 @@ Gateway runs beside the Control Plane in it (see [One container](#one-container-
 
 ```sh
 export SUPERTAG_DATABASE_URL='postgresql://...'   # not needed for Compose
-supertag setup deployment fly --output supertag-deployment
-supertag check deployment fly --directory supertag-deployment
+supertag setup deployment compose --output supertag-deployment
+supertag check deployment compose --directory supertag-deployment
 # deploy, then:
 SUPERTAG_SERVER_CA_FILE=ca.pem supertag verify deployment https://supertag.example.com \
   --env-file supertag-deployment/operator.env --require-ready
@@ -175,7 +172,7 @@ the same way from the same directory, naming that target in place of `hosted`.
 
 ### Issue certificates from your own CA
 
-A platform hostname such as `*.onrender.com`, `*.workers.dev`, or `*.modal.run` cannot get a
+A platform hostname such as `*.workers.dev` or `*.modal.run` cannot get a
 publicly trusted certificate for SuperTag's inner TLS, so issue it from a CA you keep offline, and
 give that CA to every client as `SUPERTAG_SERVER_CA_FILE`. If you also require client
 certificates, the same CA can issue them.
@@ -225,45 +222,6 @@ directory. To also require client certificates, add `SUPERTAG_TLS_CLIENT_CA_FILE
 `control-plane.env`, and give every client, the Gateway included, a certificate (see
 [TLS files](#tls-files)). Without the ingress file nothing is published.
 
-## Fly.io
-
-Create the app `supertag-control-plane`, its volume `supertag_control_plane_state`, and a
-dedicated IPv4 address with `fly ips allocate-v4 --app supertag-control-plane` (and an IPv6
-address with `fly ips allocate-v6`). Port 443 is a raw TCP service (`handlers = []`), and Fly.io's
-shared IPv4 addresses route only HTTP and TLS-handler services, so without a dedicated IPv4 address
-Worker Hosts and operators on IPv4-only networks cannot reach it. Then:
-
-```sh
-supertag setup deployment fly --output supertag-deployment
-fly secrets import --app supertag-control-plane < supertag-deployment/control-plane.env
-fly secrets set --app supertag-control-plane SUPERTAG_TLS_CERT_PEM="$(cat control-plane.pem)" ...
-fly deploy --config deploy/native/fly/control-plane.toml --image IMAGE@sha256:DIGEST
-```
-
-For surfaces, create the app `supertag-gateway` in the same organization with the volume
-`supertag_gateway_state` and no public IP, then:
-
-```sh
-fly secrets import --app supertag-gateway < supertag-deployment/gateway.env
-fly deploy --config deploy/native/fly/gateway.toml --image IMAGE@sha256:DIGEST
-```
-
-Use the `hosted` image for both apps. Run one Machine per app. If you rename the Control Plane
-app, change `--control-plane` in `fly/gateway.toml` to match.
-
-## Railway
-
-Create a service from the `hosted` image named `supertag-control-plane`, set its config file to
-[`railway/control-plane.json`](railway/control-plane.json), paste `control-plane.env` into its
-variables, add its PEM variables, and attach a volume at `/var/lib/supertag`. Enable a TCP Proxy
-with target port 3434, and use the proxy's host and port as the Control Plane URL; its certificate
-must name that host or a custom domain that points to it. The definition's start command replaces
-the image entrypoint, so it names the entrypoint itself.
-
-For surfaces, add a `supertag-gateway` service in the same environment configured by
-[`railway/gateway.json`](railway/gateway.json), with `gateway.env` and a volume at
-`/var/lib/supertag`. It needs no public networking.
-
 ## Control Plane replicas
 
 Several Control Plane processes can share one PostgreSQL database. Replicas may start together:
@@ -282,15 +240,6 @@ Each Worker Host's Worklet, the program that connects the host, keeps its relay 
 replica, so only that replica relays the host's artifacts and Workspace deliveries; a read
 through another replica fails as if the host were offline. A SQLite
 database serves one Control Plane process; a second one on the same file refuses to start.
-
-## Render
-
-[`../render/render.yaml`](../render/render.yaml) is a Blueprint: a web service running the Control
-Plane with `--websocket-listen` on port 8080 (its `PORT`), a disk at `/var/lib/supertag`, Render
-PostgreSQL supplying `SUPERTAG_DATABASE_URL`, and an optional background worker
-running the Gateway, which dials `wss://supertag-control-plane.onrender.com`; append its connector
-flags to its `dockerCommand`, and change that URL if Render assigns the Control Plane another
-hostname. Render's health check probes `/healthz` on the tunnel listener. See the [Render guide](../../docs/guides/deploy-render.md).
 
 ## Cloudflare
 
@@ -371,7 +320,7 @@ Security does not depend on the platform's proxy:
 - The listener refuses any upgrade that carries an `Origin` header, so a web page open in a
   browser cannot reach a service through the tunnel. SuperTag's clients never send one.
 
-A platform-owned hostname such as `*.onrender.com` or `*.modal.run` cannot get a publicly
+A platform-owned hostname such as `*.workers.dev` or `*.modal.run` cannot get a publicly
 trusted certificate for SuperTag's inner TLS, so issue the service certificate from your own CA
 for that hostname and give every client that CA in `SUPERTAG_SERVER_CA_FILE`.
 
@@ -405,18 +354,3 @@ includes direct artifact transfer between Worker Hosts. A connection that a
 proxy or NAT drops without closing it therefore fails within about 20 seconds, and the caller
 reconnects, instead of waiting for a call's deadline. That is within the Control Plane's
 30-second execution lease, so a running Task survives the drop.
-
-## Rehearsal
-
-[`../../scripts/smoke_deployment_compose.py`](../../scripts/smoke_deployment_compose.py)
-rehearses this topology on disposable containers: setup's files, the published Control Plane with
-client certificates, the Gateway profile, two outbound Worker Hosts, a full restart, and every Fly
-and Railway service command in the `hosted` image. Fly.io and Railway themselves are not exercised.
-
-[`../../scripts/smoke_deployment_http_platforms.py`](../../scripts/smoke_deployment_http_platforms.py)
-rehearses the Render, Cloudflare, and Modal shapes behind an nginx edge that terminates TLS and
-forwards only WebSocket upgrades and `/healthz`, running the service commands read from their
-definitions in the `hosted` image: the platform health check, `verify deployment` over `wss://`, a
-Worker Host Task through the edge, Render's Gateway dialing the public `wss://` URL, and the
-one-container pair. Render, Cloudflare (Workers and `wrangler dev`), and Modal themselves are not
-exercised.

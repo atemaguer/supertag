@@ -1,7 +1,7 @@
 //! `supertag setup deployment`, `check deployment`, and `verify deployment` against the real
 //! service processes, configured from the files setup writes: a public TLS Control Plane, a
 //! Gateway that reaches it as a client, and two outbound Worker Hosts placed by label for a
-//! two-manager organization applied through the Control Plane; and the Render, Cloudflare, and
+//! two-manager organization applied through the Control Plane; and the Cloudflare and
 //! Modal file sets with the Control Plane behind a platform-style edge that terminates TLS and
 //! forwards only to the WebSocket tunnel listener.
 //!
@@ -371,7 +371,7 @@ async fn deploys_and_verifies_split_roles(database: String) -> Result<()> {
         &[
             "setup",
             "deployment",
-            "fly",
+            "modal",
             "--non-interactive",
             "--output",
             &path("hosted"),
@@ -404,7 +404,7 @@ async fn deploys_and_verifies_split_roles(database: String) -> Result<()> {
             .await?
             .contains("is valid")
     );
-    let refused = fail(check("fly", &output)).await?;
+    let refused = fail(check("modal", &output)).await?;
     assert!(
         refused.contains("set by the hosted entrypoint"),
         "{refused}"
@@ -795,7 +795,7 @@ database_tests! {
     deploys_and_verifies_behind_an_http_only_edge;
 }
 
-/// What Render, Cloudflare, and Modal put in front of a service: their edge terminates TLS with
+/// What Cloudflare and Modal put in front of a service: their edge terminates TLS with
 /// the platform's certificate and passes the decrypted HTTP/1.1 bytes to one container port,
 /// here the Control Plane's tunnel listener. It forwards nothing else.
 struct Edge {
@@ -909,38 +909,6 @@ async fn deploys_and_verifies_behind_an_http_only_edge(database: String) -> Resu
         )
     };
 
-    // Render: the Blueprint's database supplies the URL, so setup refuses one and writes none.
-    let render = root.join("render");
-    let refused = fail(setup(
-        "render",
-        &render,
-        &[("SUPERTAG_DATABASE_URL", setup_database.as_str())],
-    ))
-    .await?;
-    assert!(
-        refused.contains("Render's Blueprint sets SUPERTAG_DATABASE_URL"),
-        "{refused}"
-    );
-    assert!(!refused.contains(&setup_database) && !render.exists());
-    let message = succeed(setup("render", &render, &[])).await?;
-    for expected in [
-        "inside the WebSocket tunnel on container port 8080",
-        "/healthz",
-        "SUPERTAG_SERVER_CA_FILE",
-        "wss://supertag-control-plane.onrender.com",
-        "docs/guides/deploy-render.md",
-        "dockerCommand",
-    ] {
-        assert!(message.contains(expected), "{expected}: {message}");
-    }
-    assert!(!env_file(&render.join("control-plane.env"))?.contains_key("SUPERTAG_DATABASE_URL"));
-    succeed(check("render", &render)).await?;
-    let refused = fail(check("fly", &render)).await?;
-    assert!(
-        refused.contains("Missing SUPERTAG_DATABASE_URL"),
-        "{refused}"
-    );
-
     // Cloudflare and Modal have no disk for the file vault. By default the services read
     // credentials from the platform's own secrets, so setup needs no HashiCorp Vault; a file
     // set with the file vault is refused for them.
@@ -987,10 +955,10 @@ async fn deploys_and_verifies_behind_an_http_only_edge(database: String) -> Resu
         "vault"
     );
     succeed(check("modal", &vaulted)).await?;
-    let fly = root.join("fly");
-    succeed(setup("fly", &fly, &database_env)).await?;
+    let compose = root.join("compose");
+    succeed(setup("compose", &compose, &database_env)).await?;
     for platform in ["cloudflare", "modal"] {
-        let refused = fail(check(platform, &fly)).await?;
+        let refused = fail(check(platform, &compose)).await?;
         assert!(
             refused.contains("has no disk the file credential vault can rely on"),
             "{refused}"

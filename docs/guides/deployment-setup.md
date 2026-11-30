@@ -15,24 +15,23 @@ platforms or to deploy on Modal by hand.
 
 - The `supertag` CLI, from the release you deploy. See [Install SuperTag](../operations/install.md).
 - A platform from [Self-host SuperTag](self-hosting.md#1-choose-a-platform).
-- PostgreSQL, unless the platform is Compose, which runs its own, or Render, whose Blueprint
-  creates one.
+- PostgreSQL, unless the platform is Compose, which runs its own.
 
 ## 1. Prepare the files
 
 Supply the values you already have in the environment, then run setup for your platform:
-`compose`, `fly`, `railway`, `render`, `cloudflare`, or `modal`.
+`compose`, `cloudflare`, or `modal`.
 
 ```sh
 export SUPERTAG_DATABASE_URL='postgresql://supertag@db.example.com/supertag'
-supertag setup deployment fly --output supertag-deployment
+supertag setup deployment cloudflare --output supertag-deployment
 ```
 
 Setup reads these variables and prompts, masked, for a missing required value:
 
 | Variable | Use |
 | --- | --- |
-| `SUPERTAG_DATABASE_URL` | The Control Plane's PostgreSQL URL. Not for Render, whose Blueprint supplies it. Compose generates its own database when unset |
+| `SUPERTAG_DATABASE_URL` | The Control Plane's PostgreSQL URL. Compose generates its own database when unset |
 | `SUPERTAG_OPERATOR_TOKEN` | The admin Operator Token. Generated when unset |
 | `SUPERTAG_OPERATOR_PRINCIPAL` | The admin operator's name in the audit log |
 | `SUPERTAG_GATEWAY_CREDENTIAL` | The Gateway's credential. Generated when unset |
@@ -45,7 +44,7 @@ remote Workspaces, and S3 Volumes (`credential-vault` in
 | Value | The services read | Default on |
 | --- | --- | --- |
 | `env` | The platform's own secrets, as environment variables. No other service to run | Cloudflare and Modal, which have no disk for a credential file |
-| `file` | A private file on the service's disk | Compose, Fly.io, Railway, and Render |
+| `file` | A private file on the service's disk | Compose |
 | `vault` | HashiCorp Vault | Never; choose it for rotation without a redeploy, an audit trail, or access policy |
 
 [Credential vault backends](../reference/credential-storage.md#credential-vault-backends)
@@ -68,7 +67,7 @@ controls. Do not shell-source them.
 ## 2. Check the files
 
 ```sh
-supertag check deployment fly --directory supertag-deployment
+supertag check deployment cloudflare --directory supertag-deployment
 ```
 
 `check` validates the files without connecting. It refuses unknown keys, settings meant for
@@ -124,8 +123,7 @@ gives the format and its size limit.
 The Control Plane terminates its own TLS. Give it a certificate for its public host name and,
 when the certificate comes from your own certificate authority, give every client that authority.
 See [TLS files](../../deploy/native/README.md#tls-files). Then deploy with your platform's guide:
-[Self-host SuperTag](self-hosting.md#docker-compose) for Compose, or [Fly.io](deploy-fly.md),
-[Railway](deploy-railway.md), [Render](deploy-render.md), [Cloudflare](deploy-cloudflare.md), or
+[Self-host SuperTag](self-hosting.md#docker-compose) for Compose, or [Cloudflare](deploy-cloudflare.md) or
 [Modal](deploy-modal.md).
 
 The Control Plane creates and migrates its database schema when it starts.
@@ -137,7 +135,7 @@ supertag verify deployment https://supertag.example.com \
   --env-file supertag-deployment/operator.env
 ```
 
-Use the `wss://` URL on Render, Cloudflare, and Modal. Set `SUPERTAG_SERVER_CA_FILE` for a
+Use the `wss://` URL on Cloudflare and Modal. Set `SUPERTAG_SERVER_CA_FILE` for a
 certificate from your own CA, and `SUPERTAG_CLIENT_CERT_FILE` and `SUPERTAG_CLIENT_KEY_FILE` when
 the Control Plane requires client certificates.
 

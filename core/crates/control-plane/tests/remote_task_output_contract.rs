@@ -1,4 +1,4 @@
-//! A Task Attempt whose Workspace runs in a remote (E2B, Modal, or an operator's own) sandbox
+//! A Task Attempt whose Workspace runs in a remote (local-vm or an operator's own) sandbox
 //! keeps the files it leaves in its Task output directory, for Claude Code as for Cursor: the
 //! Worker Host commits them as the managed Task output.
 mod support;

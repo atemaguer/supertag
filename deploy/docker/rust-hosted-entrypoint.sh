@@ -1,7 +1,7 @@
 #!/bin/sh
 # Entrypoint of the hosted service image (target "hosted" in rust-service.Dockerfile) for
-# platforms that mount root-owned volumes and deliver TLS material as secrets (Fly.io, Railway,
-# Render, Cloudflare, and Modal).
+# platforms that mount root-owned volumes and deliver TLS material as secrets (Cloudflare
+# and Modal).
 #
 # As root, and only for these fixed paths, it:
 #   1. gives the persistent state mount /var/lib/supertag to the service user, and

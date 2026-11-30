@@ -1,6 +1,6 @@
 ---
 name: deploy-supertag
-description: Deploy an always-on SuperTag Control Plane for a team on Docker Compose, Fly.io, Railway, Render, Cloudflare, or Modal, with PostgreSQL, and connect Worker Hosts and teammates. Read when moving off a local single-user setup.
+description: Deploy an always-on SuperTag Control Plane for a team on Docker Compose, Cloudflare, or Modal, with PostgreSQL, and connect Worker Hosts and teammates. Read when moving off a local single-user setup.
 ---
 
 # Deploy SuperTag
@@ -27,13 +27,10 @@ Install the `supertag` CLI first; see [installation](../../docs/operations/insta
 | Platform | Clients connect with | Guide |
 | --- | --- | --- |
 | Docker Compose on a server | `https://` native gRPC | [Self-host SuperTag](../../docs/guides/self-hosting.md#docker-compose) |
-| Fly.io | `https://` through a raw TCP service | [Fly.io](../../docs/guides/deploy-fly.md) |
-| Railway | `https://` through a TCP Proxy | [Railway](../../docs/guides/deploy-railway.md) |
-| Render | `wss://` WebSocket tunnel | [Render](../../docs/guides/deploy-render.md) |
 | Cloudflare | `wss://` WebSocket tunnel | [Cloudflare](../../docs/guides/deploy-cloudflare.md) |
 | Modal | `wss://` WebSocket tunnel | [Modal](../../docs/guides/deploy-modal.md), with `supertag deploy` |
 
-Render, Cloudflare, and Modal forward only HTTP/1.1, so the Control Plane carries gRPC in a
+Cloudflare and Modal forward only HTTP/1.1, so the Control Plane carries gRPC in a
 WebSocket and runs its own TLS inside it. Their Gateway receives no inbound traffic, so it serves
 only Lark, Slack Socket Mode, and webhook notifications; webhook surfaces need a Gateway on
 another host. Every
@@ -78,9 +75,9 @@ supertag deploy
 The other platforms, and Modal by hand:
 
 ```sh
-export SUPERTAG_DATABASE_URL='postgresql://...'   # not for Compose or Render
-supertag setup deployment fly --output supertag-deployment
-supertag check deployment fly --directory supertag-deployment
+export SUPERTAG_DATABASE_URL='postgresql://...'   # not for Compose
+supertag setup deployment cloudflare --output supertag-deployment
+supertag check deployment cloudflare --directory supertag-deployment
 # deploy with the platform guide, then:
 supertag verify deployment https://supertag.example.com \
   --env-file supertag-deployment/operator.env
@@ -92,7 +89,7 @@ supertag verify deployment https://supertag.example.com \
   accepts a secret as a flag or prints one. Upload the files through the platform's secret
   controls; do not shell-source them.
 - **TLS.** The Control Plane needs a certificate for its public host name. Platform host names
-  such as `*.onrender.com` need a certificate from your own CA; clients then set
+  such as `*.workers.dev` need a certificate from your own CA; clients then set
   `SUPERTAG_SERVER_CA_FILE`. See [TLS files](../../deploy/native/README.md#tls-files).
 - **Data endpoint.** To carry Task Attempts' events and streamed text through the Gateway, set
   `SUPERTAG_DATA_ENDPOINT` on the Control Plane to the Gateway's `https://` or `wss://` URL, and
@@ -101,7 +98,7 @@ supertag verify deployment https://supertag.example.com \
   unreachable`. Unset, Workers send them to the Control Plane.
 - **Verification.** `verify deployment` checks gRPC health, that anonymous calls and invalid
   credentials are refused, and the operator token. `--require-ready` also requires a ready
-  Worker Host. Use the `wss://` URL on Render, Cloudflare, and Modal.
+  Worker Host. Use the `wss://` URL on Cloudflare and Modal.
 
 ## Connect operators and Worker Hosts
 

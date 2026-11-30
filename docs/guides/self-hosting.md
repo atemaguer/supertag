@@ -26,12 +26,11 @@ directories.
 
 - The `supertag` CLI on your machine; see [Install SuperTag](../operations/install.md).
 - A host name for the Control Plane and a TLS certificate that names it. A platform host name
-  such as `*.onrender.com` cannot carry a publicly trusted certificate for SuperTag's own TLS;
+  such as `*.workers.dev` cannot carry a publicly trusted certificate for SuperTag's own TLS;
   issue one from your own certificate authority as
   [Issue certificates from your own CA](../../deploy/native/README.md#issue-certificates-from-your-own-ca)
   shows.
-- PostgreSQL for every platform except Compose, which runs its own, and Render, whose Blueprint
-  creates one. Connect directly or through a session-mode pooler, with room for 9 connections
+- PostgreSQL for every platform except Compose, which runs its own. Connect directly or through a session-mode pooler, with room for 9 connections
   per Control Plane process; a transaction-mode pooler drops the settings and notifications the
   Control Plane relies on. See [Replicas](../operations/control-plane.md#replicas).
 - The container images: the `hosted` image for every platform except Compose, and the
@@ -45,13 +44,10 @@ directories.
 | Platform | How clients reach the Control Plane | Guide |
 | --- | --- | --- |
 | Docker Compose on your own server | Native gRPC on a published port | [Below](#docker-compose) |
-| Fly.io | Native gRPC through a raw TCP service | [Deploy on Fly.io](deploy-fly.md) |
-| Railway | Native gRPC through a TCP Proxy | [Deploy on Railway](deploy-railway.md) |
-| Render | The WebSocket tunnel, `wss://` | [Deploy on Render](deploy-render.md) |
 | Cloudflare | The WebSocket tunnel, `wss://` | [Deploy on Cloudflare](deploy-cloudflare.md) |
 | Modal | The WebSocket tunnel, `wss://` | [Deploy on Modal](deploy-modal.md), with one command: `supertag deploy` |
 
-Render, Cloudflare, and Modal terminate TLS at their edge and forward only HTTP/1.1. There the
+Cloudflare and Modal terminate TLS at their edge and forward only HTTP/1.1. There the
 Control Plane carries gRPC inside a WebSocket, the **tunnel**, and runs its own TLS end to end
 inside it, so the platform sees only ciphertext. Clients use the `wss://` URL wherever this page
 shows `https://`.
@@ -68,7 +64,7 @@ Every other platform shares one workflow. See [Configure a deployment](deploymen
 what each file holds.
 
 ```sh
-export SUPERTAG_DATABASE_URL='postgresql://supertag@db.example.com/supertag'  # not for Compose or Render
+export SUPERTAG_DATABASE_URL='postgresql://supertag@db.example.com/supertag'  # not for Compose
 supertag setup deployment compose --output supertag-deployment
 supertag check deployment compose --directory supertag-deployment
 ```

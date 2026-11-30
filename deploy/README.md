@@ -16,8 +16,7 @@ deploy/
   compose.native.yaml         Docker Compose: Control Plane, optional Gateway
   compose.native.postgres.yaml Compose overlay that runs PostgreSQL, without an external database
   compose.native.ingress.yaml Compose ingress overlay
-  native/                     Compose notes, Fly.io, and Railway
-  render/render.yaml          Render Blueprint (WebSocket tunnel)
+  native/                     Compose notes
   modal/app.py                Modal app (WebSocket tunnel) and pinned Modal client
   cloudflare/                 Tunnel Worker, Wrangler configuration, container image
   site/                       Redirects behind supertag.sh (the install script's short URL)
@@ -35,7 +34,7 @@ anonymous use, set the package visibility to Public in GitHub Packages and verif
 a machine without registry credentials. See the user guide for extending the image and
 configuring it on a Worker Host. [Run Cursor in a sandbox](../docs/guides/workers.md#run-cursor-in-a-sandbox)
 
-Set Render's Blueprint Path to `deploy/render/render.yaml`. Cloudflare tooling runs from
+Cloudflare tooling runs from
 `deploy/cloudflare` with its own `npm ci`. Test fixture images keep their Dockerfiles with their
 respective code.
 
@@ -44,14 +43,10 @@ respective code.
 | Target | Compute | Durable state | Start here |
 | --- | --- | --- | --- |
 | Docker Compose | Your own server | PostgreSQL and local volumes | [Native services](native/README.md) |
-| Fly.io | Control Plane and optional Gateway apps | PostgreSQL and attached volumes | [Native services](native/README.md) |
-| Railway | Control Plane and optional Gateway services | PostgreSQL and attached volumes | [Native services](native/README.md) |
-| Render | Control Plane web service, optional Gateway worker | PostgreSQL and attached disks | [Render](render/README.md) |
 | Modal | One always-on container | External PostgreSQL, a Modal Volume, and Modal secrets | [Modal](modal/README.md) |
 | Cloudflare | Worker plus one Container | External PostgreSQL and Worker secrets | [Cloudflare](cloudflare/README.md) |
 
-Hosting the Control Plane and supplying Worker Hosts are independent choices. Modal sandbox
-execution support does not require a Modal-hosted Control Plane. Render, Modal, and Cloudflare
+Hosting the Control Plane and supplying Worker Hosts are independent choices. Modal and Cloudflare
 run the native services from the `hosted` image by digest. Provider adapters own only
 provisioning, ingress, lifecycle, and configuration. Never bake deployment credentials into an
 image.
