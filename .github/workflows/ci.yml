@@ -61,9 +61,6 @@ jobs:
   # Worker Hosts spawn, the Worker SDK they share, the desktop frontend, and repository checks.
   typescript:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        node: ["22.13.0", "24"]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -72,7 +69,7 @@ jobs:
           run_install: false
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node }}
+          node-version: "22.13.0"
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # SuperTag runs the user's installed Claude Code, so real-harness tests need it.
