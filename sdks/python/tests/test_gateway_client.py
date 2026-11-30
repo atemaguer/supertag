@@ -249,8 +249,8 @@ async def test_gateway_clients_replay_task_and_stream_events(deployment):
         tags = client.operator.ListTags(runtime.ListTagsRequest(), timeout=3)
         assert not tags.tags
         with pytest.raises(grpc.RpcError) as missing:
-            client.artifact_publications.ListPublications(
-                artifacts.ListObjectiveArtifactApprovalsRequest(objective_id="unknown"), timeout=3
+            client.artifacts.Get(
+                artifacts.GetCapturedArtifactRequest(artifact_id="unknown"), timeout=3
             )
         assert missing.value.code() == grpc.StatusCode.NOT_FOUND
 

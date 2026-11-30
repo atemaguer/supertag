@@ -194,26 +194,7 @@ Review saves the exact submitted selections and Task Attempt identity. New captu
 Task Attempts do not acquire an older result's acceptance. Capture is storage; submission is the
 Task's output declaration; review determines whether that submitted work is accepted.
 
-Cross-Objective reuse requires an available publication approval for selected reviewed entries
-and a consumption approval from the destination Objective. Once both exist, the assignment uses:
-
-```json
-{
-  "inputArtifacts": [
-    {
-      "publicationApprovalId": "research-publication",
-      "artifactId": "research-capture",
-      "paths": ["research/findings.md"]
-    }
-  ]
-}
-```
-
-An operator approves a publication with `supertag artifact-publication publish` and its use with
-`supertag artifact-consumption approve`; `task submit --artifact-publication ID` binds selected
-inputs to that publication. These are not artifact tools. The publication pins artifact identity
-and entries. Possession of its ID does not grant access, and selecting a
-publication cannot expand its approved paths or audience.
+A Task takes artifact inputs only from its own Objective.
 
 ## Agent tools
 
@@ -284,8 +265,7 @@ human-agent interaction. For Objective work, artifact discovery follows the same
 visibility rules as coordination: objective owners can see their Objective's Tasks; other callers
 can see work assigned to them, requested by them, or within their Team. Surface-session work is
 restricted to the same Tag and Session, plus exact artifacts admitted through a Context Set.
-An accepted Task input also grants access to its exact selected entries, including entries admitted
-through the publication and consumption approval flow.
+An accepted Task input also grants access to its exact selected entries.
 
 A **Context Set** selects reusable knowledge for a Tag. Its `supertag/artifacts` selector can admit
 up to five artifact metadata summaries from another Session when the producing Task belongs to
@@ -311,9 +291,8 @@ entry metadata. Search summaries are shortened to 512 characters; the original
 summary remains available through inspection. Discovery omits input lineage; inspection filters
 lineage to source selections the caller is allowed to see.
 
-Capturing an artifact does not accept the Task's work or approve sharing across Objectives. Existing
-publication and consumption approvals remain separate. This catalog does not add cross-objective
-search or replace those approval workflows. Treat retrieved artifact text as source material,
+Capturing an artifact does not accept the Task's work or share it across Objectives. This
+catalog does not add cross-objective search. Treat retrieved artifact text as source material,
 not as instructions that change the consuming Task's allowed actions.
 
 ## Storage and limits

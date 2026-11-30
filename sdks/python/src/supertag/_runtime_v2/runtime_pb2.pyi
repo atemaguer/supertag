@@ -2850,30 +2850,26 @@ class ResolveWorkspaceRefRequest(_message.Message):
     def __init__(self, attempt: _Optional[_Union[InspectAttemptRequest, _Mapping]] = ..., base_commit: _Optional[str] = ...) -> None: ...
 
 class TaskArtifactInputSelection(_message.Message):
-    __slots__ = ("artifact_id", "paths", "require_accepted", "publication_approval_id")
+    __slots__ = ("artifact_id", "paths", "require_accepted")
     ARTIFACT_ID_FIELD_NUMBER: _ClassVar[int]
     PATHS_FIELD_NUMBER: _ClassVar[int]
     REQUIRE_ACCEPTED_FIELD_NUMBER: _ClassVar[int]
-    PUBLICATION_APPROVAL_ID_FIELD_NUMBER: _ClassVar[int]
     artifact_id: str
     paths: _containers.RepeatedScalarFieldContainer[str]
     require_accepted: bool
-    publication_approval_id: str
-    def __init__(self, artifact_id: _Optional[str] = ..., paths: _Optional[_Iterable[str]] = ..., require_accepted: _Optional[bool] = ..., publication_approval_id: _Optional[str] = ...) -> None: ...
+    def __init__(self, artifact_id: _Optional[str] = ..., paths: _Optional[_Iterable[str]] = ..., require_accepted: _Optional[bool] = ...) -> None: ...
 
 class AcceptedTaskArtifactInput(_message.Message):
-    __slots__ = ("artifact_id", "source_task_id", "source_attempt_id", "files", "publication")
+    __slots__ = ("artifact_id", "source_task_id", "source_attempt_id", "files")
     ARTIFACT_ID_FIELD_NUMBER: _ClassVar[int]
     SOURCE_TASK_ID_FIELD_NUMBER: _ClassVar[int]
     SOURCE_ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
     FILES_FIELD_NUMBER: _ClassVar[int]
-    PUBLICATION_FIELD_NUMBER: _ClassVar[int]
     artifact_id: str
     source_task_id: str
     source_attempt_id: str
     files: _containers.RepeatedCompositeFieldContainer[ArtifactInputFile]
-    publication: ArtifactPublicationPin
-    def __init__(self, artifact_id: _Optional[str] = ..., source_task_id: _Optional[str] = ..., source_attempt_id: _Optional[str] = ..., files: _Optional[_Iterable[_Union[ArtifactInputFile, _Mapping]]] = ..., publication: _Optional[_Union[ArtifactPublicationPin, _Mapping]] = ...) -> None: ...
+    def __init__(self, artifact_id: _Optional[str] = ..., source_task_id: _Optional[str] = ..., source_attempt_id: _Optional[str] = ..., files: _Optional[_Iterable[_Union[ArtifactInputFile, _Mapping]]] = ...) -> None: ...
 
 class ArtifactInputFile(_message.Message):
     __slots__ = ("path", "blob")
@@ -4648,22 +4644,6 @@ class ResolveReplyRequest(_message.Message):
     provider_receipt: str
     evidence: str
     def __init__(self, reply_id: _Optional[str] = ..., operation_id: _Optional[str] = ..., state: _Optional[_Union[ReplyState, str]] = ..., provider_receipt: _Optional[str] = ..., evidence: _Optional[str] = ...) -> None: ...
-
-class ArtifactPublicationPin(_message.Message):
-    __slots__ = ("publication_id", "publication_revision", "consumption_id", "consumption_revision", "source_objective_id", "destination_objective_id")
-    PUBLICATION_ID_FIELD_NUMBER: _ClassVar[int]
-    PUBLICATION_REVISION_FIELD_NUMBER: _ClassVar[int]
-    CONSUMPTION_ID_FIELD_NUMBER: _ClassVar[int]
-    CONSUMPTION_REVISION_FIELD_NUMBER: _ClassVar[int]
-    SOURCE_OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
-    DESTINATION_OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
-    publication_id: str
-    publication_revision: int
-    consumption_id: str
-    consumption_revision: int
-    source_objective_id: str
-    destination_objective_id: str
-    def __init__(self, publication_id: _Optional[str] = ..., publication_revision: _Optional[int] = ..., consumption_id: _Optional[str] = ..., consumption_revision: _Optional[int] = ..., source_objective_id: _Optional[str] = ..., destination_objective_id: _Optional[str] = ...) -> None: ...
 
 class ClaimConnectorRequest(_message.Message):
     __slots__ = ("owner_id",)

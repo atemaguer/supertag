@@ -36,9 +36,6 @@ pub(crate) fn normalize(
     }
     for input in &mut result {
         name("artifact ID", &input.artifact_id)?;
-        if let Some(id) = &input.publication_approval_id {
-            name("publication ID", id)?;
-        }
         if input.paths.is_empty() {
             return Err(invalid("Task artifact input requires selected file paths"));
         }
@@ -115,18 +112,7 @@ pub(crate) async fn accept_in(
     let mut total = 0_u64;
     let mut inputs = Vec::with_capacity(selections.len());
     for selection in selections {
-        let (artifact, publication) = if let Some(publication) = &selection.publication_approval_id
-        {
-            let (capture, pin) = crate::artifact_publications::resolve_selection_in(
-                tx,
-                &objective,
-                publication,
-                &selection.artifact_id,
-                &selection.paths,
-            )
-            .await?;
-            (capture, Some(pin))
-        } else {
+        let artifact = {
             let artifact = visible_in(tx, &task.task_id, &selection.artifact_id).await?;
             let producer = artifact
                 .summary
@@ -147,18 +133,13 @@ pub(crate) async fn accept_in(
                 return Err(unavailable());
             }
             if selection.require_accepted
-                && !crate::artifact_publications::accepted_in(
-                    tx,
-                    &selection.artifact_id,
-                    &selection.paths,
-                )
-                .await?
+                && !accepted_in(tx, &selection.artifact_id, &selection.paths).await?
             {
                 return Err(StoreError::FailedPrecondition(
                     "exact artifact review evidence is unavailable".into(),
                 ));
             }
-            (artifact, None)
+            artifact
         };
         let producer = artifact
             .summary
@@ -188,7 +169,6 @@ pub(crate) async fn accept_in(
             artifact_id: selection.artifact_id.clone(),
             source_task_id: producer.task_id.clone(),
             source_attempt_id: producer.attempt_id.clone(),
-            publication,
             files,
         });
     }
@@ -242,4 +222,43 @@ pub(crate) fn reserved_acquisition(
         return Err(StoreError::PermissionDenied);
     }
     Ok(())
+}
+
+/// What an operator's review of an Objective accepted or refused: the artifacts its owner's
+/// last successful turn submitted.
+#[derive(Message)]
+struct ReviewedSelections {
+    #[prost(message, repeated, tag = "1")]
+    selections: Vec<ArtifactSelection>,
+}
+pub(crate) async fn review_in(
+    tx: &mut Transaction<'_, Any>,
+    objective: &Objective,
+    principal: &str,
+    approved: bool,
+    now: i64,
+) -> Result<()> {
+    let row=sqlx::query("SELECT t.* FROM supertag_v2_tasks t JOIN supertag_v2_objective_tasks o ON o.task_id=t.task_id WHERE o.objective_id=$1 AND t.tag_id=$2 AND t.session_id=$3 AND o.kind<>'notice' ORDER BY t.accepted_order DESC LIMIT 1").bind(&objective.objective_id).bind(&objective.owner_tag_id).bind(&objective.session_id).fetch_optional(&mut **tx).await?;
+    if let Some(row) = row {
+        let task = crate::store::task_row(&row)?;
+        if task.state == TaskState::Succeeded as i32 && !task.artifacts.is_empty() {
+            let attempt = task.attempt_id.ok_or_else(unavailable)?;
+            sqlx::query("INSERT INTO supertag_v2_artifact_review_evidence(task_id,attempt_id,objective_id,objective_revision,approved,actor,recorded_at_ms,selections) VALUES($1,$2,$3,$4,$5,$6,$7,$8)").bind(&task.task_id).bind(attempt).bind(&objective.objective_id).bind(objective.revision as i64).bind(i64::from(approved)).bind(principal).bind(now).bind(ReviewedSelections{selections:task.artifacts}.encode_to_vec()).execute(&mut **tx).await?;
+        }
+    }
+    Ok(())
+}
+pub(crate) async fn accepted_in(
+    tx: &mut Transaction<'_, Any>,
+    artifact: &str,
+    paths: &[String],
+) -> Result<bool> {
+    let rows=sqlx::query("SELECT e.approved,e.selections FROM supertag_v2_artifact_review_evidence e JOIN supertag_v2_artifact_captures c ON c.task_id=e.task_id AND c.attempt_id=e.attempt_id WHERE c.artifact_id=$1 ORDER BY e.objective_revision DESC LIMIT 1").bind(artifact).fetch_optional(&mut **tx).await?;
+    let Some(row) = rows else { return Ok(false) };
+    let reviewed: ReviewedSelections = decode(&row.try_get::<Vec<u8>, _>("selections")?)?;
+    Ok(row.try_get::<i64, _>("approved")? == 1
+        && reviewed
+            .selections
+            .iter()
+            .any(|s| s.artifact_id == artifact && paths.iter().all(|p| s.paths.contains(p))))
 }

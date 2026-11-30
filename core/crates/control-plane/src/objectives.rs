@@ -1189,7 +1189,7 @@ pub(crate) async fn review_in(
     if record.value.status != ObjectiveStatus::ReadyForReview as i32 {
         return Err(refused("the Objective must be ready for review"));
     }
-    crate::artifact_publications::review_in(tx, &record.value, principal, input.approved, now_ms)
+    crate::task_artifact_inputs::review_in(tx, &record.value, principal, input.approved, now_ms)
         .await?;
     if input.approved {
         // Approval accepts the owner's assessment as it stands (TS `approveObjective`);

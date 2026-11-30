@@ -13,68 +13,66 @@ edit by hand: change the command's help, then rerun that test with
 Usage: supertag [OPTIONS] [COMMAND]
 
 Commands:
-  init                  Set up SuperTag on this machine for the git repository in the current directory
-  up                    Start local services or configured Worker Hosts in the background and return when ready
-  tui                   Open the terminal UI; plain supertag opens it too
-  message               Send a message to your conversation with a Tag and print its reply
-  status                Show Worker Hosts, Tags, unfinished Objectives, and the operator inbox
-  ps                    List this machine's SuperTag services and the Workers each Worklet runs
-  logs                  Print this machine's service logs
-  down                  Stop this machine's SuperTag services, draining local Worker Hosts first
-  health                Check a public or private gRPC service using the configured TLS trust
-  setup                 Prepare a deployment of the Control Plane and Gateway, or connect a collaboration surface account
-  check                 Validate a deployment's configuration without connecting
-  verify                Check a running deployment through its public Control Plane endpoint
-  deploy                Deploy the Control Plane and its optional Gateway from supertag-deploy.yaml, wait until it is healthy, and print its URL
-  diff                  Preview an organization manifest through the Control Plane
-  apply                 Apply an organization manifest through the Control Plane
-  workspace             Add local git repositories as Workspaces, declare remote Workspaces on any git server and their Workspace Credentials, and check them
-  reply                 Resolve uncertain connector replies from provider evidence
-  role                  Define reusable Roles: purpose, instructions, Permission Sets, and Context Sets
-  role-assignment       Assign Roles to Tags and deactivate assignments
-  permission-set        Define reusable Permission Sets and apply them at surface locations
-  context-set           Define reusable Context Sets and apply them at surface locations
-  surface-account       Record verified connector accounts for surface policy
-  surface-location      Bind a connector account's locations to a Tag and its policy
-  host                  Enroll, drain, resume, and revoke Worker Hosts, and rotate their credentials
-  placement             Choose which labelled Worker Hosts run a Tag, and explain waiting Tasks
-  question              Answer questions Objective Tasks ask the operator
-  approval              Approve or deny actions waiting on an operator, or on you for your own personal Tag
-  mcp                   List this host's catalog MCP servers and log in to OAuth servers
-  mailbox-grant         Manage permission to send direct messages between Tags
-  operator-token        Issue, rotate, and revoke named Operator Tokens. Admin operator token only
-  audit                 List recorded operator changes, newest first, with actor, action, target, and outcome
-  team                  Manage Teams and read their Workstream posts
-  sign-in               Check that a harness's Worker Host credentials work, and say how to sign in when not
-  version               Print this CLI's version and the version of the running local services
-  update                Install the latest SuperTag release, or the one --version names, and restart the local services on it
-  config                Print the resolved supertag.yaml that supertag up runs
-  control-plane         Run the Control Plane: the public API for operator clients, Worker Hosts, and Gateways, and the service that stores work and schedules execution
-  gateway               Run a Gateway: the endpoint clients and operators connect to, which forwards their calls to the Control Plane, and collaboration surface webhooks and connections, reply delivery, and operator notifications as gateway:NAME. Or enroll, revoke, and rotate the credentials of Gateways
-  worklet               Run this Worker Host's Worklet, which connects the host and runs accepted Tasks
-  client                Revoke client devices and rotate their credentials
-  auth-key              Create and revoke Auth Keys that enroll Worker Hosts and Gateways
-  user                  Admit people as Users: one invite key joins all of a User's devices and Worker Hosts
-  connect               Save a Gateway under a name for `--gateway NAME`. Reads one secret from SUPERTAG_OPERATOR_TOKEN, or from standard input when that is not set, with a masked prompt in a terminal: an operator token is checked and saved; a User's invite key (stak_...) enrolls this device as client:NAME and saves only the resulting credential
-  disconnect            Forget a Gateway saved with `supertag connect`: remove it and its credential from this device. Its enrolled client stays until an operator revokes it. A Gateway saved in the desktop app is removed there
-  tag                   Set up and retire Tags
-  task                  Submit, cancel, and steer Tasks, and read their events, usage, and published results
-  artifact-publication  Publish completed artifact files for named destination Objectives, and withdraw them
-  artifact-consumption  Approve and withdraw a destination Objective's use of a publication
-  volume                Register Volumes and copy immutable artifact files into explicitly mapped storage
-  workspace-volume      Register a Volume whose files Tasks receive as Workspace copies
-  session               Close a Work Session so it no longer counts toward its Tag's limit
-  schedule              Wake a Tag later in your conversation with it, or pause and resume a Schedule
-  input                 Resolve a message whose delivery to a running Task is uncertain
-  test                  Check operator settings by sending a sample
-  spend                 Report recorded spend by Objective, Tag, or day
-  metrics               Read an operational snapshot: resource and Task counts, usage, Worker Host capacity, Mailbox and reply backlogs, and how Tags' memory is used on this machine's Worker Hosts
-  get                   Read one resource by kind and ID, or list a kind, as JSON
-  describe              Describe one resource in readable text
-  delete                Delete one resource by kind and ID
-  watch                 Stream change notices, reconnecting from the last resume token
-  objective             Manage an Objective and inspect its owner's work
-  help                  Print this message or the help of the given subcommand(s)
+  init              Set up SuperTag on this machine for the git repository in the current directory
+  up                Start local services or configured Worker Hosts in the background and return when ready
+  tui               Open the terminal UI; plain supertag opens it too
+  message           Send a message to your conversation with a Tag and print its reply
+  status            Show Worker Hosts, Tags, unfinished Objectives, and the operator inbox
+  ps                List this machine's SuperTag services and the Workers each Worklet runs
+  logs              Print this machine's service logs
+  down              Stop this machine's SuperTag services, draining local Worker Hosts first
+  health            Check a public or private gRPC service using the configured TLS trust
+  setup             Prepare a deployment of the Control Plane and Gateway, or connect a collaboration surface account
+  check             Validate a deployment's configuration without connecting
+  verify            Check a running deployment through its public Control Plane endpoint
+  deploy            Deploy the Control Plane and its optional Gateway from supertag-deploy.yaml, wait until it is healthy, and print its URL
+  diff              Preview an organization manifest through the Control Plane
+  apply             Apply an organization manifest through the Control Plane
+  workspace         Add local git repositories as Workspaces, declare remote Workspaces on any git server and their Workspace Credentials, and check them
+  reply             Resolve uncertain connector replies from provider evidence
+  role              Define reusable Roles: purpose, instructions, Permission Sets, and Context Sets
+  role-assignment   Assign Roles to Tags and deactivate assignments
+  permission-set    Define reusable Permission Sets and apply them at surface locations
+  context-set       Define reusable Context Sets and apply them at surface locations
+  surface-account   Record verified connector accounts for surface policy
+  surface-location  Bind a connector account's locations to a Tag and its policy
+  host              Enroll, drain, resume, and revoke Worker Hosts, and rotate their credentials
+  placement         Choose which labelled Worker Hosts run a Tag, and explain waiting Tasks
+  question          Answer questions Objective Tasks ask the operator
+  approval          Approve or deny actions waiting on an operator, or on you for your own personal Tag
+  mcp               List this host's catalog MCP servers and log in to OAuth servers
+  mailbox-grant     Manage permission to send direct messages between Tags
+  operator-token    Issue, rotate, and revoke named Operator Tokens. Admin operator token only
+  audit             List recorded operator changes, newest first, with actor, action, target, and outcome
+  team              Manage Teams and read their Workstream posts
+  sign-in           Check that a harness's Worker Host credentials work, and say how to sign in when not
+  version           Print this CLI's version and the version of the running local services
+  update            Install the latest SuperTag release, or the one --version names, and restart the local services on it
+  config            Print the resolved supertag.yaml that supertag up runs
+  control-plane     Run the Control Plane: the public API for operator clients, Worker Hosts, and Gateways, and the service that stores work and schedules execution
+  gateway           Run a Gateway: the endpoint clients and operators connect to, which forwards their calls to the Control Plane, and collaboration surface webhooks and connections, reply delivery, and operator notifications as gateway:NAME. Or enroll, revoke, and rotate the credentials of Gateways
+  worklet           Run this Worker Host's Worklet, which connects the host and runs accepted Tasks
+  client            Revoke client devices and rotate their credentials
+  auth-key          Create and revoke Auth Keys that enroll Worker Hosts and Gateways
+  user              Admit people as Users: one invite key joins all of a User's devices and Worker Hosts
+  connect           Save a Gateway under a name for `--gateway NAME`. Reads one secret from SUPERTAG_OPERATOR_TOKEN, or from standard input when that is not set, with a masked prompt in a terminal: an operator token is checked and saved; a User's invite key (stak_...) enrolls this device as client:NAME and saves only the resulting credential
+  disconnect        Forget a Gateway saved with `supertag connect`: remove it and its credential from this device. Its enrolled client stays until an operator revokes it. A Gateway saved in the desktop app is removed there
+  tag               Set up and retire Tags
+  task              Submit, cancel, and steer Tasks, and read their events, usage, and published results
+  volume            Register Volumes and copy immutable artifact files into explicitly mapped storage
+  workspace-volume  Register a Volume whose files Tasks receive as Workspace copies
+  session           Close a Work Session so it no longer counts toward its Tag's limit
+  schedule          Wake a Tag later in your conversation with it, or pause and resume a Schedule
+  input             Resolve a message whose delivery to a running Task is uncertain
+  test              Check operator settings by sending a sample
+  spend             Report recorded spend by Objective, Tag, or day
+  metrics           Read an operational snapshot: resource and Task counts, usage, Worker Host capacity, Mailbox and reply backlogs, and how Tags' memory is used on this machine's Worker Hosts
+  get               Read one resource by kind and ID, or list a kind, as JSON
+  describe          Describe one resource in readable text
+  delete            Delete one resource by kind and ID
+  watch             Stream change notices, reconnecting from the last resume token
+  objective         Manage an Objective and inspect its owner's work
+  help              Print this message or the help of the given subcommand(s)
 
 Options:
       --gateway <URL|NAME>  Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app, for the operator command that follows, or for the terminal UI when no command follows
@@ -3154,8 +3152,6 @@ Options:
           Read declared output requirements from a JSON file
       --artifact-input <ARTIFACT_ID:PATH>
           Include one submitted artifact file from the same Objective. Repeat for more files
-      --artifact-publication <ARTIFACT_PUBLICATION>
-          Bind selected artifact inputs to this explicit publication approval
   -h, --help
           Print help
 ```
@@ -3268,177 +3264,6 @@ Options:
           Confirm that no process of this Attempt is still running
       --operation-id <OPERATION_ID>
           Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
-  -h, --help
-          Print help
-```
-
-## `supertag artifact-publication`
-
-```text
-Publish completed artifact files for named destination Objectives, and withdraw them
-
-Usage: supertag artifact-publication [OPTIONS] <COMMAND>
-
-Commands:
-  publish   Approve selected completed output for named destination Objectives
-  withdraw  Withdraw a publication at its exact revision, so later Tasks cannot use it
-  audit     List the recorded events for one publication
-  help      Print this message or the help of the given subcommand(s)
-
-Options:
-      --gateway <URL|NAME>
-          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
-      --state-directory <STATE_DIRECTORY>
-          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
-  -h, --help
-          Print help
-```
-
-## `supertag artifact-publication publish`
-
-```text
-Approve selected completed output for named destination Objectives
-
-Usage: supertag artifact-publication publish [OPTIONS] --path <PATH> --audience <AUDIENCE> <PUBLICATION_ID> <ARTIFACT_ID>
-
-Arguments:
-  <PUBLICATION_ID>  
-  <ARTIFACT_ID>     
-
-Options:
-      --gateway <URL|NAME>
-          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
-      --path <PATH>
-          File in the artifact to publish. Repeat for each file
-      --audience <AUDIENCE>
-          Destination Objective ID that may use the files. Repeat for each Objective
-      --state-directory <STATE_DIRECTORY>
-          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
-      --supersedes <SUPERSEDES>
-          Earlier publication that this one replaces
-  -h, --help
-          Print help
-```
-
-## `supertag artifact-publication withdraw`
-
-```text
-Withdraw a publication at its exact revision, so later Tasks cannot use it
-
-Usage: supertag artifact-publication withdraw [OPTIONS] --expected-revision <EXPECTED_REVISION> <PUBLICATION_ID>
-
-Arguments:
-  <PUBLICATION_ID>  
-
-Options:
-      --expected-revision <EXPECTED_REVISION>
-          The revision you last read. The change is refused when the resource has changed since
-      --gateway <URL|NAME>
-          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
-      --state-directory <STATE_DIRECTORY>
-          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
-  -h, --help
-          Print help
-```
-
-## `supertag artifact-publication audit`
-
-```text
-List the recorded events for one publication
-
-Usage: supertag artifact-publication audit [OPTIONS] <PUBLICATION_ID>
-
-Arguments:
-  <PUBLICATION_ID>  
-
-Options:
-      --gateway <URL|NAME>
-          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
-      --state-directory <STATE_DIRECTORY>
-          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
-  -h, --help
-          Print help
-```
-
-## `supertag artifact-consumption`
-
-```text
-Approve and withdraw a destination Objective's use of a publication
-
-Usage: supertag artifact-consumption [OPTIONS] <COMMAND>
-
-Commands:
-  approve   Approve consumption by a destination already in the publication audience
-  withdraw  Withdraw a consumption approval at its exact revision
-  audit     List the recorded events for one consumption approval
-  help      Print this message or the help of the given subcommand(s)
-
-Options:
-      --gateway <URL|NAME>
-          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
-      --state-directory <STATE_DIRECTORY>
-          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
-  -h, --help
-          Print help
-```
-
-## `supertag artifact-consumption approve`
-
-```text
-Approve consumption by a destination already in the publication audience
-
-Usage: supertag artifact-consumption approve [OPTIONS] <CONSUMPTION_ID> <PUBLICATION_ID> <OBJECTIVE_ID>
-
-Arguments:
-  <CONSUMPTION_ID>  
-  <PUBLICATION_ID>  
-  <OBJECTIVE_ID>    
-
-Options:
-      --gateway <URL|NAME>
-          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
-      --state-directory <STATE_DIRECTORY>
-          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
-  -h, --help
-          Print help
-```
-
-## `supertag artifact-consumption withdraw`
-
-```text
-Withdraw a consumption approval at its exact revision
-
-Usage: supertag artifact-consumption withdraw [OPTIONS] --expected-revision <EXPECTED_REVISION> <CONSUMPTION_ID>
-
-Arguments:
-  <CONSUMPTION_ID>  
-
-Options:
-      --expected-revision <EXPECTED_REVISION>
-          The revision you last read. The change is refused when the resource has changed since
-      --gateway <URL|NAME>
-          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
-      --state-directory <STATE_DIRECTORY>
-          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
-  -h, --help
-          Print help
-```
-
-## `supertag artifact-consumption audit`
-
-```text
-List the recorded events for one consumption approval
-
-Usage: supertag artifact-consumption audit [OPTIONS] <CONSUMPTION_ID>
-
-Arguments:
-  <CONSUMPTION_ID>  
-
-Options:
-      --gateway <URL|NAME>
-          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
-      --state-directory <STATE_DIRECTORY>
-          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
   -h, --help
           Print help
 ```
@@ -3872,42 +3697,40 @@ Read one resource by kind and ID, or list a kind, as JSON
 Usage: supertag get [OPTIONS] <COMMAND>
 
 Commands:
-  tag                   Read a Tag by its permanent ID, including after retirement, or list active Tags [alias: tags]
-  task                  Read a Task, or list recent Tasks, newest first [alias: tasks]
-  objective             Read one Objective, or list Objectives [alias: objectives]
-  team                  Read one Team by ID or name, or list Teams, optionally for one member Tag [alias: teams]
-  host                  Read one Worker Host, or list Worker Hosts and their readiness [alias: hosts]
-  gateway               Read one enrolled Gateway, or list them, revoked ones included [alias: gateways]
-  client                Read one enrolled client device, or list them, revoked ones included [alias: clients]
-  session               Read one Work Session, its latest Task, and its report, or list the Work Sessions started from a parent Session [alias: sessions]
-  role                  Read a Role by ID or name, or list Roles [alias: roles]
-  permission-set        Read a Permission Set by ID or name, or list Permission Sets [alias: permission-sets]
-  context-set           Read a Context Set by ID or name, or list Context Sets [alias: context-sets]
-  volume                Read one Volume, or list registered Volumes [alias: volumes]
-  volume-copy           Read one recorded artifact copy, or list them newest first, optionally for one Volume [alias: volume-copies]
-  workspace-volume      Read one Workspace data Volume [alias: workspace-volumes]
-  workspace             Read one remote Workspace, or list them [alias: workspaces]
-  auth-key              Read one Auth Key without its secret, or list Auth Keys, revoked, expired and used ones included [alias: auth-keys]
-  user                  Read one User, or list Users: the people admitted to the Control Plane [alias: users]
-  operator-token        Read one Operator Token without its secret, or list them. Admin operator token only [alias: operator-tokens]
-  artifact              Read an artifact's provenance and exact file manifest, or list the artifacts a Task captured [alias: artifacts]
-  artifact-publication  Read one artifact publication, or list those approved from an Objective [alias: artifact-publications]
-  artifact-consumption  Read one consumption approval, or list those for a destination Objective [alias: artifact-consumptions]
-  landing               Read where one Session's changes landed on a remote Workspace, or list landings [alias: landings]
-  reply                 Read a connector reply, its delivery status, and its audit history, or list replies [alias: replies]
-  input                 Read the delivery status and fallback Task of a message sent to a running Task [alias: inputs]
-  surface-account       Read one verified connector account, or list them [alias: surface-accounts]
-  surface-location      Read one surface location's Tag and policy, or list locations [alias: surface-locations]
-  role-assignment       List Role assignments [alias: role-assignments]
-  mailbox-grant         List the incoming and outgoing direct message grants of a Tag [alias: mailbox-grants]
-  message               List the messages sent to or from a Tag [alias: messages]
-  workstream-post       List a Team's newest Workstream posts, or those after a sequence [alias: workstream-posts]
-  approval              Read the action, resource, and exact arguments an approval requests, or list approval history [alias: approvals]
-  question              Read the full question an Objective Task asked [alias: questions]
-  inbox-item            List the questions and work waiting for an operator [alias: inbox-items]
-  schedule              Read one Schedule: its next time, recurrence, missed occurrences, and latest turn, or list the Schedules that have not finished [alias: schedules]
-  memory                Read one of a Tag's memories, or list them: what its harness keeps itself (such as Claude Code's auto-memory), read from the Worker Hosts on this machine, and what Work Sessions proposed for its daily review. Each is shared or private to one person's conversation [alias: memories]
-  help                  Print this message or the help of the given subcommand(s)
+  tag               Read a Tag by its permanent ID, including after retirement, or list active Tags [alias: tags]
+  task              Read a Task, or list recent Tasks, newest first [alias: tasks]
+  objective         Read one Objective, or list Objectives [alias: objectives]
+  team              Read one Team by ID or name, or list Teams, optionally for one member Tag [alias: teams]
+  host              Read one Worker Host, or list Worker Hosts and their readiness [alias: hosts]
+  gateway           Read one enrolled Gateway, or list them, revoked ones included [alias: gateways]
+  client            Read one enrolled client device, or list them, revoked ones included [alias: clients]
+  session           Read one Work Session, its latest Task, and its report, or list the Work Sessions started from a parent Session [alias: sessions]
+  role              Read a Role by ID or name, or list Roles [alias: roles]
+  permission-set    Read a Permission Set by ID or name, or list Permission Sets [alias: permission-sets]
+  context-set       Read a Context Set by ID or name, or list Context Sets [alias: context-sets]
+  volume            Read one Volume, or list registered Volumes [alias: volumes]
+  volume-copy       Read one recorded artifact copy, or list them newest first, optionally for one Volume [alias: volume-copies]
+  workspace-volume  Read one Workspace data Volume [alias: workspace-volumes]
+  workspace         Read one remote Workspace, or list them [alias: workspaces]
+  auth-key          Read one Auth Key without its secret, or list Auth Keys, revoked, expired and used ones included [alias: auth-keys]
+  user              Read one User, or list Users: the people admitted to the Control Plane [alias: users]
+  operator-token    Read one Operator Token without its secret, or list them. Admin operator token only [alias: operator-tokens]
+  artifact          Read an artifact's provenance and exact file manifest, or list the artifacts a Task captured [alias: artifacts]
+  landing           Read where one Session's changes landed on a remote Workspace, or list landings [alias: landings]
+  reply             Read a connector reply, its delivery status, and its audit history, or list replies [alias: replies]
+  input             Read the delivery status and fallback Task of a message sent to a running Task [alias: inputs]
+  surface-account   Read one verified connector account, or list them [alias: surface-accounts]
+  surface-location  Read one surface location's Tag and policy, or list locations [alias: surface-locations]
+  role-assignment   List Role assignments [alias: role-assignments]
+  mailbox-grant     List the incoming and outgoing direct message grants of a Tag [alias: mailbox-grants]
+  message           List the messages sent to or from a Tag [alias: messages]
+  workstream-post   List a Team's newest Workstream posts, or those after a sequence [alias: workstream-posts]
+  approval          Read the action, resource, and exact arguments an approval requests, or list approval history [alias: approvals]
+  question          Read the full question an Objective Task asked [alias: questions]
+  inbox-item        List the questions and work waiting for an operator [alias: inbox-items]
+  schedule          Read one Schedule: its next time, recurrence, missed occurrences, and latest turn, or list the Schedules that have not finished [alias: schedules]
+  memory            Read one of a Tag's memories, or list them: what its harness keeps itself (such as Claude Code's auto-memory), read from the Worker Hosts on this machine, and what Work Sessions proposed for its daily review. Each is shared or private to one person's conversation [alias: memories]
+  help              Print this message or the help of the given subcommand(s)
 
 Options:
       --gateway <URL|NAME>
@@ -4371,56 +4194,6 @@ Options:
           Print help
 ```
 
-## `supertag get artifact-publication`
-
-```text
-Read one artifact publication, or list those approved from an Objective
-
-Usage: supertag get artifact-publication [OPTIONS] [ID]
-
-Arguments:
-  [ID]  Publication ID. Omit to list with --objective
-
-Options:
-      --gateway <URL|NAME>
-          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
-      --objective <OBJECTIVE>
-          Objective whose approvals to list
-      --limit <LIMIT>
-          Most entries to return on one page [default: 30]
-      --state-directory <STATE_DIRECTORY>
-          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
-      --before-order <BEFORE_ORDER>
-          Continue from the next_before_order the previous page returned [default: 0]
-  -h, --help
-          Print help
-```
-
-## `supertag get artifact-consumption`
-
-```text
-Read one consumption approval, or list those for a destination Objective
-
-Usage: supertag get artifact-consumption [OPTIONS] [ID]
-
-Arguments:
-  [ID]  Consumption ID. Omit to list with --objective
-
-Options:
-      --gateway <URL|NAME>
-          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
-      --objective <OBJECTIVE>
-          Objective whose approvals to list
-      --limit <LIMIT>
-          Most entries to return on one page [default: 30]
-      --state-directory <STATE_DIRECTORY>
-          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
-      --before-order <BEFORE_ORDER>
-          Continue from the next_before_order the previous page returned [default: 0]
-  -h, --help
-          Print help
-```
-
 ## `supertag get landing`
 
 ```text
@@ -4760,7 +4533,7 @@ Describe one resource in readable text
 Usage: supertag describe [OPTIONS] <KIND> <ID>
 
 Arguments:
-  <KIND>  The kind of resource. Only kinds read by ID can be described [possible values: tag, task, objective, team, host, gateway, client, session, role, permission-set, context-set, volume, volume-copy, workspace-volume, workspace, auth-key, user, operator-token, artifact, artifact-publication, artifact-consumption, landing, reply, input, surface-account, surface-location, approval, question, schedule, memory]
+  <KIND>  The kind of resource. Only kinds read by ID can be described [possible values: tag, task, objective, team, host, gateway, client, session, role, permission-set, context-set, volume, volume-copy, workspace-volume, workspace, auth-key, user, operator-token, artifact, landing, reply, input, surface-account, surface-location, approval, question, schedule, memory]
   <ID>    The resource's ID or name
 
 Options:

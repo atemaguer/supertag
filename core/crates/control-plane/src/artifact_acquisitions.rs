@@ -44,11 +44,6 @@ pub(crate) async fn visible_in(
     if let Some(capture) = crate::artifact_context::capture_in(tx, consumer, id).await? {
         return Ok(capture);
     }
-    if let Some(capture) =
-        crate::artifact_publications::accepted_capture_in(tx, consumer, id).await?
-    {
-        return Ok(capture);
-    }
     let row=sqlx::query("SELECT c.payload FROM supertag_v2_artifact_captures c JOIN supertag_v2_task_audience source ON source.task_id=c.task_id JOIN supertag_v2_task_audience current ON current.task_id=$1 WHERE c.artifact_id=$2 AND c.committed_order IS NOT NULL AND (source.owner='' OR source.owner=current.owner) AND ((source.tag_id=current.tag_id AND source.session_id=current.session_id) OR (current.objective_id<>'' AND source.objective_id=current.objective_id))")
         .bind(consumer).bind(id).fetch_optional(&mut **tx).await?.ok_or_else(missing)?;
     decode(&row.try_get::<Vec<u8>, _>("payload")?)
@@ -327,15 +322,9 @@ impl Store {
         let now = self.execution_now_ms();
         if preparing_input {
             // The Host may have buffered these bytes while preparing an exclusive
-            // Workspace. Recheck the accepted publication before launch, even
+            // Workspace. Recheck that the Attempt still runs before launch, even
             // when an earlier Delivered response was lost.
             crate::artifact_captures::running(&owned, now)?;
-            crate::artifact_publications::accepted_capture_in(
-                &mut tx,
-                &identity.task_id,
-                &acquisition.artifact_id,
-            )
-            .await?;
         }
         if acquisition.state == input.state {
             return Ok(acquisition);

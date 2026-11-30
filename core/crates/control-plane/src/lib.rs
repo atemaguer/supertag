@@ -5,7 +5,6 @@ mod artifact_acquisitions;
 mod artifact_captures;
 mod artifact_context;
 mod artifact_direct;
-mod artifact_publications;
 mod artifact_volumes;
 mod attention;
 mod audit;

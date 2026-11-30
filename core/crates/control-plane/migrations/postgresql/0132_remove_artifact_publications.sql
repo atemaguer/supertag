@@ -1,0 +1,5 @@
+DROP TABLE supertag_v2_artifact_approval_audit;
+DROP TABLE supertag_v2_artifact_consumptions;
+DROP TABLE supertag_v2_artifact_publication_audience;
+DROP TABLE supertag_v2_artifact_publications;
+UPDATE supertag_v2_schema SET version=132 WHERE version=131;

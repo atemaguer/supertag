@@ -12,7 +12,6 @@
 //! [`Api::routes`] lists every public service. The process serving them puts the protocol fence
 //! and then [`Api::authorize`] in front of all of them at once.
 
-mod artifact_publications;
 mod attempt_safety;
 pub mod authorize;
 mod conversations;
@@ -225,7 +224,6 @@ impl Api {
             self.workspace_credentials_service(),
             self.workspace_landings_service(),
             self.host_landings_service(),
-            self.artifact_publications_service(),
             self.policy_service(),
             self.manifest_relationships_service(),
             self.surface_policy_service(),

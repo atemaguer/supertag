@@ -261,11 +261,6 @@ path = "tests/artifact_volume_runtime.rs"
 required-features = ["test-fixtures"]
 
 [[test]]
-name = "artifact_publication_runtime"
-path = "tests/artifact_publication_runtime.rs"
-required-features = ["test-fixtures"]
-
-[[test]]
 name = "local_services"
 path = "tests/local_services.rs"
 required-features = ["test-fixtures"]

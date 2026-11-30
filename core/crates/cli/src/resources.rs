@@ -21,10 +21,10 @@ use supertag_protocol::{MAX_MESSAGE_BYTES, negotiation::ProtocolChannel};
 
 use crate::observe::{Output, describe_text};
 use crate::{
-    Connection, artifact_publications, artifacts, auth_keys, connect_operator, enrollments,
-    host_status, inbox, inputs, mailbox, memories, objectives, operator_access, policy,
-    remote_workspaces, replies, request, schedules, surface_policy, tags, tasks, teams, users,
-    volumes, work_sessions, workspace_landings, workspace_mounts,
+    Connection, artifacts, auth_keys, connect_operator, enrollments, host_status, inbox, inputs,
+    mailbox, memories, objectives, operator_access, policy, remote_workspaces, replies, request,
+    schedules, surface_policy, tags, tasks, teams, users, volumes, work_sessions,
+    workspace_landings, workspace_mounts,
 };
 
 /// A resource kind. The singular is the canonical name; the plural is accepted too.
@@ -68,10 +68,6 @@ pub enum Kind {
     OperatorToken,
     #[value(alias = "artifacts")]
     Artifact,
-    #[value(alias = "artifact-publications")]
-    ArtifactPublication,
-    #[value(alias = "artifact-consumptions")]
-    ArtifactConsumption,
     #[value(alias = "landings")]
     Landing,
     #[value(alias = "replies")]
@@ -225,20 +221,6 @@ pub(crate) const KINDS: &[KindSpec] = &[
         LIST,
     ),
     kind(Kind::Artifact, "artifact", "artifacts", "Artifact", LIST),
-    kind(
-        Kind::ArtifactPublication,
-        "artifact-publication",
-        "artifact-publications",
-        "Artifact Publication",
-        LIST,
-    ),
-    kind(
-        Kind::ArtifactConsumption,
-        "artifact-consumption",
-        "artifact-consumptions",
-        "Artifact Consumption",
-        LIST,
-    ),
     kind(Kind::Landing, "landing", "landings", "Landing", LIST),
     kind(Kind::Reply, "reply", "replies", "Reply", LIST),
     kind(Kind::Input, "input", "inputs", "Input", READ),
@@ -475,22 +457,6 @@ pub enum GetCommand {
         id: Option<String>,
         #[command(flatten)]
         list: artifacts::ListArgs,
-    },
-    /// Read one artifact publication, or list those approved from an Objective.
-    #[command(visible_alias = "artifact-publications")]
-    ArtifactPublication {
-        /// Publication ID. Omit to list with --objective.
-        id: Option<String>,
-        #[command(flatten)]
-        list: artifact_publications::ListArgs,
-    },
-    /// Read one consumption approval, or list those for a destination Objective.
-    #[command(visible_alias = "artifact-consumptions")]
-    ArtifactConsumption {
-        /// Consumption ID. Omit to list with --objective.
-        id: Option<String>,
-        #[command(flatten)]
-        list: artifact_publications::ListArgs,
     },
     /// Read where one Session's changes landed on a remote Workspace, or list landings.
     #[command(visible_alias = "landings")]
@@ -773,14 +739,6 @@ pub async fn get(connection: Connection, command: GetCommand) -> Result<()> {
         GetCommand::Artifact { id: None, list } => {
             return print(artifacts::list(connection, list)).await;
         }
-        GetCommand::ArtifactPublication { id: Some(id), .. } => (Kind::ArtifactPublication, id),
-        GetCommand::ArtifactPublication { id: None, list } => {
-            return print(artifact_publications::list_publications(connection, list)).await;
-        }
-        GetCommand::ArtifactConsumption { id: Some(id), .. } => (Kind::ArtifactConsumption, id),
-        GetCommand::ArtifactConsumption { id: None, list } => {
-            return print(artifact_publications::list_consumptions(connection, list)).await;
-        }
         GetCommand::Landing { id: Some(id), .. } => (Kind::Landing, id),
         GetCommand::Landing { id: None, list } => {
             return print(workspace_landings::list(connection, list)).await;
@@ -858,12 +816,6 @@ async fn fetch(channel: ProtocolChannel, token: &str, kind: Kind, id: String) ->
         Kind::User => users::fetch(channel, token, id).await,
         Kind::OperatorToken => operator_access::fetch(channel, token, id).await,
         Kind::Artifact => artifacts::fetch(channel, token, id).await,
-        Kind::ArtifactPublication => {
-            artifact_publications::fetch_publication(channel, token, id).await
-        }
-        Kind::ArtifactConsumption => {
-            artifact_publications::fetch_consumption(channel, token, id).await
-        }
         Kind::Landing => workspace_landings::fetch(channel, token, id).await,
         Kind::Reply => replies::fetch(channel, token, id).await,
         Kind::Input => inputs::fetch(channel, token, id).await,

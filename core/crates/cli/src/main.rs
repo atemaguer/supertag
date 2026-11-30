@@ -1,6 +1,5 @@
 #[macro_use]
 mod terminal;
-mod artifact_publications;
 mod artifacts;
 mod auth_keys;
 mod conversation_message;
@@ -94,7 +93,6 @@ use supertag_protocol::{
     negotiation::{Negotiator, ProtocolChannel, connect, fence},
     v2::{
         LarkDomain, ServiceRole, Tag, Task, artifact_directory_server::ArtifactDirectoryServer,
-        artifact_publications_server::ArtifactPublicationsServer,
         artifact_volume_directory_server::ArtifactVolumeDirectoryServer,
         attempt_inputs_server::AttemptInputsServer, connector_server::ConnectorServer,
         conversations_server::ConversationsServer, live_inputs_server::LiveInputsServer,
@@ -585,20 +583,6 @@ enum Command {
         connection: Connection,
         #[command(subcommand)]
         command: tasks::TaskCommand,
-    },
-    /// Publish completed artifact files for named destination Objectives, and withdraw them.
-    ArtifactPublication {
-        #[command(flatten)]
-        connection: Connection,
-        #[command(subcommand)]
-        command: artifact_publications::PublicationCommand,
-    },
-    /// Approve and withdraw a destination Objective's use of a publication.
-    ArtifactConsumption {
-        #[command(flatten)]
-        connection: Connection,
-        #[command(subcommand)]
-        command: artifact_publications::ConsumptionCommand,
     },
     /// Register Volumes and copy immutable artifact files into explicitly mapped storage.
     Volume {
@@ -1151,14 +1135,6 @@ async fn run(command: Command) -> Result<()> {
             connection,
             command,
         } => tasks::run(connection, command).await?,
-        Command::ArtifactPublication {
-            connection,
-            command,
-        } => artifact_publications::run(connection, command).await?,
-        Command::ArtifactConsumption {
-            connection,
-            command,
-        } => artifact_publications::run_consumption(connection, command).await?,
         Command::Volume {
             connection,
             command,
@@ -1614,11 +1590,6 @@ async fn state_owner(
         .add_service(plane.host_landings_service())
         .add_service(plane.reply_progress_service())
         .add_service(plane.operator_notifications_service())
-        .add_service(
-            ArtifactPublicationsServer::new(plane.clone())
-                .max_decoding_message_size(MAX_MESSAGE_BYTES)
-                .max_encoding_message_size(MAX_MESSAGE_BYTES),
-        )
         .add_service(plane.policy_service())
         .add_service(plane.manifest_relationships_service())
         .add_service(plane.surface_policy_service())
@@ -2826,7 +2797,6 @@ fn task_json(task: &Task) -> serde_json::Value {
             "artifact_id": input.artifact_id,
             "source_task_id": input.source_task_id,
             "source_attempt_id": input.source_attempt_id,
-            "publication": input.publication.as_ref().map(|p|json!({"publication_id":p.publication_id,"publication_revision":p.publication_revision,"consumption_id":p.consumption_id,"consumption_revision":p.consumption_revision,"source_objective_id":p.source_objective_id,"destination_objective_id":p.destination_objective_id})),
             "files": input.files.iter().map(|file| json!({
                 "path": file.path,
                 "blob": file.blob.as_ref().map(|blob| json!({
@@ -3401,7 +3371,6 @@ mod tests {
             &["supertag", "inbox", "approvals"],
             &["supertag", "team", "posts", "release"],
             &["supertag", "github-workspace", "put", "w"],
-            &["supertag", "artifact-publication", "consume", "c", "p", "o"],
             &["supertag", "describe", "mailbox-grant", "g"],
             &["supertag", "get", "workstream-post", "p1", "--team", "t"],
         ] {
@@ -3465,7 +3434,6 @@ mod tests {
             &["supertag", "workspace", "check", "w"],
             &["supertag", "workspace", "credential", "list"],
             &["supertag", "get", "landings", "--session-id", "s"],
-            &["supertag", "artifact-consumption", "approve", "c", "p", "o"],
             &["supertag", "approval", "deny", "a1", "--reason", "no"],
             &["supertag", "question", "answer", "task-1", "yes"],
             &[

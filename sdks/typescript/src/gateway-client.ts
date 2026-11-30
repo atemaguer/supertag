@@ -5,7 +5,6 @@ import { Code, ConnectError, createClient, type Interceptor } from "@connectrpc/
 import { createGrpcTransport, Http2SessionManager } from "@connectrpc/connect-node";
 import {
   ArtifactCatalog,
-  ArtifactPublications,
   ArtifactVolumes,
 } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/artifact_pb.js";
 import { Memories } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/memories_pb.js";
@@ -527,7 +526,6 @@ export function createGatewayClient(options: GatewayClientOptions) {
     workspaceCredentials: createClient(WorkspaceCredentials, transport),
     workspaceLandings: createClient(WorkspaceLandings, transport),
     artifacts: createClient(ArtifactCatalog, transport),
-    artifactPublications: createClient(ArtifactPublications, transport),
     volumes: createClient(ArtifactVolumes, transport),
     enrollments: createClient(Enrollments, transport),
     memories: createClient(Memories, transport),

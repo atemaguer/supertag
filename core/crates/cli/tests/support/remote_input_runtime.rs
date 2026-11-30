@@ -79,7 +79,6 @@ async fn contract(provider: RemoteWorkspace, database: &str) -> Result<()> {
         artifact_id: artifact.artifact_id.clone(),
         paths: artifact.paths.clone(),
         require_accepted: false,
-        ..Default::default()
     }];
     let task = submit(
         &mut runtime,

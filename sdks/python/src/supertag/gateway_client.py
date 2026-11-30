@@ -338,7 +338,6 @@ class _Services:
         self.workspace_credentials = workspaces_pb2_grpc.WorkspaceCredentialsStub(channel)
         self.workspace_landings = workspace_landings_pb2_grpc.WorkspaceLandingsStub(channel)
         self.artifacts = artifact_pb2_grpc.ArtifactCatalogStub(channel)
-        self.artifact_publications = artifact_pb2_grpc.ArtifactPublicationsStub(channel)
         self.volumes = artifact_pb2_grpc.ArtifactVolumesStub(channel)
 
 

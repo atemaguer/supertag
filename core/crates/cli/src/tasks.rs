@@ -57,9 +57,6 @@ pub enum TaskCommand {
         /// Include one submitted artifact file from the same Objective. Repeat for more files.
         #[arg(long = "artifact-input", value_name = "ARTIFACT_ID:PATH")]
         artifact_inputs: Vec<String>,
-        /// Bind selected artifact inputs to this explicit publication approval.
-        #[arg(long, requires = "artifact_inputs")]
-        artifact_publication: Option<String>,
         prompt: String,
     },
     /// Cancel a Task.
@@ -129,7 +126,6 @@ pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
             max_native_agents,
             outputs,
             artifact_inputs,
-            artifact_publication,
             prompt,
         } => {
             ensure!(
@@ -155,8 +151,7 @@ pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
                 .as_deref()
                 .map(crate::output_policy::read)
                 .transpose()?;
-            let input_artifacts =
-                crate::task_artifact_inputs::parse(artifact_inputs, artifact_publication)?;
+            let input_artifacts = crate::task_artifact_inputs::parse(artifact_inputs)?;
             let task = operator
                 .submit_task(request(
                     SubmitTaskRequest {

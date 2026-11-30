@@ -75,7 +75,6 @@ pub const TABLE: &[(&str, &str, u16)] = &[
     ("WorkspaceLandings", "*", O),
     ("WorkspaceVolumes", "*", O),
     ("ArtifactVolumes", "*", O),
-    ("ArtifactPublications", "*", O),
     ("Spend", "*", O),
     ("Metrics", "*", O),
     // Conversations and own work. Every client method is listed by name, so a new method on

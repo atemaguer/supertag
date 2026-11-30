@@ -113,7 +113,7 @@ name in `supertag audit`.
 | `Placement` | A Tag's required labels, and why a Task waits |
 | `AuthKeys`, `Enrollments` | Auth Keys, enrollment, and credential rotation |
 | `OperatorAccess` | Operator Tokens (admin only) and the audit log |
-| `ArtifactCatalog`, `ArtifactPublications`, `ArtifactVolumes` | Artifacts, publications to other Objectives, and Volumes |
+| `ArtifactCatalog`, `ArtifactVolumes` | Artifacts and Volumes |
 | `HostLandings` | Worklets claim and record the landings of the Workspace deliveries they hold |
 | `Workspaces`, `WorkspaceCredentials`, `WorkspaceLandings` | Remote Workspaces, their Workspace Credentials and checks, and where Session changes landed |
 | `WorkspaceVolumes` | Workspace data Volumes |

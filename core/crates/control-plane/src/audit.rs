@@ -541,30 +541,6 @@ fn rule(path: &str) -> Option<Rule> {
             PutWorkspaceVolumeRequest,
             |value| named("WorkspaceVolume", &value.volume_id)
         ),
-        ("ArtifactPublications", "Publish") => rule!(
-            "artifact-publication.publish",
-            "ArtifactPublication",
-            PublishArtifactRequest,
-            |value| named("ArtifactPublication", &value.publication_id)
-        ),
-        ("ArtifactPublications", "Consume") => rule!(
-            "artifact-publication.consume",
-            "ArtifactConsumption",
-            ConsumeArtifactPublicationRequest,
-            |value| named("ArtifactConsumption", &value.consumption_id)
-        ),
-        ("ArtifactPublications", "WithdrawPublication") => rule!(
-            "artifact-publication.withdraw",
-            "ArtifactPublication",
-            WithdrawArtifactApprovalRequest,
-            |value| named("ArtifactPublication", &value.approval_id)
-        ),
-        ("ArtifactPublications", "WithdrawConsumption") => rule!(
-            "artifact-consumption.withdraw",
-            "ArtifactConsumption",
-            WithdrawArtifactApprovalRequest,
-            |value| named("ArtifactConsumption", &value.approval_id)
-        ),
         _ => return None,
     })
 }

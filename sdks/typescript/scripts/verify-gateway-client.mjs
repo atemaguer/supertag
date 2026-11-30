@@ -609,10 +609,9 @@ async function verifyRuntime(binary) {
     }
 
     client = createGatewayClient({ url, token });
-    await assert.rejects(
-      client.artifactPublications.listPublications({ objectiveId: "unknown" }, { timeoutMs: 3000 }),
-      { code: Code.NotFound },
-    );
+    await assert.rejects(client.artifacts.get({ artifactId: "unknown" }, { timeoutMs: 3000 }), {
+      code: Code.NotFound,
+    });
     const watch = client.events
       .watch({}, { signal: abort.signal, timeoutMs: 10_000 })
       [Symbol.asyncIterator]();
