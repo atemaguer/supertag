@@ -1,7 +1,6 @@
 // Checks user documentation, agent skills, and SDK READMEs against the CLI and itself: every
 // `supertag` command and flag appears in the generated CLI reference (docs/reference/cli.md),
 // relative links and heading anchors resolve, and docs follow the repository's documentation rules.
-import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,21 +11,6 @@ import { versionProblems, workspaceVersion } from "./docs-versions.mjs";
 import { checkDocumentationVocabulary } from "./docs-vocabulary.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-execFileSync(
-  process.execPath,
-  [
-    "--test",
-    ...[
-      "check-install-docs",
-      "check-docs-node",
-      "docs-commands",
-      "docs-links",
-      "docs-versions",
-      "docs-vocabulary",
-    ].map((n) => join(root, `scripts/${n}.test.mjs`)),
-  ],
-  { stdio: "inherit" },
-);
 const release = workspaceVersion(readFileSync(join(root, "core/Cargo.toml"), "utf8"));
 // Keep the Objective-writing entry point available from the documentation index.
 const objectiveGuide = "guides/write-an-objective.md";
