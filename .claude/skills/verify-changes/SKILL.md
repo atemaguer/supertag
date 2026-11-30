@@ -38,7 +38,7 @@ them, with `bun test .test.tsx` and `bun run bench/perf.tsx` in `apps/tui`, in t
 `.github/workflows/ci.yml`.
 
 After desktop or `apps/client` changes, run `pnpm --filter @supertag/desktop build` and
-`pnpm vitest run apps/client apps/desktop`. CI runs them, and the integration suites against a built CLI, in `.github/workflows/desktop.yml`.
+`pnpm vitest run apps/client apps/desktop`. CI runs the suites in the `typescript` job of `.github/workflows/ci.yml`, and the integration suites against a built CLI in `.github/workflows/desktop.yml`.
 After terminal UI or `apps/client` changes, also run `pnpm vitest run apps/tui`, then, in `apps/tui`
 with the pinned Bun, `bun test .test.tsx` (screens) and `bun bench/perf.tsx` (it exits 1 when a
 performance budget is missed); `apps/tui/README.md` describes the end-to-end run against a

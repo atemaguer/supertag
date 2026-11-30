@@ -1,9 +1,9 @@
 name: Desktop
 
 # The desktop app and `@supertag/client` (apps/client), the client it runs on. `electron` builds
-# the Electron app and runs its tests: the unit suites, then the Gateway and local-services
-# integration suites against a CLI built from this commit, under the repository's Node.js and
-# again under Electron's own, which is newer and has caught bugs the other didn't. `package` builds the Debian package the release ships, installs it, launches it
+# the Electron app and runs the Gateway and local-services integration suites against a CLI built
+# from this commit, under the repository's Node.js and again under Electron's own, which is newer
+# and has caught bugs the other didn't. The unit suites run in CI's `typescript` job. `package` builds the Debian package the release ships, installs it, launches it
 # with Chromium's sandbox under Ubuntu's restriction on unprivileged user namespaces, and removes
 # it. The integration suites run a CLI built from core crates, so core changes run this too.
 # It is its own workflow so that a desktop break shows as its own check rather than as one more
@@ -70,8 +70,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build the renderer, main process, and preload
         run: pnpm --filter @supertag/desktop build
-      - name: Run the unit suites
-        run: pnpm vitest run apps/client apps/desktop
       - name: Build the CLI
         run: cargo build --locked --manifest-path core/Cargo.toml -p supertag-cli --bin supertag
       - name: Run the integration suites under the repository's Node.js

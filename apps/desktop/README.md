@@ -32,7 +32,7 @@ pnpm --filter @supertag/desktop electron          # the built app
 window stops the server. With `--preview`, add `&update=STATE` to the page's URL to see the
 update banner and sidebar button in each state: `downloading`, `ready`, `installing`,
 `available` (Linux), `error`, `install-error`, or `check-error`. Check a change with `pnpm --filter @supertag/desktop build` and
-`pnpm vitest run apps/client apps/desktop`. CI runs them in `.github/workflows/desktop.yml`.
+`pnpm vitest run apps/client apps/desktop`. CI builds in `.github/workflows/desktop.yml` and runs the suites in the `typescript` job of `.github/workflows/ci.yml`.
 
 ### Look at a change
 
