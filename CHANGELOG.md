@@ -26,12 +26,25 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- The hosted image that runs a Control Plane and a Gateway in one container no longer leaves the
+  GitHub connector's settings, including its token, in the Control Plane's environment.
+- A release build no longer reads `SUPERTAG_RELEASES_URL`, a test setting that changed where
+  `supertag update` downloads from.
 - When a Worker Host can't reach its Control Plane, for example because its certificate comes from
   a CA the machine doesn't trust, the Worklet logs the URL and the cause once, and
   `supertag up` names it instead of only saying the Worklet did not become ready.
 
 ### Removed
 
+- The harness and Workspace flags of `supertag up`, such as `--harness` and `--workspace`. `up`
+  reads its configuration only from `supertag.yaml`, which `supertag init` writes.
+- `supertag worklet --cursor-node`, `--opencode-node`, `--cursor-adapter`, `--opencode-adapter`,
+  `--codex-model`, and `--codex-workspace`. Use `--harness-runtime`, `--harness-entrypoint`, and
+  `--harness-model`.
+- The deployment-wide default Task for an Objective's notifications, which only an undocumented
+  environment variable could set.
+- `CodexHarness`, `CodexWorker`, and the `codex` extra of the Python SDK. The stability reference
+  never listed them.
 - The E2B Workspace provider and `supertag worklet --e2b-workspace-provider`. Modal, local-vm, and
   your own provider through `--workspace-provider` remain.
 - Shared execution: the `supertag-shared-execution` binary, the `--shared-execution-*` flags of

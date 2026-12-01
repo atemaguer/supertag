@@ -1266,8 +1266,7 @@ async fn remote_task(
     runtime.assert_success(&task.task_id, "remote-first").await
 }
 
-/// TypeScript parity (`PreparedWorkspaceCache`, `SandboxWorkspaceEnvironment.prepare`): one
-/// prepared artifact per trusted commit serves every Task; a new trusted commit prepares warm from
+/// One prepared artifact per trusted commit serves every Task; a new trusted commit prepares warm from
 /// its ancestor's artifact, running `updateContentCommand` alone; artifacts beyond three per
 /// Workspace are deleted.
 async fn cursor_remote_workspace_reuses_and_warms_prepared_artifacts(

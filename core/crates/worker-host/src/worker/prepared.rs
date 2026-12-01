@@ -1,10 +1,8 @@
 //! Prepared remote Workspace artifacts: a provider snapshot of a preparation sandbox that holds
 //! only the trusted commit and its devcontainer setup, which later Task sandboxes start from.
 //!
-//! TypeScript parity: `PreparedWorkspaceCache` (`harnesses/sdk/src/workspace-environment.ts`)
-//! and `SandboxWorkspaceEnvironment.prepare` (`sandbox-workspace-environment.ts`). One artifact
-//! serves every Attempt whose prepared digest matches: the provider authority, the Workspace,
-//! the devcontainer translation, and the trusted commit. On a miss, the newest artifact with the
+//! One artifact serves every Attempt whose prepared digest matches: the provider authority,
+//! the Workspace, the devcontainer translation, and the trusted commit. On a miss, the newest artifact with the
 //! same warm key (the digest without the trusted commit) whose trusted commit is an ancestor of
 //! the new one starts a warm preparation, which runs `updateContentCommand` alone; a warm
 //! preparation that fails is retried cold once. Records live in the host's state directory, and
