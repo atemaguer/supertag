@@ -12,13 +12,18 @@ stop() {
 }
 trap stop EXIT
 
-"$supertag" up --state-directory "$state" --adapter /usr/bin/true
+# `up` reads its services from supertag.yaml; JSON is valid YAML.
+(umask 077 && printf '%s\n' \
+  '{"services":{"control-plane":{"type":"control-plane","ports":["127.0.0.1:0"]},"laptop":{"type":"host","adapter":"/usr/bin/true"}}}' \
+  >"$state/supertag.yaml")
+"$supertag" up --state-directory "$state"
 "$supertag" ps --state-directory "$state"
 tags=$("$supertag" get tags --state-directory "$state")
 printf '%s\n' "$tags"
 [[ $tags == *'"tags":[]'* ]]
 "$supertag" down --state-directory "$state"
-if [[ $("$supertag" ps --state-directory "$state") != "SuperTag is not running on this machine." ]]; then
+# With a supertag.yaml, `ps` lists the stopped services after this line.
+if [[ $("$supertag" ps --state-directory "$state" | head -n 1) != "SuperTag is not running on this machine." ]]; then
   echo "supertag down left services running" >&2
   exit 1
 fi
