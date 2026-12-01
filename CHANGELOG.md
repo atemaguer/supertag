@@ -36,7 +36,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Removed
 
-- The harness and Workspace flags of `supertag up`, such as `--harness` and `--workspace`. `up`
+- The harness and Workspace flags of `supertag up`, such as `--harness` and `--workspace-source`. `up`
   reads its configuration only from `supertag.yaml`, which `supertag init` writes.
 - `supertag worklet --cursor-node`, `--opencode-node`, `--cursor-adapter`, `--opencode-adapter`,
   `--codex-model`, and `--codex-workspace`. Use `--harness-runtime`, `--harness-entrypoint`, and
