@@ -63,7 +63,7 @@ const MAX_COMMAND_BYTES = 16 * 1024;
 const MAX_TEXT_BYTES = 256 * 1024;
 const MAX_EDIT_BYTES = 8 * 1024 * 1024;
 
-// E2B's command handle accumulates the streams even with output callbacks.
+// A provider's command handle may accumulate the streams even with output callbacks.
 // Keep the streams separate and drain excess bytes in the sandbox.
 const BOUNDED_PROCESS = `import os, selectors, subprocess, sys
 limit = int(sys.argv[1])

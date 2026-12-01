@@ -12,12 +12,11 @@
  * must still be the recorded one.
  *
  * **What this is, and is not.** Where the Task can become root in the sandbox (Modal runs every
- * process as root; E2B's `user` has sudo, and E2B runs every command through a login shell),
- * the Task can replace the interpreter, the shell's profile, or the dynamic loader before the
- * seal runs, so the seal cannot be a boundary against a hostile Task there. It is a reliability
- * property: an honest Task's leftovers (a dev server, a watcher) never race Capture. Nothing the
- * sandbox returns is trusted either way: the Worker Host validates the tree and checks its path
- * scope at delivery, and Stop ends the sandbox and every process in it.
+ * process as root), the Task can replace the interpreter, the shell's profile, or the dynamic
+ * loader before the seal runs, so the seal cannot be a boundary against a hostile Task there. It
+ * is a reliability property: an honest Task's leftovers (a dev server, a watcher) never race
+ * Capture. Nothing the sandbox returns is trusted either way: the Worker Host validates the tree
+ * and checks its path scope at delivery, and Stop ends the sandbox and every process in it.
  *
  * Killing everything with `kill(-1)` is not an option: on Modal it also kills PID 1, and the
  * sandbox with it.
@@ -209,7 +208,7 @@ export function createProcessSeal(run: PrivilegedRun): ProcessSeal {
         SEAL_TIMEOUT_MS,
         signal,
       );
-      // E2B runs every command through a login shell, whose profile may print first.
+      // A provider may run commands through a login shell, whose profile may print first.
       const value = result.exitCode === 0 ? recordedProcesses(lastLine(result.stdout)) : undefined;
       if (!value) throw new Error("Sandbox processes could not be recorded");
       recorded = value;
