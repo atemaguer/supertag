@@ -2063,7 +2063,7 @@ secrets:
             "services: {host: {type: host, control-plane: https://example.com, harnesses: [codex, cursor], allow-unsandboxed-commands: [codex]}}",
             "services: {control-plane: {type: control-plane, ports: ['0.0.0.0:3434']}}",
             "services: {host: {type: host, control-plane: https://example.com, harnesses: [codex], auth-key: literal-secret}}",
-            "services: {host: {type: host, control-plane: https://example.com, harnesses: [codex], environment: e2b}}",
+            "services: {host: {type: host, control-plane: https://example.com, harnesses: [codex], environment: modal}}",
             "version: 2\nservices: {control-plane: {type: control-plane}}",
         ] {
             let error = parse(input.as_bytes(), Path::new("/trusted"), |_| None)

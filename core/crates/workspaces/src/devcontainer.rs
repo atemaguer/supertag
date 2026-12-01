@@ -162,7 +162,6 @@ fn assert_env_name(key: &str, property: &str) -> Result<()> {
             "SUPERTAG_",
             "LD_",
             "DYLD_",
-            "E2B_",
             "MODAL_",
             "AWS_",
         ]
