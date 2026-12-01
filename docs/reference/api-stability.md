@@ -79,7 +79,7 @@ speaks only its new version: SuperTag 0.3.0 speaks protocol 2, 0.3.1 speaks prot
 for its data calls, so a Worklet from 0.3.1 cannot connect to a 0.3.2 Control Plane, and a 0.3.2
 Worklet, CLI, or app cannot connect to a 0.3.1 one: negotiation refuses the pair and says which
 side to upgrade. Protocol 7, in 0.3.3, has a Worker Host report its capacity as the one pool its
-harnesses share instead of a sum of slots per harness, so 0.3.3 through 0.3.16 cannot connect to 0.3.2. The next release speaks protocol 8, which removes calls and fields that 0.3.16 uses, so it cannot connect to 0.3.16. `supertag version` prints this CLI's version and the running local services' versions.
+harnesses share instead of a sum of slots per harness, so 0.3.3 through 0.3.16 cannot connect to 0.3.2. SuperTag 0.3.17 speaks protocol 8, which removes calls and fields that 0.3.16 uses, so it cannot connect to 0.3.16. `supertag version` prints this CLI's version and the running local services' versions.
 Release the CLI and the Control Plane together, and upgrade them together.
 
 ## Contract changes
