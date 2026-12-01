@@ -18,6 +18,13 @@
  *     resident size leaves out. The figure before the collection is reported too.
  * Exits 1 when a budget is missed.
  *   bun bench/perf.tsx
+ *
+ * The two time budgets are for a machine that runs nothing else. SUPERTAG_TUI_BUDGET_SLACK
+ * multiplies them for a machine whose speed is not its own: GitHub's hosted macOS runners ran
+ * this same code between 4 and 17 ms for the streamed page from one job to the next (every
+ * figure of the slow job was several times the others', the median too), so no single limit
+ * both holds there and means 16 ms. The macOS job sets 3, which still fails on a gross
+ * regression; the Linux jobs and a developer's machine keep the budgets as written.
  */
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -213,6 +220,12 @@ if (process.argv.includes("--memory")) {
   process.exit(0);
 }
 
+const slack = Number(process.env["SUPERTAG_TUI_BUDGET_SLACK"] ?? "1");
+if (!(slack >= 1 && slack <= 10)) {
+  console.error("SUPERTAG_TUI_BUDGET_SLACK must be a number from 1 to 10");
+  process.exit(2);
+}
+
 const results = {
   runtime: `bun ${Bun.version}`,
   typing300_160x50: await typing(300, 160, 50),
@@ -235,9 +248,10 @@ function memoryInItsOwnProcess(): { beforeCollectionMb: number; heldMb: number }
   return JSON.parse(line);
 }
 const budgets = {
-  "keystroke p95 at 250×70 ≤ 8 ms": results.typing300_250x70.keystroke.p95 <= 8,
-  "streamed page blocks input ≤ 16 ms (p95, 250×70)":
-    results.streaming300_250x70.pageStall.p95 <= 16,
+  [`keystroke p95 at 250×70 ≤ ${8 * slack} ms`]:
+    results.typing300_250x70.keystroke.p95 <= 8 * slack,
+  [`streamed page blocks input ≤ ${16 * slack} ms (p95, 250×70)`]:
+    results.streaming300_250x70.pageStall.p95 <= 16 * slack,
   "every streamed page drew":
     results.streaming300_160x50.streamed && results.streaming300_250x70.streamed,
   "keys typed during a stream arrive in order":

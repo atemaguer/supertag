@@ -53,6 +53,11 @@ jobs:
         run: bun test .test.tsx
       - name: Performance budgets
         working-directory: apps/tui
+        env:
+          # A hosted macOS runner's speed varies several times over from job to job, so there
+          # the time budgets only catch a gross regression; the Linux runners hold them as
+          # written (see bench/perf.tsx).
+          SUPERTAG_TUI_BUDGET_SLACK: ${{ runner.os == 'macOS' && '3' || '1' }}
         run: bun run bench/perf.tsx
       - name: Compile and check supertag-tui
         run: python scripts/native_archive.py tui --output "$RUNNER_TEMP/tui/supertag-tui"

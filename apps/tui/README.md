@@ -239,6 +239,8 @@ p95 ≤ 8 ms at 250×70; a page of 32 streamed updates blocks the event loop ≤
 during a stream arrive in order; memory held after the 300-turn conversation streamed ≤ 250 MB,
 measured in a process of its own after a full collection, as anonymous memory (Linux's RSS also
 counts the 40–50 MB of the executable and OpenTUI's library mapped from disk, which macOS's leaves
-out). `bench/first-paint.ts` (compiled binary in a PTY,
+out). The two time budgets assume a machine that runs nothing else;
+`SUPERTAG_TUI_BUDGET_SLACK=3` multiplies them, as CI's hosted macOS job does, because that
+runner's speed varies several times over between jobs. `bench/first-paint.ts` (compiled binary in a PTY,
 30 ms round trip, 50 Markdown turns): median first launch ≤ 352 ms and next launch (from the
 cache) ≤ 163 ms, the Go TUI's medians plus 50 ms.
