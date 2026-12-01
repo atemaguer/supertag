@@ -1695,6 +1695,21 @@ it.each(["valid", "settings", "manual", "tampered", "hooks", "context"] as const
   30000,
 );
 
+it("says what failed, without the error's own words, when it cannot complete", async () => {
+  // No bootstrap: the adapter stops before it has a Task to complete.
+  const child = spawn(process.execPath, [entry], { stdio: ["pipe", "pipe", "pipe"] });
+  let stderr = "";
+  child.stderr.on("data", (data) => {
+    stderr += String(data);
+  });
+  child.stdin.end();
+  const [code] = await once(child, "exit");
+  expect({ code, stderr }).toEqual({
+    code: 1,
+    stderr: "Claude adapter could not complete its execution safely.\nCause: Error\n",
+  });
+}, 30000);
+
 it.each(["valid", "settings", "manual", "hooks", "agent"] as const)(
   "loads the Skills a * Context Item delivers, leaving out one it cannot load (%s)",
   async (kind) => {

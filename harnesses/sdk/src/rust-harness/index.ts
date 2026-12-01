@@ -36,6 +36,7 @@ export {
   withObjectiveReport,
 } from "./coordination.js";
 export { startCoordinationHttp } from "./coordination-http.js";
+export { failureCause } from "./failure-cause.js";
 export * from "./gen/supertag/runtime/v2/artifact_pb.js";
 export * from "./gen/supertag/runtime/v2/effects_pb.js";
 export * from "./gen/supertag/runtime/v2/mcp_pb.js";

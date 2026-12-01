@@ -241,7 +241,8 @@ def smoke_entry(node, kind, package):
         # EOF reaches the adapter's bootstrap check without sending a provider request.
         result = subprocess.run([node, entry], cwd=home, env={"PATH": os.defpath, "HOME": home},
                                 input="", capture_output=True, text=True, timeout=15)
-        require(result.returncode == 1 and not result.stdout and result.stderr.strip() == STARTUP_ERRORS[kind],
+        # The fixed sentence comes first; a harness adapter adds a line naming the cause.
+        require(result.returncode == 1 and not result.stdout and result.stderr.splitlines()[:1] == [STARTUP_ERRORS[kind]],
                 f"packaged {kind} entry did not reach its bootstrap check")
 
 

@@ -7,6 +7,14 @@ import {
 } from "@supertag/worker-sdk/internal/process-inventory";
 
 /**
+ * The tree could not be inspected or confirmed gone. Its message is fixed text, so an adapter
+ * may print it where it prints no other error's.
+ */
+export class ProcessTreeError extends Error {
+  override readonly name = "ProcessTreeError";
+}
+
+/**
  * Best-effort discovery, conservative confirmation. Parentage alone loses double forks;
  * inherited markers, owned process groups, and sessions find them after reparenting.
  * The isolated launcher anchors its group/session while members remain, even if it exits.
@@ -52,7 +60,7 @@ export class ClaudeProcessTree {
         (pid) => !snapshot.inaccessible?.has(pid) || snapshot.unresolvedInaccessible?.has(pid),
       )
     )
-      throw new Error("Process baseline is incomplete");
+      throw new ProcessTreeError("Process baseline is incomplete");
     return new ClaudeProcessTree(inventory, snapshot.entries, snapshot.inaccessible ?? new Set());
   }
 
@@ -318,11 +326,12 @@ export class ClaudeProcessTree {
       if (!this.#uncertain && this.#tracked.size === 0) return;
       await delay(Math.min(20, Math.max(0, deadline - Date.now())));
     } while (Date.now() < deadline);
-    throw new Error("Claude Code descendant termination or ownership is unconfirmed");
+    throw new ProcessTreeError("Claude Code descendant termination or ownership is unconfirmed");
   }
 
   #within(deadline: number): void {
-    if (Date.now() >= deadline) throw new Error("Claude Code process inspection timed out");
+    if (Date.now() >= deadline)
+      throw new ProcessTreeError("Claude Code process inspection timed out");
   }
 
   close(): void {

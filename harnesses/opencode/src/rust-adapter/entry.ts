@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { readBootstrap } from "@supertag/worker-sdk/internal/rust-harness";
+import { failureCause, readBootstrap } from "@supertag/worker-sdk/internal/rust-harness";
 import { runAdapter } from "./adapter.js";
 
 const controller = new AbortController();
@@ -27,9 +27,11 @@ try {
     allowUnsandboxedCommands: values["allow-unsandboxed-commands"] === true,
     timeoutMs: seconds * 1000,
   });
-} catch {
+} catch (error) {
   // Bootstrap and process errors may carry credentials.
   process.stderr.write("OpenCode adapter could not complete its execution safely.\n");
+  // The cause names error classes and codes, never an SDK's or a transport's own message.
+  process.stderr.write(`Cause: ${failureCause(error)}\n`);
   process.exitCode = 1;
 } finally {
   process.off("SIGTERM", stop);
