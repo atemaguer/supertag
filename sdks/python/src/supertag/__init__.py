@@ -1,6 +1,5 @@
 """Public Python SDK for composing and connecting SuperTag Workers."""
 
-from .codex import CodexHarness, CodexWorker
 from .conformance import (
     ConformanceReport,
     assert_conformance,
@@ -81,8 +80,6 @@ __all__ = [
     "Capability",
     "SessionStateRef",
     "ContextTypeSupport",
-    "CodexHarness",
-    "CodexWorker",
     "ConformanceReport",
     "ContextResolver",
     "RuntimeInputProvider",

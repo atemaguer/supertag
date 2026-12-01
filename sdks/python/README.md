@@ -25,12 +25,10 @@ The `runtime` extra installs gRPC and protobuf for the adapter and Gateway clien
 harness integrations you use:
 
 ```sh
-python -m pip install 'supertag[codex]==0.3.16'
 python -m pip install 'supertag[agents]==0.3.16'
-python -m pip install 'supertag[codex,agents]==0.3.16'
 ```
 
-`agents` installs the OpenAI Agents SDK and `codex` the `openai-codex` SDK. For source development, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
+`agents` installs the OpenAI Agents SDK. For source development, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 ## Run a Python harness adapter with a Worker Host
 

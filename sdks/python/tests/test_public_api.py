@@ -4,8 +4,6 @@ from importlib.util import find_spec
 
 import supertag
 from supertag import (
-    CodexHarness,
-    CodexWorker,
     OpenAIAgentsHarness,
     OpenAIAgentsWorker,
     Worker,
@@ -17,8 +15,6 @@ from supertag import (
 
 
 def test_public_execution_layers_separate_worklets_from_worker_hosts() -> None:
-    assert CodexHarness is not None
-    assert CodexWorker is not None
     assert OpenAIAgentsHarness is not None
     assert OpenAIAgentsWorker is not None
     assert Worker is not None

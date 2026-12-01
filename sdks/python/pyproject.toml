@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 authors = [{ name = "SuperTag maintainers" }]
-keywords = ["agents", "codex", "control-plane", "grpc", "harness", "openai", "supertag", "workers"]
+keywords = ["agents", "control-plane", "grpc", "harness", "openai", "supertag", "workers"]
 classifiers = [
   "Intended Audience :: Developers",
   "Programming Language :: Python :: 3",
@@ -25,14 +25,12 @@ dependencies = []
 [project.optional-dependencies]
 # Agents 0.8 initializes input token details without the field required by OpenAI 2.45.
 agents = ["openai-agents>=0.8,<0.9", "openai<2.45"]
-codex = ["openai-codex>=0.144.4,<0.145"]
 runtime = ["grpcio>=1.85.1,<2", "protobuf>=7.36.2,<8"]
 dev = [
   "grpcio>=1.85.1,<2",
   "grpcio-tools==1.85.1",
   "openai<2.45",
   "openai-agents>=0.8,<0.9",
-  "openai-codex>=0.144.4,<0.145",
   "protobuf>=7.36.2,<8",
   "pytest>=8,<9",
   "pytest-asyncio>=0.24,<2",
