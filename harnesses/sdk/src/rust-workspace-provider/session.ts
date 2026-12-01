@@ -400,7 +400,6 @@ function observedEnvironment(
     id: environment.id,
     placement: environment.placement,
     rootDirectory: environment.rootDirectory,
-    prepare: (plan) => environment.prepare(plan),
     dispose: (reason) => environment.dispose(reason),
     resolvePath: (path) => environment.resolvePath(path),
     read: (path) => observe(() => environment.read(path)),

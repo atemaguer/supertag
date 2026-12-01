@@ -1,13 +1,5 @@
-import {
-  listSandboxOutputFiles,
-  materializeSandboxArtifactFiles,
-  type ProcessOutputChunk,
-  type ProcessResult,
-  prepareSandboxOutputDirectory,
-  type SandboxInstance,
-} from "@supertag/worker-sdk";
+import type { ProcessOutputChunk, ProcessResult, SandboxInstance } from "@supertag/worker-sdk";
 import { FILE_HELPER } from "./files.js";
-import { HTTP_HELPER } from "./http.js";
 import type { ModalSandboxClient } from "./index.js";
 
 export function adaptModal(sandbox: ModalSandboxClient): SandboxInstance {
@@ -20,86 +12,23 @@ export function adaptModal(sandbox: ModalSandboxClient): SandboxInstance {
         termination = undefined;
         throw error;
       }));
-  async function file(
-    operation: string,
-    path: string,
-    maximumBytes: number,
-    input?: Uint8Array,
-    mode?: number,
-  ): Promise<Uint8Array> {
+  async function read(path: string, maximumBytes: number): Promise<Uint8Array> {
     const process = await sandbox.exec(
-      ["python3", "-c", FILE_HELPER, operation, path, String(maximumBytes), String(mode ?? 0o600)],
+      ["python3", "-c", FILE_HELPER, "read", path, String(maximumBytes), String(0o600)],
       { mode: "binary", timeoutMs: 30_000 },
     );
     const output = collect(process.stdout, maximumBytes);
     const errors = collect(process.stderr, 8192);
-    // Attach failure handlers while stdin is being sent to avoid unhandled rejections.
     const completion = Promise.all([output, errors, process.wait()]);
     void completion.catch(() => {});
-    if (input) await process.stdin.writeBytes(input);
     await process.stdin.close();
     const [bytes, , exitCode] = await completion;
-    if (exitCode !== 0)
-      throw new Error(`Modal ${operation} failed for a bounded, non-symlink file path`);
+    if (exitCode !== 0) throw new Error("Modal read failed for a bounded, non-symlink file path");
     return bytes;
   }
   const instance: SandboxInstance = {
     id: sandbox.sandboxId,
-    ...(sandbox.nativeMountSymlinkTargets === undefined
-      ? {}
-      : { nativeMountSymlinkTargets: sandbox.nativeMountSymlinkTargets }),
-    prepareOutputDirectory: (root, path) => prepareSandboxOutputDirectory(instance, root, path),
-    listOutputFiles: (root, query) => listSandboxOutputFiles(instance, root, query),
-    materializeArtifactFiles: (input) => materializeSandboxArtifactFiles(instance, input),
-    async requestHttp(port, request, limits, signal) {
-      signal.throwIfAborted();
-      const process = await sandbox.exec(["python3", "-c", HTTP_HELPER], {
-        mode: "binary",
-        timeoutMs: limits.timeoutMs,
-      });
-      const completion = Promise.all([
-        collect(process.stdout, 4 * Math.ceil(limits.maxResponseBytes / 3) + 65536),
-        collect(process.stderr, 8192),
-        process.wait(),
-      ]);
-      void completion.catch(() => {});
-      await process.stdin.writeBytes(
-        new TextEncoder().encode(
-          JSON.stringify({
-            port,
-            ...limits,
-            path: request.path,
-            ...(request.method ? { method: request.method } : {}),
-            ...(request.headers ? { headers: request.headers } : {}),
-            body: request.body ? Buffer.from(request.body).toString("base64") : "",
-          }),
-        ),
-      );
-      await process.stdin.close();
-      const [output, , exitCode] = await completion;
-      if (exitCode !== 0) throw new Error("Modal scoped HTTP request failed");
-      const response = JSON.parse(new TextDecoder().decode(output)) as {
-        status: number;
-        headers: Record<string, string>;
-        body: string;
-      };
-      return {
-        status: response.status,
-        headers: response.headers,
-        body: new Uint8Array(Buffer.from(response.body, "base64")),
-      };
-    },
-    mkdir: async (path) => {
-      await file("mkdir", path, 0);
-    },
-    write: async (path, bytes, options) => {
-      if (!options.exclusive) throw new Error("Modal staging requires exclusive writes");
-      await file("write", path, 0, bytes, options.mode);
-    },
-    read: (path, options) => file("read", path, options.maximumBytes),
-    makeReadOnly: async (path) => {
-      await file("readonly", path, 0);
-    },
+    read: (path, options) => read(path, options.maximumBytes),
     async start(spec, options) {
       options.signal?.throwIfAborted();
       if (spec.streamInput && spec.stdin !== undefined)

@@ -6,11 +6,7 @@ parts = [p for p in path.split("/") if p]
 if not path.startswith("/") or any(p in (".", "..") for p in parts): raise ValueError("invalid path")
 fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
 try:
- parents = parts if operation == "mkdir" else parts[:-1]
- for part in parents:
-  if operation == "mkdir":
-   try: os.mkdir(part, 0o700, dir_fd=fd)
-   except FileExistsError: pass
+ for part in parts[:-1]:
   next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
   os.close(fd)
   fd = next_fd
@@ -36,17 +32,6 @@ try:
     else: data.extend(chunk)
    if operation == "read": sys.stdout.buffer.write(data)
   finally: os.close(out)
- elif operation == "readonly":
-  def protect(parent, name):
-   child = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
-   try:
-    info = os.fstat(child)
-    if stat.S_ISDIR(info.st_mode):
-     for entry in os.listdir(child): protect(child, entry)
-    elif not stat.S_ISREG(info.st_mode): raise ValueError("not regular")
-    os.fchmod(child, stat.S_IMODE(info.st_mode) & ~0o222)
-   finally: os.close(child)
-  protect(fd, parts[-1])
- elif operation != "mkdir": raise ValueError("unknown operation")
+ else: raise ValueError("unknown operation")
 finally: os.close(fd)
 `;

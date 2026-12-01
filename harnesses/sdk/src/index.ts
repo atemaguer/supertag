@@ -1,93 +1,19 @@
-import type { OutputFileEntry, OutputFileQuery } from "./output-files.js";
-
-export {
-  childPath,
-  type LocalResourceFilter,
-  localResourceFilter,
-} from "./local-resource-filter.js";
-export type { OutputFileEntry, OutputFileQuery } from "./output-files.js";
 export type {
   SplitExecutionBridge,
-  SplitExecutionBridgeOptions,
   SplitExecutionToolDefinition,
-  SplitExecutionToolName,
   SplitExecutionToolResult,
 } from "./split-execution-bridge.js";
 
-import type { LiveMount, TagApprovalRequirement } from "./domain/index.js";
-import type { CapabilityIdentifier, WorkerProfileRef } from "./execution-capabilities.js";
+import type { TagApprovalRequirement } from "./domain/index.js";
 
-export type { CapabilityIdentifier, WorkerProfileRef } from "./execution-capabilities.js";
-
-export type { WorkletPlacementReservation } from "./execution-selection.js";
-export type {
-  DevcontainerCommand,
-  DevcontainerSubset,
-  FinalizedWork,
-  GitAuthor,
-  GitObjects,
-  PreparedWorkspace,
-  TaskCheckout,
-  WorkspaceCommit,
-  WorkspaceDefinition,
-  WorkspaceEnvironment,
-  WorkspaceEnvironmentCapabilities,
-  WorkspaceHarnessRequirement,
-} from "./workspace-environment.js";
-export type { WorkspaceMcpServerDefinition } from "./workspace-mcp.js";
-
-import type {
-  EnvironmentConnection,
-  EnvironmentConnectionOptions,
-  EnvironmentGuarantees,
-} from "./environment-connection.js";
-
-export { MAX_ARTIFACT_BYTES } from "./artifact-store.js";
-export type {
-  EnvironmentConnection,
-  EnvironmentConnectionOptions,
-  EnvironmentGuarantees,
-  EnvironmentHttpRequest,
-  EnvironmentHttpResponse,
-} from "./environment-connection.js";
-
-export { ExecutionCleanupError, ProcessOutputBuffer } from "./process-supervision.js";
-export type { ResolvedVolume, VolumeCredentials, VolumeResolver } from "./volume-copy.js";
+export { ExecutionCleanupError } from "./process-supervision.js";
 
 import { createHash } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type {
-  TaskResult as CoreTaskResult,
-  InboundEventActor,
-  JsonRecord,
-  TagAuthorizationSnapshot,
-  TagContextPlan,
-  TaskExecutionRequirements,
-  TaskHistoryEntry,
-  TaskWorkspacePlan,
-} from "./domain/index.js";
+import type { TaskResult as CoreTaskResult, JsonRecord } from "./domain/index.js";
 
 export type TaskResult = CoreTaskResult;
-export type { ArtifactSelection } from "./domain/index.js";
-
-export interface TaskOrigin {
-  /** Namespaced collaboration surface type, such as slack or github. */
-  readonly surface: string;
-  readonly accountId: string;
-  readonly scope: string;
-  readonly sessionKey: string;
-  readonly occurredAt: string;
-  readonly source?: JsonRecord;
-  readonly metadata?: JsonRecord;
-}
-
-export interface TaskMessage {
-  readonly id: string;
-  readonly role: "requester" | "teammate" | "system";
-  readonly text: string;
-  readonly actor?: InboundEventActor;
-}
 
 export interface ResourceRef {
   readonly uri: string;
@@ -107,93 +33,6 @@ export interface ArtifactRef extends ResourceRef {
 export interface SessionStateRef extends ResourceRef {
   readonly id: string;
   readonly format: string;
-}
-
-export interface TaskInput {
-  readonly origin: TaskOrigin;
-  readonly messages: readonly TaskMessage[];
-  readonly attachments?: readonly ResourceRef[];
-}
-
-export interface TaskAttemptSessionContext {
-  readonly id: string;
-  /** Private Session storage transport; confers no coordination tool authority. */
-  readonly persistence?: { readonly controlPlaneUrl: string; readonly token: string };
-  /**
-   * Native state produced by the last successfully completed Task in
-   * this Session. The Control Plane admits only Session state whose security and
-   * compatibility envelope is valid for this Attempt; the harness still
-   * decides whether it understands the native format.
-   */
-  readonly sessionState?: SessionStateRef;
-  /** Canonical, bounded replay fallback from completed Tasks in this Session. */
-  readonly history?: readonly TaskHistoryEntry[];
-}
-
-/** Immutable, surface-neutral input admitted by the Control Plane for one attempt. */
-export interface TaskAttemptSpec {
-  readonly version: 2;
-  readonly taskId: string;
-  readonly attemptId: string;
-  readonly tag: {
-    readonly id: string;
-    readonly name: string;
-  };
-  readonly input: TaskInput;
-  readonly authorization: TagAuthorizationSnapshot;
-  /** Privileged transport configuration; never include in model context. */
-  readonly coordination?: {
-    readonly controlPlaneUrl: string;
-    readonly token: string;
-    readonly objectiveId?: string;
-    readonly scope?: "surface";
-  };
-  readonly contextPlan: TagContextPlan;
-  readonly workspacePlan: TaskWorkspacePlan;
-  readonly workerProfile: WorkerProfileRef;
-  readonly execution: TaskExecutionRequirements;
-  /** Control Plane placement authority derived from the Tag's current Worker Host bindings. */
-  readonly placement?: {
-    readonly allowedWorkerHostIds: readonly string[];
-    readonly workerHostId?: string;
-    readonly workletId?: string;
-    readonly workerId?: string;
-    readonly reservation?: import("./execution-selection.js").WorkletPlacementReservation;
-    /**
-     * A turn of an Objective's conversation or of a surface conversation. It may use the Worker's coordination
-     * slot, one slot beyond maxConcurrency that work Sessions never use, so it
-     * starts when they fill the Worker.
-     */
-    readonly coordinationSlot?: boolean;
-  };
-  readonly session?: TaskAttemptSessionContext;
-}
-
-export interface ProviderConfiguration {
-  readonly provider: string;
-  readonly configuration?: JsonRecord;
-}
-
-export type EnvironmentLifetime =
-  | { readonly scope: "attempt" }
-  | { readonly scope: "session"; readonly idleTimeoutSeconds: number }
-  | { readonly scope: "host" };
-
-export interface WorkerProfile {
-  readonly ref: WorkerProfileRef;
-  readonly workerType: string;
-  readonly harness: ProviderConfiguration;
-  /** Omit to host the Harness in the same environment selected for workspace execution. */
-  readonly runtime?: ProviderConfiguration & { readonly lifetime: EnvironmentLifetime };
-  readonly execution: ProviderConfiguration & { readonly lifetime: EnvironmentLifetime };
-  /** Trusted, non-secret policy instructions supplied by this immutable profile. */
-  readonly instructions?: readonly InstructionInput[];
-  readonly limits?: {
-    readonly timeoutMs?: number;
-    readonly cpu?: number;
-    readonly memoryMb?: number;
-    readonly diskMb?: number;
-  };
 }
 
 interface RuntimeInputBase {
@@ -298,68 +137,17 @@ export type ToolRuntimeBinding =
       readonly configuration: JsonRecord;
     });
 
-export type RuntimeInput =
-  | (RuntimeInputBase & {
-      readonly kind: "instruction";
-      readonly content: string;
-      readonly scope: "task" | "workspace" | "project";
-      readonly priority: number;
-    })
-  | (RuntimeInputBase & { readonly kind: "skill"; readonly source: ResourceRef })
-  | (RuntimeInputBase & {
-      readonly kind: "tool";
-      /**
-       * Limits this capability to the Harness's root manager. Harness-native
-       * children must not receive its binding or credential and cannot invoke it.
-       * The Harness reports separately whether it can hard-isolate the schema.
-       */
-      readonly audience?: "manager";
-      readonly capability: ToolCapability;
-      readonly binding: ToolRuntimeBinding;
-    })
-  | (RuntimeInputBase & {
-      readonly kind: "workspace";
-      readonly source: ResourceRef;
-      readonly mountPath?: string;
-      readonly readOnly: boolean;
-      /** Provider-native preparation that produced this Task checkout, when available. */
-      readonly prepared?: import("./workspace-environment.js").PreparedWorkspace;
-      /**
-       * `copy` (default) stages the source into the execution environment. `in-place` names a
-       * local directory, such as a per-Task git worktree, that the Harness uses directly; only
-       * colocated local process profiles accept it. `execution-root` means the checkout is
-       * already in the execution environment, at `mountPath` relative to its root, as in a remote
-       * Workspace sandbox: nothing is staged into it, and the Harness stages its own files at the
-       * root, beside the checkout, so they are never committed.
-       */
-      readonly placement?: "copy" | "in-place" | "execution-root";
-    })
-  | (RuntimeInputBase & { readonly kind: "resource"; readonly source: ResourceRef })
-  | (RuntimeInputBase & {
-      readonly kind: "history";
-      readonly content: string;
-      readonly source: ResourceRef;
-      readonly trust: "untrusted-history";
-    })
-  | (RuntimeInputBase & {
-      readonly kind: "secret";
-      readonly secretRef: string;
-      readonly target: string;
-    })
-  | (RuntimeInputBase & {
-      readonly kind: "sessionState";
-      readonly sessionState: SessionStateRef;
-    })
-  | (RuntimeInputBase & {
-      readonly kind: "harness-specific";
-      readonly harness: string;
-      readonly schemaVersion: number;
-      readonly configuration: JsonRecord;
-    });
-
-export type InstructionInput = Extract<RuntimeInput, { readonly kind: "instruction" }>;
-
-export type ToolInput = Extract<RuntimeInput, { readonly kind: "tool" }>;
+export type ToolInput = RuntimeInputBase & {
+  readonly kind: "tool";
+  /**
+   * Limits this capability to the Harness's root manager. Harness-native
+   * children must not receive its binding or credential and cannot invoke it.
+   * The Harness reports separately whether it can hard-isolate the schema.
+   */
+  readonly audience?: "manager";
+  readonly capability: ToolCapability;
+  readonly binding: ToolRuntimeBinding;
+};
 
 /** Describes a call using its provided, non-secret semantic capability envelope. */
 export function describeToolCall(
@@ -408,23 +196,6 @@ function boundedJsonRecord(value: unknown): JsonRecord | undefined {
   return JSON.parse(serialized) as JsonRecord;
 }
 
-export interface StagedFile {
-  readonly path: string;
-  readonly content: string | Uint8Array;
-  readonly mode?: number;
-}
-
-export interface MountSpec {
-  readonly source: ResourceRef;
-  readonly destination: string;
-  readonly readOnly: boolean;
-}
-
-export interface SecretBinding {
-  readonly secretRef: string;
-  readonly target: string;
-}
-
 export interface ProcessOutputChunk {
   readonly stream: "stdout" | "stderr";
   readonly text: string;
@@ -467,49 +238,12 @@ export interface ProcessHandle {
   kill(signal?: NodeJS.Signals): void;
 }
 
-export interface EnvironmentPlan {
-  readonly files: readonly StagedFile[];
-  readonly mounts: readonly MountSpec[];
-  readonly environmentVariables: Readonly<Record<string, string>>;
-  readonly secretBindings: readonly SecretBinding[];
-  readonly network: {
-    readonly mode: "none" | "allowlist" | "unrestricted";
-    readonly allowedHosts?: readonly string[];
-  };
-}
-
-export interface ExecutionEnvironmentSpec {
-  readonly task: TaskAttemptSpec;
-  readonly profile: WorkerProfile;
-  readonly plan: EnvironmentPlan;
-}
-
 export interface EnvironmentAccess {
-  /** Absent guarantees are unknown, never inferred from placement. */
-  readonly guarantees?: EnvironmentGuarantees;
-  /** Credential-free provider identity and lifetime evidence for audit and recovery. */
-  readonly provenance?: JsonRecord;
-  connect?(
-    process: ProcessHandle,
-    options: EnvironmentConnectionOptions,
-    signal?: AbortSignal,
-  ): Promise<EnvironmentConnection>;
   readonly id: string;
   readonly placement: "local" | "remote" | "managed";
   readonly rootDirectory: string;
-  prepare(plan: EnvironmentPlan): Promise<void>;
   resolvePath(path: string): string;
   read(path: string): Promise<string>;
-  readBytes?(path: string): Promise<Uint8Array>;
-  /** Bounded, symlink-safe enumeration within this Attempt workspace. */
-  listOutputFiles?(query: OutputFileQuery): Promise<readonly OutputFileEntry[]>;
-  prepareOutputDirectory?(path: string): Promise<void>;
-  /** Creates a fresh exclusive directory, rejects collisions, and confines all file writes.
-   * Providers must not expose these files to other authorization scopes. */
-  materializeArtifactFiles?(input: {
-    readonly directory: string;
-    readonly files: readonly { readonly path: string; readonly bytes: Uint8Array }[];
-  }): Promise<string>;
   spawn(process: ProcessSpec, signal?: AbortSignal): Promise<ProcessHandle>;
   dispose(reason: "completed" | "failed" | "cancelled"): Promise<void>;
 }
@@ -518,21 +252,7 @@ export interface EnvironmentAccess {
 export interface HarnessRuntime extends EnvironmentAccess {}
 
 /** Access used for workspace operations requested by a Harness. */
-export interface ExecutionEnvironment extends EnvironmentAccess {
-  /** Successfully attached native sources; providers explicitly project fields, never credentials. */
-  readonly liveMounts?: readonly LiveMount[];
-}
-
-export interface ExecutionEnvironmentProvider {
-  readonly guarantees?: EnvironmentGuarantees;
-  /** Prepared Workspace translation, when this provider can serve named Workspaces. */
-  readonly workspaceEnvironment?: import("./workspace-environment.js").WorkspaceEnvironment;
-  /** Recover provably abandoned provider-owned resources before advertising Worker capacity. */
-  recover?(): Promise<void>;
-  readonly id: string;
-  readonly capabilities: readonly CapabilityIdentifier[];
-  provision(spec: ExecutionEnvironmentSpec, signal?: AbortSignal): Promise<ExecutionEnvironment>;
-}
+export interface ExecutionEnvironment extends EnvironmentAccess {}
 
 export interface ExecutionUsage {
   /** Cumulative reported tokens for this Attempt, excluding prior session history usage. */
@@ -739,21 +459,8 @@ export async function digestContextPackage(
   return `sha256:${hash.digest("hex")}`;
 }
 
+export { cursorCostFields } from "./domain/index.js";
 export {
-  cursorCostFields,
-  type ModalVolumeCredential,
-  parseModalVolumeCredential,
-  parseVolumeSource,
-} from "./domain/index.js";
-export type { EnvironmentHttpLimits } from "./environment-connection.js";
-export {
-  listSandboxOutputFiles,
-  materializeSandboxArtifactFiles,
-  prepareSandboxOutputDirectory,
-  type SandboxBackend,
-  SandboxExecutionEnvironmentProvider,
-  type SandboxExecutionEnvironmentProviderOptions,
   type SandboxInstance,
-  type SandboxProcess,
   sandboxExecutionEnvironment,
 } from "./sandbox-environment.js";

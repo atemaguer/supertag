@@ -14,7 +14,7 @@ import {
 } from "@supertag/worker-sdk/internal/rust-workspace-provider";
 import { ModalClient, NotFoundError } from "modal";
 import { FILE_HELPER } from "../files.js";
-import { ModalExecutionEnvironmentProvider, type ModalSandboxClient } from "../index.js";
+import type { ModalSandboxClient } from "../index.js";
 import { adaptModal, collect } from "../sandbox.js";
 import {
   modalSandboxGone,
@@ -320,10 +320,7 @@ export function createModalWorkspaceSession(
 ): SandboxWorkspaceSession {
   let scope: Promise<ModalWorkspaceScope> | undefined;
   const open = () => (scope ??= (options.open ?? openNativeScope)());
-  const environmentOptions = new ModalExecutionEnvironmentProvider({
-    appName: "workspace-provider",
-    maxOutputCharacters: 65_536,
-  }).options;
+  const environmentOptions = { id: "modal", maxOutputCharacters: 65_536 };
   const relays = new Set<EgressRelayHost>();
   const session = createSandboxWorkspaceSession(
     {

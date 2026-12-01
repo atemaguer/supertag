@@ -26,14 +26,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import {
-  listSandboxOutputFiles,
-  materializeSandboxArtifactFiles,
-  type ProcessSpec,
-  prepareSandboxOutputDirectory,
-  type SandboxInstance,
-  sandboxExecutionEnvironment,
-} from "../index.js";
+import { type ProcessSpec, type SandboxInstance, sandboxExecutionEnvironment } from "../index.js";
 import {
   createEgressRelayHost,
   EGRESS_RELAY_PROGRAM,
@@ -342,25 +335,6 @@ finally:
     os.close(fd)
 `;
 
-/** Writes stdin to one file without following links; exclusive refuses an existing one. */
-const SAFE_WRITE = `import os, sys
-parts = [p for p in sys.argv[1].split("/") if p]
-if not parts or any(p in (".", "..") for p in parts): raise ValueError("invalid path")
-fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
-try:
-    for part in parts[:-1]:
-        next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-        os.close(fd)
-        fd = next_fd
-    flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW
-    flags |= os.O_EXCL if sys.argv[3] == "true" else os.O_TRUNC
-    out = os.open(parts[-1], flags, int(sys.argv[2]), dir_fd=fd)
-    with os.fdopen(out, "wb") as target:
-        target.write(sys.stdin.buffer.read())
-finally:
-    os.close(fd)
-`;
-
 /**
  * A devcontainer's Dockerfile: its image and layers, or the provider's image with only a user.
  * Refuses COPY and ADD: the build context is empty, and a layer may name no host file.
@@ -483,30 +457,6 @@ export function containerSandboxProvider(
   function instance(id: string): SandboxInstance {
     const sandbox: SandboxInstance = {
       id,
-      prepareOutputDirectory: (root, path) => prepareSandboxOutputDirectory(sandbox, root, path),
-      listOutputFiles: (root, query) => listSandboxOutputFiles(sandbox, root, query),
-      materializeArtifactFiles: (input) => materializeSandboxArtifactFiles(sandbox, input),
-      async mkdir(path) {
-        if ((await userRun(id, ["mkdir", "-p", "--", path])).exitCode !== 0)
-          throw new Error("Directory could not be made");
-      },
-      async write(path, bytes, write) {
-        const result = await userRun(
-          id,
-          [
-            "python3",
-            "-I",
-            "-S",
-            "-c",
-            SAFE_WRITE,
-            path,
-            String(write.mode ?? 0o600),
-            String(write.exclusive),
-          ],
-          { input: bytes },
-        );
-        if (result.exitCode !== 0) throw new Error("File could not be written safely");
-      },
       async read(path, read) {
         const result = await userRun(id, [
           "python3",
@@ -520,10 +470,6 @@ export function containerSandboxProvider(
         if (result.exitCode !== 0)
           throw new Error("Output must be a bounded regular file without symbolic links");
         return new Uint8Array(Buffer.from(result.stdout, "base64"));
-      },
-      async makeReadOnly(path) {
-        if ((await userRun(id, ["chmod", "-R", "a-w", "--", path])).exitCode !== 0)
-          throw new Error("Path could not be made read-only");
       },
       async start(spec: ProcessSpec, start) {
         // Defined first: output can arrive with the server's reply that the process started.
@@ -974,21 +920,7 @@ export function containerSandboxProvider(
         ...(relay ? { egressRelay: true as const } : {}),
         ...(cache ? { commandEnvironment: DEPENDENCY_CACHE_VARIABLES } : {}),
         environment: (root) =>
-          sandboxExecutionEnvironment(sandbox, root, {
-            id: label,
-            maxOutputCharacters: 65_536,
-            backend: {
-              capabilities: {
-                networkModes: ["none"],
-                readOnlyMounts: true,
-                boundedSymlinkSafeReads: true,
-                outputFiles: true,
-                streamOutput: true,
-                streamInput: true,
-              },
-              create: () => Promise.reject(new Error("Allocate creates the container")),
-            },
-          }),
+          sandboxExecutionEnvironment(sandbox, root, { id: label, maxOutputCharacters: 65_536 }),
         run: (argv, runTimeoutMs, runSignal) =>
           userRun(id, argv, { signal: runSignal, timeoutMs: runTimeoutMs }),
         async writeTransfer(path, bytes, writeSignal) {
