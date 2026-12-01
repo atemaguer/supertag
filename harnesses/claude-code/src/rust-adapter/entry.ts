@@ -27,11 +27,31 @@ try {
     sandboxCommands: values["sandbox-commands"] === true,
     timeoutMs: seconds * 1000,
   });
-} catch {
-  // Raw SDK, bootstrap, and transport errors may contain execution credentials.
-  process.stderr.write("Claude adapter could not complete its execution safely.\n");
+} catch (error) {
+  // Raw SDK, bootstrap, and transport errors may contain execution credentials, so the message is
+  // never printed. The error's class, its code, and where it was thrown carry no message text.
+  process.stderr.write(
+    `Claude adapter could not complete its execution safely.${failureOrigin(error)}\n`,
+  );
   process.exitCode = 1;
 } finally {
   process.off("SIGTERM", stop);
   process.off("SIGINT", stop);
+}
+
+/** Names a failure without its message: ` (Class CODE at function (file:line:column))`. */
+function failureOrigin(error: unknown): string {
+  if (!(error instanceof Error)) return "";
+  const parts: string[] = [];
+  const name = error.constructor.name;
+  if (/^[A-Za-z]{1,60}$/.test(name)) parts.push(name);
+  const code = (error as { code?: unknown }).code;
+  if (typeof code === "string" && /^[A-Z][A-Z0-9_]{1,40}$/.test(code)) parts.push(code);
+  // A frame is kept only when it is nothing but an optional function name and a location.
+  const frame = error.stack
+    ?.split("\n")
+    .map((line) => line.trim())
+    .find((line) => /^at ([\w.$<>]+ )?\(?(file:\/\/)?[\w/.@+-]+:\d+:\d+\)?$/.test(line));
+  if (frame) parts.push(frame);
+  return parts.length > 0 ? ` (${parts.join(" ")})` : "";
 }
