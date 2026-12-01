@@ -1,14 +1,54 @@
+import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { spawnOwnedProcess } from "./src/process-supervision.js";
+import type { ProcessHandle, ProcessResult, ProcessSpec } from "./src/index.js";
 import { createWorkspaceToolBridge } from "./src/split-execution-bridge.js";
 
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
+
+/**
+ * Runs one of the bridge's helper commands as a plain child process. These cases are about which
+ * paths the bridge allows, and each makes some forty helper processes. `spawnOwnedProcess`, which
+ * a harness uses, takes an inventory of every process on the machine after each one exits (on
+ * macOS two `ps` listings and a read of every process's arguments), which made the inventories
+ * nearly all of each case's time and, on a busy machine, more than its limit. Process supervision
+ * has its own tests (process-supervision.test.ts).
+ */
+async function run(spec: ProcessSpec, workspace: string): Promise<ProcessHandle> {
+  const child = spawn(spec.command, [...(spec.args ?? [])], {
+    cwd: spec.cwd ?? workspace,
+    env: { PATH: "/usr/bin:/bin", ...spec.environment },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.setEncoding("utf8").on("data", (text: string) => {
+    stdout += text;
+  });
+  child.stderr.setEncoding("utf8").on("data", (text: string) => {
+    stderr += text;
+  });
+  // A helper that exits without reading its input closes the pipe first.
+  child.stdin.on("error", () => {});
+  child.stdin.end(spec.stdin);
+  const result = new Promise<ProcessResult>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (exitCode, signal) =>
+      resolve({ exitCode, ...(signal ? { signal } : {}), stdout, stderr }),
+    );
+  });
+  void result.catch(() => {});
+  return {
+    ...(child.pid === undefined ? {} : { pid: child.pid }),
+    wait: () => result,
+    kill: (signal = "SIGTERM") => void child.kill(signal),
+  };
+}
 
 async function exists(path: string): Promise<boolean> {
   return stat(path).then(
@@ -30,15 +70,7 @@ it("never writes Git metadata in the workspace or a read-write copy, in any case
       rootDirectory: "/",
       resolvePath: (path) => resolve(workspace, path),
       read: (path) => readFile(path, "utf8"),
-      spawn: (spec, signal) =>
-        spawnOwnedProcess({
-          spec,
-          cwd: spec.cwd ?? workspace,
-          environment: { PATH: "/usr/bin:/bin" },
-          ...(signal ? { signal } : {}),
-          maximumOutput: 64 * 1024,
-          record: async () => {},
-        }),
+      spawn: (spec) => run(spec, workspace),
     },
     workspaceRoot: workspace,
     writableRoots: [copy],
@@ -71,7 +103,6 @@ it("never writes Git metadata in the workspace or a read-write copy, in any case
   expect(await exists(join(copy, ".git/config"))).toBe(false);
   // Reading Git metadata stays allowed.
   expect((await bridge.call("ls", { path: ".git" })).isError).toBe(false);
-  // About a dozen bridge calls in sequence; loaded CI runners take over five seconds.
 }, 30_000);
 
 it("applies the Task's path scope to every file tool after symlinks resolve", async () => {
@@ -101,15 +132,7 @@ it("applies the Task's path scope to every file tool after symlinks resolve", as
       rootDirectory: "/",
       resolvePath: (path) => resolve(workspace, path),
       read: (path) => readFile(path, "utf8"),
-      spawn: (spec, signal) =>
-        spawnOwnedProcess({
-          spec,
-          cwd: spec.cwd ?? workspace,
-          environment: { PATH: "/usr/bin:/bin" },
-          ...(signal ? { signal } : {}),
-          maximumOutput: 64 * 1024,
-          record: async () => {},
-        }),
+      spawn: (spec) => run(spec, workspace),
     },
     workspaceRoot: workspace,
     writableRoots: [copy],
@@ -181,15 +204,7 @@ it("always reaches the Tag's memory folder, and the Workspace only as the Task a
         rootDirectory: "/",
         resolvePath: (path) => resolve(workspace, path),
         read: (path) => readFile(path, "utf8"),
-        spawn: (spec, signal) =>
-          spawnOwnedProcess({
-            spec,
-            cwd: spec.cwd ?? workspace,
-            environment: { PATH: "/usr/bin:/bin" },
-            ...(signal ? { signal } : {}),
-            maximumOutput: 64 * 1024,
-            record: async () => {},
-          }),
+        spawn: (spec) => run(spec, workspace),
       },
       workspaceRoot: workspace,
       memoryRoot: memory,
