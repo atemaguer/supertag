@@ -99,14 +99,6 @@ impl Fixture {
             .await
     }
 
-    async fn latest(&self, destination: &str, objective: &str) -> OperatorNotification {
-        self.store
-            .latest_operator_notification(OPERATOR, destination, objective)
-            .await
-            .unwrap()
-            .expect("a recorded notification")
-    }
-
     async fn objective(&self, id: &str) -> Objective {
         self.store
             .create_objective(
@@ -368,10 +360,10 @@ async fn contract(url: &str) {
     let (retried, lease) = f.claim(&[slack()]).await.expect("retry");
     assert_eq!(retried.notification_id, summary.notification_id);
     assert_eq!(retried.attempt_count, 2);
-    f.settle(&retried, &lease, Ok("1794470009.000002"))
+    let latest = f
+        .settle(&retried, &lease, Ok("1794470009.000002"))
         .await
         .unwrap();
-    let latest = f.latest(SLACK, "first").await;
     assert_eq!(latest.status(), OperatorNotificationStatus::Delivered);
     assert_eq!(latest.attempt_count, 2);
     assert!(latest.last_error.is_none());

@@ -200,24 +200,6 @@ impl Store {
         tx.commit().await?;
         Ok(notification)
     }
-
-    /// One operator's newest message for one destination and Objective (`*` when not batched).
-    pub async fn latest_operator_notification(
-        &self,
-        principal: &str,
-        destination_key: &str,
-        objective_id: &str,
-    ) -> Result<Option<OperatorNotification>> {
-        let mut connection = self.pool.acquire().await?;
-        let id: Option<String> = sqlx::query_scalar("SELECT notification_id FROM supertag_v2_operator_notifications WHERE principal=$1 AND destination_key=$2 AND objective_id=$3 ORDER BY created_order DESC LIMIT 1")
-            .bind(principal).bind(destination_key).bind(objective_id).fetch_optional(&mut *connection).await?;
-        drop(connection);
-        let Some(id) = id else { return Ok(None) };
-        let mut tx = self.pool.begin().await?;
-        let notification = notification_in(&mut tx, &id).await?;
-        tx.rollback().await?;
-        Ok(Some(notification))
-    }
 }
 
 /// Every Inbox item this operator sees, read in the caller's write-locked transaction. False when

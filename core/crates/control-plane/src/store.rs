@@ -112,7 +112,7 @@ pub struct Store {
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
-        const SCHEMA_VERSION: i64 = 132;
+        const SCHEMA_VERSION: i64 = 133;
         /// `pg_advisory_xact_lock` key that serializes schema checks and migrations.
         const SCHEMA_LOCK: i64 = 0x5375_7065_7254_6167;
         sqlx::any::install_default_drivers();
@@ -369,6 +369,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0130_work_session_harness.sql"),
                 include_str!("../migrations/sqlite/0131_personal_questions.sql"),
                 include_str!("../migrations/sqlite/0132_remove_artifact_publications.sql"),
+                include_str!("../migrations/sqlite/0133_drop_unused_tables.sql"),
             ]
         } else {
             [
@@ -506,6 +507,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0130_work_session_harness.sql"),
                 include_str!("../migrations/postgresql/0131_personal_questions.sql"),
                 include_str!("../migrations/postgresql/0132_remove_artifact_publications.sql"),
+                include_str!("../migrations/postgresql/0133_drop_unused_tables.sql"),
             ]
         };
         if version < SCHEMA_VERSION {
