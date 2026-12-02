@@ -9,6 +9,17 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Fixed
+
+- On Linux, `supertag down`, `supertag ps`, and `supertag status` no longer fail now and then with
+  a state file that "kept being replaced" while a running service rewrites it.
+- A Control Plane whose `supertag.yaml` asks for port 0 takes a port from 20000 to 32767. It used
+  to take one the operating system could give to another program before the next
+  `supertag up`, which then could not listen.
+- When a harness adapter stops outside its Task's completion, it prints a second line naming the
+  cause: each error's class, code, and system call, and never a message that could hold a
+  credential.
+
 ## [0.3.17] - 2026-12-01
 
 ### Added
