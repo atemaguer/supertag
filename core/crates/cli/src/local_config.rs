@@ -172,10 +172,21 @@ enum WorkspaceMapping {
         /// Shell command that prepares each new Task checkout; see `--workspace-setup`.
         #[serde(default)]
         setup: Option<String>,
+        /// Command that must pass on a Session's merge before `land.merge`'s branch moves to it.
+        #[serde(default)]
+        check: Option<WorkspaceCheck>,
     },
     Remote {
         remote: bool,
     },
+}
+/// A local Workspace's landing check: `{command, timeout-seconds}`.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkspaceCheck {
+    command: String,
+    #[serde(default, rename = "timeout-seconds")]
+    timeout_seconds: Option<u64>,
 }
 /// Where a local Workspace's Session changes land: `local` (the default) imports each
 /// delivered Task into the repository as its Session branch; `patch` leaves the repository
@@ -200,11 +211,17 @@ enum LandMode {
     Patch,
 }
 impl WorkspaceMapping {
-    /// A local Workspace's path, `land`, and setup; `None` for a remote Workspace.
-    fn parts(&self) -> Option<(&Path, Option<&Land>, Option<&str>)> {
+    /// A local Workspace's path, `land`, setup, and check; `None` for a remote Workspace.
+    #[allow(clippy::type_complexity)]
+    fn parts(&self) -> Option<(&Path, Option<&Land>, Option<&str>, Option<&WorkspaceCheck>)> {
         match self {
-            Self::Path(path) => Some((path, None, None)),
-            Self::Detailed { path, land, setup } => Some((path, land.as_ref(), setup.as_deref())),
+            Self::Path(path) => Some((path, None, None, None)),
+            Self::Detailed {
+                path,
+                land,
+                setup,
+                check,
+            } => Some((path, land.as_ref(), setup.as_deref(), check.as_ref())),
             Self::Remote { .. } => None,
         }
     }
@@ -796,7 +813,7 @@ pub(crate) fn parse(
         let mut remote_workspaces = Vec::new();
         for (id, workspace) in &workspaces {
             resource_name(id)?;
-            let Some((path, land, setup)) = workspace.parts() else {
+            let Some((path, land, setup, check)) = workspace.parts() else {
                 // Its landing is the Workspace resource's own `land`.
                 ensure!(
                     matches!(workspace, WorkspaceMapping::Remote { remote: true }),
@@ -809,6 +826,22 @@ pub(crate) fn parse(
                 continue;
             };
             let path = resolve_path(base, path)?;
+            let check = match check {
+                None => None,
+                Some(check) => {
+                    ensure!(
+                        matches!(land, Some(Land::Remote { merge: Some(_), .. })),
+                        "Workspace {id}: check needs land.merge; it runs on a Session's merge before the branch moves"
+                    );
+                    Some(
+                        supertag_workspaces::check::Check::new(
+                            &check.command,
+                            check.timeout_seconds.map(std::time::Duration::from_secs),
+                        )
+                        .with_context(|| format!("Workspace {id}"))?,
+                    )
+                }
+            };
             let landing = match land {
                 None | Some(Land::Mode(LandMode::Local)) => {
                     Some(crate::delivery_branches::LocalLanding::new(path.clone()))
@@ -837,6 +870,8 @@ pub(crate) fn parse(
                         path: path.clone(),
                         merge: merge.clone(),
                         push: push.clone(),
+                        setup: setup.map(str::to_owned),
+                        check,
                     })
                 }
             };
@@ -1709,6 +1744,8 @@ secrets:
                     path: PathBuf::from("/trusted/./notes"),
                     merge: Some("agents".into()),
                     push: Some("origin".into()),
+                    setup: None,
+                    check: None,
                 }
             )]
             .into()
@@ -1742,9 +1779,43 @@ secrets:
             br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, land: {}}}}}"#,
             br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, delivery: patch}}}}"#,
             br#"services: {h: {type: host, adapter: ./a, control-plane: "https://p.example", workspaces: {app: {path: ./app, typo: 1}}}}"#,
+            // A check runs on a merge, so it needs one, and its command and limit are bounded.
+            br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, check: {command: make check}}}}}"#,
+            br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, land: {push: origin}, check: {command: make check}}}}}"#,
+            br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, land: {merge: main}, check: {command: " "}}}}}"#,
+            br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, land: {merge: main}, check: {command: make, timeout-seconds: 0}}}}}"#,
+            br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, land: {merge: main}, check: {command: make, timeout-seconds: 14401}}}}}"#,
+            br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, land: {merge: main}, check: {command: make, timeout: 60}}}}}"#,
         ] {
             assert!(parse(invalid, Path::new("/trusted"), |_| None).is_err());
         }
+        // A merge's check, with the setup that runs before it, reaches the supervisor's landing.
+        let checked = parse(
+            br#"services:
+  control-plane: {type: control-plane, ports: ["127.0.0.1:0"]}
+  h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, setup: npm ci, land: {merge: main}, check: {command: make check, timeout-seconds: 900}}}}
+"#,
+            Path::new("/trusted"),
+            |_| None,
+        )
+        .unwrap();
+        let landing = &checked
+            .hosts
+            .iter()
+            .find(|h| h.name == "h")
+            .unwrap()
+            .session_branches["app"];
+        assert_eq!(landing.setup.as_deref(), Some("npm ci"));
+        assert_eq!(
+            landing.check,
+            Some(
+                supertag_workspaces::check::Check::new(
+                    "make check",
+                    Some(std::time::Duration::from_secs(900))
+                )
+                .unwrap()
+            )
+        );
     }
     #[test]
     fn one_host_maps_several_workspaces_each_with_its_own_source() {

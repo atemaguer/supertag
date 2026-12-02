@@ -4,6 +4,8 @@
 //! - `edit: LINE` appends LINE to `workspace.txt` in the Task's checkout, creating it.
 //! - A merge follow-up, whose prompt lists files with conflict markers, keeps both sides of each
 //!   conflict and removes the markers, as its prompt asks.
+//! - A check follow-up, whose prompt holds a `<check-failure>`, appends `fixed` to
+//!   `workspace.txt` and answers with the failure's last line.
 //! - Anything else, such as a Work Session's report, changes nothing.
 //!
 //! With `--journey-environment=DIR`, each turn first writes the environment it received to
@@ -70,6 +72,25 @@ pub async fn exercise(
             .await?
             .into_inner();
         return Ok(format!("Started {}", started.work_session_id));
+    }
+    if task.prompt.contains("<check-failure>") {
+        let workspace = std::env::var_os(supertag_worker_host::WORKSPACE_DIRECTORY)
+            .map(std::path::PathBuf::from)
+            .context("prepared workspace was not supplied")?;
+        let path = workspace.join("workspace.txt");
+        let before = std::fs::read_to_string(&path)?;
+        std::fs::write(&path, format!("{before}fixed\n"))?;
+        let reported = task
+            .prompt
+            .split("<check-failure>")
+            .nth(1)
+            .and_then(|rest| rest.split("</check-failure>").next())
+            .unwrap_or_default()
+            .trim()
+            .lines()
+            .last()
+            .unwrap_or_default();
+        return Ok(format!("Fixed what the check reported: {reported}"));
     }
     if let Some(line) = directive(&task.prompt, "edit: ") {
         ensure!(task.workspace.is_some(), "an edit needs a bound Workspace");

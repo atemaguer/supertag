@@ -41,7 +41,8 @@ pub const SETUP_TIMEOUT: Duration = Duration::from_secs(600);
 const OUTPUT_TAIL_BYTES: usize = 4096;
 /// Top-level setup outputs.
 const MAX_OUTPUTS: usize = 10_000;
-/// Host variables setup receives; everything else, including provider credentials, is withheld.
+/// Host variables setup and checks receive; everything else, including provider credentials, is
+/// withheld.
 const INHERITED: [&str; 8] = [
     "PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "SHELL",
 ];
@@ -142,6 +143,60 @@ async fn execute(
     limit: Duration,
     cancel: &CancellationToken,
 ) -> Result<()> {
+    match shell(tree, temporary, command, limit, OUTPUT_TAIL_BYTES, cancel).await {
+        Ok(Shell::Passed) => Ok(()),
+        Ok(Shell::TimedOut) => Err(SetupFailed(format!(
+            "Workspace setup failed: it did not finish within {} seconds",
+            limit.as_secs()
+        ))
+        .into()),
+        Ok(Shell::Failed { status, output }) => Err(SetupFailed(format!(
+            "Workspace setup failed ({status}). Untrusted setup output:\n{output}"
+        ))
+        .into()),
+        Err(error) => match error.downcast::<ShellNotStarted>() {
+            Ok(ShellNotStarted(reason)) => {
+                Err(SetupFailed(format!("Workspace setup could not start: {reason}")).into())
+            }
+            Err(error) => Err(error),
+        },
+    }
+}
+
+/// How one operator-chosen shell command ended.
+pub(crate) enum Shell {
+    Passed,
+    /// It exited unsuccessfully. `output` is the end of its combined output: untrusted text.
+    Failed {
+        status: std::process::ExitStatus,
+        output: String,
+    },
+    TimedOut,
+}
+
+/// The command could not be started at all.
+#[derive(Debug)]
+pub(crate) struct ShellNotStarted(pub String);
+
+impl std::fmt::Display for ShellNotStarted {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ShellNotStarted {}
+
+/// Runs `command` with `/bin/sh` in `tree`, with only [`INHERITED`] host variables and its own
+/// temporary directory, for at most `limit`. Every process it started, even in the background,
+/// is killed when it ends. Keeps the last `tail_bytes` of its output.
+pub(crate) async fn shell(
+    tree: &Path,
+    temporary: &Path,
+    command: &str,
+    limit: Duration,
+    tail_bytes: usize,
+    cancel: &CancellationToken,
+) -> Result<Shell> {
     check_cancelled(cancel)?;
     let mut process = Command::new("/bin/sh");
     process
@@ -163,27 +218,26 @@ async fn execute(
     process.process_group(0);
     let mut child = process
         .spawn()
-        .map_err(|error| SetupFailed(format!("Workspace setup could not start: {error}")))?;
-    let group = child.id().context("setup process has no ID")? as i32;
-    let mut stdout = child.stdout.take().context("setup output unavailable")?;
-    let mut stderr = child.stderr.take().context("setup output unavailable")?;
+        .map_err(|error| ShellNotStarted(error.to_string()))?;
+    let group = child.id().context("the command's process has no ID")? as i32;
+    let mut stdout = child.stdout.take().context("command output unavailable")?;
+    let mut stderr = child.stderr.take().context("command output unavailable")?;
     let finished = async {
-        let (out, err, status) = tokio::try_join!(tail(&mut stdout), tail(&mut stderr), async {
-            Ok(child.wait().await?)
-        })?;
+        let (out, err, status) = tokio::try_join!(
+            tail(&mut stdout, tail_bytes),
+            tail(&mut stderr, tail_bytes),
+            async { Ok(child.wait().await?) }
+        )?;
         Ok::<_, anyhow::Error>((out, err, status))
     };
     let outcome = tokio::select! {
         biased;
         _ = cancel.cancelled() => None,
-        _ = tokio::time::sleep(limit) => Some(Err(SetupFailed(format!(
-            "Workspace setup failed: it did not finish within {} seconds",
-            limit.as_secs()
-        )).into())),
-        outcome = finished => Some(outcome),
+        _ = tokio::time::sleep(limit) => Some(Ok(None)),
+        outcome = finished => Some(outcome.map(Some)),
     };
-    // Setup never leaves processes behind, even ones it started in the background.
-    // SAFETY: the group is the setup shell's own process group.
+    // The command never leaves processes behind, even ones it started in the background.
+    // SAFETY: the group is the command shell's own process group.
     unsafe {
         libc::kill(-group, libc::SIGKILL);
     }
@@ -191,24 +245,26 @@ async fn execute(
         let _ = child.wait().await;
         anyhow::bail!("workspace operation cancelled");
     };
-    let (out, err, status) = outcome?;
+    let Some((out, err, status)) = outcome? else {
+        let _ = child.wait().await;
+        return Ok(Shell::TimedOut);
+    };
     if status.success() {
-        return Ok(());
+        return Ok(Shell::Passed);
     }
     let mut output = String::from_utf8_lossy(&out).into_owned();
     output.push_str(&String::from_utf8_lossy(&err));
-    let start = output.len().saturating_sub(OUTPUT_TAIL_BYTES);
+    let start = output.len().saturating_sub(tail_bytes);
     let start = (start..=output.len())
         .find(|index| output.is_char_boundary(*index))
         .unwrap_or(output.len());
-    Err(SetupFailed(format!(
-        "Workspace setup failed ({status}). Untrusted setup output:\n{}",
-        output[start..].trim()
-    ))
-    .into())
+    Ok(Shell::Failed {
+        status,
+        output: output[start..].trim().to_owned(),
+    })
 }
 
-async fn tail(reader: &mut (impl tokio::io::AsyncRead + Unpin)) -> Result<Vec<u8>> {
+async fn tail(reader: &mut (impl tokio::io::AsyncRead + Unpin), limit: usize) -> Result<Vec<u8>> {
     let mut kept = Vec::new();
     let mut buffer = [0_u8; 8192];
     loop {
@@ -217,8 +273,8 @@ async fn tail(reader: &mut (impl tokio::io::AsyncRead + Unpin)) -> Result<Vec<u8
             return Ok(kept);
         }
         kept.extend_from_slice(&buffer[..read]);
-        if kept.len() > OUTPUT_TAIL_BYTES {
-            kept.drain(..kept.len() - OUTPUT_TAIL_BYTES);
+        if kept.len() > limit {
+            kept.drain(..kept.len() - limit);
         }
     }
 }

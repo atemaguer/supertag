@@ -619,8 +619,10 @@ opens the Session's draft pull request or updates its title and description; it 
 closes, reopens, or marks it ready, and holds the landing when the pull request was closed or the
 branch has another one. The pull request's merge, reported by the GitHub surface's webhook, closes
 the Work Session with the reason `merged`. Merge commits are authored by the Tag's name with a
-SuperTag no-reply address, with the requester as a `Co-authored-by` trailer. Content checks are the
-server's job: SuperTag runs no tests or hooks before landing.
+SuperTag no-reply address, with the requester as a `Co-authored-by` trailer. For a remote
+Workspace, content checks are the server's job: SuperTag runs no tests or hooks before landing. A
+local Workspace that merges can name a `check` that must pass first; see
+[Check a merge before it lands](../guides/workspaces.md#check-a-merge-before-it-lands).
 
 Volumes attach copies of data outside the checkout with `supertag tag put --workspace-mounts`. See
 [Work in a repository with Workspaces](../guides/workspaces.md) and

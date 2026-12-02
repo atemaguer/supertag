@@ -24,9 +24,9 @@ use supertag_protocol::{
     git_remote::{author_name, tag_author_email, valid_merge_target},
     negotiation::ProtocolChannel,
     v2::{
-        GetTagRequest, GetWorkSessionRequest, ReturnLandingConflictRequest, Task,
-        WorkSessionCloseReason, operator_client::OperatorClient,
-        work_sessions_client::WorkSessionsClient,
+        GetTagRequest, GetWorkSessionRequest, ReturnLandingCheckFailureRequest,
+        ReturnLandingConflictRequest, Task, WorkSessionCloseReason,
+        operator_client::OperatorClient, work_sessions_client::WorkSessionsClient,
         workspace_landings_client::WorkspaceLandingsClient,
     },
 };
@@ -42,6 +42,10 @@ pub struct LocalLanding {
     pub merge: Option<String>,
     /// The repository's remote that Session branches, or the merge branch, are pushed to.
     pub push: Option<String>,
+    /// The Workspace's setup command, which runs before `check` in its checkout.
+    pub setup: Option<String>,
+    /// What must pass on a Session's merge before the merge branch moves to it.
+    pub check: Option<supertag_workspaces::check::Check>,
 }
 
 impl LocalLanding {
@@ -51,6 +55,8 @@ impl LocalLanding {
             path,
             merge: None,
             push: None,
+            setup: None,
+            check: None,
         }
     }
 }
@@ -171,12 +177,18 @@ enum Merged {
     Waiting,
     Done(String),
     Conflict(String, Vec<String>),
+    /// The check failed on the merge with this target. With a reason, the Session got no
+    /// follow-up Task and waits for a person.
+    CheckFailed(String, Option<String>),
+    /// The target moved while the merge was checked: merge and check again.
+    Moved(String),
 }
 
 /// Tries every pending merge whose Session's work is done.
 pub(crate) async fn merge_pending(
     channel: &ProtocolChannel,
     token: &str,
+    checks: &Path,
     repositories: &BTreeMap<String, LocalLanding>,
     pending: &Pending,
     log: &(impl Fn(&str) + Send + Sync),
@@ -195,7 +207,7 @@ pub(crate) async fn merge_pending(
             continue;
         };
         let (tag_id, session_id) = key.split_once(' ').context("invalid pending merge")?;
-        let outcome = merge_one(channel, token, landing, tag_id, session_id, &entry).await;
+        let outcome = merge_one(channel, token, checks, landing, tag_id, session_id, &entry).await;
         let mut pending = pending.lock().await;
         // A newer delivery replaced this entry while it was being merged.
         if pending.get(&key) != Some(&entry) {
@@ -220,6 +232,26 @@ pub(crate) async fn merge_pending(
                     conflicts.join(", ")
                 ));
             }
+            Ok(Merged::CheckFailed(target, None)) => {
+                pending.remove(&key);
+                log(&format!(
+                    "Session {session_id} failed {target}'s check in {}; it received a follow-up Task to fix it",
+                    landing.path.display()
+                ));
+            }
+            Ok(Merged::CheckFailed(target, Some(reason))) => {
+                pending.remove(&key);
+                log(&format!(
+                    "Session {session_id} failed {target}'s check in {} and was not merged: {reason}",
+                    landing.path.display()
+                ));
+            }
+            Ok(Merged::Moved(target)) => {
+                changed = false;
+                log(&format!(
+                    "{target} moved while Session {session_id} was checked; merging and checking it again"
+                ));
+            }
             Err(error) => {
                 let reason = format!("{error:#}");
                 let entry = pending.get_mut(&key).expect("present");
@@ -238,9 +270,11 @@ pub(crate) async fn merge_pending(
     Ok(changed)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn merge_one(
     channel: &ProtocolChannel,
     token: &str,
+    checks: &Path,
     landing: &LocalLanding,
     tag_id: &str,
     session_id: &str,
@@ -266,119 +300,225 @@ async fn merge_one(
     ]);
     let (code, current, _) = run(resolve).await?;
     let current = current.trim().to_owned();
-    if code != Some(0) || current.is_empty() {
+    // The commit the target moves to, and the commit it must still name then ("" to create it).
+    let (candidate, expected) = if code != Some(0) || current.is_empty() {
         // The first Session to land creates the branch.
-        let mut create = git(repository, true);
-        create.args(["update-ref", &target_ref, head, ""]);
-        checked(create, &format!("creating {target}")).await?;
+        (head.clone(), String::new())
     } else {
         let mut ancestor = git(repository, true);
         ancestor.args(["merge-base", "--is-ancestor", head, &current]);
-        if run(ancestor).await?.0 != Some(0) {
-            let mut merge = git(repository, true);
-            merge.args([
-                "merge-tree",
-                "--write-tree",
-                "-z",
-                "--name-only",
-                "--no-messages",
-                &current,
-                head,
-            ]);
-            let (code, output, stderr) = run(merge).await?;
-            let mut fields = output.split('\0');
-            let tree = fields.next().unwrap_or_default().trim().to_owned();
-            match code {
-                Some(0) => {}
-                Some(1) => {
-                    let conflicts: Vec<String> = fields
-                        .take_while(|name| !name.is_empty())
-                        .map(str::to_owned)
-                        .collect::<std::collections::BTreeSet<_>>()
-                        .into_iter()
-                        .take(100)
-                        .collect();
-                    ensure!(
-                        !conflicts.is_empty(),
-                        "the merge conflicted without naming files"
-                    );
-                    let mut client = WorkspaceLandingsClient::new(channel.clone())
-                        .max_decoding_message_size(MAX_MESSAGE_BYTES)
-                        .max_encoding_message_size(MAX_MESSAGE_BYTES);
-                    client
-                        .return_conflict(request(
-                            ReturnLandingConflictRequest {
-                                operation_id: format!("local-merge-{}-{current}", entry.task_id),
-                                tag_id: tag_id.into(),
-                                session_id: session_id.into(),
-                                target: target.into(),
-                                target_commit: current.clone(),
-                                conflicts: conflicts.clone(),
-                            },
-                            token,
-                        )?)
-                        .await?;
-                    return Ok(Merged::Conflict(target.into(), conflicts));
-                }
-                _ => bail!("merging into {target} failed: {stderr}"),
+        if run(ancestor).await?.0 == Some(0) {
+            // Already merged, by an earlier attempt or by a person.
+            return finish(repository, landing, entry, target).await;
+        }
+        let mut merge = git(repository, true);
+        merge.args([
+            "merge-tree",
+            "--write-tree",
+            "-z",
+            "--name-only",
+            "--no-messages",
+            &current,
+            head,
+        ]);
+        let (code, output, stderr) = run(merge).await?;
+        let mut fields = output.split('\0');
+        let tree = fields.next().unwrap_or_default().trim().to_owned();
+        match code {
+            Some(0) => {}
+            Some(1) => {
+                let conflicts: Vec<String> = fields
+                    .take_while(|name| !name.is_empty())
+                    .map(str::to_owned)
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .take(100)
+                    .collect();
+                ensure!(
+                    !conflicts.is_empty(),
+                    "the merge conflicted without naming files"
+                );
+                landings(channel)
+                    .return_conflict(request(
+                        ReturnLandingConflictRequest {
+                            operation_id: format!("local-merge-{}-{current}", entry.task_id),
+                            tag_id: tag_id.into(),
+                            session_id: session_id.into(),
+                            target: target.into(),
+                            target_commit: current.clone(),
+                            conflicts: conflicts.clone(),
+                        },
+                        token,
+                    )?)
+                    .await?;
+                return Ok(Merged::Conflict(target.into(), conflicts));
             }
-            // The branch the operator has checked out is never moved under their work tree.
-            let mut worktrees = git(repository, true);
-            worktrees.args(["worktree", "list", "--porcelain"]);
-            let listed = checked(worktrees, "listing work trees").await?;
-            ensure!(
-                !listed
-                    .lines()
-                    .any(|line| line == format!("branch {target_ref}")),
-                "{target} is checked out; merge into a branch you do not have checked out"
-            );
-            let (name, email) = author(channel, token, tag_id).await?;
-            let mut trailers = git(repository, true);
-            trailers.args([
-                "log",
-                "-1",
-                "--format=%(trailers:key=Co-authored-by,valueonly,separator=%x0A)",
-                head,
-            ]);
-            let co_authors = checked(trailers, "reading the Session's co-authors").await?;
-            let mut message = format!(
-                "Merge {} into {target}\n\nSuperTag-Session: {session_id}\nSuperTag-Task: {}\n",
-                entry.branch, entry.task_id
-            );
-            if let Some(co_author) = co_authors
+            _ => bail!("merging into {target} failed: {stderr}"),
+        }
+        // The branch the operator has checked out is never moved under their work tree.
+        let mut worktrees = git(repository, true);
+        worktrees.args(["worktree", "list", "--porcelain"]);
+        let listed = checked(worktrees, "listing work trees").await?;
+        ensure!(
+            !listed
                 .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-            {
-                message.push_str(&format!("Co-authored-by: {co_author}\n"));
-            }
-            let mut commit = git(repository, true);
-            commit
-                .env("GIT_AUTHOR_NAME", &name)
-                .env("GIT_AUTHOR_EMAIL", &email)
-                .env("GIT_COMMITTER_NAME", &name)
-                .env("GIT_COMMITTER_EMAIL", &email)
-                .args([
-                    "commit-tree",
-                    &tree,
-                    "-p",
-                    &current,
-                    "-p",
-                    head,
-                    "-m",
-                    &message,
-                ]);
-            let merged = checked(commit, "recording the merge").await?;
-            let mut update = git(repository, true);
-            update.args(["update-ref", &target_ref, &merged, &current]);
-            checked(update, &format!("moving {target}")).await?;
+                .any(|line| line == format!("branch {target_ref}")),
+            "{target} is checked out; merge into a branch you do not have checked out"
+        );
+        let (name, email) = author(channel, token, tag_id).await?;
+        let mut trailers = git(repository, true);
+        trailers.args([
+            "log",
+            "-1",
+            "--format=%(trailers:key=Co-authored-by,valueonly,separator=%x0A)",
+            head,
+        ]);
+        let co_authors = checked(trailers, "reading the Session's co-authors").await?;
+        let mut message = format!(
+            "Merge {} into {target}\n\nSuperTag-Session: {session_id}\nSuperTag-Task: {}\n",
+            entry.branch, entry.task_id
+        );
+        if let Some(co_author) = co_authors
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+        {
+            message.push_str(&format!("Co-authored-by: {co_author}\n"));
+        }
+        let mut commit = git(repository, true);
+        commit
+            .env("GIT_AUTHOR_NAME", &name)
+            .env("GIT_AUTHOR_EMAIL", &email)
+            .env("GIT_COMMITTER_NAME", &name)
+            .env("GIT_COMMITTER_EMAIL", &email)
+            .args([
+                "commit-tree",
+                &tree,
+                "-p",
+                &current,
+                "-p",
+                head,
+                "-m",
+                &message,
+            ]);
+        (
+            checked(commit, "recording the merge").await?,
+            current.clone(),
+        )
+    };
+    if let Some(check) = &landing.check {
+        let scratch = checks.join(&entry.workspace_id);
+        if let supertag_workspaces::check::Verdict::Failed(failure) =
+            run_check(repository, &scratch, &candidate, landing, check).await?
+        {
+            let target_commit = if expected.is_empty() {
+                head.clone()
+            } else {
+                expected.clone()
+            };
+            let returned = landings(channel)
+                .return_check_failure(request(
+                    ReturnLandingCheckFailureRequest {
+                        operation_id: format!("local-check-{}-{candidate}", entry.task_id),
+                        tag_id: tag_id.into(),
+                        session_id: session_id.into(),
+                        target: target.into(),
+                        target_commit,
+                        failure,
+                    },
+                    token,
+                )?)
+                .await;
+            return match returned {
+                Ok(_) => Ok(Merged::CheckFailed(target.into(), None)),
+                Err(status) if status.code() == tonic::Code::FailedPrecondition => Ok(
+                    Merged::CheckFailed(target.into(), Some(status.message().to_owned())),
+                ),
+                Err(status) => Err(status.into()),
+            };
         }
     }
+    // Only the exact commit that passed lands: if the target moved meanwhile, merge again.
+    let mut update = git(repository, true);
+    update.args(["update-ref", &target_ref, &candidate, &expected]);
+    let (code, _, stderr) = run(update).await?;
+    if code != Some(0) {
+        let mut reread = git(repository, true);
+        reread.args(["rev-parse", "--verify", "--quiet", &target_ref]);
+        let now = run(reread).await?.1.trim().to_owned();
+        if now != expected {
+            return Ok(Merged::Moved(target.into()));
+        }
+        bail!("moving {target} failed: {stderr}");
+    }
+    finish(repository, landing, entry, target).await
+}
+
+async fn finish(
+    repository: &Path,
+    landing: &LocalLanding,
+    entry: &PendingMerge,
+    target: &str,
+) -> Result<Merged> {
     if let Some(remote) = &landing.push {
         push(repository, remote, &entry.branch).await?;
         push(repository, remote, target).await?;
     }
     Ok(Merged::Done(target.into()))
+}
+
+fn landings(channel: &ProtocolChannel) -> WorkspaceLandingsClient<ProtocolChannel> {
+    WorkspaceLandingsClient::new(channel.clone())
+        .max_decoding_message_size(MAX_MESSAGE_BYTES)
+        .max_encoding_message_size(MAX_MESSAGE_BYTES)
+}
+
+/// Checks out `candidate` from the operator's repository into `scratch` and runs the Workspace's
+/// setup and check there. The checkout is removed afterwards, and before, if an interrupted run
+/// left one behind.
+async fn run_check(
+    repository: &Path,
+    scratch: &Path,
+    candidate: &str,
+    landing: &LocalLanding,
+    check: &supertag_workspaces::check::Check,
+) -> Result<supertag_workspaces::check::Verdict> {
+    let checkout = scratch.join("checkout");
+    remove_checkout(repository, scratch, &checkout).await?;
+    std::fs::create_dir_all(scratch)?;
+    // Check paths are verified one component at a time, so platform aliases go first.
+    let scratch = scratch.canonicalize()?;
+    let checkout = scratch.join("checkout");
+    let mut add = git(repository, true);
+    add.args(["worktree", "add", "--detach", "--quiet"])
+        .arg(&checkout)
+        .arg(candidate);
+    checked(add, "checking out the merge to check it").await?;
+    let verdict = supertag_workspaces::check::run(
+        &checkout,
+        &scratch.join("run"),
+        landing.setup.as_deref(),
+        check,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await;
+    remove_checkout(repository, &scratch, &checkout).await?;
+    verdict
+}
+
+async fn remove_checkout(repository: &Path, scratch: &Path, checkout: &Path) -> Result<()> {
+    if checkout.exists() {
+        let mut remove = git(repository, true);
+        remove.args(["worktree", "remove", "--force"]).arg(checkout);
+        let _ = run(remove).await?;
+    }
+    if scratch.exists() {
+        std::fs::remove_dir_all(scratch)?;
+    }
+    let mut prune = git(repository, true);
+    prune.args(["worktree", "prune"]);
+    checked(prune, "pruning work trees").await?;
+    Ok(())
 }
 
 /// Whether the Session's work was reported done: its Work Session closed for its Tag, an

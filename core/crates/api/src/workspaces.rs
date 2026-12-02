@@ -206,4 +206,15 @@ impl workspace_landings_server::WorkspaceLandings for Api {
         })
         .await
     }
+    async fn return_check_failure(
+        &self,
+        request: Request<ReturnLandingCheckFailureRequest>,
+    ) -> Result<Response<Task>, Status> {
+        self.forward(request, |channel, request| async {
+            workspace_landings_client::WorkspaceLandingsClient::new(channel)
+                .return_check_failure(request)
+                .await
+        })
+        .await
+    }
 }

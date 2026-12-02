@@ -6,6 +6,7 @@
 
 pub mod artifact_volumes;
 pub mod base_ref;
+pub mod check;
 pub mod devcontainer;
 mod failure;
 mod git;

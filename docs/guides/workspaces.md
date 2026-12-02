@@ -194,6 +194,36 @@ move a branch you have checked out, so merge into a branch you are not working o
 never resolved for you: the Session gets a follow-up Task that starts with the merge in its
 checkout and the conflicting files marked, and it merges again once that Task succeeds.
 
+### Check a merge before it lands
+
+A Workspace that merges can name a check, a command that must pass on the merged result before
+your branch moves:
+
+```yaml
+workspaces:
+  app:
+    path: ~/code/app
+    setup: npm ci
+    land: { merge: agents }
+    check: { command: npm test, timeout-seconds: 1800 }
+```
+
+`supertag up` writes the merge commit, checks it out in a scratch directory, and runs `setup` and
+then the check there. Your branch moves only to the exact commit that passed. If the branch moved
+while the check ran, the Session is merged and checked again. Checks of one Workspace run one at a
+time, in order.
+
+When the check fails, nothing moves. The Session gets a follow-up Task that starts with your
+branch merged into its checkout and the end of the check's output in its prompt. Once that Task
+succeeds, the Session is merged and checked again. After three such follow-ups in a row, the
+Session gets no fourth: `supertag logs` says the merge waits for a person. Continue the Work
+Session with instructions, and its next delivery starts the count again.
+
+Like `setup`, the check runs on your machine outside any harness sandbox, with only `PATH`,
+`HOME`, `USER`, `LOGNAME`, `SHELL`, and the locale variables from your environment. It runs the
+Session's code, so only give a check to a Workspace whose Tags you trust to run code on your
+machine. `timeout-seconds` is 1 through 14400; the default is 1800.
+
 ## Use a repository on a git server
 
 A **remote Workspace** keeps its repository on a git server: GitHub, GitLab, Gitea or Forgejo,

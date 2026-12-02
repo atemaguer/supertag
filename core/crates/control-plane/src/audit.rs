@@ -513,6 +513,12 @@ fn rule(path: &str) -> Option<Rule> {
             ReturnLandingConflictRequest,
             |value| named("Session", &value.session_id)
         ),
+        ("WorkspaceLandings", "ReturnCheckFailure") => rule!(
+            "workspace-landing.return-check-failure",
+            "Session",
+            ReturnLandingCheckFailureRequest,
+            |value| named("Session", &value.session_id)
+        ),
         ("WorkspaceCredentials", "Delete") => rule!(
             "workspace-credential.delete",
             "WorkspaceCredential",

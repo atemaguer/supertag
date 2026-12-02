@@ -441,6 +441,7 @@ github=GITHUB_TOKEN` and reads the value from `SUPERTAG_NETWORK_CREDENTIAL_GITHU
       app: ~/code/app
       api: { path: ~/code/api, land: patch, setup: npm ci }
       docs: { path: ~/code/docs, land: { merge: agents, push: origin } }
+      web: { path: ~/code/web, land: { merge: agents }, check: { command: npm test } }
       handbook: { remote: true }
 ```
 
@@ -449,7 +450,7 @@ github=GITHUB_TOKEN` and reads the value from `SUPERTAG_NETWORK_CREDENTIAL_GITHU
 
 `{ remote: true }` serves a remote Workspace: a `Workspace` resource on a git server, which the
 Worklet reads and pushes itself with a credential the Control Plane grants for each operation. It
-takes no `path`, `land`, or `setup`: the resource's own `land` applies. `supertag up` warns when its
+takes no `path`, `land`, `setup`, or `check`: the resource's own `land` applies. `supertag up` warns when its
 Control Plane defines no such Workspace yet; create it with `supertag workspace put`. The rest of
 this section is about local repositories.
 
@@ -471,6 +472,11 @@ It uses the machine's own git configuration and credentials. Branches move only 
 force-pushed, and a branch that is checked out is never moved. A merge conflict gives the Session
 a follow-up Task that resolves it. See
 [Push or merge from your machine](../guides/workspaces.md#push-or-merge-from-your-machine).
+
+`check` needs `land.merge`: `{ command: COMMAND, timeout-seconds: N }` runs `setup` and then
+`COMMAND` on each merge before the branch moves, and a failure gives the Session a follow-up Task
+instead. `timeout-seconds` is 1 through 14400, 1800 by default. See
+[Check a merge before it lands](../guides/workspaces.md#check-a-merge-before-it-lands).
 
 ## Secrets
 

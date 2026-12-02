@@ -11,6 +11,11 @@ service WorkspaceLandings {
   // A local Workspace's merge, which `supertag up` makes in the operator's own repository,
   // conflicted: the Session receives a follow-up Task that merges the target and resolves it.
   rpc ReturnConflict(ReturnLandingConflictRequest) returns (Task);
+  // A local Workspace's check failed on the Session's merge with its target, so the target did
+  // not move: the Session receives a follow-up Task that merges the target and fixes the cause.
+  // After three such follow-ups in a row it receives none, and the call fails with
+  // FAILED_PRECONDITION: the landing waits for a person.
+  rpc ReturnCheckFailure(ReturnLandingCheckFailureRequest) returns (Task);
 }
 
 // The Worker Host holding a delivery lands it: it pushes the Session's branch, and in merge mode
@@ -112,6 +117,16 @@ message ReturnLandingConflictRequest {
   string target = 4;
   string target_commit = 5;
   repeated string conflicts = 6;
+}
+message ReturnLandingCheckFailureRequest {
+  string operation_id = 1;
+  string tag_id = 2;
+  string session_id = 3;
+  // The merge target and the commit it named when the Session was merged with it.
+  string target = 4;
+  string target_commit = 5;
+  // Why the check failed, ending with its output: untrusted text, at most 16 KiB.
+  string failure = 6;
 }
 message ListWorkspaceLandingsRequest {
   string task_id = 1;

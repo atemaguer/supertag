@@ -42,6 +42,10 @@ database_tests! {
     local_supervisor_advances_one_session_branch_for_each_task;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     a_merge_follow_up_advances_its_session_branch_and_lands;
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    a_failed_check_returns_the_merge_to_its_session_until_it_passes;
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    a_check_that_keeps_failing_waits_for_a_person;
 }
 
 struct Credentials {
@@ -511,6 +515,209 @@ async fn a_merge_follow_up_advances_its_session_branch_and_lands(database: Strin
         // The person's checkout never changed.
         assert_eq!(git(&source, &["branch", "--show-current"]).await?, "main");
         assert_eq!(fs::read_to_string(source.join("workspace.txt"))?, "base\n");
+        Ok(())
+    }
+    .await;
+    supervisor.stop().await;
+    result
+}
+
+/// A Work Session whose `edit` goes into `workspace.txt`, closed so that it merges into `agents`
+/// under `check`. Returns the supervisor, the Session, its first Task, and the base commit.
+async fn checked_session(
+    root: &Path,
+    database: &str,
+    check: &str,
+    edit: &str,
+) -> Result<(Supervisor, String, String, String)> {
+    let source = root.join("source");
+    fs::create_dir(&source)?;
+    git(&source, &["init", "--quiet", "--initial-branch=main"]).await?;
+    fs::write(source.join("workspace.txt"), "base\n")?;
+    git(&source, &["add", "workspace.txt"]).await?;
+    git(&source, &["commit", "--quiet", "-m", "Base"]).await?;
+    git(&source, &["branch", "agents"]).await?;
+    let base = git(&source, &["rev-parse", "HEAD"]).await?;
+    let supervisor = Supervisor::start(
+        root,
+        database,
+        &["--journey"],
+        serde_json::json!({
+            "path": "./source",
+            "land": {"merge": "agents"},
+            "check": {"command": check, "timeout-seconds": 60},
+        }),
+    )?;
+    let started = async {
+        let cli = |args: &[&str]| supervisor.cli(args);
+        json(cli(&[
+            "tag",
+            "put",
+            "builder",
+            "--instructions",
+            "Improve the repository",
+            "--allow",
+            "file:write",
+            "--workspace-id",
+            "project",
+            "--workspace-base",
+            &base,
+        ]))
+        .await?;
+        json(cli(&[
+            "task",
+            "submit",
+            "--tag",
+            "builder",
+            "--session",
+            "conversation",
+            &format!("start: Glossary | edit: {edit}"),
+        ]))
+        .await?;
+        let work = timeout(WAIT, async {
+            loop {
+                let listed = json(cli(&[
+                    "get",
+                    "sessions",
+                    "--parent-tag",
+                    "builder",
+                    "--parent-session",
+                    "conversation",
+                ]))
+                .await?;
+                if let Some(work) = listed["work_sessions"].get(0)
+                    && work["latest_task_state"] == "TASK_STATE_SUCCEEDED"
+                {
+                    return Ok::<_, anyhow::Error>(work.clone());
+                }
+                sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .with_context(|| format!("the Work Session did not finish: {}", supervisor.logs()))??;
+        let session = field(&work, "work_session_id")?.to_owned();
+        let first = field(&work, "latest_task_id")?.to_owned();
+        let branch = supertag_protocol::session_branch("builder", &session);
+        timeout(WAIT, async {
+            while branch_head(&source, &branch).await?.is_none() {
+                sleep(Duration::from_millis(50)).await;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        .with_context(|| format!("the delivery reached no branch: {}", supervisor.logs()))??;
+        // The Session's work is reported done, so it merges under the check.
+        success(cli(&["session", "close", &session])).await?;
+        Ok::<_, anyhow::Error>((session, first))
+    }
+    .await;
+    match started {
+        Ok((session, first)) => Ok((supervisor, session, first, base)),
+        Err(error) => {
+            supervisor.stop().await;
+            Err(error)
+        }
+    }
+}
+
+/// A Session whose merge fails the Workspace's check gets a follow-up Task with the check's
+/// output, and `agents` stays where it was. Once the follow-up's work passes, the exact merge that
+/// passed lands.
+async fn a_failed_check_returns_the_merge_to_its_session_until_it_passes(
+    database: String,
+) -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    let check =
+        "/usr/bin/grep -q fixed workspace.txt || { echo 'workspace.txt is not fixed'; exit 1; }";
+    let (supervisor, session, first, base) =
+        checked_session(root, &database, check, "session").await?;
+    let source = root.join("source");
+    let result = async {
+        let cli = |args: &[&str]| supervisor.cli(args);
+        let follow_up = timeout(WAIT, async {
+            loop {
+                let work = json(cli(&["get", "session", &session])).await?;
+                let latest = field(&work, "latest_task_id")?;
+                if latest != first {
+                    return Ok::<_, anyhow::Error>(latest.to_owned());
+                }
+                sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .with_context(|| format!("the Session got no check follow-up: {}", supervisor.logs()))??;
+        let task = timeout(WAIT, async {
+            loop {
+                let task = json(cli(&["get", "task", &follow_up])).await?;
+                if task["state"] == "TASK_STATE_SUCCEEDED" {
+                    return Ok::<_, anyhow::Error>(task);
+                }
+                sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .with_context(|| format!("the follow-up did not finish: {}", supervisor.logs()))??;
+        // The fixture answers a check follow-up with the last line of the failure it was given.
+        assert_eq!(
+            task["result"],
+            "Fixed what the check reported: workspace.txt is not fixed"
+        );
+        // The follow-up merges the target into the Session's checkout, as after a conflict.
+        assert_eq!(task["workspace"]["merge_commit"], base.as_str());
+        // Its fix passes, and the Session lands.
+        timeout(WAIT, async {
+            while git(&source, &["rev-parse", "agents"]).await? == base {
+                sleep(Duration::from_millis(50)).await;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        .with_context(|| format!("the fixed Session was not merged: {}", supervisor.logs()))??;
+        let text = git(&source, &["show", "agents:workspace.txt"]).await?;
+        ensure!(text.contains("session") && text.contains("fixed"), "{text}");
+        // Every check's checkout is gone.
+        ensure!(
+            git(&source, &["worktree", "list"]).await?.lines().count() == 1,
+            "a check left its work tree behind"
+        );
+        Ok(())
+    }
+    .await;
+    supervisor.stop().await;
+    result
+}
+
+/// A check that fails after three follow-ups in a row gives the Session no fourth: the merge
+/// waits for a person, and the target never moves.
+async fn a_check_that_keeps_failing_waits_for_a_person(database: String) -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    let check = "! /usr/bin/grep -q stubborn workspace.txt";
+    let (supervisor, session, _, base) =
+        checked_session(root, &database, check, "stubborn").await?;
+    let source = root.join("source");
+    let result = async {
+        timeout(WAIT * 4, async {
+            while !supervisor.logs().contains("waits for a person") {
+                sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .with_context(|| format!("the landing was never held: {}", supervisor.logs()))?;
+        let tasks = json(supervisor.cli(&["get", "tasks", "--session", &session])).await?;
+        let follow_ups = tasks["tasks"]
+            .as_array()
+            .context("tasks")?
+            .iter()
+            .filter(|task| {
+                task["result"]
+                    .as_str()
+                    .is_some_and(|result| result.starts_with("Fixed what the check reported"))
+            })
+            .count();
+        assert_eq!(follow_ups, 3);
+        assert_eq!(git(&source, &["rev-parse", "agents"]).await?, base);
         Ok(())
     }
     .await;

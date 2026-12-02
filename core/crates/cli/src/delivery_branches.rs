@@ -248,8 +248,15 @@ async fn merge_loop(
                     .await?,
             )
             .await?;
-            crate::local_landing::merge_pending(&channel, &token, &repositories, &pending, &*log)
-                .await
+            crate::local_landing::merge_pending(
+                &channel,
+                &token,
+                &directory.join("landing-checks"),
+                &repositories,
+                &pending,
+                &*log,
+            )
+            .await
         }
         .await;
         match result {

@@ -52,6 +52,11 @@ class WorkspaceLandingsStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.ReturnLandingConflictRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
                 _registered_method=True)
+        self.ReturnCheckFailure = channel.unary_unary(
+                '/supertag.runtime.v2.WorkspaceLandings/ReturnCheckFailure',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.ReturnLandingCheckFailureRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+                _registered_method=True)
 
 
 class WorkspaceLandingsServicer:
@@ -79,6 +84,16 @@ class WorkspaceLandingsServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ReturnCheckFailure(self, request, context):
+        """A local Workspace's check failed on the Session's merge with its target, so the target did
+        not move: the Session receives a follow-up Task that merges the target and fixes the cause.
+        After three such follow-ups in a row it receives none, and the call fails with
+        FAILED_PRECONDITION: the landing waits for a person.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_WorkspaceLandingsServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -95,6 +110,11 @@ def add_WorkspaceLandingsServicer_to_server(servicer, server):
             'ReturnConflict': grpc.unary_unary_rpc_method_handler(
                     servicer.ReturnConflict,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.ReturnLandingConflictRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.SerializeToString,
+            ),
+            'ReturnCheckFailure': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReturnCheckFailure,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.ReturnLandingCheckFailureRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.SerializeToString,
             ),
     }
@@ -180,6 +200,33 @@ class WorkspaceLandings:
             target,
             '/supertag.runtime.v2.WorkspaceLandings/ReturnConflict',
             supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.ReturnLandingConflictRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReturnCheckFailure(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.WorkspaceLandings/ReturnCheckFailure',
+            supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.ReturnLandingCheckFailureRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
             options,
             channel_credentials,

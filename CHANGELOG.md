@@ -9,6 +9,13 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- A local Workspace that merges can name a `check` in `supertag.yaml`, such as
+  `check: { command: npm test }`. `supertag up` runs it on each Session's merge, and the branch
+  moves only to the exact commit that passed. A failure sends the Session a follow-up Task with the
+  check's output instead, and after three in a row the merge waits for a person.
+
 ### Changed
 
 - The protocol version is `MAJOR.MINOR`; this release speaks 8.1. Releases with the same major
