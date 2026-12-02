@@ -189,7 +189,7 @@ async def test_async_client_negotiates_again_after_a_protocol_refusal():
 def test_a_0_3_17_gateway_connects_at_minor_0_and_a_newer_call_names_the_fix():
     with replaced_gateway() as (url, handler), GatewayClientSync(url + "/", TOKEN) as client:
         agreed = client.negotiation()
-        assert handler.minors == [1]
+        assert handler.minors == [2]
         assert agreed == Negotiation(
             major=8, minor=0, gateway_minor=0, gateway_build="fixture", endpoint=url
         )
@@ -198,7 +198,7 @@ def test_a_0_3_17_gateway_connects_at_minor_0_and_a_newer_call_names_the_fix():
         with pytest.raises(ProtocolMinorError) as refused:
             agreed.require_minor(1, "this command")
         assert str(refused.value) == (
-            f"This client (supertag-python) speaks SuperTag protocol 8.1, but the Gateway at "
+            f"This client (supertag-python) speaks SuperTag protocol 8.2, but the Gateway at "
             f"{url} runs SuperTag fixture (protocol 8.0), and this command needs protocol 8.1. "
             "Upgrade the Gateway."
         )
@@ -214,14 +214,14 @@ async def test_async_client_reports_the_negotiated_version():
 @pytest.mark.parametrize(
     ("gateway_minor", "required", "fix"),
     [
-        (3, 2, "Upgrade this client."),
-        (1, 2, "Upgrade both."),
+        (4, 3, "Upgrade this client."),
+        (2, 3, "Upgrade both."),
     ],
 )
 def test_a_call_that_needs_a_newer_minor_names_which_side_to_upgrade(gateway_minor, required, fix):
     agreed = Negotiation(
         major=8,
-        minor=min(1, gateway_minor),
+        minor=min(2, gateway_minor),
         gateway_minor=gateway_minor,
         gateway_build="0.4.0",
         endpoint="https://gateway.test",
@@ -229,7 +229,7 @@ def test_a_call_that_needs_a_newer_minor_names_which_side_to_upgrade(gateway_min
     with pytest.raises(ProtocolMinorError) as refused:
         agreed.require_minor(required)
     assert str(refused.value) == (
-        "This client (supertag-python) speaks SuperTag protocol 8.1, but the Gateway at "
+        "This client (supertag-python) speaks SuperTag protocol 8.2, but the Gateway at "
         f"https://gateway.test runs SuperTag 0.4.0 (protocol 8.{gateway_minor}), and this "
         f"call needs protocol 8.{required}. {fix}"
     )
@@ -300,7 +300,7 @@ async def test_gateway_clients_replay_task_and_stream_events(deployment):
         assert rejected.value.code() == grpc.StatusCode.UNAUTHENTICATED
 
     with GatewayClientSync(gateway_url, TOKEN) as client:
-        assert client.negotiation().version == "8.1"
+        assert client.negotiation().version == "8.2"
         tags = client.operator.ListTags(runtime.ListTagsRequest(), timeout=3)
         assert not tags.tags
         with pytest.raises(grpc.RpcError) as missing:

@@ -2905,7 +2905,7 @@ async fn services_refuse_incompatible_protocol_peers_with_a_clear_error() -> Res
     let mut refused = Service::spawn(command, root, "gateway-old-control-plane")?;
     let failure = refused.failure().await?;
     ensure!(
-        failure.contains(&format!("Error: This Gateway speaks SuperTag protocol 8.1, but the Control Plane at http://{old_control_plane} runs SuperTag {VERSION} (protocol 2). Upgrade the Control Plane.")),
+        failure.contains(&format!("Error: This Gateway speaks SuperTag protocol 8.2, but the Control Plane at http://{old_control_plane} runs SuperTag {VERSION} (protocol 2). Upgrade the Control Plane.")),
         "unclear Gateway failure: {failure}"
     );
     old_server.abort();
@@ -2939,7 +2939,7 @@ async fn services_refuse_incompatible_protocol_peers_with_a_clear_error() -> Res
             .unwrap_err()
             .to_string(),
         format!(
-            "This Worker Host (SuperTag {VERSION}) speaks SuperTag protocol 8.1, but the Control Plane at http://{released_plane} runs SuperTag {VERSION} (protocol 8.0), and this call needs protocol 8.1. Upgrade the Control Plane."
+            "This Worker Host (SuperTag {VERSION}) speaks SuperTag protocol 8.2, but the Control Plane at http://{released_plane} runs SuperTag {VERSION} (protocol 8.0), and this call needs protocol 8.1. Upgrade the Control Plane."
         )
     );
     released_server.abort();
@@ -2959,7 +2959,7 @@ async fn services_refuse_incompatible_protocol_peers_with_a_clear_error() -> Res
     for (target, expected) in [
         (
             old_plane,
-            format!("This Worker Host speaks SuperTag protocol 8.1, but the Control Plane at http://{old_plane} runs SuperTag {VERSION} (protocol 2). Upgrade the Control Plane."),
+            format!("This Worker Host speaks SuperTag protocol 8.2, but the Control Plane at http://{old_plane} runs SuperTag {VERSION} (protocol 2). Upgrade the Control Plane."),
         ),
         (
             foreign,
@@ -3188,7 +3188,7 @@ async fn exercise_protocol_fence(database: String) -> Result<()> {
     let stderr = String::from_utf8_lossy(&refused.stderr);
     ensure!(
         !refused.status.success()
-            && stderr.contains(&format!("This CLI speaks SuperTag protocol 8.1, but the Gateway at http://{old_plane} runs SuperTag {VERSION} (protocol 2). Upgrade the Gateway.")),
+            && stderr.contains(&format!("This CLI speaks SuperTag protocol 8.2, but the Gateway at http://{old_plane} runs SuperTag {VERSION} (protocol 2). Upgrade the Gateway.")),
         "unclear operator failure: {stderr}"
     );
     old_server.abort();

@@ -397,7 +397,7 @@ async fn limit_refusal_in(
 
 impl Store {
     /// The `close_session` tool: closes a Work Session the turn's Tag started that the turn may
-    /// see.
+    /// see, or, in a report turn, the Work Session it reports.
     pub async fn close_attempt_work_session(
         &self,
         authority: &AttemptAccess,
@@ -422,7 +422,15 @@ impl Store {
                 "closing work requires a live running Attempt".into(),
             ));
         }
-        if !may_start_in(&mut tx, &parent).await? {
+        // A turn that may start Work Sessions closes any it may see; a report turn closes only
+        // the Work Session it reports.
+        let reporting = crate::work_sessions::reports::reports_session_in(
+            &mut tx,
+            &parent.task_id,
+            &input.work_session_id,
+        )
+        .await?;
+        if !reporting && !may_start_in(&mut tx, &parent).await? {
             return Err(StoreError::PermissionDenied);
         }
         let missing = || StoreError::NotFound("Work Session was not found".into());

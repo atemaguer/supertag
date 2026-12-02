@@ -224,7 +224,8 @@ then either accepts it in its reply or sends fixes with `continue_session {sessi
 In a conversation, a work Session's result returns the same way, and the Tag reports it to the
 person. When the work Session asked a question, the report turn may answer it with
 `continue_session` if what the person already said in that Session answers it; otherwise the Tag
-asks the person.
+asks the person. Every report turn may also close the work Session it reports with
+`close_session`, so work that is done lands where its Workspace merges finished work Sessions.
 The Tag's inbox also lists its running work Sessions with each title, Objective, branch, and
 reported changed paths. An inbox turn can relay relevant messages with `continue_session`.
 The relay identifies its source and grants no authority. A withdrawn offer runs as the queued
@@ -264,7 +265,8 @@ covers every work Session the Tag started, across all its conversations and Obje
 Session stays open after it reports, so the Tag can send fixes with `continue_session`. It closes
 when:
 
-- the Tag calls `close_session` because the work is done or no longer needed;
+- the Tag calls `close_session` because the work is done. Closing lands the work Session's changes
+  where its Workspace merges finished work Sessions, so a Tag closes only work that should land;
 - an operator runs `supertag session close ID`;
 - the pull request its Workspace's review landing opened is merged, which the Gateway's GitHub
   connector reports (`closed: pull request merged`). A pull request closed without merging leaves the work
@@ -536,7 +538,7 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 | --- | --- | --- |
 | `start_session` | `title` (up to 120 characters), `instruction` (up to 8,000), optional `harness` | Starts a work Session of the Tag; see [Work Sessions](#work-sessions) |
 | `continue_session` | `sessionId`, `message` (up to 8,000 characters) | Offers the message to a running Codex or Claude Code Task (`steered`); otherwise queues the next Task (`queued`) |
-| `close_session` | `sessionId` | Closes one of the Tag's work Sessions, so it stops counting toward the [limit](#open-work-sessions) |
+| `close_session` | `sessionId` | Closes one of the Tag's work Sessions, which lands its changes where its Workspace merges finished work Sessions and stops it counting toward the [limit](#open-work-sessions). A report turn closes only the work Session it reports |
 | `ask` | `text` (up to 16,000 characters; 2,000 in a work Session) | Ends the Task waiting on a person's answer |
 | `report_objective` | `status` (`ready_for_review`, `completed`, or `blocked`; not `completed` for an ongoing Objective), `summary` (up to 16,000 characters) | When the turn ends, sets the Objective's status; the summary becomes the turn's result, and the Objective records it with the Session's delivered commit and branch |
 | `ask_tag` | `text` (up to 8,000 characters) | Asks the Objective's own Tag; the inbox answer is the Objective's next turn. See [Asking the Tag](#asking-the-tag) |

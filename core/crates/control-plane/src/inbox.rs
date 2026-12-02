@@ -99,6 +99,8 @@ impl Store {
             crate::work_sessions::continuation::may_continue_in(&mut tx, &task, scope.as_ref())
                 .await?;
         let may_start_work_session = crate::work_sessions::may_start_in(&mut tx, &task).await?;
+        let may_close_work_session = may_start_work_session
+            || crate::work_sessions::reports::reports_in(&mut tx, &task.task_id).await?;
         let (open_work_sessions, max_work_sessions) = if may_start_work_session {
             crate::work_sessions::open_count_in(&mut tx, &task.tag_id).await?
         } else {
@@ -146,6 +148,7 @@ impl Store {
             may_send_tag_message: reaches_tags,
             may_start_work_session,
             may_continue_work_session,
+            may_close_work_session,
             may_ask_work_session_question: kind == Some(crate::work_sessions::CHILD),
             may_request_commit_review,
             may_read_own_session: tag_portfolio.is_none()

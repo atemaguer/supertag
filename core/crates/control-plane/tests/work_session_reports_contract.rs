@@ -459,17 +459,50 @@ async fn question_report_contract(
     store.finish_task(other, &finish(&attempt)).await.unwrap();
     let id = report(pool, &attempt.task_id).await.unwrap();
     let report_attempt = start(store, host, &id).await;
-    // A report without a question still only reports to the person.
+    // A report without a question doesn't continue the Work Session, but it may close it, so
+    // finished work the person asked for lands.
+    let capabilities = store
+        .attempt_capabilities(&supertag_control_plane::AttemptAccess::new(
+            host,
+            &report_attempt,
+        ))
+        .await
+        .unwrap();
+    assert!(!capabilities.may_continue_work_session);
+    assert!(capabilities.may_close_work_session);
+    assert!(!capabilities.may_start_work_session);
     assert!(
-        !store
-            .attempt_capabilities(&supertag_control_plane::AttemptAccess::new(
-                host,
-                &report_attempt
-            ))
+        store
+            .get_task(&id)
             .await
             .unwrap()
-            .may_continue_work_session
+            .prompt
+            .contains("close it with close_session")
     );
+    let access = supertag_control_plane::AttemptAccess::new(host, &report_attempt);
+    // Only the Work Session it reports.
+    assert!(matches!(
+        store
+            .close_attempt_work_session(
+                &access,
+                &CloseAttemptWorkSessionRequest {
+                    work_session_id: format!("work/{}", Uuid::new_v4()),
+                },
+            )
+            .await,
+        Err(StoreError::PermissionDenied)
+    ));
+    let closed = store
+        .close_attempt_work_session(
+            &access,
+            &CloseAttemptWorkSessionRequest {
+                work_session_id: work.work_session_id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(closed.closed_at_ms.is_some());
+    assert_eq!(closed.close_reason(), WorkSessionCloseReason::Tag);
     store
         .finish_task(host, &finish(&report_attempt))
         .await

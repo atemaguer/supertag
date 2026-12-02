@@ -1314,3 +1314,54 @@ async fn a_merge_follow_up_checkout_holds_the_merged_tree_and_its_objects() {
     );
     git(&checkout.path, &["cat-file", "-e", ":target/new.txt"]);
 }
+
+/// A harness that committed its whole change keeps its own message on the delivered commit; one
+/// that left work uncommitted, or never committed, gets the first sentence of its result.
+#[tokio::test]
+async fn a_delivery_keeps_the_harness_commit_message_when_it_committed_everything() {
+    let fixture = Fixture::new();
+    let workspace = fixture.workspace();
+    let repository = fixture.state.join("repository.git");
+    let message = |head: &str| git(&repository, &["log", "-1", "--format=%B", head]);
+
+    let checkout = prepare(&workspace, "task-1", "attempt-1", None).await;
+    fs::write(checkout.path.join("README.md"), "rewrapped\n").unwrap();
+    git(&checkout.path, &["add", "-A"]);
+    git(
+        &checkout.path,
+        &[
+            "commit",
+            "--quiet",
+            "-m",
+            "Rewrap the README\n\nNo words changed.",
+        ],
+    );
+    let delivery = workspace
+        .finalize(&checkout, complete(), &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        message(&delivery.head_commit),
+        "Rewrap the README\n\nNo words changed."
+    );
+
+    // Work left out of the harness's commit: its message would not describe the delivery.
+    let checkout = prepare(
+        &workspace,
+        "task-2",
+        "attempt-2",
+        Some(delivery.head_commit),
+    )
+    .await;
+    fs::write(checkout.path.join("README.md"), "committed\n").unwrap();
+    git(
+        &checkout.path,
+        &["commit", "--quiet", "-am", "Only part of it"],
+    );
+    fs::write(checkout.path.join("later.txt"), "uncommitted\n").unwrap();
+    let delivery = workspace
+        .finalize(&checkout, complete(), &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(message(&delivery.head_commit), "Add the requested behavior");
+}

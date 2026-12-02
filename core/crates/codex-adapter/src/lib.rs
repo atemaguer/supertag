@@ -152,7 +152,7 @@ pub async fn run(options: CodexOptions, bootstrap: AdapterBootstrap) -> Result<(
         attach_artifacts: attached.may_materialize_artifacts,
         tag_sessions: tag_sessions::Reads::new(&capabilities),
         schedule: capabilities.may_schedule,
-        close_sessions: capabilities.may_start_work_session,
+        close_sessions: capabilities.may_start_work_session || capabilities.may_close_work_session,
         quiet: capabilities.may_stay_quiet,
         report_objective: questions::Reporting::new(&capabilities),
     };

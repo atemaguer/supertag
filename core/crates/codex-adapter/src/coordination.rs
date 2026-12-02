@@ -483,11 +483,11 @@ pub(crate) fn retryable(error: &anyhow::Error) -> Option<&RetryableArgument> {
     error.downcast_ref()
 }
 
-/// The `close_session` tool, offered with `start_session`.
+/// The `close_session` tool, offered with `start_session` and in a report turn.
 pub(crate) fn close_spec() -> Value {
     json!({
         "type":"function", "name":"close_session",
-        "description":"Close one of this Tag's Work Sessions when its work is done or no longer needed, so it stops counting toward the Tag's limit of open Work Sessions. A closed Work Session cannot be continued.",
+        "description":"Close one of this Tag's Work Sessions when its work is done. Closing lands its changes where its Workspace merges finished Work Sessions, and it stops counting toward the Tag's limit of open Work Sessions. A closed Work Session cannot be continued.",
         "inputSchema":{"type":"object","properties":{
             "sessionId":{"type":"string","minLength":1,"maxLength":256}
         },"required":["sessionId"],"additionalProperties":false}

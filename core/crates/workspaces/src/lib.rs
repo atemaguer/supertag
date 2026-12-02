@@ -869,11 +869,24 @@ impl Workspace {
             parents.push(merge.commit.as_str());
         }
         let head = if committed {
+            let author = prior.request.author.as_ref();
+            let message = match own_message(
+                &checkout.path,
+                &checkout.start_commit,
+                &tree,
+                author,
+                cancel,
+            )
+            .await
+            {
+                Some(message) => message,
+                None => commit_message(&request.summary, author),
+            };
             repository
                 .commit(
                     &tree,
                     &parents,
-                    &commit_message(&request.summary, prior.request.author.as_ref()),
+                    &message,
                     prior.request.author.as_ref(),
                     prior.commit_seconds,
                     cancel,
@@ -1634,8 +1647,8 @@ fn delivery_excludes<T>(base_tree: &BTreeMap<String, T>) -> String {
     }
 }
 
-/// The commit message: the subject, the whole first line when the subject had to shorten it,
-/// and the requester as a `Co-authored-by` trailer.
+/// The commit message: the subject, the whole first sentence when the subject had to shorten
+/// it, and the requester as a `Co-authored-by` trailer.
 fn commit_message(summary: &str, author: Option<&CommitAuthor>) -> String {
     let line = summary_line(summary);
     let subject = commit_subject(summary);
@@ -1643,6 +1656,37 @@ fn commit_message(summary: &str, author: Option<&CommitAuthor>) -> String {
     if subject != line {
         message.push_str(&format!("\n\n{line}"));
     }
+    with_co_author(message, author)
+}
+
+/// The message the harness gave its own commit, when the checkout's `HEAD` is a new commit
+/// whose tree is exactly `tree`, the tree being delivered: the agent described this change
+/// itself. Control characters other than newlines and tabs are dropped.
+async fn own_message(
+    checkout: &Path,
+    start: &str,
+    tree: &str,
+    author: Option<&CommitAuthor>,
+    cancel: &CancellationToken,
+) -> Option<String> {
+    let repository = git::Repository::of_checkout(checkout, start.len());
+    let (head, head_tree, message) = repository.head_commit(cancel).await.ok()??;
+    if head == start || head_tree != tree {
+        return None;
+    }
+    let message: String = message
+        .chars()
+        .filter(|character| !character.is_control() || matches!(character, '\n' | '\t'))
+        .collect();
+    let message = message.trim();
+    let subject = message.lines().next()?.trim();
+    if subject.is_empty() {
+        return None;
+    }
+    Some(with_co_author(message.to_owned(), author))
+}
+
+fn with_co_author(message: String, author: Option<&CommitAuthor>) -> String {
     match author.map(|author| author.co_author.as_str()) {
         Some(co_author) if !co_author.is_empty() && !co_author.chars().any(char::is_control) => {
             format!("{message}\n\nCo-authored-by: {co_author}\n")
@@ -1669,8 +1713,30 @@ fn commit_subject(summary: &str) -> String {
     format!("{}…", cut.trim_end_matches([' ', ',', ';', ':', '.']))
 }
 
-/// The result's first non-empty line, without link targets or control characters.
+/// The first sentence of the result's first non-empty line, without link targets or control
+/// characters.
 fn summary_line(summary: &str) -> String {
+    first_sentence(&summary_first_line(summary))
+}
+
+/// `line` up to its first sentence end: a `.`, `?`, or `!` followed by a space, outside code.
+fn first_sentence(line: &str) -> String {
+    let mut in_code = false;
+    let mut previous = None;
+    for (at, character) in line.char_indices() {
+        if character == '`' {
+            in_code = !in_code;
+        }
+        if character == ' ' && !in_code && matches!(previous, Some('.' | '?' | '!')) {
+            return line[..at].trim_end().to_owned();
+        }
+        previous = Some(character);
+    }
+    line.to_owned()
+}
+
+/// The result's first non-empty line, without link targets or control characters.
+fn summary_first_line(summary: &str) -> String {
     let line = summary
         .lines()
         .map(str::trim)
@@ -1920,6 +1986,15 @@ mod tests {
         );
         // A short one stays as it is, with no body.
         assert_eq!(commit_message("Fix the parser.", None), "Fix the parser.");
+        // Only the first sentence becomes the message; a period inside code doesn't end it.
+        assert_eq!(
+            commit_message("Rewrapped the header. No words changed.", None),
+            "Rewrapped the header."
+        );
+        assert_eq!(
+            commit_message("Renamed `a. b` to c. Tests pass.", None),
+            "Renamed `a. b` to c."
+        );
     }
 
     #[test]

@@ -921,12 +921,17 @@ export function registerCoordinationTools(
           return response("The Work Session start could not be confirmed.", true);
         }),
     );
+  }
+  if (
+    (run.coordination?.mayStartWorkSession || run.coordination?.mayCloseWorkSession) &&
+    parentSession
+  ) {
     tools.push("close_session");
     server.registerTool(
       "close_session",
       {
         description:
-          "Close one of this Tag's Work Sessions when its work is done or no longer needed, so it stops counting toward the Tag's limit of open Work Sessions. A closed Work Session cannot be continued.",
+          "Close one of this Tag's Work Sessions when its work is done. Closing lands its changes where its Workspace merges finished Work Sessions, and it stops counting toward the Tag's limit of open Work Sessions. A closed Work Session cannot be continued.",
         inputSchema: schemas.close_session,
         _meta: meta,
       },

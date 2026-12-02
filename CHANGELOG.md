@@ -9,6 +9,14 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Changed
+
+- A work Session's report turn may close the work Session it reports with `close_session`, so
+  work that is done lands where its Workspace merges finished work Sessions. The protocol is 8.2.
+- A delivered commit keeps the message the harness gave its own commit when that commit holds the
+  whole change. Otherwise its message is the first sentence of the Task's result, not its first
+  line.
+
 ## [0.3.19] - 2026-12-02
 
 ### Changed

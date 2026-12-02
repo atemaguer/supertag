@@ -547,6 +547,10 @@ message AttemptCapabilities {
   // so the turn reports the branch rather than a commit ID from its checkout. Every turn with a
   // Workspace gets it, a Work Session's included. Empty for a turn with no Workspace.
   string delivery_note = 21;
+  // The `close_session` tool: every turn that may start Work Sessions, and a report turn, which may
+  // close the Work Session it reports. Closing lands a finished Work Session's changes where its
+  // Workspace merges them.
+  bool may_close_work_session = 22;
 }
 
 // Operators see the work started in Sessions they can access.

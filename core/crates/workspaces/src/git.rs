@@ -256,6 +256,51 @@ impl Repository {
         })
     }
 
+    /// The Git repository a Task's checkout carries in `directory/.git`, which the harness may
+    /// write: every command first checks it as [`Self::git`] does, so it runs no hook, filter, or
+    /// helper the harness put there.
+    pub(crate) fn of_checkout(directory: &Path, oid_length: usize) -> Self {
+        Self {
+            root: directory.to_owned(),
+            git_dir: directory.join(".git"),
+            oid_length,
+            bare: false,
+        }
+    }
+
+    /// The tree and message of the commit `HEAD` names, or `None` when there is no `HEAD`
+    /// commit. The message is untrusted text, at most 64 KiB.
+    pub(crate) async fn head_commit(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<Option<(String, String, String)>> {
+        let Ok(head) = self
+            .command(
+                &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+                &[],
+                &[],
+                cancel,
+            )
+            .await
+        else {
+            return Ok(None);
+        };
+        let head = output_oid(head)?;
+        let raw = self
+            .command(&["cat-file", "commit", &head], &[], &[], cancel)
+            .await?;
+        let text = String::from_utf8_lossy(&raw);
+        let (headers, message) = text.split_once("\n\n").unwrap_or((&text, ""));
+        let tree = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("tree "))
+            .context("a commit without a tree")?
+            .to_owned();
+        validate_oid(&tree)?;
+        ensure!(message.len() <= 65_536, "the commit message is too long");
+        Ok(Some((head, tree, message.to_owned())))
+    }
+
     /// A complete bundle of `head`, its whole history, naming it as `reference`. Built with
     /// `pack-objects` and a written header, so no ref is created in the repository.
     pub(crate) async fn complete_bundle(
