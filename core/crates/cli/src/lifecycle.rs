@@ -288,7 +288,7 @@ pub fn timestamp(time: SystemTime) -> String {
 
 fn read_bounded(path: &Path) -> Result<String> {
     let mut text = String::new();
-    open_private_file(path, false)?
+    supertag_local_state::open_private_read(path)?
         .take(MAX_STATUS_BYTES + 1)
         .read_to_string(&mut text)?;
     ensure!(

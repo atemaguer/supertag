@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
 /// The local Control Plane's endpoint, written once it listens and removed when it stops.
@@ -207,41 +207,51 @@ impl Credentials {
 /// Reads a small private regular file owned by this user.
 pub fn read_private(path: &Path) -> Result<String> {
     let mut value = String::new();
-    open_private_file(path, false)?
+    open_private_read(path)?
         .take(4097)
         .read_to_string(&mut value)?;
     ensure!(value.len() <= 4096, "local state file is too large");
     Ok(value)
 }
 
-/// Opens, and with `create` creates, a private regular file owned by this user without following
-/// a link.
+/// Opens a private regular file owned by this user for reading, without following a link.
 ///
-/// A writer that replaces the file with a rename can unlink the copy this opened between the open
-/// and the check, leaving it no links; that copy is stale, so the file is opened again.
+/// Writers replace these files whole with a rename, and a stopping supervisor removes its own.
+/// Either can take away the last link of the copy this opened before it is checked. That copy is
+/// still the whole file as it was a moment ago, and still this user's private file, so it is
+/// read: the result is the same as having read just before the writer. Opening again instead
+/// does not work. The kernel drops the old copy's link count some time before the name stops
+/// leading to it (milliseconds, when the rename waits on the disk), so any number of immediate
+/// reopens can find the same unlinked copy.
+pub fn open_private_read(path: &Path) -> Result<File> {
+    open_private(path, false, true)
+}
+
+/// Opens, and with `create` creates, a private regular file owned by this user without following
+/// a link. The file must still have its one name: this is how lock files are opened, and a lock
+/// on a file that was removed excludes nobody.
 pub fn open_private_file(path: &Path, create: bool) -> Result<File> {
-    for _ in 0..64 {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(create)
-            .create(create)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)
-            .with_context(|| format!("open {}", path.display()))?;
-        let metadata = file.metadata()?;
-        if metadata.is_file() && metadata.nlink() == 0 && private(&metadata) {
-            continue;
-        }
-        ensure!(
-            metadata.is_file() && metadata.nlink() == 1 && private(&metadata),
-            "{} must be a private regular file owned by this user",
-            path.display()
-        );
-        return Ok(file);
-    }
-    bail!("{} kept being replaced while it was read", path.display())
+    open_private(path, create, false)
+}
+
+fn open_private(path: &Path, create: bool, unlinked: bool) -> Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(create)
+        .create(create)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .with_context(|| format!("open {}", path.display()))?;
+    let metadata = file.metadata()?;
+    let links = metadata.nlink();
+    ensure!(
+        metadata.is_file() && (links == 1 || (unlinked && links == 0)) && private(&metadata),
+        "{} must be a private regular file owned by this user",
+        path.display()
+    );
+    Ok(file)
 }
 
 /// Checks that `path` is a private directory owned by this user, not a link, and resolves it.
@@ -334,8 +344,10 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt as _;
 
+    /// The writer renames as fast as it can: on Linux a reader then often opens a copy whose
+    /// last link is already gone, and keeps finding that copy for as long as the rename takes.
     #[test]
-    fn a_file_replaced_by_rename_while_it_is_read_is_read_again() {
+    fn a_file_replaced_by_rename_while_it_is_read_is_still_read() {
         let directory = tempfile::tempdir().unwrap();
         fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let path = directory.path().join("supervisor.json");
@@ -355,20 +367,39 @@ mod tests {
                 let mut n = 0u64;
                 while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                     let temporary = directory.join(format!(".{n}.tmp"));
-                    fs::write(&temporary, b"{}").unwrap();
-                    fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600)).unwrap();
+                    let mut file = OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o600)
+                        .open(&temporary)
+                        .unwrap();
+                    std::io::Write::write_all(&mut file, b"{}").unwrap();
+                    // As the supervisor's writer does; it is what makes the rename slow.
+                    file.sync_all().unwrap();
                     fs::rename(&temporary, &path).unwrap();
                     n += 1;
-                    // A supervisor rewrites its status now and then, not in a tight loop.
-                    std::thread::sleep(std::time::Duration::from_micros(50));
                 }
             })
         };
-        for _ in 0..5_000 {
-            read_private(&path).unwrap();
+        for _ in 0..20_000 {
+            assert_eq!(read_private(&path).unwrap(), "{}");
         }
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         writer.join().unwrap();
+    }
+
+    #[test]
+    fn a_lock_file_must_keep_its_name_and_a_read_refuses_a_file_with_two() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("credentials.json");
+        fs::write(&path, b"{}").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(read_private(&path).unwrap(), "{}");
+        open_private_file(&path, false).unwrap();
+        fs::hard_link(&path, directory.path().join("other")).unwrap();
+        let refused = "must be a private regular file owned by this user";
+        assert!(format!("{:#}", read_private(&path).unwrap_err()).contains(refused));
+        assert!(format!("{:#}", open_private_file(&path, false).unwrap_err()).contains(refused));
     }
 
     // packages/store/paths.test.ts
