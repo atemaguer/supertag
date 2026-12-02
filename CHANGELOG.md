@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.19] - 2026-12-02
+
 ### Changed
 
 - A local Workspace with `land: { merge: BRANCH, push: REMOTE }` fast-forwards `BRANCH` to
@@ -2052,7 +2054,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.18...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.19...HEAD
+[0.3.19]: https://github.com/atemaguer/supertag/compare/v0.3.18...v0.3.19
 [0.3.18]: https://github.com/atemaguer/supertag/compare/v0.3.17...v0.3.18
 [0.3.17]: https://github.com/atemaguer/supertag/compare/v0.3.16...v0.3.17
 [0.3.16]: https://github.com/atemaguer/supertag/compare/v0.3.15...v0.3.16
