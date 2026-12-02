@@ -466,7 +466,7 @@ itself; `supertag up` runs `push` and `merge` only for a host of the file's own 
 | `patch` | Leaves the repository alone (the Worklet's `--workspace-patch`) |
 | `{ push: REMOTE }` | As `local`, then pushes each Session branch to `REMOTE`, one of the repository's git remotes |
 | `{ merge: BRANCH }` | As `local`, then merges a Session into the local branch `BRANCH` once its work is reported done |
-| `{ merge: BRANCH, push: REMOTE }` | Merges as above, then pushes the Session branch and `BRANCH` to `REMOTE` |
+| `{ merge: BRANCH, push: REMOTE }` | Fast-forwards `BRANCH` to `REMOTE`'s when it is behind, merges as above, then pushes the Session branch and `BRANCH` to `REMOTE` |
 
 It uses the machine's own git configuration and credentials. Branches move only forward: nothing is
 force-pushed, and a branch that is checked out is never moved. A merge conflict gives the Session

@@ -9,6 +9,12 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Changed
+
+- A local Workspace with `land: { merge: BRANCH, push: REMOTE }` fast-forwards `BRANCH` to
+  `REMOTE`'s before each merge when others pushed there, so the merge includes their commits and
+  its push no longer fails. A branch that diverged from the remote's waits for you to merge them.
+
 ## [0.3.18] - 2026-12-01
 
 ### Added

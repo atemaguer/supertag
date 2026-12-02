@@ -16,6 +16,12 @@ set -eu
 if [ -d "$HOME/.cargo/bin" ]; then PATH="$HOME/.cargo/bin:$PATH"; export PATH; fi
 CARGO_TARGET_DIR="${SUPERTAG_CHECK_TARGET_DIR:-$HOME/.cache/supertag-landing-check/target}"
 export CARGO_TARGET_DIR
+# A check needs no debugger: without debug info and incremental state, the shared target
+# directory is about half the size.
+CARGO_PROFILE_DEV_DEBUG=0
+CARGO_PROFILE_TEST_DEBUG=0
+CARGO_INCREMENTAL=0
+export CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_TEST_DEBUG CARGO_INCREMENTAL
 manifest=core/Cargo.toml
 
 step() { printf '\n== %s\n' "$*"; }

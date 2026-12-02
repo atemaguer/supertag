@@ -46,6 +46,8 @@ database_tests! {
     a_failed_check_returns_the_merge_to_its_session_until_it_passes;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     a_check_that_keeps_failing_waits_for_a_person;
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    a_pushed_merge_first_catches_up_with_what_others_pushed;
 }
 
 struct Credentials {
@@ -530,6 +532,29 @@ async fn checked_session(
     check: &str,
     edit: &str,
 ) -> Result<(Supervisor, String, String, String)> {
+    checked_session_with(
+        root,
+        database,
+        serde_json::json!({"merge": "agents"}),
+        check,
+        edit,
+        async |_: &Path| Ok(()),
+        async |_: &Path| Ok(()),
+    )
+    .await
+}
+
+/// [`checked_session`] with its own `land`, `prepare` run on the new repository before the
+/// supervisor starts, and `before_close` run on it just before the Session closes.
+async fn checked_session_with(
+    root: &Path,
+    database: &str,
+    land: Value,
+    check: &str,
+    edit: &str,
+    prepare: impl AsyncFnOnce(&Path) -> Result<()>,
+    before_close: impl AsyncFnOnce(&Path) -> Result<()>,
+) -> Result<(Supervisor, String, String, String)> {
     let source = root.join("source");
     fs::create_dir(&source)?;
     git(&source, &["init", "--quiet", "--initial-branch=main"]).await?;
@@ -538,13 +563,14 @@ async fn checked_session(
     git(&source, &["commit", "--quiet", "-m", "Base"]).await?;
     git(&source, &["branch", "agents"]).await?;
     let base = git(&source, &["rev-parse", "HEAD"]).await?;
+    prepare(&source).await?;
     let supervisor = Supervisor::start(
         root,
         database,
         &["--journey"],
         serde_json::json!({
             "path": "./source",
-            "land": {"merge": "agents"},
+            "land": land,
             "check": {"command": check, "timeout-seconds": 60},
         }),
     )?;
@@ -606,6 +632,7 @@ async fn checked_session(
         })
         .await
         .with_context(|| format!("the delivery reached no branch: {}", supervisor.logs()))??;
+        before_close(&source).await?;
         // The Session's work is reported done, so it merges under the check.
         success(cli(&["session", "close", &session])).await?;
         Ok::<_, anyhow::Error>((session, first))
@@ -718,6 +745,75 @@ async fn a_check_that_keeps_failing_waits_for_a_person(database: String) -> Resu
             .count();
         assert_eq!(follow_ups, 3);
         assert_eq!(git(&source, &["rev-parse", "agents"]).await?, base);
+        Ok(())
+    }
+    .await;
+    supervisor.stop().await;
+    result
+}
+
+/// With `push`, a merge first fast-forwards the local branch to what others pushed to the remote,
+/// so the Session merges with their commits and the push succeeds.
+async fn a_pushed_merge_first_catches_up_with_what_others_pushed(database: String) -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    let remote = root.join("remote.git");
+    let (supervisor, _, _, base) = checked_session_with(
+        root,
+        &database,
+        serde_json::json!({"merge": "agents", "push": "origin"}),
+        "/usr/bin/grep -q session workspace.txt",
+        "session",
+        async |source: &Path| {
+            git(root, &["init", "--quiet", "--bare", "remote.git"]).await?;
+            git(
+                source,
+                &["remote", "add", "origin", &remote.to_string_lossy()],
+            )
+            .await?;
+            git(source, &["push", "--quiet", "origin", "agents"]).await?;
+            Ok(())
+        },
+        async |source: &Path| {
+            // Someone else's commit reaches the remote's agents, and not this repository's.
+            git(
+                source,
+                &["worktree", "add", "--quiet", "-b", "other", "../other"],
+            )
+            .await?;
+            let other = root.join("other");
+            fs::write(other.join("other.txt"), "theirs\n")?;
+            git(&other, &["add", "other.txt"]).await?;
+            git(&other, &["commit", "--quiet", "-m", "Theirs"]).await?;
+            git(source, &["push", "--quiet", "origin", "other:agents"]).await?;
+            git(source, &["worktree", "remove", "--force", "../other"]).await?;
+            git(source, &["branch", "-D", "--quiet", "other"]).await?;
+            Ok(())
+        },
+    )
+    .await?;
+    let source = root.join("source");
+    let result = async {
+        let theirs = git(&remote, &["rev-parse", "agents"]).await?;
+        timeout(WAIT, async {
+            while git(&remote, &["rev-parse", "agents"]).await? == theirs {
+                sleep(Duration::from_millis(50)).await;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        .with_context(|| format!("the merge never reached the remote: {}", supervisor.logs()))??;
+        let pushed = git(&remote, &["rev-parse", "agents"]).await?;
+        assert_eq!(git(&source, &["rev-parse", "agents"]).await?, pushed);
+        // The merge's first parent is their commit: nothing of theirs was lost or rewritten.
+        assert_eq!(git(&remote, &["rev-parse", "agents^1"]).await?, theirs);
+        assert_eq!(git(&remote, &["show", "agents:other.txt"]).await?, "theirs");
+        ensure!(
+            git(&remote, &["show", "agents:workspace.txt"])
+                .await?
+                .contains("session")
+        );
+        assert_ne!(pushed, base);
         Ok(())
     }
     .await;

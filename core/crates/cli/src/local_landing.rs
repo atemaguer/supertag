@@ -291,6 +291,9 @@ async fn merge_one(
     let repository = &landing.path;
     let head = &entry.head_commit;
     let target_ref = format!("refs/heads/{target}");
+    if let Some(remote) = &landing.push {
+        catch_up(repository, remote, target).await?;
+    }
     let mut resolve = git(repository, true);
     resolve.args([
         "rev-parse",
@@ -465,6 +468,82 @@ async fn finish(
         push(repository, remote, target).await?;
     }
     Ok(Merged::Done(target.into()))
+}
+
+/// Before merging into `target`, which is pushed to `remote`, fast-forwards the local branch to
+/// the remote's when others pushed there, so their commits are merged with instead of making the
+/// push fail. A branch that diverged from the remote's waits for a person: nothing is rewritten.
+async fn catch_up(repository: &Path, remote: &str, target: &str) -> Result<()> {
+    let mut fetch = git(repository, false);
+    fetch.args([
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--",
+        remote,
+        &format!("+refs/heads/{target}:refs/supertag/landing/{target}"),
+    ]);
+    let (code, _, stderr) = run(fetch).await?;
+    if code != Some(0) {
+        if stderr.contains("couldn't find remote ref") {
+            // The first merge creates the remote's branch.
+            return Ok(());
+        }
+        bail!("fetching {target} from {remote} failed: {stderr}");
+    }
+    let resolve = |name: String| {
+        let mut command = git(repository, true);
+        command.args([
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{name}^{{commit}}"),
+        ]);
+        command
+    };
+    let upstream = checked(
+        resolve(format!("refs/supertag/landing/{target}")),
+        &format!("reading {remote}'s {target}"),
+    )
+    .await?;
+    let (code, local, _) = run(resolve(format!("refs/heads/{target}"))).await?;
+    let local = local.trim().to_owned();
+    if code == Some(0) && !local.is_empty() {
+        if local == upstream {
+            return Ok(());
+        }
+        let mut ancestor = git(repository, true);
+        ancestor.args(["merge-base", "--is-ancestor", &local, &upstream]);
+        if run(ancestor).await?.0 != Some(0) {
+            let mut behind = git(repository, true);
+            behind.args(["merge-base", "--is-ancestor", &upstream, &local]);
+            ensure!(
+                run(behind).await?.0 == Some(0),
+                "{target} and {remote}'s {target} have diverged; merge them yourself, since SuperTag never rewrites a branch"
+            );
+            // Ahead of the remote: the next push sends it.
+            return Ok(());
+        }
+    }
+    let mut worktrees = git(repository, true);
+    worktrees.args(["worktree", "list", "--porcelain"]);
+    let listed = checked(worktrees, "listing work trees").await?;
+    ensure!(
+        !listed
+            .lines()
+            .any(|line| line == format!("branch refs/heads/{target}")),
+        "{target} is checked out; merge into a branch you do not have checked out"
+    );
+    let mut update = git(repository, true);
+    update.args([
+        "update-ref",
+        &format!("refs/heads/{target}"),
+        &upstream,
+        if code == Some(0) { local.as_str() } else { "" },
+    ]);
+    checked(update, &format!("moving {target} to {remote}'s")).await?;
+    Ok(())
 }
 
 fn landings(channel: &ProtocolChannel) -> WorkspaceLandingsClient<ProtocolChannel> {
