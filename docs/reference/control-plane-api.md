@@ -37,8 +37,8 @@ not speak, fails with `FAILED_PRECONDITION`. Only negotiation and the standard g
 service are exempt.
 
 SuperTag 0.3.0 speaks protocol 2, 0.3.1 speaks protocol 5, 0.3.2 speaks protocol 6, and 0.3.3
-through 0.3.16 speak protocol 7. SuperTag 0.3.17 speaks protocol 8.0, and the next release
-speaks 8.1. From the next release on, releases with the same major connect to each other.
+through 0.3.16 speak protocol 7. SuperTag 0.3.17 speaks protocol 8.0, and 0.3.18 speaks
+8.1. From 0.3.18 on, releases with the same major connect to each other.
 Before 1.0, each release speaks only its own major, so a client and a Control Plane from releases
 with different majors cannot connect. When you offer no major the Control Plane speaks,
 `Negotiate` fails with `FAILED_PRECONDITION` and a message of this form:

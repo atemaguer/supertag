@@ -81,7 +81,7 @@ upgrade. Before 1.0, a release that changes the major speaks only its new major:
 for its data calls, so a Worklet from 0.3.1 cannot connect to a 0.3.2 Control Plane, and a 0.3.2
 Worklet, CLI, or app cannot connect to a 0.3.1 one: negotiation refuses the pair and says which
 side to upgrade. Protocol 7, in 0.3.3, has a Worker Host report its capacity as the one pool its
-harnesses share instead of a sum of slots per harness, so 0.3.3 through 0.3.16 cannot connect to 0.3.2. SuperTag 0.3.17 speaks protocol 8.0, which removes calls and fields that 0.3.16 uses, so it cannot connect to 0.3.16. Releases before minors existed named only the major. The next release speaks 8.1 and connects to 0.3.17 in both directions. From the next release on, releases with the same major connect to each other. A command that needs a newer minor than its peer speaks says which side to upgrade. `supertag version` prints this CLI's version and protocol and those of the running local services.
+harnesses share instead of a sum of slots per harness, so 0.3.3 through 0.3.16 cannot connect to 0.3.2. SuperTag 0.3.17 speaks protocol 8.0, which removes calls and fields that 0.3.16 uses, so it cannot connect to 0.3.16. Releases before minors existed named only the major. SuperTag 0.3.18 speaks 8.1 and connects to 0.3.17 in both directions. From 0.3.18 on, releases with the same major connect to each other. A command that needs a newer minor than its peer speaks says which side to upgrade. `supertag version` prints this CLI's version and protocol and those of the running local services.
 Upgrade the CLI and the Control Plane together when the major changes.
 
 ## Contract changes
