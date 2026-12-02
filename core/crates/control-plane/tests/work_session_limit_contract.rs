@@ -72,6 +72,7 @@ fn start(operation: &str, title: &str) -> StartWorkSessionRequest {
 fn close(session: &str) -> CloseAttemptWorkSessionRequest {
     CloseAttemptWorkSessionRequest {
         work_session_id: session.into(),
+        discard: false,
     }
 }
 
@@ -257,6 +258,7 @@ async fn contract(url: String) {
             &CloseWorkSessionRequest {
                 work_session_id: two.work_session_id.clone(),
                 delivery_pulled: true,
+                discard: false,
             },
         )
         .await
@@ -293,6 +295,7 @@ async fn contract(url: String) {
             &CloseWorkSessionRequest {
                 work_session_id: three.work_session_id.clone(),
                 delivery_pulled: false,
+                discard: false,
             },
         )
         .await
@@ -306,6 +309,7 @@ async fn contract(url: String) {
                 &CloseWorkSessionRequest {
                     work_session_id: three.work_session_id.clone(),
                     delivery_pulled: false,
+                    discard: false,
                 },
             )
             .await,

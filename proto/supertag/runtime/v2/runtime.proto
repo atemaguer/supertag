@@ -588,6 +588,8 @@ enum WorkSessionCloseReason {
   WORK_SESSION_CLOSE_REASON_IDLE = 6;
   // The pull request its review landing opened was merged.
   WORK_SESSION_CLOSE_REASON_MERGED = 7;
+  // Closed without landing: its Tag or an operator discarded its changes.
+  WORK_SESSION_CLOSE_REASON_DISCARDED = 8;
 }
 
 // An operator or client closes a Work Session it may see. `delivery_pulled` records that its
@@ -595,12 +597,16 @@ enum WorkSessionCloseReason {
 message CloseWorkSessionRequest {
   string work_session_id = 1;
   bool delivery_pulled = 2;
+  // Close without landing its changes, where its Workspace would merge them.
+  bool discard = 3;
 }
 
 message CloseAttemptWorkSessionRequest {
   reserved 1;
   reserved "attempt";
   string work_session_id = 2;
+  // Close without landing its changes, where its Workspace would merge them.
+  bool discard = 3;
 }
 
 message WorkSession {
@@ -1588,6 +1594,8 @@ service HarnessWorkSessions {
 
 message HarnessCloseWorkSessionRequest {
   string work_session_id = 1;
+  // Close without landing its changes, where its Workspace would merge them.
+  bool discard = 2;
 }
 
 message HarnessContinueWorkSessionRequest {

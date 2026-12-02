@@ -9,6 +9,28 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- A release commit that lands on `main` releases itself: **Release train** tags it, builds and
+  attaches the release, publishes it, and runs the installer check and SDK publishes.
+- `updates: { verify: COMMAND }` in `supertag.yaml` installs each new release on its own once
+  COMMAND passes on it and no Task Attempt is running.
+- `supertag update` backs up the local SQLite database before it restarts the services on a new
+  release, and goes back to the previous release and that backup when the new one doesn't start.
+  `--verify COMMAND` tries the new release first and switches only when COMMAND succeeds, and
+  `--wait` waits for running Task Attempts instead of leaving the services on the old release.
+- `supertag session close ID --discard`, and `discard` on the `close_session` tool, close a work
+  Session without landing its changes, for work that was reviewed and rejected. The protocol is
+  8.3.
+
+### Fixed
+
+- When two hosts in `supertag.yaml` mapped the same local Workspace with different `land`,
+  `setup`, or `check` settings, the last host's settings silently replaced the others', so a merge
+  and its check could be dropped. `supertag up` now refuses such a file and names both hosts.
+- In Codex, a report turn could see `close_session` but not use it; it can now close the work
+  Session it reports.
+
 ## [0.3.20] - 2026-12-02
 
 ### Changed

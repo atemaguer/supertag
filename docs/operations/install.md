@@ -224,10 +224,24 @@ release in place. Older releases stay under `~/.local/share/supertag/versions`.
 | `supertag update` | Installs the latest release, or says this CLI is already on it |
 | `supertag update --check` | Prints this CLI's version and the latest release's, and installs nothing |
 | `supertag update --version 0.3.5` | Installs that release, including an older one |
+| `supertag update --verify COMMAND` | Runs COMMAND before switching to the new release, and switches only when it succeeds |
+| `supertag update --wait` | Waits for running Task Attempts to finish, then restarts the local services on the new release |
 
-When the local services run an older release, `update` restarts them on the new one with
-`supertag up`, but only when no Task Attempt is running. Otherwise it leaves them running and
-prints the command to run later, such as `supertag up`. It also leaves them alone when they don't
+`--verify` runs its command with `/bin/sh` and `SUPERTAG_UPDATE_BINARY` naming the new release's
+`supertag`, while the link still names the running one. Use it to try a release on a throwaway
+instance first, such as the repository's end-to-end journeys
+(`SUPERTAG_E2E_BINARY="$SUPERTAG_UPDATE_BINARY" python3 scripts/test_e2e_journeys.py`). When it
+fails, nothing changes.
+
+When the local services run an older release, `update` restarts them on the new one, but only
+when no Task Attempt is running. It stops them, copies their SQLite database to
+`~/.supertag/backups/TIME-pre-VERSION` (keeping the newest three), and starts them on the new
+release. When the new release doesn't start and its Control Plane doesn't answer within a minute,
+`update` goes back: it restores the database it copied, points `supertag` at the previous release
+again, starts the services on it, and fails with what happened. A Control Plane on PostgreSQL
+keeps no database in the state directory, so back that one up yourself. When Task Attempts are
+running, `update` leaves the services as they are and prints the command to run later, such as
+`supertag up`; with `--wait` it waits for the Task Attempts instead. It also leaves them alone when they don't
 run the current `~/.supertag/supertag.yaml`: you edited it since they started, or started them
 with options instead. Run `supertag up` yourself then, with any options you started them with. After going back to an older release, `update` never restarts them, because
 an older Control Plane refuses a database a newer one migrated.

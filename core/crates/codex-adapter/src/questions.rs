@@ -32,7 +32,7 @@ pub(crate) const ARTIFACT_CAPTURE_SUFFIX: &str = "+artifact-capture-v1";
 pub(crate) const TAG_SESSIONS_SUFFIX: &str = "+tag-sessions-v2";
 pub(crate) const OWN_SESSION_SUFFIX: &str = "+own-session-v1";
 pub(crate) const SCHEDULE_SUFFIX: &str = "+schedule-v1";
-pub(crate) const CLOSE_SESSION_SUFFIX: &str = "+close-session-v2";
+pub(crate) const CLOSE_SESSION_SUFFIX: &str = "+close-session-v3";
 pub(crate) const QUIET_SUFFIX: &str = "+quiet-v1";
 pub(crate) const OBJECTIVE_REPORT_SUFFIX: &str = "+objective-report-v1";
 /// An Objective's Session: `ask_tag`, and none of the tools that reach other Tags.
@@ -194,9 +194,9 @@ impl Tools {
             return Ok(Arguments::Quiet(validate_quiet(params)?));
         }
         if self.close_sessions
-            && let Some(id) = coordination::close_arguments(params)?
+            && let Some((id, discard)) = coordination::close_arguments(params)?
         {
-            return Ok(Arguments::CloseSession(id));
+            return Ok(Arguments::CloseSession(id, discard));
         }
         if self.schedule
             && params["namespace"] == "supertag"
@@ -574,13 +574,14 @@ impl Bridge {
                     .call(call, &self.token, &self.secrets)
                     .await?
             }
-            Arguments::CloseSession(id)
+            Arguments::CloseSession(id, discard)
                 if self.current.close_sessions
-                    && self.capabilities.may_start_work_session
+                    && (self.capabilities.may_start_work_session
+                        || self.capabilities.may_close_work_session)
                     && !self.asked =>
             {
                 self.coordination
-                    .close_session(id, &self.tag_id, &self.token, &self.secrets)
+                    .close_session(id, *discard, &self.tag_id, &self.token, &self.secrets)
                     .await?
             }
             Arguments::Schedule(call)

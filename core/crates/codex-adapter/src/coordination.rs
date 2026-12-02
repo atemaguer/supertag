@@ -38,7 +38,7 @@ pub(crate) enum Arguments {
     Start(StartSession),
     Continue(ContinueSession),
     TagSessions(crate::tag_sessions::Call),
-    CloseSession(String),
+    CloseSession(String, bool),
     Schedule(crate::schedules::Call),
     Report(crate::questions::ObjectiveReport),
     Quiet(String),
@@ -487,15 +487,16 @@ pub(crate) fn retryable(error: &anyhow::Error) -> Option<&RetryableArgument> {
 pub(crate) fn close_spec() -> Value {
     json!({
         "type":"function", "name":"close_session",
-        "description":"Close one of this Tag's Work Sessions when its work is done. Closing lands its changes where its Workspace merges finished Work Sessions, and it stops counting toward the Tag's limit of open Work Sessions. A closed Work Session cannot be continued.",
+        "description":"Close one of this Tag's Work Sessions when its work is done. Closing lands its changes where its Workspace merges finished Work Sessions, unless discard is true, and it stops counting toward the Tag's limit of open Work Sessions. A closed Work Session cannot be continued.",
         "inputSchema":{"type":"object","properties":{
-            "sessionId":{"type":"string","minLength":1,"maxLength":256}
+            "sessionId":{"type":"string","minLength":1,"maxLength":256},
+            "discard":{"type":"boolean","description":"Close it without landing its changes, such as work you reviewed and rejected."}
         },"required":["sessionId"],"additionalProperties":false}
     })
 }
 
-/// The `close_session` arguments: the Work Session's ID.
-pub(crate) fn close_arguments(params: &Value) -> Result<Option<String>> {
+/// The `close_session` arguments: the Work Session's ID, and whether to discard its changes.
+pub(crate) fn close_arguments(params: &Value) -> Result<Option<(String, bool)>> {
     if params["namespace"] != "supertag" || params["tool"] != "close_session" {
         return Ok(None);
     }
@@ -503,6 +504,8 @@ pub(crate) fn close_arguments(params: &Value) -> Result<Option<String>> {
     #[serde(deny_unknown_fields, rename_all = "camelCase")]
     struct Close {
         session_id: String,
+        #[serde(default)]
+        discard: bool,
     }
     let close: Close = serde_json::from_value(params["arguments"].clone())
         .context("invalid Codex close_session arguments")?;
@@ -510,7 +513,7 @@ pub(crate) fn close_arguments(params: &Value) -> Result<Option<String>> {
         bounded_identity(&close.session_id),
         "invalid Work Session ID"
     );
-    Ok(Some(close.session_id))
+    Ok(Some((close.session_id, close.discard)))
 }
 
 const POST_DESCRIPTION: &str = "Record progress, findings, or a decision in the Team Workstream, the Team's shared record. A post wakes nobody: every member sees it at the start of its next inbox turn. Optional Tag IDs in to mark the post as addressed to them. A pending approval requires ending the turn and waiting for a decision.";
@@ -738,12 +741,14 @@ impl Client {
     pub(crate) async fn close_session(
         &mut self,
         work_session_id: &str,
+        discard: bool,
         tag: &str,
         token: &str,
         secrets: &[String],
     ) -> Result<Value> {
         let input = HarnessCloseWorkSessionRequest {
             work_session_id: work_session_id.to_owned(),
+            discard,
         };
         let receipt = confirm_reason(async || {
             self.work_sessions
@@ -1448,8 +1453,12 @@ mod tests {
             )
         };
         assert_eq!(
-            call(json!({"sessionId":"work/1"})).unwrap().as_deref(),
-            Some("work/1")
+            call(json!({"sessionId":"work/1"})).unwrap(),
+            Some(("work/1".to_owned(), false))
+        );
+        assert_eq!(
+            call(json!({"sessionId":"work/1","discard":true})).unwrap(),
+            Some(("work/1".to_owned(), true))
         );
         assert!(call(json!({})).is_err());
         assert!(call(json!({"sessionId":"work/1","reason":"done"})).is_err());

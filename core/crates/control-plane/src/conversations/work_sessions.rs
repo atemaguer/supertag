@@ -116,6 +116,8 @@ impl Store {
         read_in(&mut tx, &input.work_session_id, Some(principal), None).await?;
         let reason = if input.delivery_pulled {
             WorkSessionCloseReason::DeliveryPulled
+        } else if input.discard {
+            WorkSessionCloseReason::Discarded
         } else {
             WorkSessionCloseReason::Operator
         };

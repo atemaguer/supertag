@@ -1034,6 +1034,8 @@ pub async fn configured(
     let mut announced: Option<String> = None;
     let mut hosts = Vec::new();
     let mut importer = None;
+    let mut updater = None;
+    let updates = config.updates.clone();
     let session_branches: crate::delivery_branches::Repositories = config
         .hosts
         .iter()
@@ -1151,6 +1153,12 @@ pub async fn configured(
                 )));
             }
         }
+        if let Some(updates) = &updates {
+            updater = Some(tokio::spawn(crate::update::follow_releases(
+                directory.clone(),
+                updates.verify.clone(),
+            )));
+        }
         if let Some(endpoint) = &endpoint {
             announce(&directory, endpoint)?;
         } else {
@@ -1208,6 +1216,9 @@ pub async fn configured(
         Ok(false) => Ok(()),
         Err(error) => Err(error),
     };
+    if let Some(updater) = updater.take() {
+        updater.abort();
+    }
     if let Some(importer) = importer.take() {
         importer.abort();
     }

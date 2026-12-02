@@ -39,29 +39,38 @@ pub enum SessionCommand {
     Close {
         /// Work Session ID.
         work_session_id: String,
+        /// Close it without landing its changes, where its Workspace would merge them.
+        #[arg(long)]
+        discard: bool,
     },
 }
 
 pub async fn run(connection: Connection, command: SessionCommand) -> Result<()> {
-    let SessionCommand::Close { work_session_id } = command;
+    let SessionCommand::Close {
+        work_session_id,
+        discard,
+    } = command;
     let (channel, token) = connect_operator(connection).await?;
-    let closed = close(channel, &token, work_session_id, false).await?;
+    let closed = close(channel, &token, work_session_id, false, discard).await?;
     crate::terminal::print_json(&view(&closed))?;
     Ok(())
 }
 
-/// Closes a Work Session; `delivery_pulled` records that its delivery was pulled.
+/// Closes a Work Session; `delivery_pulled` records that its delivery was pulled, and `discard`
+/// closes it without landing its changes.
 pub(crate) async fn close(
     channel: ProtocolChannel,
     token: &str,
     work_session_id: String,
     delivery_pulled: bool,
+    discard: bool,
 ) -> Result<WorkSession> {
     Ok(client(channel)
         .close(request(
             CloseWorkSessionRequest {
                 work_session_id,
                 delivery_pulled,
+                discard,
             },
             token,
         )?)

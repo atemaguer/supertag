@@ -1,0 +1,93 @@
+name: Release train
+
+# A release commit that lands on main releases itself. A release commit is one whose subject
+# starts with "Release X.Y.Z" where X.Y.Z is core/Cargo.toml's version and no tag names it yet;
+# the operator approves it before it lands (a Tag asks in the operator inbox first). The train
+# tags that commit vX.Y.Z, builds and attaches the release with release.yml, publishes the draft
+# once every build attached its assets, and then runs the workflows a published release runs:
+# the installer check and the npm and PyPI publishes. Events made with this workflow's own token
+# start no other workflow, so it dispatches each one and waits for it.
+on:
+  push:
+    branches: [main]
+    paths: [core/Cargo.toml]
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: release-train
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'atemaguer/supertag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.9'
+      - name: Decide whether this push is a release
+        id: decide
+        run: |
+          version=$(python scripts/release_version.py --check)
+          subject=$(git log -1 --format=%s "$GITHUB_SHA")
+          tag="v$version"
+          if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
+            echo "$tag already exists; nothing to release."
+            exit 0
+          fi
+          case "$subject" in
+            "Release $version"|"Release $version,"*|"Release $version "*) ;;
+            *) echo "The version is $version, but the subject is not \"Release $version\"; nothing to release."; exit 0 ;;
+          esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Tag the release commit
+        if: steps.decide.outputs.tag
+        env:
+          TAG: ${{ steps.decide.outputs.tag }}
+        run: |
+          git config user.name "SuperTag release train"
+          git config user.email "release-train@noreply.supertag.invalid"
+          git tag -a "$TAG" -m "SuperTag ${TAG#v}" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
+      - name: Build and attach the release
+        if: steps.decide.outputs.tag
+        env:
+          TAG: ${{ steps.decide.outputs.tag }}
+        run: |
+          run_and_wait() {
+            workflow=$1; shift
+            since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            gh workflow run "$workflow" --ref main "$@"
+            id=""
+            for _ in $(seq 60); do
+              id=$(gh run list --workflow "$workflow" --event workflow_dispatch --limit 10 \
+                --json databaseId,createdAt --jq "[.[] | select(.createdAt >= \"$since\")] | last | .databaseId // empty")
+              [ -n "$id" ] && break
+              sleep 10
+            done
+            [ -n "$id" ] || { echo "::error::$workflow never started"; exit 1; }
+            gh run watch "$id" --exit-status --interval 60 > /dev/null
+          }
+          run_and_wait release.yml -f release_tag="$TAG" -f upload_assets=true
+      - name: Publish the release
+        if: steps.decide.outputs.tag
+        env:
+          TAG: ${{ steps.decide.outputs.tag }}
+        run: gh release edit "$TAG" --draft=false --latest
+      - name: Run the published release's workflows
+        if: steps.decide.outputs.tag
+        env:
+          TAG: ${{ steps.decide.outputs.tag }}
+        run: |
+          for workflow in verify-installer.yml publish.yml publish-python.yml; do
+            gh workflow run "$workflow" --ref main -f release_tag="$TAG"
+          done

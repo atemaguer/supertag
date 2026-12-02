@@ -114,8 +114,10 @@ impl HarnessWorkSessions for Bridge {
         if state.outcome.is_some() {
             return Err(Status::failed_precondition("execution is complete"));
         }
+        let request = request.into_inner();
         let upstream = CloseAttemptWorkSessionRequest {
-            work_session_id: request.into_inner().work_session_id,
+            work_session_id: request.work_session_id,
+            discard: request.discard,
         };
         let response = self
             .retry(upstream, |request| {

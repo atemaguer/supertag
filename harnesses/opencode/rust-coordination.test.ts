@@ -768,7 +768,7 @@ it("shows the open Work Sessions, passes the limit's refusal to the model, and c
     const closed = await client.callTool({ name: "close_session", arguments: { sessionId } });
     expect(closed.isError).toBeFalsy();
     expect(close).toHaveBeenCalledExactlyOnceWith(
-      { workSessionId: sessionId },
+      { workSessionId: sessionId, discard: false },
       expect.objectContaining({ timeoutMs: 5000 }),
     );
     expect(

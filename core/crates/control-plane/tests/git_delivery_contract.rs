@@ -774,6 +774,7 @@ async fn merge_contract(url: String) {
             &CloseWorkSessionRequest {
                 work_session_id: work.work_session_id.clone(),
                 delivery_pulled: false,
+                discard: false,
             },
         )
         .await
@@ -844,6 +845,7 @@ async fn merge_contract(url: String) {
             &CloseWorkSessionRequest {
                 work_session_id: work.work_session_id.clone(),
                 delivery_pulled: false,
+                discard: false,
             },
         )
         .await

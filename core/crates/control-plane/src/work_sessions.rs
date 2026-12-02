@@ -316,6 +316,7 @@ pub(crate) async fn reopen_in(
             WorkSessionCloseReason::DeliveryPulled => "its delivery was pulled",
             WorkSessionCloseReason::ObjectiveClosed => "its Objective closed",
             WorkSessionCloseReason::Upgrade => "it had finished before an upgrade",
+            WorkSessionCloseReason::Discarded => "its changes were discarded",
             _ => "it was closed",
         };
         return Err(StoreError::FailedPrecondition(format!(
@@ -452,13 +453,12 @@ impl Store {
         if !visible {
             return Err(missing());
         }
-        close_in(
-            &mut tx,
-            &input.work_session_id,
-            WorkSessionCloseReason::Tag,
-            now,
-        )
-        .await?;
+        let reason = if input.discard {
+            WorkSessionCloseReason::Discarded
+        } else {
+            WorkSessionCloseReason::Tag
+        };
+        close_in(&mut tx, &input.work_session_id, reason, now).await?;
         let result = work_session_in(&mut tx, &input.work_session_id).await?;
         tx.commit().await?;
         Ok(result)

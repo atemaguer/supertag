@@ -39,6 +39,16 @@ struct Document {
     secrets: BTreeMap<String, Secret>,
     #[serde(default)]
     surfaces: BTreeMap<String, surfaces::Surface>,
+    /// Install new releases on their own; see [`Updates`].
+    #[serde(default)]
+    updates: Option<UpdatesSpec>,
+}
+/// `updates: { verify: COMMAND }`: the supervisor installs each new release once COMMAND passes
+/// on it, when no Task Attempt is running.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdatesSpec {
+    verify: String,
 }
 fn version() -> u32 {
     1
@@ -275,6 +285,14 @@ pub struct Config {
     pub shell_variables: BTreeSet<String>,
     /// Surface Accounts the local Gateway connects; see `supertag setup surface`.
     pub surfaces: BTreeMap<String, surfaces::Surface>,
+    /// Automatic updates, when the file asks for them.
+    pub updates: Option<Updates>,
+}
+/// The supervisor installs each new release with `supertag update --wait --verify COMMAND`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Updates {
+    /// Must pass on a new release before the services switch to it.
+    pub verify: String,
 }
 pub struct Plane {
     pub listen: SocketAddr,
@@ -1051,6 +1069,22 @@ pub(crate) fn parse(
         plane.is_some() || !hosts.is_empty(),
         "configuration has no runnable services"
     );
+    // One repository has one landing: hosts that map the same Workspace must agree on where its
+    // Sessions land, or one host's merge and check would silently replace another's.
+    let mut landings: BTreeMap<&str, (&str, &crate::delivery_branches::LocalLanding)> =
+        BTreeMap::new();
+    for host in &hosts {
+        for (workspace, landing) in &host.session_branches {
+            if let Some((first, other)) = landings.insert(workspace, (&host.name, landing))
+                && other != landing
+            {
+                bail!(
+                    "Workspace {workspace}: hosts {first} and {} give it different land, setup, or check settings; one repository lands one way, so give both the same",
+                    host.name
+                );
+            }
+        }
+    }
     Ok(Config {
         name: instance,
         path: PathBuf::new(),
@@ -1062,6 +1096,20 @@ pub(crate) fn parse(
         environment,
         shell_variables: BTreeSet::new(),
         surfaces: document.surfaces,
+        updates: document
+            .updates
+            .map(|updates| -> Result<Updates> {
+                ensure!(
+                    !updates.verify.trim().is_empty()
+                        && updates.verify.len() <= 4096
+                        && !updates.verify.contains('\0'),
+                    "updates.verify must be a command of 1 to 4096 bytes"
+                );
+                Ok(Updates {
+                    verify: updates.verify,
+                })
+            })
+            .transpose()?,
     })
 }
 
@@ -1779,6 +1827,8 @@ secrets:
             br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, land: {}}}}}"#,
             br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, delivery: patch}}}}"#,
             br#"services: {h: {type: host, adapter: ./a, control-plane: "https://p.example", workspaces: {app: {path: ./app, typo: 1}}}}"#,
+            // Two hosts that map one repository land it the same way.
+            br#"services: {control-plane: {type: control-plane, ports: ["127.0.0.1:0"]}, a: {type: host, adapter: ./a, workspaces: {app: {path: ./app, land: {merge: main}}}}, b: {type: host, adapter: ./a, workspaces: {app: ./app}}}"#,
             // A check runs on a merge, so it needs one, and its command and limit are bounded.
             br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, check: {command: make check}}}}}"#,
             br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, land: {push: origin}, check: {command: make check}}}}}"#,
@@ -1786,6 +1836,26 @@ secrets:
             br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, land: {merge: main}, check: {command: make, timeout-seconds: 0}}}}}"#,
             br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, land: {merge: main}, check: {command: make, timeout-seconds: 14401}}}}}"#,
             br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, land: {merge: main}, check: {command: make, timeout: 60}}}}}"#,
+        ] {
+            assert!(parse(invalid, Path::new("/trusted"), |_| None).is_err());
+        }
+        // Automatic updates name the command a new release must pass first.
+        let updating = parse(
+            br#"{services: {control-plane: {type: control-plane, ports: ["127.0.0.1:0"]}}, updates: {verify: ./verify.sh}}"#,
+            Path::new("/trusted"),
+            |_| None,
+        )
+        .unwrap();
+        assert_eq!(
+            updating.updates,
+            Some(Updates {
+                verify: "./verify.sh".into()
+            })
+        );
+        for invalid in [
+            &br#"{services: {control-plane: {type: control-plane}}, updates: {verify: " "}}"#[..],
+            br#"{services: {control-plane: {type: control-plane}}, updates: {verify: x, every: 1h}}"#,
+            br#"{services: {control-plane: {type: control-plane}}, updates: {}}"#,
         ] {
             assert!(parse(invalid, Path::new("/trusted"), |_| None).is_err());
         }

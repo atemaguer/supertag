@@ -2189,6 +2189,12 @@ Options:
       --state-directory <STATE_DIRECTORY>
           Local state directory whose services restart on the new release (default: ~/.supertag or SUPERTAG_STATE_DIR)
 
+      --verify <COMMAND>
+          Before switching to the new release, run this shell command with SUPERTAG_UPDATE_BINARY naming the new release's supertag, such as an end-to-end test against a throwaway instance. If it fails, nothing changes
+
+      --wait
+          When Task Attempts are running, wait for them to finish and then restart the local services, instead of leaving them on the previous release
+
   -h, --help
           Print help (see a summary with '-h')
 ```
@@ -3348,6 +3354,8 @@ Arguments:
   <WORK_SESSION_ID>  Work Session ID
 
 Options:
+      --discard
+          Close it without landing its changes, where its Workspace would merge them
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --state-directory <STATE_DIRECTORY>

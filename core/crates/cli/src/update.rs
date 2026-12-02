@@ -1,5 +1,7 @@
-//! `supertag update`: install the latest or a named release the way `install.sh` does, then
-//! restart the local services on it when nothing is running.
+//! `supertag update`: install the latest or a named release the way `install.sh` does, verify it
+//! when asked, then restart the local services on it when nothing is running: with their SQLite
+//! database backed up first, and back on the previous release and that backup when the new one
+//! does not start.
 //!
 //! The release, its checks, and the layout are `install.sh`'s, so either can replace the other:
 //! the platform's `supertag-VERSION-PLATFORM-complete.tar.gz` from the release's `SHA256SUMS`,
@@ -50,6 +52,15 @@ pub struct UpdateArgs {
     /// SUPERTAG_STATE_DIR).
     #[arg(long)]
     state_directory: Option<PathBuf>,
+    /// Before switching to the new release, run this shell command with SUPERTAG_UPDATE_BINARY
+    /// naming the new release's supertag, such as an end-to-end test against a throwaway
+    /// instance. If it fails, nothing changes.
+    #[arg(long, value_name = "COMMAND", conflicts_with = "check")]
+    verify: Option<String>,
+    /// When Task Attempts are running, wait for them to finish and then restart the local
+    /// services, instead of leaving them on the previous release.
+    #[arg(long, conflicts_with = "check")]
+    wait: bool,
 }
 
 /// A release's build for this platform, as its `SHA256SUMS` lists it.
@@ -112,7 +123,12 @@ pub async fn run(args: UpdateArgs) -> Result<()> {
         "Downloading SuperTag {} for {platform} from {base}...",
         release.version
     );
-    install_release(&client, &install, &base, &release, &platform).await?;
+    let previous = fs::read_link(&install.command).ok();
+    let target = install_release(&client, &install, &base, &release, &platform).await?;
+    if let Some(verify) = &args.verify {
+        verify_release(verify, &target.join("supertag"), &release.version, current)?;
+    }
+    switch_link(&install.command, &target.join("supertag"), &release.version)?;
     outln!(
         "Updated SuperTag: {current} → {} at {}.",
         release.version,
@@ -122,10 +138,98 @@ pub async fn run(args: UpdateArgs) -> Result<()> {
     restart(
         args.state_directory,
         &install.command,
+        previous.as_deref(),
         &release.version,
         older,
+        args.wait,
     )
     .await
+}
+
+/// Runs `command` with `SUPERTAG_UPDATE_BINARY` naming the new release's `supertag`, before the
+/// command link switches to it.
+fn verify_release(command: &str, binary: &Path, version: &str, current: &str) -> Result<()> {
+    outln!("Verifying SuperTag {version} before switching to it: {command}");
+    let status = Command::new("/bin/sh")
+        .args(["-c", command])
+        .env("SUPERTAG_UPDATE_BINARY", binary)
+        .stdin(Stdio::null())
+        .status()
+        .context("run the verification command")?;
+    ensure!(
+        status.success(),
+        "SuperTag {version} failed its verification ({status}), so nothing changed: supertag still runs {current}"
+    );
+    Ok(())
+}
+
+/// How often the supervisor looks for a new release, with `updates` in `supertag.yaml`.
+const UPDATE_INTERVAL: Duration = Duration::from_secs(60 * 60);
+
+/// `updates` in `supertag.yaml`: while the supervisor runs, look for a newer release every
+/// [`UPDATE_INTERVAL`] and install it with `supertag update --wait --verify VERIFY` in a process
+/// of its own, which outlives this supervisor while it restarts the services. A release that
+/// failed is not tried again until a newer one appears. Its output goes to `logs/update.log`.
+pub(crate) async fn follow_releases(state: PathBuf, verify: String) {
+    let mut tried: Option<String> = None;
+    let log = state.join("logs").join("update.log");
+    let note = |line: &str| {
+        let stamp = lifecycle::timestamp(std::time::SystemTime::now());
+        if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&log) {
+            let _ = writeln!(file, "{stamp} {line}");
+        }
+    };
+    loop {
+        tokio::time::sleep(UPDATE_INTERVAL).await;
+        let current = env!("CARGO_PKG_VERSION");
+        let latest = match async {
+            let client = client()?;
+            find_release(&client, None, &platform()?).await
+        }
+        .await
+        {
+            Ok(release) => release.version,
+            Err(error) => {
+                note(&format!("Could not look for a new release: {error:#}"));
+                continue;
+            }
+        };
+        if compare(&latest, current) != Ordering::Greater || tried.as_deref() == Some(&latest) {
+            continue;
+        }
+        let command = match locate() {
+            Ok(install) => install.command,
+            Err(error) => {
+                note(&format!(
+                    "SuperTag {latest} is out, but this supertag cannot update itself: {error:#}"
+                ));
+                tried = Some(latest);
+                continue;
+            }
+        };
+        note(&format!(
+            "SuperTag {latest} is out; installing it with supertag update --wait --verify."
+        ));
+        tried = Some(latest);
+        let Ok(output) = fs::OpenOptions::new().create(true).append(true).open(&log) else {
+            continue;
+        };
+        let Ok(errors) = output.try_clone() else {
+            continue;
+        };
+        let mut update = Command::new(&command);
+        update
+            .args(["update", "--wait", "--verify", &verify, "--state-directory"])
+            .arg(&state)
+            .stdin(Stdio::null())
+            .stdout(output)
+            .stderr(errors);
+        // Its own process group, so stopping this supervisor never stops the update.
+        std::os::unix::process::CommandExt::process_group(&mut update, 0);
+        if let Err(error) = update.spawn() {
+            note(&format!("Could not start supertag update: {error}"));
+        }
+    }
 }
 
 /// `v0.3.5` or `0.3.5` as `0.3.5`, with `install.sh`'s character rule.
@@ -435,7 +539,7 @@ async fn install_release(
     base: &str,
     release: &Release,
     platform: &str,
-) -> Result<()> {
+) -> Result<PathBuf> {
     let version = &release.version;
     let staging = tempfile::Builder::new()
         .prefix(".update.")
@@ -521,7 +625,7 @@ async fn install_release(
         fs::rename(&package, &target)
             .with_context(|| format!("install the release at {}", target.display()))?;
     }
-    switch_link(&install.command, &target.join("supertag"), version)
+    Ok(target)
 }
 
 /// Stream `url` to `path`, returning its SHA-256.
@@ -609,16 +713,19 @@ fn check_versions(package: &Path, version: &str) -> Result<()> {
 
 /// Point the command link at `target` with one rename, and go back to the previous release if
 /// the linked command then fails its version check.
+/// Points the command link at `target`, replacing it with one rename.
+fn point_link(command: &Path, target: &Path) -> Result<()> {
+    let directory = command.parent().context("no parent directory")?;
+    let staged = directory.join(format!(".supertag.update.{}", std::process::id()));
+    let _ = fs::remove_file(&staged);
+    symlink(target, &staged)
+        .with_context(|| format!("create a link in {}", directory.display()))?;
+    fs::rename(&staged, command).with_context(|| format!("replace {}", command.display()))
+}
+
 fn switch_link(command: &Path, target: &Path, version: &str) -> Result<()> {
     let previous = fs::read_link(command).ok();
-    let directory = command.parent().context("no parent directory")?;
-    let replace = |target: &Path| -> Result<()> {
-        let staged = directory.join(format!(".supertag.update.{}", std::process::id()));
-        let _ = fs::remove_file(&staged);
-        symlink(target, &staged)
-            .with_context(|| format!("create a link in {}", directory.display()))?;
-        fs::rename(&staged, command).with_context(|| format!("replace {}", command.display()))
-    };
+    let replace = |target: &Path| point_link(command, target);
     replace(target)?;
     let reported = Command::new(command)
         .arg("--version")
@@ -644,8 +751,10 @@ fn switch_link(command: &Path, target: &Path, version: &str) -> Result<()> {
 async fn restart(
     state_directory: Option<PathBuf>,
     command: &Path,
+    previous: Option<&Path>,
     installed: &str,
     older: bool,
+    wait: bool,
 ) -> Result<()> {
     let explicit = state_directory.clone();
     let state = local_config::state_directory(state_directory)?;
@@ -687,33 +796,168 @@ async fn restart(
         );
         return Ok(());
     }
-    match running_attempts(&state).await {
-        Err(error) => {
-            outln!(
-                "Could not check for running Task Attempts ({}), so the local services keep running SuperTag {running}. Run {later} to restart them on {installed}.",
-                crate::terminal::text(&format!("{error:#}"))
-            );
-        }
-        Ok(attempts) if attempts > 0 => {
-            outln!(
-                "Task Attempts are running ({attempts}), so the local services keep running SuperTag {running}. When they finish, run {later} to restart them on {installed}."
-            );
-        }
-        Ok(_) => {
-            outln!("Restarting the local services on SuperTag {installed}.");
-            let mut up = Command::new(command);
-            up.arg("up");
-            if let Some(directory) = &explicit {
-                up.arg("--state-directory").arg(directory);
+    let mut announced = false;
+    loop {
+        match running_attempts(&state).await {
+            Err(error) => {
+                outln!(
+                    "Could not check for running Task Attempts ({}), so the local services keep running SuperTag {running}. Run {later} to restart them on {installed}.",
+                    crate::terminal::text(&format!("{error:#}"))
+                );
+                return Ok(());
             }
-            let status = up
-                .stdin(Stdio::null())
-                .status()
-                .with_context(|| format!("run {} up", command.display()))?;
-            ensure!(
-                status.success(),
-                "SuperTag {installed} is installed, but supertag up could not restart the local services on it; see supertag logs supervisor"
-            );
+            Ok(attempts) if attempts > 0 && wait => {
+                if !announced {
+                    outln!(
+                        "Task Attempts are running ({attempts}); the local services restart on SuperTag {installed} when they finish."
+                    );
+                    announced = true;
+                }
+                tokio::time::sleep(Duration::from_secs(15)).await;
+            }
+            Ok(attempts) if attempts > 0 => {
+                outln!(
+                    "Task Attempts are running ({attempts}), so the local services keep running SuperTag {running}. When they finish, run {later} to restart them on {installed}."
+                );
+                return Ok(());
+            }
+            Ok(_) => break,
+        }
+    }
+    replace_services(&state, explicit.as_deref(), command, previous, installed).await
+}
+
+/// Stops the local services, backs up their SQLite database, and starts them on `command`'s
+/// release. When that release does not start and answer, goes back: the database from before,
+/// the command link on `previous`, and the services on it again.
+async fn replace_services(
+    state: &Path,
+    explicit: Option<&Path>,
+    command: &Path,
+    previous: Option<&Path>,
+    installed: &str,
+) -> Result<()> {
+    let run = |program: &Path, verb: &str| -> Result<bool> {
+        let mut invocation = Command::new(program);
+        invocation.arg(verb);
+        if let Some(directory) = explicit {
+            invocation.arg("--state-directory").arg(directory);
+        }
+        Ok(invocation
+            .stdin(Stdio::null())
+            .status()
+            .with_context(|| format!("run {} {verb}", program.display()))?
+            .success())
+    };
+    outln!("Restarting the local services on SuperTag {installed}.");
+    // The running release's own CLI stops its services.
+    ensure!(
+        run(previous.unwrap_or(command), "down")?,
+        "could not stop the local services to back up their database, so they keep running the previous release; run supertag up to restart them on {installed}"
+    );
+    let backup = backup_database(state, installed)?;
+    match &backup {
+        Some(directory) => outln!("Backed up the database to {}.", directory.display()),
+        None => outln!(
+            "The Control Plane keeps no SQLite database in {}; back up its PostgreSQL database yourself.",
+            state.display()
+        ),
+    }
+    if run(command, "up")? && answers(state).await {
+        return Ok(());
+    }
+    outln!(
+        "SuperTag {installed} did not start and answer, so the local services go back to the previous release."
+    );
+    let _ = run(command, "down");
+    if let Some(directory) = &backup {
+        restore_database(state, directory)?;
+    }
+    if let Some(previous) = previous {
+        point_link(command, previous)?;
+    }
+    ensure!(
+        run(previous.unwrap_or(command), "up")?,
+        "SuperTag {installed} did not start, and the previous release did not start again either; see supertag logs supervisor"
+    );
+    bail!(
+        "SuperTag {installed} did not start, so the local services run the previous release again{}, and supertag names it again; see supertag logs supervisor",
+        if backup.is_some() {
+            " on the database from before the update"
+        } else {
+            ""
+        }
+    )
+}
+
+/// Whether the services in `state` run and their Control Plane answers, within a minute.
+async fn answers(state: &Path) -> bool {
+    for _ in 0..60 {
+        if matches!(lifecycle::inspect(state), Ok(Supervisor::Running(_)))
+            && running_attempts(state).await.is_ok()
+        {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    false
+}
+
+/// How many database backups `update` keeps in `STATE/backups`.
+const BACKUPS: usize = 3;
+
+/// Copies the stopped Control Plane's SQLite database into `STATE/backups/TIME-pre-VERSION`,
+/// keeping the newest [`BACKUPS`]. `None` when it has no SQLite database there.
+fn backup_database(state: &Path, version: &str) -> Result<Option<PathBuf>> {
+    let database = state.join("runtime.sqlite3");
+    if !database.is_file() {
+        return Ok(None);
+    }
+    let backups = state.join("backups");
+    fs::create_dir_all(&backups)?;
+    fs::set_permissions(&backups, fs::Permissions::from_mode(0o700))?;
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    let directory = backups.join(format!("{seconds}-pre-{version}"));
+    fs::create_dir(&directory)?;
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
+    for name in [
+        "runtime.sqlite3",
+        "runtime.sqlite3-wal",
+        "runtime.sqlite3-shm",
+    ] {
+        let file = state.join(name);
+        if file.is_file() {
+            fs::copy(&file, directory.join(name))
+                .with_context(|| format!("back up {}", file.display()))?;
+        }
+    }
+    let mut kept: Vec<PathBuf> = fs::read_dir(&backups)?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.is_dir())
+        .collect();
+    kept.sort();
+    let surplus = kept.len().saturating_sub(BACKUPS);
+    for old in &kept[..surplus] {
+        fs::remove_dir_all(old)?;
+    }
+    Ok(Some(directory))
+}
+
+/// Puts a backup from [`backup_database`] back in place of the stopped Control Plane's database.
+fn restore_database(state: &Path, backup: &Path) -> Result<()> {
+    for name in [
+        "runtime.sqlite3",
+        "runtime.sqlite3-wal",
+        "runtime.sqlite3-shm",
+    ] {
+        let file = state.join(name);
+        let saved = backup.join(name);
+        if saved.is_file() {
+            fs::copy(&saved, &file).with_context(|| format!("restore {}", file.display()))?;
+        } else if file.is_file() {
+            fs::remove_file(&file)?;
         }
     }
     Ok(())

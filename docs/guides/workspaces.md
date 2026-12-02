@@ -189,7 +189,9 @@ workspaces:
 ```
 
 A Session merges once its work is reported done: its Tag or an operator closes its
-[Work Session](../reference/coordination.md#open-work-sessions), or its Objective closes. SuperTag
+[Work Session](../reference/coordination.md#open-work-sessions), or its Objective closes. A Work
+Session closed with `supertag session close ID --discard`, or by its Tag with `discard`, never
+merges. SuperTag
 records a merge commit authored by the Tag, never rebases, and never force-pushes. With `push`, it
 first fetches the remote's branch and fast-forwards yours when others pushed there, so the Session
 merges with their commits and the push goes through; a branch that diverged from the remote's

@@ -170,7 +170,13 @@ const schemas = {
     instruction: nonblankText(8000),
     harness: z.enum(["codex", "claude-code", "openai-agents", "opencode", "cursor"]).optional(),
   }),
-  close_session: z.strictObject({ sessionId: z.string().regex(workSessionId) }),
+  close_session: z.strictObject({
+    sessionId: z.string().regex(workSessionId),
+    discard: z
+      .boolean()
+      .optional()
+      .describe("Close it without landing its changes, such as work you reviewed and rejected."),
+  }),
   continue_session: z.strictObject({
     sessionId: z.string().regex(workSessionId),
     message: nonblankText(8000),
@@ -931,15 +937,15 @@ export function registerCoordinationTools(
       "close_session",
       {
         description:
-          "Close one of this Tag's Work Sessions when its work is done. Closing lands its changes where its Workspace merges finished Work Sessions, and it stops counting toward the Tag's limit of open Work Sessions. A closed Work Session cannot be continued.",
+          "Close one of this Tag's Work Sessions when its work is done. Closing lands its changes where its Workspace merges finished Work Sessions, unless discard is true, and it stops counting toward the Tag's limit of open Work Sessions. A closed Work Session cannot be continued.",
         inputSchema: schemas.close_session,
         _meta: meta,
       },
-      ({ sessionId }, tool) =>
+      ({ sessionId, discard }, tool) =>
         write(async () => {
           try {
             const closed = await call(tool.signal, (config) =>
-              workSessions.close({ workSessionId: sessionId }, config),
+              workSessions.close({ workSessionId: sessionId, discard: discard ?? false }, config),
             );
             if (
               closed.workSessionId === sessionId &&

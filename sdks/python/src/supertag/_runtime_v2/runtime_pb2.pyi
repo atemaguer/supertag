@@ -80,6 +80,7 @@ class WorkSessionCloseReason(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     WORK_SESSION_CLOSE_REASON_UPGRADE: _ClassVar[WorkSessionCloseReason]
     WORK_SESSION_CLOSE_REASON_IDLE: _ClassVar[WorkSessionCloseReason]
     WORK_SESSION_CLOSE_REASON_MERGED: _ClassVar[WorkSessionCloseReason]
+    WORK_SESSION_CLOSE_REASON_DISCARDED: _ClassVar[WorkSessionCloseReason]
 
 class MessageKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -386,6 +387,7 @@ WORK_SESSION_CLOSE_REASON_OBJECTIVE_CLOSED: WorkSessionCloseReason
 WORK_SESSION_CLOSE_REASON_UPGRADE: WorkSessionCloseReason
 WORK_SESSION_CLOSE_REASON_IDLE: WorkSessionCloseReason
 WORK_SESSION_CLOSE_REASON_MERGED: WorkSessionCloseReason
+WORK_SESSION_CLOSE_REASON_DISCARDED: WorkSessionCloseReason
 MESSAGE_KIND_UNSPECIFIED: MessageKind
 MESSAGE_KIND_NOTE: MessageKind
 MESSAGE_KIND_QUESTION: MessageKind
@@ -1061,18 +1063,22 @@ class AttemptCapabilities(_message.Message):
     def __init__(self, may_ask_objective_question: _Optional[bool] = ..., may_use_workstream: _Optional[bool] = ..., may_read_mailbox: _Optional[bool] = ..., may_send_tag_message: _Optional[bool] = ..., may_start_work_session: _Optional[bool] = ..., may_continue_work_session: _Optional[bool] = ..., may_ask_work_session_question: _Optional[bool] = ..., may_request_commit_review: _Optional[bool] = ..., may_read_tag_sessions: _Optional[bool] = ..., tag_portfolio: _Optional[str] = ..., objective_ongoing: _Optional[bool] = ..., may_schedule: _Optional[bool] = ..., time_zone: _Optional[str] = ..., open_work_sessions: _Optional[int] = ..., max_work_sessions: _Optional[int] = ..., memory_trusted: _Optional[bool] = ..., may_stay_quiet: _Optional[bool] = ..., may_read_own_session: _Optional[bool] = ..., may_ask_tag: _Optional[bool] = ..., delivery_note: _Optional[str] = ..., may_close_work_session: _Optional[bool] = ...) -> None: ...
 
 class CloseWorkSessionRequest(_message.Message):
-    __slots__ = ("work_session_id", "delivery_pulled")
+    __slots__ = ("work_session_id", "delivery_pulled", "discard")
     WORK_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     DELIVERY_PULLED_FIELD_NUMBER: _ClassVar[int]
+    DISCARD_FIELD_NUMBER: _ClassVar[int]
     work_session_id: str
     delivery_pulled: bool
-    def __init__(self, work_session_id: _Optional[str] = ..., delivery_pulled: _Optional[bool] = ...) -> None: ...
+    discard: bool
+    def __init__(self, work_session_id: _Optional[str] = ..., delivery_pulled: _Optional[bool] = ..., discard: _Optional[bool] = ...) -> None: ...
 
 class CloseAttemptWorkSessionRequest(_message.Message):
-    __slots__ = ("work_session_id",)
+    __slots__ = ("work_session_id", "discard")
     WORK_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    DISCARD_FIELD_NUMBER: _ClassVar[int]
     work_session_id: str
-    def __init__(self, work_session_id: _Optional[str] = ...) -> None: ...
+    discard: bool
+    def __init__(self, work_session_id: _Optional[str] = ..., discard: _Optional[bool] = ...) -> None: ...
 
 class WorkSession(_message.Message):
     __slots__ = ("work_session_id", "title", "parent_tag_id", "parent_session_id", "starter_task_id", "tag_id", "latest_task_id", "latest_task_state", "report_task_id", "report_task_state", "objective_id", "workspace_delivery", "created_order", "question", "closed_at_ms", "close_reason", "steering_offered", "running_task_id")
@@ -2000,10 +2006,12 @@ class HarnessPostWorkstreamRequest(_message.Message):
     def __init__(self, operation_id: _Optional[str] = ..., body: _Optional[str] = ..., to_tag_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class HarnessCloseWorkSessionRequest(_message.Message):
-    __slots__ = ("work_session_id",)
+    __slots__ = ("work_session_id", "discard")
     WORK_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    DISCARD_FIELD_NUMBER: _ClassVar[int]
     work_session_id: str
-    def __init__(self, work_session_id: _Optional[str] = ...) -> None: ...
+    discard: bool
+    def __init__(self, work_session_id: _Optional[str] = ..., discard: _Optional[bool] = ...) -> None: ...
 
 class HarnessContinueWorkSessionRequest(_message.Message):
     __slots__ = ("operation_id", "work_session_id", "message")

@@ -48,6 +48,8 @@ database_tests! {
     a_check_that_keeps_failing_waits_for_a_person;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     a_pushed_merge_first_catches_up_with_what_others_pushed;
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    a_discarded_work_session_never_lands;
 }
 
 struct Credentials {
@@ -555,6 +557,31 @@ async fn checked_session_with(
     prepare: impl AsyncFnOnce(&Path) -> Result<()>,
     before_close: impl AsyncFnOnce(&Path) -> Result<()>,
 ) -> Result<(Supervisor, String, String, String)> {
+    checked_session_closed(
+        root,
+        database,
+        land,
+        check,
+        edit,
+        prepare,
+        before_close,
+        false,
+    )
+    .await
+}
+
+/// [`checked_session_with`], closing the Session with `--discard` when `discard` is set.
+#[allow(clippy::too_many_arguments)]
+async fn checked_session_closed(
+    root: &Path,
+    database: &str,
+    land: Value,
+    check: &str,
+    edit: &str,
+    prepare: impl AsyncFnOnce(&Path) -> Result<()>,
+    before_close: impl AsyncFnOnce(&Path) -> Result<()>,
+    discard: bool,
+) -> Result<(Supervisor, String, String, String)> {
     let source = root.join("source");
     fs::create_dir(&source)?;
     git(&source, &["init", "--quiet", "--initial-branch=main"]).await?;
@@ -633,8 +660,12 @@ async fn checked_session_with(
         .await
         .with_context(|| format!("the delivery reached no branch: {}", supervisor.logs()))??;
         before_close(&source).await?;
-        // The Session's work is reported done, so it merges under the check.
-        success(cli(&["session", "close", &session])).await?;
+        // The Session's work is reported done, so it merges under the check, unless discarded.
+        let mut close = vec!["session", "close", session.as_str()];
+        if discard {
+            close.push("--discard");
+        }
+        success(cli(&close)).await?;
         Ok::<_, anyhow::Error>((session, first))
     }
     .await;
@@ -814,6 +845,39 @@ async fn a_pushed_merge_first_catches_up_with_what_others_pushed(database: Strin
                 .contains("session")
         );
         assert_ne!(pushed, base);
+        Ok(())
+    }
+    .await;
+    supervisor.stop().await;
+    result
+}
+
+/// A Work Session closed with `--discard` is done without landing: its check never runs and the
+/// target never moves.
+async fn a_discarded_work_session_never_lands(database: String) -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    let marker = root.join("checked");
+    let check = format!("touch '{}'", marker.display());
+    let (supervisor, session, _, base) = checked_session_closed(
+        root,
+        &database,
+        serde_json::json!({"merge": "agents"}),
+        &check,
+        "rejected",
+        async |_: &Path| Ok(()),
+        async |_: &Path| Ok(()),
+        true,
+    )
+    .await?;
+    let source = root.join("source");
+    let result = async {
+        let work = json(supervisor.cli(&["get", "session", &session])).await?;
+        assert_eq!(work["close_reason"], "WORK_SESSION_CLOSE_REASON_DISCARDED");
+        // The supervisor looks for finished Sessions every few seconds.
+        sleep(Duration::from_secs(8)).await;
+        assert_eq!(git(&source, &["rev-parse", "agents"]).await?, base);
+        ensure!(!marker.exists(), "the check ran for a discarded Session");
         Ok(())
     }
     .await;
