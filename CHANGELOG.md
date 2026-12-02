@@ -23,6 +23,12 @@ within the pre-1.0 compatibility policy described in
   Session without landing its changes, for work that was reviewed and rejected. The protocol is
   8.3.
 
+### Changed
+
+- In Slack, each Tag's replies appear under the Tag's ID when the app has the
+  `chat:write.customize` scope, which the starter manifest now requests. An app without the scope
+  posts as itself, as before.
+
 ### Fixed
 
 - When two hosts in `supertag.yaml` mapped the same local Workspace with different `land`,
