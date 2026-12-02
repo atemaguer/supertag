@@ -1227,7 +1227,7 @@ async fn control_plane(
         transfers =
             transfers.with_workspace_git(std::sync::Arc::new(WorkspaceGit(delivery.clone())));
     }
-    let listener = listen_on(listen).await?;
+    let listener = listen_on_lasting(listen).await?;
     outln!("{}", listener.local_addr()?);
     let tunnel = bind_websocket(websocket).await?;
     let maintenance = plane.clone();
@@ -1559,13 +1559,36 @@ async fn state_owner(
     Ok(())
 }
 
-/// Binds the optional WebSocket tunnel listener and reports its address.
 /// A listener on `address`; the error names it, so `supertag up` can say which port is taken.
 async fn listen_on(address: SocketAddr) -> Result<TcpListener> {
     // One message, not a context: the supervisor reports only a service's first line.
     TcpListener::bind(address)
         .await
         .map_err(|error| anyhow::anyhow!("could not listen on {address}: {error}"))
+}
+
+/// Ports the Control Plane picks from when it is asked for port 0. They lie below the ranges
+/// operating systems hand out by themselves (from 32768 on Linux, from 49152 on macOS).
+const LASTING_PORTS: std::ops::RangeInclusive<u16> = 20_000..=32_767;
+
+/// The Control Plane's listener. Its address outlives the process: `supertag up` records it, hosts
+/// enroll with it, and every later start listens on it again. So port 0 does not take a port from
+/// the operating system, which hands the same ports to other programs' listeners and outgoing
+/// connections as soon as this process stops, and the next start would then find its recorded
+/// port taken. It takes a free port from `LASTING_PORTS` instead, which a program only gets by
+/// asking for that number.
+async fn listen_on_lasting(address: SocketAddr) -> Result<TcpListener> {
+    if address.port() == 0 {
+        let width = u128::from(LASTING_PORTS.end() - LASTING_PORTS.start()) + 1;
+        for _ in 0..32 {
+            let port = LASTING_PORTS.start() + (uuid::Uuid::new_v4().as_u128() % width) as u16;
+            // A taken port is no error here: binding is the only race-free way to learn it is.
+            if let Ok(listener) = TcpListener::bind(SocketAddr::new(address.ip(), port)).await {
+                return Ok(listener);
+            }
+        }
+    }
+    listen_on(address).await
 }
 
 /// Where a Gateway serves: an address it binds, or a listener `supertag up` bound and handed over.
@@ -1602,6 +1625,7 @@ fn inherited_listener(fd: std::os::fd::RawFd) -> Result<std::net::TcpListener> {
     Ok(listener)
 }
 
+/// Binds the optional WebSocket tunnel listener and reports its address.
 async fn bind_websocket(address: Option<SocketAddr>) -> Result<Option<TcpListener>> {
     let Some(address) = address else {
         return Ok(None);
@@ -2794,6 +2818,32 @@ mod tests {
 
     use super::{Cli, error_text, usage_error_text};
     use crate::{observe::WATCH_EVENT_STREAMS, resources::KINDS};
+
+    /// The address is recorded and listened on again at every later start, so it must not be one
+    /// the operating system gives another program meanwhile.
+    #[tokio::test]
+    async fn the_control_plane_takes_port_zero_from_outside_the_ranges_systems_assign() {
+        let any = "127.0.0.1:0".parse().unwrap();
+        let mut held = Vec::new();
+        for _ in 0..8 {
+            let listener = super::listen_on_lasting(any).await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            assert!(super::LASTING_PORTS.contains(&port), "{port}");
+            held.push(listener);
+        }
+        // A named port is taken as named, and one that is taken is refused by its address.
+        let named = held[0].local_addr().unwrap();
+        let taken = super::listen_on_lasting(named).await.unwrap_err();
+        assert!(
+            taken
+                .to_string()
+                .starts_with(&format!("could not listen on {named}: ")),
+            "{taken}"
+        );
+        held.remove(0);
+        let again = super::listen_on_lasting(named).await.unwrap();
+        assert_eq!(again.local_addr().unwrap(), named);
+    }
 
     #[test]
     fn a_service_status_shows_only_its_message() {
