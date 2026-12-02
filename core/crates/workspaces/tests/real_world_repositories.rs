@@ -11,6 +11,11 @@ use std::{
 use supertag_workspaces::{PrepareRequest, Workspace, WorkspaceConfig};
 use tokio_util::sync::CancellationToken;
 
+/// Runs Git to build a fixture. One case turns `core.fsmonitor` on in a repository's own
+/// configuration, for SuperTag's Git commands to ignore. The fixture's commands must not obey it
+/// either: `git worktree add` runs `git reset --hard`, which with the setting on starts a
+/// `git fsmonitor--daemon` for the temporary repository and waits for it (11 seconds when
+/// measured, minutes on a busier machine), and the daemon outlives the test.
 fn git_in(path: &Path, args: &[&str], input: &[u8], check: bool) -> (bool, String, String) {
     let mut child = Command::new("/usr/bin/git")
         .current_dir(path)
@@ -31,6 +36,8 @@ fn git_in(path: &Path, args: &[&str], input: &[u8], check: bool) -> (bool, Strin
             "protocol.file.allow=always",
             "-c",
             "init.defaultBranch=main",
+            "-c",
+            "core.fsmonitor=false",
         ])
         .args(args)
         .stdin(Stdio::piped())
