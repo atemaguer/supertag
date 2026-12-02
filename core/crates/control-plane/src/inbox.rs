@@ -87,7 +87,7 @@ impl Store {
                 .is_some();
         let reaches_tags = is_root && !objective_session;
         let may_ask_objective_question = objective.is_some()
-            || personal_question_recipient_in(&mut tx, &task)
+            || sponsor_question_recipient_in(&mut tx, &task)
                 .await?
                 .is_some();
         let may_ask_tag = crate::mailbox::objective_asks::asking_objective_in(&mut tx, &task, kind)
@@ -214,12 +214,12 @@ impl Store {
         let objective_id = question_objective_in(&mut tx, &row, &attempt.task_id).await?;
         let task = crate::store::task_row(&row)?;
         let recipient_user = if objective_id.is_none() {
-            personal_question_recipient_in(&mut tx, &task).await?
+            sponsor_question_recipient_in(&mut tx, &task).await?
         } else {
             None
         };
         if objective_id.is_none() && recipient_user.is_none() {
-            return Err(StoreError::FailedPrecondition("asking requires an open Objective or a personal Tag root turn outside its owner's conversation".into()));
+            return Err(StoreError::FailedPrecondition("asking requires an open Objective, or a root turn of a Tag with a Sponsor outside the Sponsor's own conversation".into()));
         }
         crate::mcp_effects::require_no_pending_approval_in(&mut tx, &attempt.attempt_id).await?;
         sqlx::query("INSERT INTO supertag_v2_objective_questions (attempt_id,task_id,objective_id,recipient_user,operation_id,text,asked_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7)")
@@ -343,7 +343,7 @@ pub(crate) async fn inbox_page_in(
     }
     let kind = InboxItemKind::try_from(input.kind).map_err(|_| invalid("unknown Inbox kind"))?;
     let scope = format!("{:x}", Sha256::digest(principal.as_bytes()));
-    // A User sees their Objectives and personal Tag questions. Execution recovery and MCP
+    // A User sees their Objectives and the questions of the Tags they sponsor. Execution recovery and MCP
     // logins are Worker Host work, which only operators see and act on.
     let creator = if crate::store::person(principal) {
         principal
@@ -402,7 +402,7 @@ pub(crate) async fn inbox_page_in(
                 operator_eligible: true,
                 actionable_since_ms: question.published_at_ms.unwrap_or(question.asked_at_ms),
                 reason: if question.objective_id.is_empty() {
-                    "Your Tag finished a turn and waits for your answer."
+                    "A Tag you answer for finished a turn and waits for your answer."
                 } else {
                     "The Objective owner finished a turn and waits for your answer."
                 }
@@ -918,7 +918,10 @@ fn mcp_login_command(server: &str) -> String {
     format!("supertag mcp login {server}")
 }
 
-async fn personal_question_recipient_in(
+/// The User a Tag's own question goes to: its Sponsor (a personal Tag's owner, else the Sponsor
+/// an operator named), when the turn runs in the Tag's inbox Session or in a conversation with
+/// someone else. `None` for a Tag with no Sponsor and for every other Session.
+async fn sponsor_question_recipient_in(
     tx: &mut Transaction<'_, Any>,
     task: &Task,
 ) -> Result<Option<String>> {
@@ -935,23 +938,17 @@ async fn personal_question_recipient_in(
     {
         return Ok(None);
     }
-    let owner: Option<String> =
-        sqlx::query_scalar("SELECT owner_user FROM supertag_v2_tags WHERE tag_id=$1")
-            .bind(&task.tag_id)
-            .fetch_optional(&mut **tx)
-            .await?
-            .flatten();
-    let Some(owner) = owner else {
+    let Some(sponsor) = crate::tags::effective_sponsor_in(tx, &task.tag_id).await? else {
         return Ok(None);
     };
     if crate::conversations::private_session(&task.session_id) {
         match crate::tag_sessions::audience_in(tx, &task.tag_id, &task.session_id).await? {
             crate::tag_sessions::Audience::Private(Some(requester))
-                if requester != format!("user:{owner}") => {}
+                if requester != format!("user:{sponsor}") => {}
             _ => return Ok(None),
         }
     }
-    Ok(Some(owner))
+    Ok(Some(sponsor))
 }
 
 async fn question_access_in(

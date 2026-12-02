@@ -140,6 +140,10 @@ whole system rather than another first-class resource.
 - <a id="user"></a>**User** — a person admitted to the Control Plane, never a machine. One invite key
   joins all their devices and the Worker Hosts that belong to them, and every device acts for them
   as `user:NAME`. See [Users](resource-model.md#users).
+- <a id="sponsor"></a>**Sponsor** — the person accountable for a Tag: a User who may decide the
+  Tag's approval requests and who receives the questions it asks. A personal Tag's owner is its
+  Sponsor, and an operator may name one for any other Tag. See
+  [Sponsors](resource-model.md#sponsors).
 - <a id="client"></a>**client** — a device running the CLI or the desktop app, enrolled with its
   User's invite key as `client:NAME`.
 - <a id="admin-token"></a>**admin token** — the admin Operator Token: the Control Plane's full operator credential, which

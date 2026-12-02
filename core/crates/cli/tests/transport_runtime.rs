@@ -1087,6 +1087,7 @@ async fn exercise_workload(workload: Workload, database: String, label: &str) ->
                 memory: None,
                 start_rate: None,
                 volume: None,
+                sponsor: None,
             })?)
             .await?;
     }
@@ -1545,6 +1546,7 @@ async fn exercise_soak(database: String) -> Result<Value> {
                 memory: None,
                 start_rate: None,
                 volume: None,
+                sponsor: None,
             })?)
             .await?;
         hosts.push(

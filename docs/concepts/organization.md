@@ -21,6 +21,7 @@ Organization: one set of policies, one record of the work
  |     Workstream: the Team's shared status record
  |
  +-- Tags: the workforce
+       Sponsor: the person accountable for the Tag
        Role: job description and standards
        Permission Set: delegated authority
        Mailbox: inbox for requests from other Tags
@@ -38,10 +39,11 @@ Organization: one set of policies, one record of the work
 | Goal with success measures, budget, and deadline | Objective |
 | Standing duty, such as on-call or triage | An ongoing Objective |
 | The one accountable owner | The Tag that owns the Objective |
+| The person who answers for a team member | The Tag's Sponsor |
 | Team | Team |
 | Team status channel | Workstream |
 | A direct request to a colleague | A message to that Tag's Mailbox |
-| Escalation to a manager | A question or approval request to a person |
+| Escalation to a manager | A question or approval request to the Tag's Sponsor, or to the operators |
 | Audit trail | The record of every piece of work |
 | Leadership and administrators | Operators |
 | Staff members | Users |
@@ -149,6 +151,15 @@ reference material are in place.
 - **Users** are staff admitted to the organization. Each has a personal Tag named after them.
   A User decides how their Tag works; what it may do remains an operator's decision. Other Users
   cannot see it.
+
+Every Tag can have an accountable person, its **Sponsor**. A User sponsors their own personal
+Tag, and an operator can name a User as the Sponsor of any other Tag. The Sponsor signs off the
+Tag's approval requests and answers its questions, so those reach one named person and not
+every operator at once. A Tag with no Sponsor answers to the operators. Accountability always
+ends with a person: a Tag never sponsors or approves for another Tag.
+
+The directory shows who answers for whom: operators at the top, each User with the Tags they
+sponsor, and each Team with its members.
 
 Conversations follow the confidentiality you would expect. A direct conversation with a Tag is
 private to that person. Work in shared places, such as channels and issues, is visible to others.

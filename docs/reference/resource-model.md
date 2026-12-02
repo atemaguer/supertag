@@ -76,6 +76,10 @@ scheduler then chooses a compatible harness and model on one of those hosts. Non
   enrolls as its own `client:NAME` but acts for them as `user:NAME`, so their conversations and
   work follow them across devices. A Worker Host enrolled with their invite key belongs to them.
   See [Users](#users).
+- **Sponsor** — the person accountable for a Tag: a User who may decide the Tag's approval
+  requests and who receives the questions it asks. A personal Tag's owner is its Sponsor; an
+  operator names one for any other Tag. A Tag with no Sponsor answers to the operators. See
+  [Sponsors](#sponsors).
 - **Objective** — an outcome a Tag owns, with a budget, a deadline, a status and an explicit
   completion assessment. It is a conversation with a goal: it talks in the thread it was created
   in, and the work happens in Sessions started beneath it. Set `ongoing: true` for a continuing
@@ -175,6 +179,7 @@ More Tag fields declare where its Tasks run, where the Tag works, and who may me
 | `spec.workSessionHarness` | empty or `any` | Empty runs unnamed work Sessions on the Tag harness. `any` lets the claiming Worker Host select the harness for the work Session. Explicit start harnesses take precedence. |
 | `spec.memory` | `true` or `false` | Whether the Tag keeps [Memory](coordination.md#memory): its harness's own memory and a daily review. Omitted keeps the current value; a new Tag keeps memory. |
 | `spec.volume` | A Volume ID, or `""` | Keeps the Tag's work beyond any one Worker Host: the capturing host's Worklet writes a copy of every capture there, and a capture fails when its copy cannot be written. Its Sessions' checkpoints live there too, so any host that reaches the Volume resumes them; see [Session checkpoints](control-plane.md#session-checkpoints). A file Volume places the Tag only on hosts that map it. Omitted keeps the current value. See [Keep every capture on a Volume](artifacts.md#keep-every-capture-on-a-volume). |
+| `spec.sponsor` | A User's name, or `""` | The Tag's [Sponsor](#sponsors), the person accountable for it. `""` removes it. Omitted keeps the current value; a new Tag has none. Refused on a personal Tag. |
 | `spec.startRate` | `starts` (1 to 10,000) and `per` (`1m` to `7d`) | At most how many of the Tag's Task Attempts start per period; `starts: 0` removes it. Omitted keeps the current value; a new Tag has none. See [Start rates](scheduling-and-recovery.md#start-rates). |
 
 Where a Tag answers is a separate `SurfaceLocation` resource, a Tag **location**. It names the
@@ -330,6 +335,11 @@ settles under the new owner. Without `--transfer-to`, it is refused while Bob ow
 says what; retire his Tag first if no one should take it over. Bob stays in `supertag get users`
 with `removed_at_ms`, and his name is never reused.
 
+Casey also becomes the [Sponsor](#sponsors) of every Tag Bob sponsored, and receives the
+questions those Tags still wait on. Sponsoring a Tag does not block a removal: without
+`--transfer-to`, those Tags have no Sponsor afterward and answer to the operators again. The
+command prints them as `sponsored_tag_ids`.
+
 ### Personal Tags
 
 Inviting a new User also creates their **personal Tag**: a Tag with the User's name, owned by them
@@ -340,7 +350,7 @@ a User's name must not be taken by a Tag already.
 
 | Who | May |
 | --- | --- |
-| The owner, from any device | Talk to it; decide its approval requests from any device; set its instructions, harness, model settings, Workspace, and display name with `supertag tag put` |
+| The owner, from any device | Talk to it; decide its approval requests and answer its questions, as its [Sponsor](#sponsors); set its instructions, harness, model settings, Workspace, and display name with `supertag tag put` |
 | Another User | Nothing: their devices don't see it |
 | An operator | Everything, including its Roles, Permission Sets, placement, and retiring it |
 
@@ -349,6 +359,75 @@ every Tag. A personal Tag runs on the owner's own Worker Hosts, the ones enrolle
 key, or on a shared Worker Host an operator binds to it by name with `supertag auth-key create
 NAME --role host --tag alice`. A host enrolled with `--all-tags` runs shared Tags only, and a
 User's own host runs only their Tags.
+
+### Sponsors
+
+A **Sponsor** is the person accountable for a Tag. Every Tag can have one:
+
+| Tag | Its Sponsor |
+| --- | --- |
+| A personal Tag | Its owner, always |
+| Any other Tag | The User an operator names, or no one |
+
+An operator names a Sponsor with `--sponsor`, or with `spec.sponsor` in a Tag manifest, and
+`--sponsor none` removes it:
+
+```sh
+supertag tag put release-bot --instructions "Release engineering" --sponsor alice
+supertag get tag release-bot
+```
+
+The Sponsor must be a User who was not removed. A personal Tag refuses `--sponsor`, because its
+owner is already its Sponsor. `supertag get tag` prints `sponsor` for a named Sponsor and `owner`
+for a personal Tag.
+
+Authority follows the Sponsor:
+
+| For the Tag | The Sponsor |
+| --- | --- |
+| Approval requests | Sees them in their inbox and may decide them, beside the named approvers and the operators. See [Approvers](iam.md#approvers) |
+| Questions it asks with `ask` from its inbox Session or a conversation with someone else | Receives and answers them. See [the inbox](coordination.md#operator-inbox) |
+
+Authority follows the Sponsor as it is now. When an operator names a new Sponsor, that person
+decides the Tag's pending requests and receives the questions it still waits on. When an operator
+removes the Sponsor and names no one, a question already asked stays with the person the Tag
+asked, and with the operators.
+
+Being a Sponsor grants nothing else. It does not let the Sponsor start a conversation with the
+Tag, change it, or see other people's conversations with it. A Tag with no Sponsor works as
+before: operators decide its approval requests, and it cannot ask a person outside an Objective.
+
+`supertag get org` prints who answers for each Tag:
+
+```sh
+supertag get org
+```
+
+```text
+Operators
+  alice (Alice Ng)
+    alice: personal Tag; Roles personal
+    release-bot: sponsored; Roles release-engineer
+  bob (Bob Ito)
+    bob: personal Tag; Roles personal
+  lead: no Sponsor; lead Tag; Roles engineer
+
+Teams
+  Platform (platform)
+    lead: no Sponsor; lead Tag; Roles engineer
+    release-bot: Sponsor alice; Roles release-engineer
+```
+
+Operators stand at the top. Each User holds their personal Tag and the Tags they sponsor, and a
+Tag with no Sponsor stands directly under the operators. Each Team follows with its member
+Tags. `--output json` prints the same tree as one object: `operators.tags`, then `users` with
+`personal_tags` and `sponsored_tags`, then `teams` with `members`, and `truncated`. Every Tag in
+it has `tag_id`, `name`, `roles`, `personal`, `sponsor`, and `lead`. `personal_tags` holds more
+than one Tag for a User who took over a removed User's personal Tag.
+
+An operator sees the whole organization. A User sees themself, the Tags they may talk to or
+sponsor, and the Teams made only of Tags they may talk to. Roles are shown to operators only.
+One read returns at most 5,000 Users, Tags, and Teams each, and sets `truncated` beyond that.
 
 ## Operator Tokens
 

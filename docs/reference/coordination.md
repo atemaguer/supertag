@@ -1197,7 +1197,8 @@ Session waits on nothing. After a permission change, start a new work Session.
 | Decider | Interface |
 | --- | --- |
 | Operator | `supertag get inbox-item --kind approval` or `supertag get approval`, then `supertag approval approve ID` or `supertag approval deny ID --reason TEXT` |
-| Named approver | A Permission Set's `approvers` names the operators or client devices that may decide; see [IAM approval](iam.md#approval). Tags never decide approval requests |
+| Named approver | A Permission Set's `approvers` names the operators or Users that may decide; see [IAM approval](iam.md#approval). Tags never decide approval requests |
+| The Tag's Sponsor | The User accountable for the Tag decides any of its requests with the same commands, from any of their devices; see [Sponsors](resource-model.md#sponsors) |
 
 - An approval chooses `once` (the default) or `objective` scope, optionally until `validUntil`.
   An `objective` approval covers every matching call in that Objective until `validUntil`.
@@ -1280,15 +1281,18 @@ the kinds with more pending items than the page holds. `supertag watch inbox-ite
 waiting first, then new ones. It rereads the inbox every two seconds, and an item that leaves the
 inbox and returns prints again.
 
-A personal Tag is a Tag owned by one User. Its inbox Session or a conversation with someone else
-may call `ask` to reach its owner. The question appears in the owner's Inbox. The owner or an
-operator answers with `supertag question answer TASK_ID "answer"`. A newer Task in the same
-Session closes the unanswered question.
+A Tag with a [Sponsor](resource-model.md#sponsors), the User accountable for it, can ask that
+person outside an Objective. A personal Tag's owner is its Sponsor, and an operator may name one
+for any other Tag. The Tag's inbox Session, or a conversation with someone other than the
+Sponsor, may call `ask`. The question appears in the Sponsor's inbox. The Sponsor or an operator
+answers with `supertag question answer TASK_ID "answer"`. A newer Task in the same Session
+closes the unanswered question. A Tag with no Sponsor has no one to ask this way; an Objective's
+question still goes to its home thread and the operator inbox.
 
 | Kind | Appears when |
 | --- | --- |
 | `approval` | An approval request waits for a decision |
-| `question` | An Objective or personal Tag called `ask` and waits on the answer |
+| `question` | An Objective, or a Tag with a Sponsor, called `ask` and waits on the answer |
 | `budget` | The Objective's budget pool is used up |
 | `limit` | A budget warning, budget exhaustion, deadline warning or deadline passage |
 | `task-attention` | A Task needs a person: an [uncertain Task Attempt](scheduling-and-recovery.md#uncertain-task-attempts) of any Task, a conversation turn included, or for a week, a Task that was interrupted and not [redelivered](scheduling-and-recovery.md#redelivery) |

@@ -2749,7 +2749,7 @@ Usage: supertag user [OPTIONS] <COMMAND>
 
 Commands:
   invite  Admit a person as a User and print an invite key that joins all their devices and Worker Hosts. Invite an existing User again, with only their name, for another key
-  remove  Remove a User: revoke every device, Worker Host, and invite key of theirs at once, and move their personal Tags and unfinished Objectives to another User. Refused while they own anything and --transfer-to names no one. Their name is never reused
+  remove  Remove a User: revoke every device, Worker Host, and invite key of theirs at once, and move their personal Tags, the Tags they sponsor, and unfinished Objectives to another User. Refused while they own anything and --transfer-to names no one; a Tag they only sponsor then has no Sponsor. Their name is never reused
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2791,7 +2791,7 @@ Options:
 ## `supertag user remove`
 
 ```text
-Remove a User: revoke every device, Worker Host, and invite key of theirs at once, and move their personal Tags and unfinished Objectives to another User. Refused while they own anything and --transfer-to names no one. Their name is never reused
+Remove a User: revoke every device, Worker Host, and invite key of theirs at once, and move their personal Tags, the Tags they sponsor, and unfinished Objectives to another User. Refused while they own anything and --transfer-to names no one; a Tag they only sponsor then has no Sponsor. Their name is never reused
 
 Usage: supertag user remove [OPTIONS] <NAME>
 
@@ -2802,7 +2802,7 @@ Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --transfer-to <TRANSFER_TO>
-          The User who takes over their personal Tags and unfinished Objectives
+          The User who takes over their personal Tags, the Tags they sponsor, and unfinished Objectives
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
   -h, --help
@@ -2929,6 +2929,8 @@ Options:
           At most how many of the Tag's Task Attempts start per period, as STARTS/PERIOD such as 10/1h (periods in m, h, or d, from 1m to 7d), or none to remove it. A Task over it waits; a person's message always starts. Omit to keep it as it is; a new Tag has none
       --volume <VOLUME>
           The Volume that keeps the Tag's work beyond any one Worker Host: a copy of every capture, written by the capturing host directly. none removes it. A capture fails when its copy cannot be written. Omit to keep it as it is; a new Tag has none
+      --sponsor <USER>
+          The Tag's Sponsor: the User accountable for it, who may decide its approval requests and receives the questions it asks. none removes it. Refused for a personal Tag, whose owner is its Sponsor. Omit to keep it as it is; a new Tag has none
   -h, --help
           Print help
 ```
@@ -3633,6 +3635,7 @@ Commands:
   inbox-item        List the questions and work waiting for an operator [alias: inbox-items]
   schedule          Read one Schedule: its next time, recurrence, missed occurrences, and latest turn, or list the Schedules that have not finished [alias: schedules]
   memory            Read one of a Tag's memories, or list them: what its harness keeps itself (such as Claude Code's auto-memory), read from the Worker Hosts on this machine, and what Work Sessions proposed for its daily review. Each is shared or private to one person's conversation [alias: memories]
+  org               Print the organization as a tree: the operators, each User with their personal Tag and the Tags they sponsor, the Tags with no Sponsor, and each Team with its member Tags. Each Tag shows its Roles. A User sees themself and the Tags and Teams they may see [alias: orgs]
   help              Print this message or the help of the given subcommand(s)
 
 Options:
@@ -4422,6 +4425,24 @@ Options:
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --tag <TAG>
           Only this Tag's memory
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag get org`
+
+```text
+Print the organization as a tree: the operators, each User with their personal Tag and the Tags they sponsor, the Tags with no Sponsor, and each Team with its member Tags. Each Tag shows its Roles. A User sees themself and the Tags and Teams they may see
+
+Usage: supertag get org [OPTIONS]
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --output <OUTPUT>
+          Print the tree as text, or one JSON object [default: text] [possible values: text, json]
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
   -h, --help

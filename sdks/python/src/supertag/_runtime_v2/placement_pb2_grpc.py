@@ -378,8 +378,9 @@ class UsersServicer:
 
     def RemoveUser(self, request, context):
         """Revokes every device, Worker Host, and invite key of the User at once, and moves their
-        personal Tags and unfinished Objectives to `transfer_to`. Refused while the User owns
-        anything and names no one to take it. Removing a removed User changes nothing.
+        personal Tags, the Tags they sponsor, and unfinished Objectives to `transfer_to`. Refused
+        while the User owns anything and names no one to take it; a Tag they only sponsor then has
+        no Sponsor. Removing a removed User changes nothing.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

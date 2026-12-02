@@ -737,6 +737,107 @@ async fn connect_saves_a_proven_token_for_later_commands(database: String) -> Re
         let refused = timeout(WAIT, as_client(args).output()).await??;
         ensure!(!refused.status.success(), "a client ran {args:?}");
     }
+    // The directory. An operator names Alice the Sponsor of a shared Tag, and `get org` shows
+    // who answers for each Tag: as text by default, and as one JSON object.
+    let sponsored = services
+        .json(&[
+            "tag",
+            "put",
+            "allowed",
+            "--instructions",
+            "Help",
+            "--sponsor",
+            "alice",
+        ])
+        .await?;
+    assert_eq!(sponsored["sponsor"], "alice");
+    assert_eq!(
+        services.json(&["get", "tag", "allowed"]).await?["sponsor"],
+        "alice"
+    );
+    assert_eq!(
+        services.json(&["get", "tag", "alice"]).await?["owner"],
+        "alice"
+    );
+    let personal = timeout(
+        WAIT,
+        services
+            .operator(&[
+                "tag",
+                "put",
+                "alice",
+                "--instructions",
+                "Mine",
+                "--sponsor",
+                "alice",
+            ])
+            .output(),
+    )
+    .await??;
+    ensure!(
+        !personal.status.success()
+            && String::from_utf8_lossy(&personal.stderr).contains("personal Tag"),
+        "a personal Tag took a Sponsor: {}",
+        String::from_utf8_lossy(&personal.stderr)
+    );
+    let chart = timeout(WAIT, services.operator(&["get", "org"]).output()).await??;
+    ensure!(
+        chart.status.success(),
+        "{}",
+        String::from_utf8_lossy(&chart.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&chart.stdout),
+        "Operators\n  alice (Alice Ng)\n    alice: personal Tag\n    allowed: sponsored\n  hidden: no Sponsor\n"
+    );
+    let org = services.json(&["get", "org", "--output", "json"]).await?;
+    assert_eq!(
+        org,
+        serde_json::json!({
+            "operators": {"tags": [
+                {"tag_id": "hidden", "name": "hidden", "roles": [], "personal": false, "sponsor": null, "lead": false},
+            ]},
+            "users": [{
+                "name": "alice",
+                "display_name": "Alice Ng",
+                "personal_tags": [
+                    {"tag_id": "alice", "name": "alice", "roles": [], "personal": true, "sponsor": "alice", "lead": false},
+                ],
+                "sponsored_tags": [
+                    {"tag_id": "allowed", "name": "allowed", "roles": [], "personal": false, "sponsor": "alice", "lead": false},
+                ],
+            }],
+            "teams": [],
+            "truncated": false,
+        })
+    );
+    // Alice's own device reads the directory too, cut to what she may see.
+    let hers = timeout(
+        WAIT,
+        as_client(&["get", "orgs", "--output", "json"]).output(),
+    )
+    .await??;
+    ensure!(
+        hers.status.success(),
+        "{}",
+        String::from_utf8_lossy(&hers.stderr)
+    );
+    let hers: Value = serde_json::from_slice(&hers.stdout)?;
+    assert_eq!(hers["operators"]["tags"], serde_json::json!([]));
+    assert_eq!(hers["users"], org["users"]);
+    // `none` removes the Sponsor again.
+    let cleared = services
+        .json(&[
+            "tag",
+            "put",
+            "allowed",
+            "--instructions",
+            "Help",
+            "--sponsor",
+            "none",
+        ])
+        .await?;
+    assert_eq!(cleared["sponsor"], Value::Null);
     // The same key joins Alice's second device, and her conversation follows her there: a
     // message sent from the laptop is her work on the desktop too.
     let desktop_home = tempfile::tempdir()?;

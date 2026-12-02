@@ -860,6 +860,7 @@ async fn signed_thread_replies_survive_restart_and_deduplicate_across_two_gatewa
                 memory: None,
                 start_rate: None,
                 volume: None,
+                sponsor: None,
             })?)
             .await?;
     }

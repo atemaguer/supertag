@@ -287,6 +287,27 @@ impl Store {
         sqlx::query("UPDATE supertag_v2_enrollments SET revoked_at_ms=$1 WHERE user_name=$2 AND revoked_at_ms IS NULL")
             .bind(now).bind(&input.name).execute(&mut *tx).await?;
         let (tags, objectives) = owned_in(&mut tx, &input.name, &person).await?;
+        // Sponsorship follows the transfer, or ends: a Tag is never left to a removed User.
+        let sponsored: Vec<String> = sqlx::query_scalar(
+            "SELECT tag_id FROM supertag_v2_tags WHERE sponsor_user=$1 ORDER BY tag_id",
+        )
+        .bind(&input.name)
+        .fetch_all(&mut *tx)
+        .await?;
+        let heir = (!input.transfer_to.is_empty()).then_some(&input.transfer_to);
+        sqlx::query("UPDATE supertag_v2_tags SET sponsor_user=$1 WHERE sponsor_user=$2")
+            .bind(heir)
+            .bind(&input.name)
+            .execute(&mut *tx)
+            .await?;
+        if let Some(heir) = heir {
+            // The questions their Tags still wait on go to whoever took the Tags over.
+            sqlx::query("UPDATE supertag_v2_objective_questions SET recipient_user=$1 WHERE recipient_user=$2 AND answer_task_id IS NULL")
+                .bind(heir)
+                .bind(&input.name)
+                .execute(&mut *tx)
+                .await?;
+        }
         if !input.transfer_to.is_empty() {
             sqlx::query("UPDATE supertag_v2_tags SET owner_user=$1 WHERE owner_user=$2")
                 .bind(&input.transfer_to)
@@ -342,6 +363,7 @@ impl Store {
                 objectives
             },
             revoked_principals,
+            sponsored_tag_ids: sponsored,
         })
     }
 

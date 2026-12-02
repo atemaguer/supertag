@@ -693,7 +693,7 @@ pub(crate) fn tool_specs(inventory: Inventory, reach: Reach) -> Value {
         )
     } else {
         (
-            "Ask the Objective's creator or this personal Tag's owner one question. After this returns, end your turn with a short reply and make no further tool calls. The answer arrives in this Session's next Task.",
+            "Ask the Objective's creator, or this Tag's Sponsor (the person accountable for it), one question. After this returns, end your turn with a short reply and make no further tool calls. The answer arrives in this Session's next Task.",
             16000,
         )
     };

@@ -110,6 +110,23 @@ pub struct PutArgs {
     /// cannot be written. Omit to keep it as it is; a new Tag has none.
     #[arg(long, value_name = "VOLUME", value_parser = parse_volume)]
     volume: Option<String>,
+    /// The Tag's Sponsor: the User accountable for it, who may decide its approval requests and
+    /// receives the questions it asks. none removes it. Refused for a personal Tag, whose owner
+    /// is its Sponsor. Omit to keep it as it is; a new Tag has none.
+    #[arg(long, value_name = "USER", value_parser = parse_sponsor)]
+    sponsor: Option<String>,
+}
+
+/// A User's name, or `none`, which removes the Tag's Sponsor.
+fn parse_sponsor(value: &str) -> Result<String, String> {
+    let value = value.trim();
+    if value.eq_ignore_ascii_case("none") {
+        return Ok(String::new());
+    }
+    if value.is_empty() {
+        return Err("name a User, or none".into());
+    }
+    Ok(value.to_owned())
 }
 
 /// A Volume ID, or `none`, which removes the Tag's Volume.
@@ -218,6 +235,7 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                 memory,
                 start_rate,
                 volume,
+                sponsor,
             } = *args;
             let mounts = workspace_mounts
                 .as_deref()
@@ -276,6 +294,7 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                         ),
                         start_rate,
                         volume,
+                        sponsor,
                     },
                     &token,
                 )?)
@@ -291,6 +310,7 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                 "memory": tag.memory,
                 "start_rate": tag.start_rate.as_ref().map(start_rate_text),
                 "volume": (!tag.volume.is_empty()).then_some(&tag.volume),
+                "sponsor": (!tag.sponsor.is_empty()).then_some(&tag.sponsor),
             })
         }
         TagCommand::Retire { tag_id, dry_run } => {

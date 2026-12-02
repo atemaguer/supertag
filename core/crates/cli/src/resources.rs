@@ -22,8 +22,8 @@ use supertag_protocol::{MAX_MESSAGE_BYTES, negotiation::ProtocolChannel};
 use crate::observe::{Output, describe_text};
 use crate::{
     Connection, artifacts, auth_keys, connect_operator, enrollments, host_status, inbox, inputs,
-    mailbox, memories, objectives, operator_access, policy, remote_workspaces, replies, request,
-    schedules, surface_policy, tags, tasks, teams, users, volumes, work_sessions,
+    mailbox, memories, objectives, operator_access, organization, policy, remote_workspaces,
+    replies, request, schedules, surface_policy, tags, tasks, teams, users, volumes, work_sessions,
     workspace_landings, workspace_mounts,
 };
 
@@ -96,6 +96,8 @@ pub enum Kind {
     Schedule,
     #[value(alias = "memories")]
     Memory,
+    #[value(alias = "orgs")]
+    Org,
 }
 
 /// One row of the resource kind table. Outside `describe`'s title, the command tree carries these
@@ -289,6 +291,7 @@ pub(crate) const KINDS: &[KindSpec] = &[
         "Memory",
         [true, true, true, false],
     ),
+    kind(Kind::Org, "org", "orgs", "Organization", LIST_ONLY),
 ];
 
 pub(crate) fn spec(kind: Kind) -> &'static KindSpec {
@@ -561,6 +564,14 @@ pub enum GetCommand {
         #[command(flatten)]
         list: memories::ListArgs,
     },
+    /// Print the organization as a tree: the operators, each User with their personal Tag and
+    /// the Tags they sponsor, the Tags with no Sponsor, and each Team with its member Tags.
+    /// Each Tag shows its Roles. A User sees themself and the Tags and Teams they may see.
+    #[command(visible_alias = "orgs")]
+    Org {
+        #[command(flatten)]
+        get: organization::GetArgs,
+    },
 }
 
 /// `supertag delete KIND ID`.
@@ -781,6 +792,7 @@ pub async fn get(connection: Connection, command: GetCommand) -> Result<()> {
         GetCommand::Memory { id: Some(id), .. } => {
             return print(memories::fetch(connection, id)).await;
         }
+        GetCommand::Org { get } => return organization::get(connection, get).await,
         GetCommand::Memory { id: None, list } => {
             return print(memories::list(connection, list)).await;
         }
@@ -829,6 +841,7 @@ async fn fetch(channel: ProtocolChannel, token: &str, kind: Kind, id: String) ->
         | Kind::MailboxGrant
         | Kind::Message
         | Kind::WorkstreamPost
+        | Kind::Org
         | Kind::InboxItem => bail!("{} is listed, not read by ID", spec(kind).plural),
     }
 }

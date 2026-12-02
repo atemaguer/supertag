@@ -161,6 +161,9 @@ struct TagSpec {
     /// The Volume that keeps the Tag's work. Omitted keeps the current value; an empty string
     /// removes it.
     volume: Option<String>,
+    /// The Tag's Sponsor: the User accountable for it. Omitted keeps the current value; an empty
+    /// string removes it.
+    sponsor: Option<String>,
     /// The name clients show. Omitted keeps the current value; a new Tag shows its ID.
     display_name: Option<String>,
 }

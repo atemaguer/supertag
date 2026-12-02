@@ -33,6 +33,7 @@ mod objective_watch;
 mod objectives;
 mod observe;
 mod operator_access;
+mod organization;
 mod output_policy;
 mod placement;
 mod policy;
@@ -2654,6 +2655,9 @@ fn tag_json(tag: &Tag) -> serde_json::Value {
         // auto-memory), newest first; only `describe tag` reads it. Counts, never contents.
         "native_memory": tag.native_memory.iter().map(memories::native_store_json).collect::<Vec<_>>(),
         "volume": (!tag.volume.is_empty()).then_some(&tag.volume),
+        // A personal Tag's owner, and a shared Tag's Sponsor: the User accountable for it.
+        "owner": (!tag.owner.is_empty()).then_some(&tag.owner),
+        "sponsor": (!tag.sponsor.is_empty()).then_some(&tag.sponsor),
         // How the Tag's unprompted messages were received; only `describe tag` reads it.
         "attention": tag.attention.as_ref().map(|attention| json!({
             "window_days": attention.window_days,

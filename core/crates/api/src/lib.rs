@@ -721,6 +721,16 @@ impl Operator for Api {
         .await
     }
 
+    async fn get_organization(
+        &self,
+        request: Request<GetOrganizationRequest>,
+    ) -> Result<Response<Organization>, Status> {
+        self.forward(request, |channel, request| async {
+            operator_client(channel).get_organization(request).await
+        })
+        .await
+    }
+
     async fn submit_task(
         &self,
         request: Request<SubmitTaskRequest>,

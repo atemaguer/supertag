@@ -759,7 +759,7 @@ export function registerCoordinationTools(
       {
         description: asksChild
           ? "Record one question for the parent Session. Finish this turn so the parent can receive it and relay an answer."
-          : "Record one question for the Objective's creator or this personal Tag's owner. After it is recorded, finish this turn. The answer can arrive in a later turn.",
+          : "Record one question for the Objective's creator, or for this Tag's Sponsor (the person accountable for it). After it is recorded, finish this turn. The answer can arrive in a later turn.",
         inputSchema: askSchema,
         _meta: meta,
       },

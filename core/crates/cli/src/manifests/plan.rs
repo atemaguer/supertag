@@ -1143,6 +1143,7 @@ impl<'a> Catalog<'a> {
             spec.memory.is_some(),
             spec.start_rate.is_some(),
             spec.volume.is_some(),
+            spec.sponsor.is_some(),
             spec.display_name.is_some(),
         ];
         let mut value = PutTagRequest {
@@ -1182,6 +1183,7 @@ impl<'a> Catalog<'a> {
                 })
                 .transpose()?,
             volume: spec.volume,
+            sponsor: spec.sponsor,
         };
         ensure!(
             value.instructions.len() <= 65_536,
@@ -1467,6 +1469,17 @@ impl<'a> Catalog<'a> {
                     .as_bytes()
                     .to_vec(),
             ),
+            // No Sponsor is the unset value, which no manager owns.
+            field(
+                "spec.sponsor",
+                old.map(|v| v.sponsor.as_bytes().to_vec()),
+                value
+                    .sponsor
+                    .as_deref()
+                    .unwrap_or_default()
+                    .as_bytes()
+                    .to_vec(),
+            ),
             display_field(old.map(|v| &v.name), value.name.as_deref().unwrap_or(name)),
         ]
         .into_iter()
@@ -1495,6 +1508,10 @@ impl<'a> Catalog<'a> {
                     .volume
                     .as_ref()
                     .is_none_or(|volume| *volume == old.volume)
+                && value
+                    .sponsor
+                    .as_ref()
+                    .is_none_or(|sponsor| *sponsor == old.sponsor)
                 && value.name.as_ref().is_none_or(|name| *name == old.name)
         });
         if let Some(old) = &prior {

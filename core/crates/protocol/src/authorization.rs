@@ -54,6 +54,8 @@ pub const TABLE: &[(&str, &str, u16)] = &[
     // A User writes their own personal Tag's instructions, harness, and Workspace.
     ("Operator", "PutTag", OC),
     ("Operator", "ListTags", OC),
+    // The directory, cut to what the caller may see.
+    ("Operator", "GetOrganization", OC),
     ("Operator", "GetTask", OC),
     ("Operator", "ListTasks", OC),
     ("Operator", "GetSessionDelivery", OC),

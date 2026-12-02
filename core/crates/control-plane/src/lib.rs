@@ -38,6 +38,7 @@ mod objective_overview;
 mod objectives;
 mod operator_access;
 pub mod operator_notifications;
+mod organization;
 mod placement;
 mod policy;
 mod remote_workspaces;
@@ -464,6 +465,14 @@ impl operator_server::Operator for ControlPlane {
                 .list_tags(&principal, &request.into_inner())
                 .await?,
         ))
+    }
+
+    async fn get_organization(
+        &self,
+        request: Request<GetOrganizationRequest>,
+    ) -> Result<Response<Organization>, Status> {
+        let principal = self.actor(&request)?;
+        Ok(Response::new(self.store.organization(&principal).await?))
     }
 
     async fn submit_task(
@@ -1187,6 +1196,7 @@ mod tests {
             memory: None,
             start_rate: None,
             volume: None,
+            sponsor: None,
         };
         assert_eq!(
             cp.put_tag(Request::new(tag.clone()))

@@ -23,7 +23,7 @@ use crate::{
 const VIEW: &str = "SELECT a.*,c.grant_approval_id,c.covered_at_ms,g.state AS grant_state,g.scope AS grant_scope,g.decided_at_ms AS grant_decided_at_ms,g.decided_by AS grant_decided_by,g.reason AS grant_reason,g.valid_until_ms AS grant_valid_until_ms,(SELECT w.continuation_task_id FROM supertag_v2_approval_waits w WHERE w.task_id=a.task_id) AS continuation_task_id FROM supertag_v2_approvals a LEFT JOIN supertag_v2_approval_coverage c ON c.approval_id=a.approval_id LEFT JOIN supertag_v2_approvals g ON g.approval_id=c.grant_approval_id";
 const ARGUMENT_LIMIT: usize = 131_072;
 
-/// Operators and clients read and decide approvals in work they can see.
+/// Operators and Users read and decide approvals in work they can see.
 fn operator(principal: &str) -> Result<&str> {
     crate::store::actor(principal)?;
     Ok(principal)
@@ -48,11 +48,12 @@ fn summary(value: &str, limit: usize) -> Result<String> {
     }
     Ok(value.to_owned())
 }
-/// Whether `principal` may decide. With no approvers named, any operator may and no client may:
-/// a client decides only an approval that names it (`client:NAME`). Operators are named by their
-/// operator ID, such as `local` or `token:laptop`.
-fn eligible(approval: &Approval, principal: &str, owner: &str) -> bool {
-    if principal == owner && principal.starts_with("user:") {
+/// Whether `principal` may decide. The Tag's Sponsor always may. With no approvers named, any
+/// operator may and no other User may: a User decides only an approval that names them
+/// (`user:NAME`). Operators are named by their operator ID, such as `local` or `token:laptop`.
+/// A Tag is never a principal here, so no Tag decides.
+fn eligible(approval: &Approval, principal: &str, sponsor: &str) -> bool {
+    if !sponsor.is_empty() && principal.strip_prefix("user:") == Some(sponsor) {
         return true;
     }
     if approval.operator_ids.is_empty() {
@@ -72,24 +73,38 @@ fn approver_is(approver: &str, principal: &str) -> bool {
         principal.strip_prefix("operator:") == Some(approver)
     }
 }
-async fn tag_owner_in(tx: &mut Transaction<'_, Any>, tag_id: &str) -> Result<String> {
-    Ok(
-        sqlx::query_scalar("SELECT COALESCE(owner_user,'') FROM supertag_v2_tags WHERE tag_id=$1")
-            .bind(tag_id)
-            .fetch_one(&mut **tx)
-            .await?,
-    )
+/// The User accountable for the Tag, or empty: see [`crate::tags::effective_sponsor_in`].
+async fn tag_sponsor_in(tx: &mut Transaction<'_, Any>, tag_id: &str) -> Result<String> {
+    Ok(crate::tags::effective_sponsor_in(tx, tag_id)
+        .await?
+        .unwrap_or_default())
 }
+/// Whether `principal` sees the approval. A Tag's Sponsor sees every request of the Tag. A
+/// personal Tag's requests are otherwise for operators only; a shared Tag's are also seen by
+/// whoever sees the Task that asked.
 async fn access_in(
     tx: &mut Transaction<'_, Any>,
     principal: &str,
     approval: &Approval,
 ) -> Result<bool> {
-    let owner = tag_owner_in(tx, &approval.tag_id).await?;
-    if !owner.is_empty() {
-        return Ok(principal.starts_with("operator:") || principal == format!("user:{owner}"));
+    let sponsor = tag_sponsor_in(tx, &approval.tag_id).await?;
+    if !sponsor.is_empty() && principal.strip_prefix("user:") == Some(sponsor.as_str()) {
+        return Ok(true);
+    }
+    if crate::store::users::owner_in(tx, &approval.tag_id)
+        .await?
+        .is_some()
+    {
+        return Ok(principal.starts_with("operator:"));
     }
     crate::conversations::task_access_in(tx, principal, &approval.task_id).await
+}
+/// The SQL form of [`access_in`] for the approval `a` and the principal in `$4`.
+fn access_sql() -> String {
+    format!(
+        "(EXISTS (SELECT 1 FROM supertag_v2_tags tag WHERE tag.tag_id=a.tag_id AND ($4='user:'||COALESCE(tag.owner_user,tag.sponsor_user) OR (tag.owner_user IS NOT NULL AND substr(CAST($4 AS TEXT),1,9)='operator:'))) OR (EXISTS (SELECT 1 FROM supertag_v2_tags tag WHERE tag.tag_id=a.tag_id AND tag.owner_user IS NULL) AND EXISTS (SELECT 1 FROM supertag_v2_task_audience audience WHERE audience.task_id=a.task_id AND {})))",
+        crate::store::sees_owner_sql("audience.owner", "$4")
+    )
 }
 
 fn effect_request_digest(input: &RequestApprovalRequest) -> Result<String> {
@@ -192,7 +207,7 @@ pub(crate) async fn gate_effect_in(
         let owner = operator(&conversation_owner)?;
         if !operators.is_empty()
             && !operators.iter().any(|id| approver_is(id, owner))
-            && tag_owner_in(tx, &task.try_get::<String, _>("tag_id")?)
+            && tag_sponsor_in(tx, &task.try_get::<String, _>("tag_id")?)
                 .await?
                 .is_empty()
         {
@@ -320,8 +335,8 @@ impl Store {
                 .ok_or_else(|| invalid("invalid approval cursor"))?
         };
         let mut tx = self.pool.begin().await?;
-        let owner = crate::store::sees_owner_sql("audience.owner", "$4");
-        let rows = sqlx::query(&format!("{VIEW} WHERE a.requested_order>$1 AND ($2='' OR a.objective_id=$2) AND ($3='' OR a.task_id=$3) AND ((EXISTS (SELECT 1 FROM supertag_v2_tags tag WHERE tag.tag_id=a.tag_id AND tag.owner_user IS NOT NULL AND (substr(CAST($4 AS TEXT),1,9)='operator:' OR $4='user:'||tag.owner_user))) OR (EXISTS (SELECT 1 FROM supertag_v2_tags tag WHERE tag.tag_id=a.tag_id AND tag.owner_user IS NULL) AND EXISTS (SELECT 1 FROM supertag_v2_task_audience audience WHERE audience.task_id=a.task_id AND {owner}))) ORDER BY a.requested_order LIMIT 1001"))
+        let access = access_sql();
+        let rows = sqlx::query(&format!("{VIEW} WHERE a.requested_order>$1 AND ($2='' OR a.objective_id=$2) AND ($3='' OR a.task_id=$3) AND {access} ORDER BY a.requested_order LIMIT 1001"))
             .bind(after).bind(&input.objective_id).bind(&input.task_id).bind(principal).fetch_all(&mut *tx).await?;
         let limit = if input.limit == 0 {
             50
@@ -400,8 +415,8 @@ impl Store {
         if !access_in(&mut tx, principal, &value).await? {
             return Err(StoreError::NotFound("approval was not found".into()));
         }
-        let owner = tag_owner_in(&mut tx, &value.tag_id).await?;
-        if !eligible(&value, id, &format!("user:{owner}")) {
+        let sponsor = tag_sponsor_in(&mut tx, &value.tag_id).await?;
+        if !eligible(&value, id, &sponsor) {
             return Err(StoreError::PermissionDenied);
         }
         let receipt=sqlx::query("SELECT request_digest,approval_id FROM supertag_v2_approval_decisions WHERE principal=$1 AND operation_id=$2")
@@ -912,8 +927,8 @@ pub(crate) async fn pending_in(
     limit: usize,
 ) -> Result<Vec<InboxItem>> {
     operator(principal)?;
-    let owner = crate::store::sees_owner_sql("audience.owner", "$4");
-    let mut rows=sqlx::query(&format!("{VIEW} WHERE a.state=1 AND c.approval_id IS NULL AND a.requested_at_ms<=$1 AND a.requested_order<=$2 AND ($3='' OR a.objective_id=$3) AND ((EXISTS (SELECT 1 FROM supertag_v2_tags tag WHERE tag.tag_id=a.tag_id AND tag.owner_user IS NOT NULL AND (substr(CAST($4 AS TEXT),1,9)='operator:' OR $4='user:'||tag.owner_user))) OR (EXISTS (SELECT 1 FROM supertag_v2_tags tag WHERE tag.tag_id=a.tag_id AND tag.owner_user IS NULL) AND EXISTS (SELECT 1 FROM supertag_v2_task_audience audience WHERE audience.task_id=a.task_id AND {owner}))) AND NOT EXISTS (SELECT 1 FROM supertag_v2_objectives o WHERE o.objective_id=a.objective_id AND o.status IN (5,6)) AND EXISTS (SELECT 1 FROM supertag_v2_tasks t WHERE t.task_id=a.task_id AND t.attempt_id=a.attempt_id AND ((t.state=2 AND t.lease_expires_at_ms>$1) OR (t.state=3 AND EXISTS (SELECT 1 FROM supertag_v2_approval_waits w JOIN supertag_v2_approval_wait_requests r ON r.task_id=w.task_id WHERE r.approval_id=a.approval_id AND w.continuation_task_id IS NULL) AND NOT EXISTS (SELECT 1 FROM supertag_v2_tasks newer WHERE newer.tag_id=t.tag_id AND newer.session_id=t.session_id AND newer.accepted_order>t.accepted_order AND NOT EXISTS (SELECT 1 FROM supertag_v2_objective_tasks administrative WHERE administrative.task_id=newer.task_id AND administrative.kind='notice'))))) ORDER BY a.requested_order LIMIT $5"))
+    let access = access_sql();
+    let mut rows=sqlx::query(&format!("{VIEW} WHERE a.state=1 AND c.approval_id IS NULL AND a.requested_at_ms<=$1 AND a.requested_order<=$2 AND ($3='' OR a.objective_id=$3) AND {access} AND NOT EXISTS (SELECT 1 FROM supertag_v2_objectives o WHERE o.objective_id=a.objective_id AND o.status IN (5,6)) AND EXISTS (SELECT 1 FROM supertag_v2_tasks t WHERE t.task_id=a.task_id AND t.attempt_id=a.attempt_id AND ((t.state=2 AND t.lease_expires_at_ms>$1) OR (t.state=3 AND EXISTS (SELECT 1 FROM supertag_v2_approval_waits w JOIN supertag_v2_approval_wait_requests r ON r.task_id=w.task_id WHERE r.approval_id=a.approval_id AND w.continuation_task_id IS NULL) AND NOT EXISTS (SELECT 1 FROM supertag_v2_tasks newer WHERE newer.tag_id=t.tag_id AND newer.session_id=t.session_id AND newer.accepted_order>t.accepted_order AND NOT EXISTS (SELECT 1 FROM supertag_v2_objective_tasks administrative WHERE administrative.task_id=newer.task_id AND administrative.kind='notice'))))) ORDER BY a.requested_order LIMIT $5"))
         .bind(as_of_ms).bind(upper_order).bind(objective_id).bind(principal).bind(limit.min(1001) as i64).fetch_all(&mut **tx).await?;
     rows.sort_by_key(|row| row.get::<i64, _>("requested_order"));
     rows.dedup_by(|a, b| a.get::<String, _>("approval_id") == b.get::<String, _>("approval_id"));
@@ -934,7 +949,7 @@ pub(crate) async fn pending_in(
             operator_eligible: eligible(
                 &value,
                 principal,
-                &format!("user:{}", tag_owner_in(tx, &value.tag_id).await?),
+                &tag_sponsor_in(tx, &value.tag_id).await?,
             ),
             actionable_since_ms: value.requested_at_ms,
             reason: value.summary.clone(),
@@ -1184,28 +1199,34 @@ mod eligibility_tests {
         }
     }
 
-    /// With no approvers named, any operator decides and no client does; a client decides only
-    /// when it is named by its full principal, and an operator only by its operator ID.
+    /// With no approvers named, any operator decides and no User does; a User decides only when
+    /// named by their full principal or as the Tag's Sponsor, and an operator only by its
+    /// operator ID. A Tag decides nothing, even one named like the Sponsor.
     #[test]
-    fn clients_decide_only_when_named() {
+    fn users_decide_only_when_named_or_as_the_sponsor() {
         let open = approval(&[]);
-        assert!(eligible(&open, "operator:local", "user:"));
-        assert!(eligible(&open, "operator:token:laptop", "user:"));
-        assert!(!eligible(&open, "user:alice", "user:"));
-        assert!(eligible(&open, "user:alice", "user:alice"));
-        assert!(!eligible(&open, "user:bob", "user:alice"));
+        assert!(eligible(&open, "operator:local", ""));
+        assert!(eligible(&open, "operator:token:laptop", ""));
+        assert!(!eligible(&open, "user:alice", ""));
+        assert!(eligible(&open, "user:alice", "alice"));
+        assert!(!eligible(&open, "user:bob", "alice"));
+        assert!(eligible(&open, "operator:local", "alice"));
         let named = approval(&["local", "user:alice"]);
-        assert!(eligible(&named, "operator:local", "user:"));
-        assert!(eligible(&named, "user:alice", "user:"));
-        assert!(!eligible(&named, "user:bob", "user:"));
-        assert!(eligible(&named, "user:bob", "user:bob"));
-        assert!(!eligible(&named, "operator:token:laptop", "user:"));
-        // A client name never matches an operator, nor an operator ID a client.
-        assert!(!eligible(&approval(&["alice"]), "user:alice", "user:"));
+        assert!(eligible(&named, "operator:local", ""));
+        assert!(eligible(&named, "user:alice", ""));
+        assert!(!eligible(&named, "user:bob", ""));
+        assert!(eligible(&named, "user:bob", "bob"));
+        assert!(!eligible(&named, "operator:token:laptop", ""));
+        // A User's name never matches an operator, nor an operator ID a User.
+        assert!(!eligible(&approval(&["alice"]), "user:alice", ""));
         assert!(!eligible(
             &approval(&["user:alice"]),
             "operator:user:alice",
-            "user:"
+            ""
         ));
+        for tag in ["tag:alice", "alice", "host:alice", "user:"] {
+            assert!(!eligible(&open, tag, "alice"), "{tag}");
+            assert!(!eligible(&approval(&["tag:alice"]), tag, ""), "{tag}");
+        }
     }
 }

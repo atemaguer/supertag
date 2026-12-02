@@ -132,6 +132,11 @@ class OperatorStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ResolveReplyRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReplyDelivery.FromString,
                 _registered_method=True)
+        self.GetOrganization = channel.unary_unary(
+                '/supertag.runtime.v2.Operator/GetOrganization',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetOrganizationRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Organization.FromString,
+                _registered_method=True)
 
 
 class OperatorServicer:
@@ -257,6 +262,15 @@ class OperatorServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetOrganization(self, request, context):
+        """The organization's directory: its people, its active Tags with the person accountable for
+        each, and its Teams. An operator reads all of it. A User reads themself, the Tags they may
+        talk to or sponsor, and the Teams made only of Tags they may talk to.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_OperatorServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -354,6 +368,11 @@ def add_OperatorServicer_to_server(servicer, server):
                     servicer.ResolveReply,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ResolveReplyRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReplyDelivery.SerializeToString,
+            ),
+            'GetOrganization': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetOrganization,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetOrganizationRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Organization.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -872,6 +891,33 @@ class Operator:
             '/supertag.runtime.v2.Operator/ResolveReply',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.ResolveReplyRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReplyDelivery.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetOrganization(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Operator/GetOrganization',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetOrganizationRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Organization.FromString,
             options,
             channel_credentials,
             insecure,

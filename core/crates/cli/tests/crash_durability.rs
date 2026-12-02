@@ -603,6 +603,7 @@ impl<'a> System<'a> {
                     memory: None,
                     start_rate: None,
                     volume: None,
+                    sponsor: None,
                 })?)
                 .await?;
             Ok(())

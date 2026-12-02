@@ -63,6 +63,20 @@ channels, and platforms. Unrelated conversations still remain separate Sessions.
 | Responsibilities | What it must achieve or maintain | Objectives it owns |
 | Way of working | How each Task executes | Execution settings (harness, models, efforts), Skills, and environment |
 
+## Who answers for a Tag
+
+Every Tag can have a **Sponsor**: the person accountable for it. When the Tag needs sign-off on a
+sensitive action, its Sponsor may give it. When the Tag has a question that no conversation
+answers, it asks its Sponsor.
+
+A **User** is a person admitted to the organization, and each gets a personal Tag when they
+join. A personal Tag is sponsored by its owner. An operator, one of the people who administer the
+organization, may name a User as the Sponsor of any other Tag. A Tag with no Sponsor answers to
+the operators.
+
+A Sponsor is always a person. No Tag sponsors another Tag, and no Tag approves another Tag's
+work. See [the organizational model](organization.md#people-in-the-organization).
+
 ## Where people can call on a Tag
 
 People mention the provider-facing `@SuperTag` identity. The channel, repository, chat, or team

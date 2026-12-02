@@ -104,7 +104,74 @@ pub(crate) fn tag_from_row(row: &AnyRow) -> Result<Tag> {
         owner: row
             .try_get::<Option<String>, _>("owner_user")?
             .unwrap_or_default(),
+        sponsor: row
+            .try_get::<Option<String>, _>("sponsor_user")?
+            .unwrap_or_default(),
     })
+}
+
+/// The Sponsor a Tag being written has: as requested, else as it was. A named Sponsor is a
+/// User who was not removed, and a personal Tag takes none, because its owner is its Sponsor.
+/// A new Sponsor takes over the questions the Tag still waits on; when the Sponsor is removed
+/// and none replaces them, those stay with the person the Tag asked, and with the operators.
+pub(crate) async fn sponsor_in(
+    tx: &mut Transaction<'_, Any>,
+    tag_id: &str,
+    requested: Option<String>,
+) -> Result<Option<String>> {
+    let current: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT owner_user,sponsor_user FROM supertag_v2_tags WHERE tag_id=$1")
+            .bind(tag_id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    let (owner, sponsor) = current.unwrap_or_default();
+    let Some(requested) = requested.filter(|requested| Some(requested) != sponsor.as_ref()) else {
+        return Ok(sponsor);
+    };
+    if requested.is_empty() {
+        return Ok(None);
+    }
+    name("Sponsor", &requested)?;
+    if let Some(owner) = owner {
+        return Err(StoreError::FailedPrecondition(format!(
+            "Tag {tag_id} is {owner}'s personal Tag, so {owner} is its Sponsor"
+        )));
+    }
+    match crate::store::users::user_in(tx, &requested).await? {
+        None => Err(StoreError::NotFound(format!(
+            "User {requested} was not found"
+        ))),
+        Some(user) if user.removed_at_ms.is_some() => Err(StoreError::FailedPrecondition(format!(
+            "User {requested} was removed and cannot sponsor a Tag"
+        ))),
+        Some(_) => {
+            if let Some(former) = sponsor {
+                // The questions the Tag still waits on follow it to its new Sponsor.
+                sqlx::query("UPDATE supertag_v2_objective_questions SET recipient_user=$1 WHERE recipient_user=$2 AND answer_task_id IS NULL AND task_id IN (SELECT task_id FROM supertag_v2_tasks WHERE tag_id=$3)")
+                    .bind(&requested)
+                    .bind(former)
+                    .bind(tag_id)
+                    .execute(&mut **tx)
+                    .await?;
+            }
+            Ok(Some(requested))
+        }
+    }
+}
+
+/// The User accountable for a Tag: a personal Tag's owner, else the Sponsor an operator named.
+/// `None` when only operators answer for it.
+pub(crate) async fn effective_sponsor_in(
+    tx: &mut Transaction<'_, Any>,
+    tag_id: &str,
+) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar::<_, Option<String>>(
+        "SELECT COALESCE(owner_user,sponsor_user) FROM supertag_v2_tags WHERE tag_id=$1",
+    )
+    .bind(tag_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .flatten())
 }
 
 /// Whether a Tag being written is the lead: as requested, else as it was. Refuses a second
@@ -200,6 +267,10 @@ impl Store {
                 .volume
                 .as_ref()
                 .is_some_and(|volume| volume != &current.volume)
+            || input
+                .sponsor
+                .as_ref()
+                .is_some_and(|sponsor| sponsor != &current.sponsor)
         {
             return Err(StoreError::PermissionDenied);
         }
@@ -211,6 +282,7 @@ impl Store {
         input.memory = Some(current.memory);
         input.start_rate = current.start_rate;
         input.volume = Some(current.volume);
+        input.sponsor = None;
         let tag = Self::put_tag_in(&mut tx, input).await?;
         tx.commit().await?;
         Ok(tag)

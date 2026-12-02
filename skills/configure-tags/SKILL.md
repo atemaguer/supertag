@@ -36,6 +36,12 @@ Tags its Auth Key names. `supertag placement runs-on TAG LABEL...` keeps a Tag o
 labels. `supertag tag retire TAG` retires a Tag and keeps its history; `--dry-run` shows what
 retirement would detach.
 
+A Tag can name a Sponsor, the User accountable for it: `tag put TAG --sponsor USER` or a
+manifest's `spec.sponsor`, and `--sponsor none` removes it. The Sponsor may decide the Tag's
+approval requests, beside the operators and named approvers, and receives the questions the Tag
+asks from its inbox Session. A personal Tag's owner is already its Sponsor, so it refuses the
+flag. `supertag get org` prints who answers for each Tag, and each Team's members.
+
 One Tag may be the Control Plane's lead Tag, the default Tag `supertag init` creates, which the
 desktop app shows first. `tag put TAG --lead` or a manifest's `spec.lead: true`
 makes a Tag the lead; the Control Plane refuses a second lead and names the current one, so clear

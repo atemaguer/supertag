@@ -32,6 +32,10 @@ service Operator {
   rpc GetReplyDelivery(GetReplyDeliveryRequest) returns (ReplyDelivery);
   rpc ListReplyDeliveries(ListReplyDeliveriesRequest) returns (ListReplyDeliveriesResponse);
   rpc ResolveReply(ResolveReplyRequest) returns (ReplyDelivery);
+  // The organization's directory: its people, its active Tags with the person accountable for
+  // each, and its Teams. An operator reads all of it. A User reads themself, the Tags they may
+  // talk to or sponsor, and the Teams made only of Tags they may talk to.
+  rpc GetOrganization(GetOrganizationRequest) returns (Organization);
 }
 
 // An operator or client has one conversation with each Tag it may talk to, and reads and sends
@@ -492,7 +496,7 @@ message AskQuestionRequest {
 }
 
 message AttemptCapabilities {
-  // Existing ask tool: an Objective question or a personal Tag question to its owner.
+  // Existing ask tool: an Objective question, or a Tag's question to its Sponsor.
   bool may_ask_objective_question = 1;
   bool may_use_workstream = 2;
   bool may_read_mailbox = 3;
@@ -1866,6 +1870,10 @@ message PutTagRequest {
   // its Tasks, written by the capturing host directly. A capture fails when its copy cannot be
   // written. Omitted keeps the current value; empty removes it. A new Tag has none.
   optional string volume = 7100;
+  // The Tag's Sponsor: the User accountable for it, who may decide its approval requests and
+  // receives its questions. Only an operator sets it. Omitted keeps the current value; empty
+  // removes it. Refused for a personal Tag, whose owner is its Sponsor. A new Tag has none.
+  optional string sponsor = 7500;
 }
 
 // A cap on how often a Tag's Task Attempts start: at most `starts` in any `per_ms` window. A
@@ -1917,6 +1925,48 @@ message Tag {
   repeated IdleObjective idle_objectives = 7300;
   // A personal Tag: the User who owns it. Empty for a shared Tag, which operators direct.
   string owner = 7400;
+  // A shared Tag's Sponsor: the User accountable for it (see PutTagRequest.sponsor). Empty for
+  // a personal Tag, whose owner is its Sponsor, and for a Tag only operators answer for.
+  string sponsor = 7500;
+}
+
+message GetOrganizationRequest {}
+
+// The organization as one directory. Every list is in ID or name order.
+message Organization {
+  // The Users who were not removed. A User's own read holds only that User.
+  repeated OrganizationUser users = 1;
+  // The Tags that were not retired, which the caller may see.
+  repeated OrganizationTag tags = 2;
+  // The Teams the caller may see.
+  repeated OrganizationTeam teams = 3;
+  // True when the organization has more Users, Tags or Teams than one read returns (5,000 of
+  // each).
+  bool truncated = 4;
+}
+
+message OrganizationUser {
+  string name = 1;
+  string display_name = 2;
+}
+
+message OrganizationTag {
+  string tag_id = 1;
+  string name = 2;
+  // The Tag's active Roles, by ID.
+  repeated string role_ids = 3;
+  // A personal Tag: the User who owns it, who is its Sponsor.
+  string owner = 4;
+  // The User accountable for the Tag: its owner if it is personal, else the Sponsor an
+  // operator named. Empty when only operators answer for it.
+  string sponsor = 5;
+  bool lead = 6;
+}
+
+message OrganizationTeam {
+  string team_id = 1;
+  string name = 2;
+  repeated string member_tag_ids = 3;
 }
 
 // A working Objective whose owner's last turn left nothing running and asked nothing.

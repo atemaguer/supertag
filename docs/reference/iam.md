@@ -102,8 +102,9 @@ its Roles. The result follows three rules, in order:
 3. Otherwise the grant allows the action.
 
 The approvers of a request are the union of the approvers of the sets that require it.
-The owner of a personal Tag may also decide that Tag’s requests, including publication and MCP
-actions, from any of their devices. Other Users cannot see or decide those requests. Operators
+A Tag's [Sponsor](resource-model.md#sponsors), the person accountable for it, may also decide
+that Tag's requests, including publication and MCP actions, from any of their devices. A personal
+Tag's owner is its Sponsor, and an operator may name a Sponsor for any other Tag. Operators
 retain their approval access.
 
 ### Approvers
@@ -112,12 +113,24 @@ retain their approval access.
 | --- | --- |
 | `operator:<operatorId>` | That operator, authenticated to the Control Plane's operator RPCs |
 | `user:<name>` | That [User](resource-model.md#users), from any of their devices. For actions their Permission Sets allow, including MCP and publication |
+| The Tag's Sponsor, never listed | The User accountable for the Tag, for every request of that Tag, whatever `approvers` lists |
 
 A Permission Set that names a Tag (`tag:<id>`) as an approver is refused: approval is a person's
 check on a Tag's work, so no Tag decides one.
 
-Without `approvers`, any authorized operator decides, and no client does. Listing operators
-restricts the decision to them. A gate must name at least one operator: a gated MCP tool call
+Without `approvers`, any authorized operator decides, and so does the Tag's Sponsor; no other
+User does. Listing operators restricts the operators who decide to them.
+
+Who sees a request follows who may be asked to decide it:
+
+| Tag | Who sees its requests |
+| --- | --- |
+| A personal Tag | Its owner and the operators. Other Users do not |
+| A Tag with a named Sponsor | The Sponsor, the operators, and whoever sees the Task that asked |
+| A Tag with no Sponsor | The operators, and whoever sees the Task that asked |
+
+A request from a person's private conversation is refused when its `approvers` omit that person
+and the Tag has no Sponsor. A gate must name at least one operator: a gated MCP tool call
 whose approvers name none is denied, a gated Workspace pull request accepts only operator
 approvers, and a gated runtime action whose approvers name none is not admitted.
 
