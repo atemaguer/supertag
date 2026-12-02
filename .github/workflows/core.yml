@@ -37,16 +37,16 @@ permissions:
   contents: read
 
 jobs:
-  # The workspace's test binaries split across four jobs by recorded run time
+  # The workspace's test binaries split across six jobs by recorded run time
   # (scripts/core-test-shard.mjs). Shard 1 also lints, runs the doc tests, and checks the
   # supertag-ai package, so it takes fewer tests.
   runtime:
-    name: runtime (${{ matrix.shard }}/4)
+    name: runtime (${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     services:
       postgres:
         image: postgres:17-alpine
@@ -72,6 +72,10 @@ jobs:
       # it makes inside bubblewrap's ("nested userns is capability-restricted"), so its test runs
       # only where the sandbox starts and otherwise reports the skip.
       SUPERTAG_RUST_TEST_REQUIRE: postgres,node,agents-python,tui,codex-sandbox
+      # Line tables keep file and line in backtraces while cutting the link time of ~200 test
+      # binaries that every shard builds.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
       # Restores the registry and third-party dependency builds; workspace crates are never cached.
@@ -140,7 +144,7 @@ jobs:
           # Split-process tests run as NAME::sqlite and NAME::postgres; each PostgreSQL case
           # creates and drops its own database through the URL file.
           # replicas_runtime runs three Control Plane processes on one PostgreSQL database.
-          node ../scripts/core-test-shard.mjs ${{ matrix.shard }} 4 -- --include-ignored \
+          node ../scripts/core-test-shard.mjs ${{ matrix.shard }} 6 -- --include-ignored \
             --skip installed_native_sign_in_steers_one_turn_and_resumes_its_checkpoint \
             --skip installed_native_objective_question_and_pinned_tool_resume
       - name: Verify the supertag-ai package against the native Control Plane and Worker Host

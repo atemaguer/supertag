@@ -16,44 +16,56 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// Seconds per test binary in the unsharded runtime job (Core run 43848147359, SQLite and
-// PostgreSQL cases together). Binaries not listed count as DEFAULT_SECONDS. Refresh when a
-// shard runs much longer than the others.
+// Seconds per test binary in Core run 46805118107 (SQLite and PostgreSQL cases together),
+// measured from each shard's log. Binaries not listed count as DEFAULT_SECONDS. Each run prints
+// every binary's time ("took Ns"), so refresh this when a shard runs much longer than the others.
+// crash_durability is an estimate: its PostgreSQL cases moved to the durable crash lane.
 const RECORDED_SECONDS = {
-  transport_runtime: 246,
-  cursor_runtime: 144,
-  crash_durability: 87,
-  placement_runtime: 74,
-  memory_eval_runtime: 70,
-  tunnel_runtime: 67,
-  split_runtime: 50,
-  replicas_runtime: 46,
-  language_runtime: 45,
-  approvals_contract: 42,
-  github_workspace_runtime: 42,
-  tag_sessions_contract: 40,
+  cursor_runtime: 285,
+  transport_runtime: 253,
+  crash_durability: 100,
+  language_runtime: 99,
+  placement_runtime: 81,
+  memory_eval_runtime: 73,
+  split_runtime: 66,
+  tag_sessions_contract: 62,
+  local_services: 57,
+  large_repositories: 54,
+  replicas_runtime: 51,
+  supertag_worker_host: 40,
+  workspace_mount_runtime: 40,
   native_codex: 39,
-  workspace_mount_runtime: 37,
-  host_readiness_runtime: 32,
-  supertag_worker_host: 25,
-  operator_runtime: 24,
-  local_services: 21,
-  supertag_control_plane: 21,
-  opencode_runtime: 20,
-  workspace_runtime: 11,
-  slack_threads: 11,
-  slack_socket_runtime: 11,
+  supertag_control_plane: 35,
+  uncertain_turn_runtime: 33,
+  host_readiness_runtime: 33,
+  opencode_runtime: 28,
+  deploy_runtime: 24,
+  placement_contract: 23,
+  tunnel_runtime: 21,
+  slack_threads: 20,
+  workspace_runtime: 18,
+  operator_runtime: 16,
+  host_workspaces_runtime: 15,
+  session_branch_runtime: 13,
+  example_organizations: 13,
+  artifact_volume_runtime: 13,
+  data_endpoint_runtime: 12,
+  git_delivery_runtime: 11,
+  microsoft_teams_runtime: 11,
+  lifecycle_runtime: 11,
+  work_sessions_runtime: 10,
   supertag_gateway: 10,
-  work_sessions_runtime: 8,
-  host_workspaces_runtime: 8,
-  linear_runtime: 8,
-  placement_contract: 7,
-  objective_overview_contract: 7,
-  session_branch_runtime: 6,
-  teams_runtime: 6,
-  coordination_runtime: 6,
-  supertag_api: 6,
+  lark_runtime: 9,
+  slack_socket_runtime: 9,
+  linear_runtime: 9,
+  claim_wait_contract: 9,
+  message_runtime: 9,
+  teams_runtime: 9,
 };
+// Cases a binary skips here because another job runs them: the durable crash lane
+// (scripts/durable-postgres-crash-lane.sh) runs crash_durability's PostgreSQL cases against a
+// PostgreSQL with production durability settings.
+const SKIPPED = { crash_durability: ["postgres::"] };
 const DEFAULT_SECONDS = 2;
 
 const separator = process.argv.indexOf("--");
@@ -124,6 +136,7 @@ for (const line of build.stdout.split("\n")) {
     continue;
   const name = message.target.name.replaceAll("-", "_");
   binaries.push({
+    name,
     label: `${message.target.kind.join(",")} ${message.target.name} (${message.manifest_path})`,
     executable: message.executable,
     directory: dirname(message.manifest_path),
@@ -157,11 +170,14 @@ for (const binary of mine) {
     continue;
   }
   console.log(`\n     Running ${binary.label}`);
-  const run = spawnSync(binary.executable, testArgs, {
+  const skips = (SKIPPED[binary.name] ?? []).flatMap((filter) => ["--skip", filter]);
+  const started = Date.now();
+  const run = spawnSync(binary.executable, [...testArgs, ...skips], {
     cwd: binary.directory,
     stdio: "inherit",
     env: { ...cargoEnv, ...process.env, CARGO_MANIFEST_DIR: binary.directory },
   });
+  console.log(`     ${binary.name} took ${Math.round((Date.now() - started) / 1000)}s`);
   if (run.status !== 0) failures.push(`${binary.label}: exit ${run.status ?? run.signal}`);
 }
 
