@@ -267,13 +267,50 @@ async fn postgres_template(admin: &mut PgConnection, options: &PgConnectOptions)
 /// Every per-case database name starts with this, then the owning test process's PID.
 const PREFIX: &str = "supertag_rust_process_";
 
+/// First key of the `pg_advisory_lock` pair that serializes drops of one database; the second
+/// is a hash of its name.
+const DROP_LOCK: i32 = 0x5354_4472;
+
 /// Drops `name` even while a service the body left running holds or reopens connections: new
 /// connections are refused first, then its backends are terminated and awaited, then `FORCE`
 /// drops it; a drop that still loses a race is retried.
+///
+/// Several cases, in this process or another, find the same abandoned database and drop it at
+/// once, so drops of one name take turns. PostgreSQL marks a database invalid while it is
+/// dropped, and answers `ALTER DATABASE` on an invalid one with a fatal error that closes the
+/// connection, which here is the admin connection the calling case goes on to use.
 pub async fn drop_database(admin: &mut PgConnection, name: &str) -> Result<()> {
-    let _ = admin
-        .execute(format!("ALTER DATABASE {name} ALLOW_CONNECTIONS false").as_str())
-        .await;
+    sqlx::query("SELECT pg_advisory_lock($1, hashtext($2))")
+        .bind(DROP_LOCK)
+        .bind(name)
+        .execute(&mut *admin)
+        .await?;
+    let dropped = drop_locked(admin, name).await;
+    sqlx::query("SELECT pg_advisory_unlock($1, hashtext($2))")
+        .bind(DROP_LOCK)
+        .bind(name)
+        .execute(&mut *admin)
+        .await?;
+    dropped
+}
+
+async fn drop_locked(admin: &mut PgConnection, name: &str) -> Result<()> {
+    // -2 marks a database a drop was interrupted in: it only accepts being dropped again.
+    let limit: Option<i32> =
+        sqlx::query_scalar("SELECT datconnlimit FROM pg_database WHERE datname = $1")
+            .bind(name)
+            .fetch_optional(&mut *admin)
+            .await?;
+    match limit {
+        // Another case dropped it while this one waited its turn.
+        None => return Ok(()),
+        Some(-2) => {}
+        Some(_) => {
+            let _ = admin
+                .execute(format!("ALTER DATABASE {name} ALLOW_CONNECTIONS false").as_str())
+                .await;
+        }
+    }
     // FORCE waits only five seconds for terminated backends to exit, which a backend of a
     // service the body left running can exceed on a loaded machine. Terminate them first and
     // wait for them to go, without a deadline that short.

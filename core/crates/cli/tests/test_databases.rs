@@ -120,6 +120,50 @@ async fn a_database_in_use_is_dropped() -> Result<()> {
     Ok(())
 }
 
+/// Two cases that find the same abandoned database both drop it, the second while the first's
+/// drop is under way, and both go on using their admin connections.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an isolated PostgreSQL server via SUPERTAG_RUST_TEST_POSTGRES_URL_FILE"]
+async fn two_cases_drop_the_same_abandoned_database() -> Result<()> {
+    let Some(path) = prerequisites::env("postgres", "SUPERTAG_RUST_TEST_POSTGRES_URL_FILE")? else {
+        return Ok(());
+    };
+    let url =
+        std::fs::read_to_string(&path).context("read SUPERTAG_RUST_TEST_POSTGRES_URL_FILE")?;
+    let options = PgConnectOptions::from_str(url.trim())?;
+    let mut first = PgConnection::connect_with(&options).await?;
+    let mut second = PgConnection::connect_with(&options).await?;
+    for round in 0..20 {
+        let name = format!(
+            "supertag_rust_process_{}_{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        );
+        first
+            .execute(format!("CREATE DATABASE {name} TEMPLATE template0").as_str())
+            .await?;
+        let (one, other) = tokio::join!(database::drop_database(&mut first, &name), async {
+            // A drop takes tens of milliseconds; start the second at different points in it.
+            tokio::time::sleep(std::time::Duration::from_millis(round % 10 * 3)).await;
+            database::drop_database(&mut second, &name).await
+        });
+        one.with_context(|| format!("round {round}, first drop"))?;
+        other.with_context(|| format!("round {round}, second drop"))?;
+        for admin in [&mut first, &mut second] {
+            let remaining: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM pg_database WHERE datname = $1")
+                    .bind(&name)
+                    .fetch_one(&mut *admin)
+                    .await
+                    .with_context(|| format!("round {round}, an admin connection was closed"))?;
+            assert_eq!(remaining, 0);
+        }
+    }
+    first.close().await?;
+    second.close().await?;
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "drops abandoned test databases on the server in SUPERTAG_RUST_TEST_POSTGRES_URL_FILE"]
 async fn drop_abandoned_postgres_test_databases() -> Result<()> {
