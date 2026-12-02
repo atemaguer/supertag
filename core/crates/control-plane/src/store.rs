@@ -112,7 +112,7 @@ pub struct Store {
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
-        const SCHEMA_VERSION: i64 = 134;
+        const SCHEMA_VERSION: i64 = 135;
         /// `pg_advisory_xact_lock` key that serializes schema checks and migrations.
         const SCHEMA_LOCK: i64 = 0x5375_7065_7254_6167;
         sqlx::any::install_default_drivers();
@@ -371,6 +371,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0132_remove_artifact_publications.sql"),
                 include_str!("../migrations/sqlite/0133_drop_unused_tables.sql"),
                 include_str!("../migrations/sqlite/0134_landing_check_failures.sql"),
+                include_str!("../migrations/sqlite/0135_progress_compaction.sql"),
             ]
         } else {
             [
@@ -510,6 +511,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0132_remove_artifact_publications.sql"),
                 include_str!("../migrations/postgresql/0133_drop_unused_tables.sql"),
                 include_str!("../migrations/postgresql/0134_landing_check_failures.sql"),
+                include_str!("../migrations/postgresql/0135_progress_compaction.sql"),
             ]
         };
         if version < SCHEMA_VERSION {
@@ -1979,7 +1981,64 @@ impl Store {
             }))
             .collect()
     }
+
+    /// Compacts the progress events of ended Tasks: each keeps only its latest
+    /// `progress.updated` event, since earlier ones replay plans it supersedes. Messages and
+    /// activity lines stay. Runs in batches, each its own write, until no ended Task has events
+    /// newer than its last compaction; returns how many events went.
+    pub async fn sweep_task_events(&self) -> Result<u64> {
+        let mut deleted = 0;
+        loop {
+            // Most passes find nothing: take the write lock only when there is work.
+            let mut read = self.pool.begin().await?;
+            let pending = !uncompacted_in(&mut read, 1).await?.is_empty();
+            read.commit().await?;
+            if !pending {
+                return Ok(deleted);
+            }
+            let (mut tx, _) = self.write().await?;
+            let tasks = uncompacted_in(&mut tx, COMPACTION_BATCH).await?;
+            for (task_id, next_sequence) in &tasks {
+                deleted += sqlx::query(
+                    "DELETE FROM supertag_v2_task_events WHERE task_id=$1 AND kind=$2 AND sequence<(
+                         SELECT MAX(l.sequence) FROM supertag_v2_task_events l WHERE l.task_id=$1 AND l.kind=$2)",
+                )
+                .bind(task_id)
+                .bind(supertag_protocol::v2::TaskEventKind::Progress as i64)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+                sqlx::query(
+                    "UPDATE supertag_v2_tasks SET progress_compacted_sequence=$1 WHERE task_id=$2",
+                )
+                .bind(next_sequence - 1)
+                .bind(task_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+            tx.commit().await?;
+            if (tasks.len() as i64) < COMPACTION_BATCH {
+                return Ok(deleted);
+            }
+        }
+    }
 }
+
+/// Up to `limit` Succeeded, Failed, or Cancelled Tasks with events newer than their last progress
+/// compaction. The states are literal so the query matches the partial index
+/// `supertag_v2_tasks_progress_uncompacted`.
+async fn uncompacted_in(tx: &mut Transaction<'_, Any>, limit: i64) -> Result<Vec<(String, i64)>> {
+    Ok(sqlx::query_as(
+        "SELECT task_id,next_sequence FROM supertag_v2_tasks
+         WHERE state IN (3, 4, 5) AND progress_compacted_sequence < next_sequence - 1 LIMIT $1",
+    )
+    .bind(limit)
+    .fetch_all(&mut **tx)
+    .await?)
+}
+
+/// The most Tasks one compaction write covers.
+const COMPACTION_BATCH: i64 = 200;
 
 pub(crate) async fn insert_task(
     transaction: &mut Transaction<'_, Any>,

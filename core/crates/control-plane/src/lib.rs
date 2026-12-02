@@ -231,6 +231,7 @@ impl ControlPlane {
         self.store.sweep_attention().await?;
         if self.slow_sweep_due() {
             self.store.sweep_checkpoints().await?;
+            self.store.sweep_task_events().await?;
             self.store.sweep_memory().await?;
             self.store.sweep_native_memory_objects().await?;
             self.store.sweep_event_receipts().await?;

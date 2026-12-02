@@ -86,6 +86,15 @@ A Worklet deletes a checkpoint file when a newer one replaces it, when the Contr
 longer names it (checked at start and every hour), and when it has not been written for 14 days.
 These periods are fixed; there is no setting.
 
+### Task events
+
+A running Task keeps every event it records: the Tag's messages, its activity lines, and each
+`progress.updated` plan. Once the Task succeeds, fails, or is cancelled, the next maintenance pass
+deletes all but its latest plan, which supersedes the earlier ones; messages and activity lines
+stay. `supertag task events` and `read_turn` then show that one plan, and event sequences keep
+their gaps. A Task Attempt that ends while its Task retries keeps its plans until the Task
+itself ends. There is no setting.
+
 The Gateway forwards client calls to the Control Plane, and a running Task Attempt's data calls
 under its Task Attempt credential when the Control Plane names it as the data endpoint
 (`SUPERTAG_DATA_ENDPOINT`; the local Gateway under `supertag up`). It never forwards a Worker

@@ -590,7 +590,8 @@ portfolio is state, not instructions. Its Objectives are bounded to about 3,800 
 - `read_session` returns finished turns of the Tag, each with its request (up to 2,000 characters)
   and result (up to 4,000). Pass a page's `nextBefore` as `before` for the page before it.
 - `read_turn` returns one finished turn's events, each with its sequence, its kind (`message`,
-  `activity`, or `progress`), and its text (up to 4,000 characters). It reads turns of the same
+  `activity`, or `progress`), and its text (up to 4,000 characters). A finished turn keeps only
+  its latest plan ([Task events](control-plane.md#task-events)). It reads turns of the same
   Sessions `read_session` does, the turn's own Session included. Pass a page's `nextAfter` as
   `after` for the next page. Take a `taskId` from `read_session`, `search_sessions`, or the
   Session's recap.

@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+- A finished Task keeps only its latest progress plan: the Control Plane's maintenance pass deletes the earlier `progress.updated` events, so the database no longer grows with every plan update. Messages and activity lines stay.
+
 ## [0.3.20] - 2026-12-02
 
 ### Changed
