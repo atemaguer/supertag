@@ -77,6 +77,10 @@ Adding a Tag associates it with one stable surface-account scope. A scope can ha
 enabled Tag, so every request has one clear destination. The Control Plane stores that association
 as part of the Tag's configured locations rather than exposing another resource.
 
+The answer shows which Tag spoke where the provider lets one app post under more than one name.
+In Slack, each reply appears under the Tag's ID. On the other collaboration surfaces, replies
+appear under the one connected account, and the location tells people which Tag answered.
+
 ## Where a Tag appears is separate from what it can do
 
 Adding a Tag to a location does not give it general access to everything there. When someone sends

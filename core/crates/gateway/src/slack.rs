@@ -8,7 +8,7 @@ mod socket;
 
 use std::{
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, atomic::AtomicU8},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -80,6 +80,8 @@ struct Connector {
     journal: Journal,
     progress: ReplyProgressClient<ProtocolChannel>,
     progress_journal: Journal,
+    /// Whether Slack lets this app post under the Tag's name; see [`delivery::Authorship`].
+    authorship: AtomicU8,
 }
 
 impl Slack {
@@ -160,6 +162,7 @@ impl Slack {
             post_message: POST_MESSAGE.parse()?,
             test_api: false,
             journal,
+            authorship: AtomicU8::new(delivery::Authorship::Untested as u8),
         })))
     }
 

@@ -1898,6 +1898,7 @@ async fn signed_slack_event_and_reply_receipt_survive_gateway_restart_without_re
                 "channel": SLACK_CHANNEL, "thread_ts": SLACK_THREAD,
                 "text": "Got it. I’m looking into this now.",
                 "unfurl_links": false, "unfurl_media": false, "mrkdwn": true,
+                "username": "slack-engineer",
             })
         );
     }
@@ -2182,6 +2183,10 @@ async fn exercise_slack_reply_streaming(database: &str, directory: &Path) -> Res
             "unfurl_links": false, "unfurl_media": false, "mrkdwn": true,
         });
         body[target.0] = target.1.into();
+        // A new message carries the Tag's name; an edit keeps the name it was posted under.
+        if target.0 == "thread_ts" {
+            body["username"] = "slack-engineer".into();
+        }
         (method.to_owned(), body)
     };
     let observed = |requests: &[MockSlackRequest]| {
@@ -3390,6 +3395,10 @@ async fn native_codex_plan_replaces_the_slack_acknowledgement_in_place(
             "unfurl_links": false, "unfurl_media": false, "mrkdwn": true,
         });
         body[target.0] = target.1.into();
+        // A new message carries the Tag's name; an edit keeps the name it was posted under.
+        if target.0 == "thread_ts" {
+            body["username"] = "slack-engineer".into();
+        }
         body
     };
     assert_eq!(

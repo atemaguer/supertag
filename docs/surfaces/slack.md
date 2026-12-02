@@ -18,9 +18,11 @@ Open [Slack API Apps](https://api.slack.com/apps) and create an app from a manif
 [`slack-app-manifest.yaml`](slack-app-manifest.yaml), which turns on Socket Mode, and install the
 app to the workspace.
 
-The manifest grants `app_mentions:read`, `channels:history`, and `chat:write`, and subscribes to
-`app_mention` and `message.channels`. The history scope lets Slack deliver ordinary thread replies
-to the app. It does not give the Tag's agent Slack history.
+The manifest grants `app_mentions:read`, `channels:history`, `chat:write`, and
+`chat:write.customize`, and subscribes to `app_mention` and `message.channels`. The history scope
+lets Slack deliver ordinary thread replies to the app. It does not give the Tag's agent Slack
+history. The customize scope lets each reply appear under its Tag's name; see
+[Who the reply comes from](#who-the-reply-comes-from).
 
 Copy the **Bot User OAuth Token** (`xoxb-…`) from **OAuth & Permissions**. Under **Basic
 Information**, generate an **App-Level Token** with the `connections:write` scope and copy it
@@ -67,7 +69,7 @@ The local Gateway serves one location per Surface Account; remove a location wit
 
 ## Check that it worked
 
-Mention `@SuperTag` in the channel. The Tag replies in a thread. Later replies in the thread
+Mention `@SuperTag` in the channel. The Tag replies in a thread, under its own ID. Later replies in the thread
 continue the same **Session**, one thread of the Tag's work, without another mention.
 
 The Tag posts "Got it" when it starts on your message, edits that message as it works, and
@@ -83,6 +85,30 @@ you   also the flaky cursor test
 you   and post the fix as a PR if it's small
 lead  (the same message becomes the answer to all three)
 ```
+
+## Who the reply comes from
+
+People mention the app, `@SuperTag`, and the channel picks the Tag. The reply appears under the
+Tag's ID, such as `lead`, with the app's icon and Slack's app label. Two Tags in two channels then
+look like two colleagues, not one bot.
+
+Slack allows this only for an app with the `chat:write.customize` scope. Without it nothing
+breaks: every reply appears under the app's name, `SuperTag`.
+
+To add the scope to an app you installed earlier:
+
+1. Open the app at [Slack API Apps](https://api.slack.com/apps) and select **OAuth & Permissions**.
+2. Under **Bot Token Scopes**, add `chat:write.customize`.
+3. Select **Reinstall to Workspace** and approve.
+
+A reinstall keeps the same bot token, so you don't enroll the account again or restart the
+Gateway. If Slack shows a new token, run `supertag setup surface slack` again. The Gateway reads
+the granted scopes from Slack's answers. The first message it posts after the reinstall may still
+appear as the app; the ones after it carry the Tag's ID.
+
+A message keeps the name it was posted under. The Tag still edits its "Got it" message in place,
+and an answer that replaces a message posted before the reinstall keeps the app's name. Inbox
+notifications always come from the app.
 
 ## Use a hosted Gateway
 
@@ -146,7 +172,9 @@ Use the [first-reply checklist](../guides/troubleshooting.md). For Slack, also c
 - Socket Mode is on for the app and the app-level token has `connections:write`; or, for HTTP
   events, the Request URL reaches the Gateway's listener and Slack shows it as verified;
 - the app is invited to the exact channel;
-- the app has the scopes and events listed in step 1.
+- the app has the scopes and events listed in step 1. If replies appear as `SuperTag` instead
+  of the Tag, the app lacks `chat:write.customize`; see
+  [Who the reply comes from](#who-the-reply-comes-from).
 
 ## Next
 
