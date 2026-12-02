@@ -9,6 +9,13 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Changed
+
+- The protocol version is `MAJOR.MINOR`; this release speaks 8.1. Releases with the same major
+  connect to each other, so this one works with 0.3.17 (8.0) Control Planes, Gateways, Worker
+  Hosts, and clients. `supertag version` shows the minor, and the SDKs can check for the minor a
+  call needs.
+
 ### Fixed
 
 - On Linux, `supertag down`, `supertag ps`, and `supertag status` no longer fail now and then with
