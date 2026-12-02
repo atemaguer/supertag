@@ -135,7 +135,8 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - name: Test the Rust runtime with SQLite and PostgreSQL
         env:
-          SUPERTAG_CORE_SHARD_HEAD_START: 150
+          # Shard 1's other work: about 180s of clippy and 190s of the package check (run 46809016863).
+          SUPERTAG_CORE_SHARD_HEAD_START: 370
         run: |
           umask 077
           export SUPERTAG_RUST_TEST_POSTGRES_URL_FILE="$RUNNER_TEMP/supertag-rust-postgres-url"
