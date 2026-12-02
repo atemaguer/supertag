@@ -371,7 +371,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0132_remove_artifact_publications.sql"),
                 include_str!("../migrations/sqlite/0133_drop_unused_tables.sql"),
                 include_str!("../migrations/sqlite/0134_landing_check_failures.sql"),
-                include_str!("../migrations/sqlite/0136_tag_sponsors.sql"),
+                include_str!("../migrations/sqlite/0135_tag_sponsors.sql"),
             ]
         } else {
             [
@@ -511,7 +511,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0132_remove_artifact_publications.sql"),
                 include_str!("../migrations/postgresql/0133_drop_unused_tables.sql"),
                 include_str!("../migrations/postgresql/0134_landing_check_failures.sql"),
-                include_str!("../migrations/postgresql/0136_tag_sponsors.sql"),
+                include_str!("../migrations/postgresql/0135_tag_sponsors.sql"),
             ]
         };
         if version < SCHEMA_VERSION {

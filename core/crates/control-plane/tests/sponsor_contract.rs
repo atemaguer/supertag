@@ -11,7 +11,7 @@ use supertag_control_plane::{AttemptAccess, HostAuthority, Store, StoreError};
 use supertag_protocol::v2::*;
 use uuid::Uuid;
 
-/// The schema version just before `0136_tag_sponsors`.
+/// The schema version just before `0135_tag_sponsors`.
 const PRIOR: u32 = 134;
 const OPERATOR: &str = "operator:local";
 

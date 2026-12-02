@@ -11,6 +11,12 @@ within the pre-1.0 compatibility policy described in
 
 ### Added
 
+- A Tag can have a Sponsor, the person accountable for it: `supertag tag put --sponsor NAME` or
+  `sponsor` in its manifest. The Sponsor may decide the Tag's approval requests and receives the
+  questions it asks from its inbox Session or a conversation, as a personal Tag's owner does.
+  Operators keep their rights, and `supertag user remove --transfer-to` moves sponsorships.
+- `supertag get org` prints the organization: each person with their personal Tag and the Tags
+  they sponsor, Tags with no Sponsor, and each Team's members.
 - A release commit that lands on `main` releases itself: **Release train** tags it, builds and
   attaches the release, publishes it, and runs the installer check and SDK publishes.
 - `updates: { verify: COMMAND }` in `supertag.yaml` installs each new release on its own once
