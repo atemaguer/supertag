@@ -15,8 +15,10 @@ import {
   Code,
   ConnectError,
   createGatewayClient,
+  PROTOCOL_MINOR,
   PROTOCOL_VERSIONS,
   PrincipalRole,
+  ProtocolMinorError,
   ProtocolMismatchError,
 } from "supertag-ai/gateway-client";
 import { openHarness, TaskState } from "supertag-ai/harness";
@@ -74,6 +76,7 @@ assert.throws(
 );
 assert.deepEqual([...PROTOCOL_VERSIONS], [8]);
 assert.ok(Object.isFrozen(PROTOCOL_VERSIONS));
+assert.equal(PROTOCOL_MINOR, 1);
 
 /** A loopback server that accepts connections and never answers them. */
 async function silentServer() {
@@ -114,7 +117,8 @@ try {
 
 /**
  * A cleartext HTTP/2 server that answers protocol negotiation as another SuperTag release:
- * `answer` is a NegotiateProtocolResponse, or a refusal message.
+ * `answer` is a NegotiateProtocolResponse, or a refusal message. Without `minor`, the answer has
+ * no `protocol_minor` field, as every release through 0.3.17 sends it.
  */
 async function negotiationServer(answer) {
   const server = createHttp2Server();
@@ -146,6 +150,7 @@ async function negotiationServer(answer) {
         0x22,
         build.length,
         ...build,
+        ...(answer.minor === undefined ? [] : [0x28, answer.minor]),
       ]);
       const frame = Buffer.alloc(5);
       frame.writeUInt32BE(message.length, 1);
@@ -203,7 +208,7 @@ for (const [answer, expected] of [
     assert.equal(error.endpoint, fake.url);
     assert.ok(
       error.rawMessage.startsWith(
-        `This client speaks SuperTag protocol 8, but the Gateway at ${fake.url} `,
+        `This client speaks SuperTag protocol 8.1, but the Gateway at ${fake.url} `,
       ),
       error.rawMessage,
     );
@@ -215,7 +220,61 @@ for (const [answer, expected] of [
     fake.close();
   }
 }
-console.log("Gateway client URL, token, connect timeout, and protocol mismatch checks passed.");
+// A 0.3.17 Gateway answers without a minor: this client connects, and both may use 8.0. A call
+// that needs a newer minor names both sides and which to upgrade.
+for (const [answer, expected] of [
+  [
+    { version: 8, versions: [8], build: "0.3.17" },
+    {
+      agreed: 0,
+      gateway: 0,
+      text: (url) =>
+        `This client (SuperTag 0.4.0) speaks SuperTag protocol 8.1, but the Gateway at ${url} runs SuperTag 0.3.17 (protocol 8.0), and this command needs protocol 8.1. Upgrade the Gateway.`,
+      required: 1,
+    },
+  ],
+  [
+    { version: 8, versions: [8], build: "0.4.2", minor: 3 },
+    {
+      agreed: 1,
+      gateway: 3,
+      text: (url) =>
+        `This client (SuperTag 0.4.0) speaks SuperTag protocol 8.1, but the Gateway at ${url} runs SuperTag 0.4.2 (protocol 8.3), and this command needs protocol 8.2. Upgrade this client.`,
+      required: 2,
+    },
+  ],
+]) {
+  const fake = await negotiationServer(answer);
+  const client = createGatewayClient({ url: fake.url, token, buildVersion: "0.4.0" });
+  try {
+    assert.equal(await client.negotiate(), 8);
+    assert.deepEqual(await client.negotiation(), {
+      protocolVersion: 8,
+      protocolMinor: expected.agreed,
+      gatewayProtocolMinor: expected.gateway,
+      gatewayBuild: answer.build,
+    });
+    assert.equal(
+      (await client.requireProtocolMinor(expected.agreed, "this command")).protocolMinor,
+      expected.agreed,
+    );
+    const error = await client.requireProtocolMinor(expected.required, "this command").then(
+      () => assert.fail("a call that needs a newer minor was allowed"),
+      (error) => error,
+    );
+    assert.ok(error instanceof ProtocolMinorError, String(error));
+    assert.ok(!(error instanceof ProtocolMismatchError));
+    assert.equal(error.code, Code.FailedPrecondition);
+    assert.equal(error.required, expected.required);
+    assert.equal(error.rawMessage, expected.text(fake.url));
+  } finally {
+    client.close();
+    fake.close();
+  }
+}
+console.log(
+  "Gateway client URL, token, connect timeout, protocol mismatch and minor checks passed.",
+);
 
 /**
  * A WebSocket listener that accepts the upgrade and then ends the tunnel as `ending` says: with a
@@ -390,6 +449,9 @@ async function verifyTunnels(
   const tunnel = createGatewayClient({ url: tunnelUrl, token });
   try {
     assert.deepEqual(await tunnel.negotiate(), 8);
+    const agreed = await tunnel.negotiation();
+    assert.equal(agreed.protocolMinor, PROTOCOL_MINOR);
+    assert.equal(agreed.gatewayProtocolMinor, PROTOCOL_MINOR);
     const watch = tunnel.events.watch({}, { timeoutMs: 10_000 })[Symbol.asyncIterator]();
     assert.equal((await watch.next()).value.update.case, "heartbeat");
     await watch.return?.();

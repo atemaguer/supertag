@@ -68,7 +68,7 @@ const tags = [tag("finch", { lead: true, workspace: { id: "site", ref: "main" } 
 const connected = (extra: Partial<SettingsConnection> = {}): SettingsConnection => ({
   gateway: { tags: async () => tags } as unknown as Gateway,
   origin: "https://team.example.com",
-  release: { build: "0.3.9", protocol: 7 },
+  release: { build: "0.3.9", protocol: 8, protocolMinor: 1 },
   tags,
   ...extra,
 });
@@ -137,8 +137,8 @@ it("opens with ⌘, on macOS and Ctrl+, elsewhere", () => {
 });
 
 it("names the page that waits: Updates for an update, About for another Gateway release", () => {
-  const same = { build: "0.3.9", protocol: 7 };
-  const other = { build: "0.3.3", protocol: 7 };
+  const same = { build: "0.3.9", protocol: 8, protocolMinor: 1 };
+  const other = { build: "0.3.3", protocol: 8, protocolMinor: 1 };
   expect(pendingPage({ state: "idle" }, "0.3.9", same)).toBeUndefined();
   expect(pendingPage({ state: "off" }, "0.3.9")).toBeUndefined();
   expect(pendingPage({ state: "ready", version: "0.4.0" }, "0.3.9", other)).toBe("updates");
@@ -306,12 +306,12 @@ it("checks for updates, and says so when a build has none", async () => {
 
 it("names the releases, and warns when the Gateway runs another", async () => {
   await show({ first: "about", connection: connected(), gateways: saved });
-  expect(dialog()?.textContent).toContain("Team · 0.3.9 · Protocol 7");
+  expect(dialog()?.textContent).toContain("Team · 0.3.9 · Protocol 8.1");
   expect(dialog()?.textContent).not.toContain("another release");
   act(() => root.unmount());
   root = createRoot(host);
   await show({
-    connection: connected({ release: { build: "0.3.3", protocol: 7 } }),
+    connection: connected({ release: { build: "0.3.3", protocol: 8, protocolMinor: 1 } }),
     gateways: saved,
   });
   // The gear is dotted, and opens the page that says why.
@@ -338,7 +338,9 @@ it("lists the saved Gateways, and connects, edits, adds and disconnects", async 
   };
   await show({ first: "gateways", ...props });
   expect(rows()).toEqual(["TeamConnected", "Lab"]);
-  expect(dialog()?.textContent).toContain("https://team.example.com · Release 0.3.9 · Protocol 7");
+  expect(dialog()?.textContent).toContain(
+    "https://team.example.com · Release 0.3.9 · Protocol 8.1",
+  );
   act(() => button("Connect to Lab")?.click());
   expect(onSelectGateway).toHaveBeenCalledWith("https://lab.example.com");
   act(() => button("Disconnect from Team")?.click());

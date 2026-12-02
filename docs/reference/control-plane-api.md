@@ -26,17 +26,22 @@ authenticates with its own credential.
 
 ### Negotiate a protocol version
 
-Every connection starts with `ProtocolNegotiation.Negotiate`, which carries no credential. Send
-your role, `SERVICE_ROLE_CLIENT` for an application, and the protocol versions you speak. Then
-send the selected version in the `x-supertag-protocol` metadata header on every other call. A
-call without it, or with a version the Control Plane does not speak, fails with
-`FAILED_PRECONDITION`. Only negotiation and the standard gRPC health service are exempt.
+Every connection starts with `ProtocolNegotiation.Negotiate`, which carries no credential. A
+protocol version is `MAJOR.MINOR`. Send your role, `SERVICE_ROLE_CLIENT` for an application, the
+protocol majors you speak in `protocol_versions`, and your minor of the newest one in
+`protocol_minor`. The answer names the selected major in `protocol_version` and the Control
+Plane's own minor in `protocol_minor`. Use the lower of the two minors. A peer that omits
+`protocol_minor` speaks minor 0. Then send the selected major in the `x-supertag-protocol`
+metadata header on every other call. A call without it, or with a major the Control Plane does
+not speak, fails with `FAILED_PRECONDITION`. Only negotiation and the standard gRPC health
+service are exempt.
 
 SuperTag 0.3.0 speaks protocol 2, 0.3.1 speaks protocol 5, 0.3.2 speaks protocol 6, and 0.3.3
-through 0.3.16 speak protocol 7. SuperTag 0.3.17 speaks protocol 8.
-Before 1.0, each release speaks only its own protocol version, so a client and a Control Plane from
-releases with different versions cannot connect. When you offer no version the Control Plane speaks, `Negotiate` fails
-with `FAILED_PRECONDITION` and a message of this form:
+through 0.3.16 speak protocol 7. SuperTag 0.3.17 speaks protocol 8.0, and the next release
+speaks 8.1. From the next release on, releases with the same major connect to each other.
+Before 1.0, each release speaks only its own major, so a client and a Control Plane from releases
+with different majors cannot connect. When you offer no major the Control Plane speaks,
+`Negotiate` fails with `FAILED_PRECONDITION` and a message of this form:
 
 ```text
 incompatible SuperTag protocol: this Control Plane (SuperTag 0.3.0) speaks protocol versions [2],
@@ -45,8 +50,8 @@ both services
 ```
 
 The part `(SuperTag BUILD) speaks protocol versions [V, ...]` names the Control Plane's release and
-versions, and every release keeps that form. The CLI, desktop app, and Worklets
-read it to show which release to upgrade, for example: `This app speaks SuperTag protocol 5, but
+majors, and every release keeps that form. The CLI, desktop app, and Worklets
+read it to show which release to upgrade, for example: `This app speaks SuperTag protocol 8.1, but
 the Control Plane at http://127.0.0.1:3434 runs SuperTag 0.3.0 (protocol 2). Upgrade the Control
 Plane.`
 
@@ -129,9 +134,10 @@ Generated bindings for TypeScript and Python are checked in;
 exposes messages and gRPC stubs.
 
 ```text
-1. Negotiate(role: SERVICE_ROLE_CLIENT, protocol_versions: [...])  → protocol_version
+1. Negotiate(role: SERVICE_ROLE_CLIENT, protocol_versions: [8], protocol_minor: 1)
+     → protocol_version: 8, protocol_minor: <the Control Plane's minor>
 2. Operator.SubmitTask(tag_id: "lead", session_id: "triage", operation_id: "...", prompt: "...")
-     metadata: authorization: Bearer stop_..., x-supertag-protocol: <version>
+     metadata: authorization: Bearer stop_..., x-supertag-protocol: 8
 3. OperatorEvents.Watch(...)  → change notices until the Task finishes
 ```
 

@@ -59,7 +59,7 @@ pub(crate) async fn register(
         )
         .await
         {
-            Ok(version) => version,
+            Ok(negotiated) => negotiated.version().major,
             Err(NegotiationError::Unavailable(status)) => {
                 log_failure(
                     &mut logged_failures,

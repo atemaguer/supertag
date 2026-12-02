@@ -5,7 +5,7 @@
 
 use anyhow::{Context, Result};
 use supertag_protocol::{
-    negotiation::{PROTOCOL_VERSIONS, ProtocolChannel, bind, build_version},
+    negotiation::{PROTOCOL_MINOR, PROTOCOL_VERSIONS, ProtocolChannel, bind, build_version},
     v2::{
         NegotiateProtocolRequest, ServiceRole,
         protocol_negotiation_client::ProtocolNegotiationClient,
@@ -23,6 +23,7 @@ pub async fn negotiated(channel: Channel) -> Result<ProtocolChannel> {
     let offer = |role: ServiceRole| NegotiateProtocolRequest {
         role: role as i32,
         protocol_versions: PROTOCOL_VERSIONS.to_vec(),
+        protocol_minor: PROTOCOL_MINOR,
         build_version: build_version().into(),
     };
     let answer = match client.negotiate(offer(ServiceRole::Client)).await {

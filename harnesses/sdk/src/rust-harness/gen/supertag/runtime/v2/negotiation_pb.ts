@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file supertag/runtime/v2/negotiation.proto.
  */
 export const file_supertag_runtime_v2_negotiation: GenFile = /*@__PURE__*/
-  fileDesc("CiVzdXBlcnRhZy9ydW50aW1lL3YyL25lZ290aWF0aW9uLnByb3RvEhNzdXBlcnRhZy5ydW50aW1lLnYyInwKGE5lZ290aWF0ZVByb3RvY29sUmVxdWVzdBIuCgRyb2xlGAEgASgOMiAuc3VwZXJ0YWcucnVudGltZS52Mi5TZXJ2aWNlUm9sZRIZChFwcm90b2NvbF92ZXJzaW9ucxgCIAMoDRIVCg1idWlsZF92ZXJzaW9uGAMgASgJIpcBChlOZWdvdGlhdGVQcm90b2NvbFJlc3BvbnNlEi4KBHJvbGUYASABKA4yIC5zdXBlcnRhZy5ydW50aW1lLnYyLlNlcnZpY2VSb2xlEhgKEHByb3RvY29sX3ZlcnNpb24YAiABKA0SGQoRcHJvdG9jb2xfdmVyc2lvbnMYAyADKA0SFQoNYnVpbGRfdmVyc2lvbhgEIAEoCSqcAQoLU2VydmljZVJvbGUSHAoYU0VSVklDRV9ST0xFX1VOU1BFQ0lGSUVEEAASHgoaU0VSVklDRV9ST0xFX0NPTlRST0xfUExBTkUQARIYChRTRVJWSUNFX1JPTEVfR0FURVdBWRACEhwKGFNFUlZJQ0VfUk9MRV9XT1JLRVJfSE9TVBADEhcKE1NFUlZJQ0VfUk9MRV9DTElFTlQQBDKBAQoTUHJvdG9jb2xOZWdvdGlhdGlvbhJqCglOZWdvdGlhdGUSLS5zdXBlcnRhZy5ydW50aW1lLnYyLk5lZ290aWF0ZVByb3RvY29sUmVxdWVzdBouLnN1cGVydGFnLnJ1bnRpbWUudjIuTmVnb3RpYXRlUHJvdG9jb2xSZXNwb25zZWIGcHJvdG8z");
+  fileDesc("CiVzdXBlcnRhZy9ydW50aW1lL3YyL25lZ290aWF0aW9uLnByb3RvEhNzdXBlcnRhZy5ydW50aW1lLnYyIpQBChhOZWdvdGlhdGVQcm90b2NvbFJlcXVlc3QSLgoEcm9sZRgBIAEoDjIgLnN1cGVydGFnLnJ1bnRpbWUudjIuU2VydmljZVJvbGUSGQoRcHJvdG9jb2xfdmVyc2lvbnMYAiADKA0SFQoNYnVpbGRfdmVyc2lvbhgDIAEoCRIWCg5wcm90b2NvbF9taW5vchgEIAEoDSKvAQoZTmVnb3RpYXRlUHJvdG9jb2xSZXNwb25zZRIuCgRyb2xlGAEgASgOMiAuc3VwZXJ0YWcucnVudGltZS52Mi5TZXJ2aWNlUm9sZRIYChBwcm90b2NvbF92ZXJzaW9uGAIgASgNEhkKEXByb3RvY29sX3ZlcnNpb25zGAMgAygNEhUKDWJ1aWxkX3ZlcnNpb24YBCABKAkSFgoOcHJvdG9jb2xfbWlub3IYBSABKA0qnAEKC1NlcnZpY2VSb2xlEhwKGFNFUlZJQ0VfUk9MRV9VTlNQRUNJRklFRBAAEh4KGlNFUlZJQ0VfUk9MRV9DT05UUk9MX1BMQU5FEAESGAoUU0VSVklDRV9ST0xFX0dBVEVXQVkQAhIcChhTRVJWSUNFX1JPTEVfV09SS0VSX0hPU1QQAxIXChNTRVJWSUNFX1JPTEVfQ0xJRU5UEAQygQEKE1Byb3RvY29sTmVnb3RpYXRpb24SagoJTmVnb3RpYXRlEi0uc3VwZXJ0YWcucnVudGltZS52Mi5OZWdvdGlhdGVQcm90b2NvbFJlcXVlc3QaLi5zdXBlcnRhZy5ydW50aW1lLnYyLk5lZ290aWF0ZVByb3RvY29sUmVzcG9uc2ViBnByb3RvMw");
 
 /**
  * @generated from message supertag.runtime.v2.NegotiateProtocolRequest
@@ -24,7 +24,7 @@ export type NegotiateProtocolRequest = Message<"supertag.runtime.v2.NegotiatePro
   role: ServiceRole;
 
   /**
-   * Every protocol version the connecting service can speak.
+   * Every protocol major the connecting service can speak.
    *
    * @generated from field: repeated uint32 protocol_versions = 2;
    */
@@ -36,6 +36,14 @@ export type NegotiateProtocolRequest = Message<"supertag.runtime.v2.NegotiatePro
    * @generated from field: string build_version = 3;
    */
   buildVersion: string;
+
+  /**
+   * The connecting service's minor of its newest major. A service from a
+   * release before minors existed omits it, which reads as 0.
+   *
+   * @generated from field: uint32 protocol_minor = 4;
+   */
+  protocolMinor: number;
 };
 
 /**
@@ -57,14 +65,14 @@ export type NegotiateProtocolResponse = Message<"supertag.runtime.v2.NegotiatePr
   role: ServiceRole;
 
   /**
-   * The highest protocol version both services speak.
+   * The highest protocol major both services speak.
    *
    * @generated from field: uint32 protocol_version = 2;
    */
   protocolVersion: number;
 
   /**
-   * Every protocol version the answering service can speak.
+   * Every protocol major the answering service can speak.
    *
    * @generated from field: repeated uint32 protocol_versions = 3;
    */
@@ -74,6 +82,15 @@ export type NegotiateProtocolResponse = Message<"supertag.runtime.v2.NegotiatePr
    * @generated from field: string build_version = 4;
    */
   buildVersion: string;
+
+  /**
+   * The answering service's own minor of its newest major, not the lower of
+   * the two: each side takes the lower itself. A service from a release before
+   * minors existed omits it, which reads as 0.
+   *
+   * @generated from field: uint32 protocol_minor = 5;
+   */
+  protocolMinor: number;
 };
 
 /**
@@ -128,7 +145,12 @@ export const ServiceRoleSchema: GenEnum<ServiceRole> = /*@__PURE__*/
  * before it can register, claim, forward work, or make an operator call. The
  * exchange carries no credentials.
  *
- * After negotiating, the client sends the selected version in the
+ * A protocol version is MAJOR.MINOR. `protocol_versions` and `protocol_version`
+ * carry majors: peers must share one. `protocol_minor` counts the additions
+ * made since that major began. Peers with different minors connect, and what
+ * they may both use is the lower of the two.
+ *
+ * After negotiating, the client sends the selected major in the
  * `x-supertag-protocol` metadata header on every other call. The Control Plane
  * and Gateway refuse a call without it, or naming a version they do not
  * speak, with FAILED_PRECONDITION. Only this service and the standard gRPC

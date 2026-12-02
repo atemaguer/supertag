@@ -44,7 +44,7 @@ import {
   tlsEdge,
 } from "./fixture";
 import { readLocalGateway } from "./local";
-import { createGatewayClient, PROTOCOL_VERSIONS } from "./sdk";
+import { createGatewayClient, PROTOCOL_MINOR, PROTOCOL_VERSIONS } from "./sdk";
 import { Session } from "./session";
 import { GatewayState, type GatewayStateOptions, type Subscriber } from "./state";
 import { runWatch } from "./watch";
@@ -167,6 +167,7 @@ describe.skipIf(CLI === undefined)(
         expect(first.release).toEqual({
           build: expect.stringMatching(/^\d+\.\d+\.\d+/u),
           protocol: PROTOCOL_VERSIONS[0],
+          protocolMinor: PROTOCOL_MINOR,
         });
         const tags = await client.tags(id);
         expect(tags).toHaveLength(1);
@@ -408,7 +409,7 @@ describe.skipIf(CLI === undefined)(
       const refusing = await negotiationServer({ refuse: "incompatible SuperTag protocol" });
       try {
         const state = app(home);
-        const ours = PROTOCOL_VERSIONS.join(", ");
+        const ours = `${PROTOCOL_VERSIONS.join(", ")}.${PROTOCOL_MINOR}`;
         await expect(state.saveGateway(older.url, "Old", "operator-test-token")).rejects.toBe(
           `This app speaks SuperTag protocol ${ours}, but the Gateway at ${older.url} runs SuperTag 0.3.0 (protocol 2). Upgrade the Gateway.`,
         );
@@ -674,7 +675,12 @@ it("keeps the release a compatible Gateway names while negotiating", async () =>
       buildVersion: "test",
     });
     session.close();
-    expect(session.release).toEqual({ build: "0.3.3", protocol: PROTOCOL_VERSIONS[0] });
+    // A release before minors existed names none: both use minor 0.
+    expect(session.release).toEqual({
+      build: "0.3.3",
+      protocol: PROTOCOL_VERSIONS[0],
+      protocolMinor: 0,
+    });
   } finally {
     fake.server.close();
   }

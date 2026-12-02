@@ -92,7 +92,10 @@ Pass a `timeout` in seconds to bound a call. Watch streams can resume from their
 cleartext. Pass a PEM `ca` for private TLS and a PEM certificate chain and key as
 `identity=(cert, key)` if the Gateway requires mutual TLS. The first call negotiates the
 SuperTag protocol version with the Gateway and raises `GatewayProtocolError` when the
-Gateway runs an incompatible release.
+Gateway runs an incompatible release. `negotiation()` returns what was agreed, such as
+`version == "8.1"`. Before a call that needs a newer minor, `negotiation().require_minor(2,
+"this command")` raises `ProtocolMinorError`, which names both versions and which side to
+upgrade.
 
 ## Compose a Worker in process
 

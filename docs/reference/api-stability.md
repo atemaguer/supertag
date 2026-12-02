@@ -41,7 +41,7 @@ require changes at any time.
 
 | Import | Level | Main exports |
 | --- | --- | --- |
-| `supertag-ai/gateway-client` | Experimental | `createGatewayClient` (native gRPC or a `ws://`/`wss://` WebSocket tunnel), operator service clients, and their `supertag.runtime.v2` protobuf requests, responses, and streams; `Negotiation`, `ProtocolMismatchError`, `PROTOCOL_VERSIONS`, `PrincipalRole` |
+| `supertag-ai/gateway-client` | Experimental | `createGatewayClient` (native gRPC or a `ws://`/`wss://` WebSocket tunnel), operator service clients, and their `supertag.runtime.v2` protobuf requests, responses, and streams; `Negotiation`, `ProtocolMismatchError`, `ProtocolMinorError`, `PROTOCOL_VERSIONS`, `PROTOCOL_MINOR`, `PrincipalRole` |
 | `supertag-ai/harness` | Experimental | `openHarness`, exact-request receipt retries, Worker-managed effect receipts (`effects`, `EffectReceiptState`), Task event kinds (`TaskEventKind`), and execution-scoped `supertag.runtime.v2` clients |
 
 The Python SDK (`supertag` on PyPI) has two Experimental modules, both installed with the
@@ -71,16 +71,18 @@ longer, unless keeping the behavior would create a security or data-integrity ri
 ## CLI and Control Plane versions
 
 Every client and service negotiates a protocol version when it connects: the CLI, the terminal
-UI, the desktop app, applications, Worklets, and Gateways. A pair that shares a version works;
-a pair that shares none is refused before any other call, with both sides' releases and protocol
-versions in the error and which one to upgrade. Before 1.0, a release that changes the protocol
-speaks only its new version: SuperTag 0.3.0 speaks protocol 2, 0.3.1 speaks protocol 5,
+UI, the desktop app, applications, Worklets, and Gateways. A protocol version is `MAJOR.MINOR`.
+A minor adds to the protocol, and a peer that ignores the addition stays correct. A major
+changes or removes something, or adds a limit an older peer would ignore. Two releases with the
+same major connect, and both use the lower minor. A pair with different majors is refused before
+any other call, with both sides' releases and protocol versions in the error and which one to
+upgrade. Before 1.0, a release that changes the major speaks only its new major: SuperTag 0.3.0 speaks protocol 2, 0.3.1 speaks protocol 5,
 0.3.2 speaks protocol 6, and 0.3.3 through 0.3.16 speak protocol 7. Protocol 6 gives each running Task Attempt a credential of its own
 for its data calls, so a Worklet from 0.3.1 cannot connect to a 0.3.2 Control Plane, and a 0.3.2
 Worklet, CLI, or app cannot connect to a 0.3.1 one: negotiation refuses the pair and says which
 side to upgrade. Protocol 7, in 0.3.3, has a Worker Host report its capacity as the one pool its
-harnesses share instead of a sum of slots per harness, so 0.3.3 through 0.3.16 cannot connect to 0.3.2. SuperTag 0.3.17 speaks protocol 8, which removes calls and fields that 0.3.16 uses, so it cannot connect to 0.3.16. `supertag version` prints this CLI's version and the running local services' versions.
-Release the CLI and the Control Plane together, and upgrade them together.
+harnesses share instead of a sum of slots per harness, so 0.3.3 through 0.3.16 cannot connect to 0.3.2. SuperTag 0.3.17 speaks protocol 8.0, which removes calls and fields that 0.3.16 uses, so it cannot connect to 0.3.16. Releases before minors existed named only the major. The next release speaks 8.1 and connects to 0.3.17 in both directions. From the next release on, releases with the same major connect to each other. A command that needs a newer minor than its peer speaks says which side to upgrade. `supertag version` prints this CLI's version and protocol and those of the running local services.
+Upgrade the CLI and the Control Plane together when the major changes.
 
 ## Contract changes
 

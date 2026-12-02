@@ -31,7 +31,12 @@ class ProtocolNegotiationStub:
     before it can register, claim, forward work, or make an operator call. The
     exchange carries no credentials.
 
-    After negotiating, the client sends the selected version in the
+    A protocol version is MAJOR.MINOR. `protocol_versions` and `protocol_version`
+    carry majors: peers must share one. `protocol_minor` counts the additions
+    made since that major began. Peers with different minors connect, and what
+    they may both use is the lower of the two.
+
+    After negotiating, the client sends the selected major in the
     `x-supertag-protocol` metadata header on every other call. The Control Plane
     and Gateway refuse a call without it, or naming a version they do not
     speak, with FAILED_PRECONDITION. Only this service and the standard gRPC
@@ -57,7 +62,12 @@ class ProtocolNegotiationServicer:
     before it can register, claim, forward work, or make an operator call. The
     exchange carries no credentials.
 
-    After negotiating, the client sends the selected version in the
+    A protocol version is MAJOR.MINOR. `protocol_versions` and `protocol_version`
+    carry majors: peers must share one. `protocol_minor` counts the additions
+    made since that major began. Peers with different minors connect, and what
+    they may both use is the lower of the two.
+
+    After negotiating, the client sends the selected major in the
     `x-supertag-protocol` metadata header on every other call. The Control Plane
     and Gateway refuse a call without it, or naming a version they do not
     speak, with FAILED_PRECONDITION. Only this service and the standard gRPC
@@ -92,7 +102,12 @@ class ProtocolNegotiation:
     before it can register, claim, forward work, or make an operator call. The
     exchange carries no credentials.
 
-    After negotiating, the client sends the selected version in the
+    A protocol version is MAJOR.MINOR. `protocol_versions` and `protocol_version`
+    carry majors: peers must share one. `protocol_minor` counts the additions
+    made since that major began. Peers with different minors connect, and what
+    they may both use is the lower of the two.
+
+    After negotiating, the client sends the selected major in the
     `x-supertag-protocol` metadata header on every other call. The Control Plane
     and Gateway refuse a call without it, or naming a version they do not
     speak, with FAILED_PRECONDITION. Only this service and the standard gRPC

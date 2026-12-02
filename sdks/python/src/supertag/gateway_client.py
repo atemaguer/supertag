@@ -35,6 +35,8 @@ __all__ = [
     "GatewayClient",
     "GatewayClientSync",
     "GatewayProtocolError",
+    "Negotiation",
+    "ProtocolMinorError",
     "artifacts",
     "policy",
     "runtime",
@@ -92,10 +94,13 @@ def _connection(url: str, token: str, *, ca: bytes | None, identity: tuple[bytes
     return target, transport, credentials, options
 
 
-# Every call names the protocol version this client negotiated with the Gateway, which
+# Every call names the protocol major this client negotiated with the Gateway, which
 # refuses a call without it.
 _PROTOCOL_HEADER = "x-supertag-protocol"
 _PROTOCOL_VERSIONS = (8,)
+# This client's minor of its newest major: the additions to the protocol since it began.
+_PROTOCOL_MINOR = 1
+_BUILD_VERSION = "supertag-python"
 _NEGOTIATION_TIMEOUT = 5.0
 
 
@@ -103,12 +108,65 @@ class GatewayProtocolError(RuntimeError):
     """The Gateway runs an incompatible SuperTag release or refused this client's role."""
 
 
+class ProtocolMinorError(GatewayProtocolError):
+    """A call needs a newer protocol minor than this client and the Gateway agreed. Retrying
+    cannot help: the message names both versions, both releases, and which side to upgrade."""
+
+
+class Negotiation(NamedTuple):
+    """What this client and the Gateway agreed while negotiating."""
+
+    major: int
+    """The protocol major every call names."""
+    minor: int
+    """The minor both sides may use: the lower of this client's and the Gateway's."""
+    gateway_minor: int
+    """The Gateway's own minor; 0 for a release before minors existed."""
+    gateway_build: str
+    """The Gateway's SuperTag release, such as ``0.3.17``."""
+    endpoint: str
+    """The Gateway URL this client was given."""
+
+    @property
+    def version(self) -> str:
+        """The agreed version, such as ``8.1``."""
+        return f"{self.major}.{self.minor}"
+
+    def require_minor(self, minor: int, what: str = "this call") -> None:
+        """Raises ProtocolMinorError unless both sides speak ``minor`` of the agreed major.
+        ``what`` names the caller in the error, such as ``"this command"``. Check it before a
+        call an older Gateway would answer UNIMPLEMENTED, or before relying on a field it would
+        ignore."""
+        if self.minor >= minor:
+            return
+        old_client, old_gateway = _PROTOCOL_MINOR < minor, self.gateway_minor < minor
+        if old_client and old_gateway:
+            fix = "Upgrade both."
+        elif old_client:
+            fix = "Upgrade this client."
+        else:
+            fix = "Upgrade the Gateway."
+        raise ProtocolMinorError(
+            f"This client ({_BUILD_VERSION}) speaks SuperTag protocol "
+            f"{self.major}.{_PROTOCOL_MINOR}, but the Gateway at {self.endpoint} runs SuperTag "
+            f"{self.gateway_build} (protocol {self.major}.{self.gateway_minor}), and {what} "
+            f"needs protocol {self.major}.{minor}. {fix}"
+        )
+
+
 def _negotiation_request() -> negotiation_pb2.NegotiateProtocolRequest:
     return negotiation_pb2.NegotiateProtocolRequest(
         role=negotiation_pb2.SERVICE_ROLE_CLIENT,
         protocol_versions=_PROTOCOL_VERSIONS,
-        build_version="supertag-python",
+        build_version=_BUILD_VERSION,
+        protocol_minor=_PROTOCOL_MINOR,
     )
+
+
+def _printable(build: str) -> str:
+    """Up to 64 visible ASCII characters of a peer's release, as the Rust client keeps them."""
+    kept = "".join(c for c in build if " " < c < "\x7f")[:64]
+    return kept or "unknown"
 
 
 def _refusal(error: grpc.RpcError) -> Exception:
@@ -136,7 +194,7 @@ def _protocol_refusal(code: grpc.StatusCode | None, details: str | None) -> bool
     )
 
 
-def _selected(answer: negotiation_pb2.NegotiateProtocolResponse) -> int:
+def _selected(answer: negotiation_pb2.NegotiateProtocolResponse, endpoint: str) -> Negotiation:
     if answer.role != negotiation_pb2.SERVICE_ROLE_GATEWAY:
         raise GatewayProtocolError(
             "this operator client expected a SuperTag Gateway but reached another service"
@@ -147,7 +205,14 @@ def _selected(answer: negotiation_pb2.NegotiateProtocolResponse) -> int:
             "incompatible SuperTag protocol: the Gateway selected protocol "
             f"{version}; run the same SuperTag release on the Gateway and this client"
         )
-    return version
+    # A Gateway from a release before minors existed omits its minor, which reads as 0.
+    return Negotiation(
+        major=version,
+        minor=min(_PROTOCOL_MINOR, answer.protocol_minor),
+        gateway_minor=answer.protocol_minor,
+        gateway_build=_printable(answer.build_version),
+        endpoint=endpoint.rstrip("/"),
+    )
 
 
 class _CallDetails(NamedTuple):
@@ -167,12 +232,12 @@ class _SyncNegotiation(
 ):
     """Negotiates before the first call, over a channel without call credentials."""
 
-    def __init__(self, target: str, transport: grpc.ChannelCredentials, options) -> None:
-        self._target, self._transport, self._options = target, transport, options
+    def __init__(self, url: str, target: str, transport: grpc.ChannelCredentials, options) -> None:
+        self._url, self._target, self._transport, self._options = url, target, transport, options
         self._lock = threading.Lock()
-        self._version: int | None = None
+        self._version: Negotiation | None = None
 
-    def _negotiated(self) -> int:
+    def negotiated(self) -> Negotiation:
         with self._lock:
             if self._version is None:
                 with grpc.secure_channel(self._target, self._transport, self._options) as channel:
@@ -183,11 +248,11 @@ class _SyncNegotiation(
                         )
                     except grpc.RpcError as error:
                         raise _refusal(error) from None
-                self._version = _selected(answer)
+                self._version = _selected(answer, self._url)
             return self._version
 
     def _details(self, details):
-        metadata = [*(details.metadata or ()), (_PROTOCOL_HEADER, str(self._negotiated()))]
+        metadata = [*(details.metadata or ()), (_PROTOCOL_HEADER, str(self.negotiated().major))]
         return _CallDetails(
             details.method,
             details.timeout,
@@ -223,12 +288,12 @@ class _SyncNegotiation(
 class _AsyncNegotiation:
     """The async counterpart of _SyncNegotiation, for grpc.aio channels."""
 
-    def __init__(self, target: str, transport: grpc.ChannelCredentials, options) -> None:
-        self._target, self._transport, self._options = target, transport, options
+    def __init__(self, url: str, target: str, transport: grpc.ChannelCredentials, options) -> None:
+        self._url, self._target, self._transport, self._options = url, target, transport, options
         self._lock: asyncio.Lock | None = None
-        self._version: int | None = None
+        self._version: Negotiation | None = None
 
-    async def _negotiated(self) -> int:
+    async def negotiated(self) -> Negotiation:
         if self._lock is None:
             self._lock = asyncio.Lock()
         async with self._lock:
@@ -243,7 +308,7 @@ class _AsyncNegotiation:
                         )
                     except grpc.RpcError as error:
                         raise _refusal(error) from None
-                self._version = _selected(answer)
+                self._version = _selected(answer, self._url)
             return self._version
 
     def forget(self) -> None:
@@ -274,7 +339,7 @@ class _AsyncNegotiation:
 
     async def details(self, details):
         metadata = grpc.aio.Metadata(*(details.metadata or ()))
-        metadata.add(_PROTOCOL_HEADER, str(await self._negotiated()))
+        metadata.add(_PROTOCOL_HEADER, str((await self.negotiated()).major))
         return grpc.aio.ClientCallDetails(
             details.method,
             details.timeout,
@@ -358,7 +423,8 @@ class GatewayClient(_Services):
         identity: tuple[bytes, bytes] | None = None,
     ) -> None:
         target, transport, credentials, options = _connection(url, token, ca=ca, identity=identity)
-        negotiation = _AsyncNegotiation(target, transport, options)
+        negotiation = _AsyncNegotiation(url, target, transport, options)
+        self._negotiation = negotiation
         self._channel = grpc.aio.secure_channel(
             target,
             credentials,
@@ -371,6 +437,11 @@ class GatewayClient(_Services):
             ],
         )
         super().__init__(self._channel)
+
+    async def negotiation(self) -> Negotiation:
+        """Negotiates now, without credentials, and returns what this client and the Gateway
+        agreed. Calls negotiate on their own."""
+        return await self._negotiation.negotiated()
 
     async def close(self) -> None:
         await self._channel.close()
@@ -396,9 +467,13 @@ class GatewayClientSync(_Services):
     ) -> None:
         target, transport, credentials, options = _connection(url, token, ca=ca, identity=identity)
         self._channel = grpc.secure_channel(target, credentials, options)
-        super().__init__(
-            grpc.intercept_channel(self._channel, _SyncNegotiation(target, transport, options))
-        )
+        self._negotiation = _SyncNegotiation(url, target, transport, options)
+        super().__init__(grpc.intercept_channel(self._channel, self._negotiation))
+
+    def negotiation(self) -> Negotiation:
+        """Negotiates now, without credentials, and returns what this client and the Gateway
+        agreed. Calls negotiate on their own."""
+        return self._negotiation.negotiated()
 
     def close(self) -> None:
         self._channel.close()

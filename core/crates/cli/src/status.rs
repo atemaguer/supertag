@@ -6,6 +6,7 @@ use clap::Args;
 use serde::Serialize;
 use supertag_protocol::{
     MAX_MESSAGE_BYTES,
+    negotiation::Version,
     v2::{
         HostPhase, ListHostsRequest, ListInboxItemsRequest, ListObjectivesRequest, ListTagsRequest,
         ObjectiveStatus, inbox_client::InboxClient, objectives_client::ObjectivesClient,
@@ -432,6 +433,8 @@ pub struct VersionArgs {
 #[derive(Serialize)]
 struct VersionReport {
     cli: String,
+    /// The protocol version this CLI speaks, such as `8.1`.
+    protocol: String,
     local_services: LocalVersion,
 }
 
@@ -440,6 +443,9 @@ struct LocalVersion {
     running: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<String>,
+    /// Their release and protocol, such as `0.3.18 (protocol 8.1)`, for the text output.
+    #[serde(skip)]
+    release: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pid: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -454,27 +460,30 @@ pub fn version(args: VersionArgs) -> Result<()> {
         Supervisor::Running(status) => LocalVersion {
             running: true,
             matches_cli: Some(lifecycle::same_build(&status)),
+            release: Some(lifecycle::supervisor_release(&status)),
             version: Some(status.version),
             pid: Some(status.pid),
         },
         _ => LocalVersion {
             running: false,
             version: None,
+            release: None,
             pid: None,
             matches_cli: None,
         },
     };
     let report = VersionReport {
         cli,
+        protocol: Version::current().to_string(),
         local_services,
     };
     match args.output {
         Output::Json => crate::terminal::print_json_pretty(&report)?,
         Output::Text => {
-            outln!("supertag {}", report.cli);
-            match (&report.local_services.version, report.local_services.pid) {
-                (Some(version), Some(pid)) => {
-                    outln!("Local services: {version} (process {pid})");
+            outln!("supertag {} (protocol {})", report.cli, report.protocol);
+            match (&report.local_services.release, report.local_services.pid) {
+                (Some(release), Some(pid)) => {
+                    outln!("Local services: {release}, process {pid}");
                     if report.local_services.matches_cli == Some(false) {
                         outln!(
                             "The local services run a different build; supertag up restarts them with this CLI's."

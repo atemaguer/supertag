@@ -38,7 +38,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{ConnectOptions, Connection, PgConnection, postgres::PgConnectOptions};
 use supertag_protocol::{
     authenticated_request,
-    negotiation::{NegotiationError, Negotiator, negotiate, negotiate_versions},
+    negotiation::{NegotiationError, Negotiator, Version, negotiate, negotiate_versions},
     v2::{
         AcceptEventRequest, ClaimOperatorNotificationRequest, CreateAuthKeyRequest, GetTaskRequest,
         GetWorkSessionRequest, ListEventsRequest, ListHostsRequest, ListNativeUsageRequest,
@@ -2729,8 +2729,9 @@ async fn exercise_mutual_tls(database: String) -> Result<()> {
             ServiceRole::ControlPlane
         )
         .await
-        .map_err(|error| anyhow!("{error}"))?,
-        8
+        .map_err(|error| anyhow!("{error}"))?
+        .version(),
+        Version::current()
     );
     // With its certificate, a Gateway still authenticates with its own enrolled credential, and
     // learns who presented a credential to it from the Control Plane, never by asserting it.
@@ -2873,6 +2874,8 @@ async fn postgres_mutual_tls_connects_all_three_service_roles() -> Result<()> {
 
 /// The protocol a SuperTag 0.3.0 service speaks.
 const OLD_EPOCH: &[u32] = &[2];
+/// The protocol a SuperTag 0.3.17 service speaks: major 8, without a minor.
+const RELEASED_0_3_17: &[u32] = &[8];
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2902,10 +2905,44 @@ async fn services_refuse_incompatible_protocol_peers_with_a_clear_error() -> Res
     let mut refused = Service::spawn(command, root, "gateway-old-control-plane")?;
     let failure = refused.failure().await?;
     ensure!(
-        failure.contains(&format!("Error: This Gateway speaks SuperTag protocol 8, but the Control Plane at http://{old_control_plane} runs SuperTag {VERSION} (protocol 2). Upgrade the Control Plane.")),
+        failure.contains(&format!("Error: This Gateway speaks SuperTag protocol 8.1, but the Control Plane at http://{old_control_plane} runs SuperTag {VERSION} (protocol 2). Upgrade the Control Plane.")),
         "unclear Gateway failure: {failure}"
     );
     old_server.abort();
+
+    // A Control Plane from 0.3.17 answers without a minor. This build connects to it, both may
+    // use 8.0, and a call that needs 8.1 names the side to upgrade.
+    let (released_plane, released_server) = serve_fake(
+        Server::builder().add_service(
+            Negotiator::new(ServiceRole::ControlPlane, &[ServiceRole::WorkerHost])
+                .with_versions(RELEASED_0_3_17)
+                .service(),
+        ),
+    )
+    .await?;
+    let agreed = negotiate(
+        Endpoint::from_shared(format!("http://{released_plane}"))?
+            .connect()
+            .await?,
+        ServiceRole::WorkerHost,
+        ServiceRole::ControlPlane,
+    )
+    .await
+    .map_err(|error| anyhow!("{error}"))?;
+    assert_eq!(agreed.version().to_string(), "8.0");
+    assert_eq!(agreed.peer_version().to_string(), "8.0");
+    assert_eq!(agreed.peer_build(), VERSION);
+    assert_eq!(
+        agreed
+            .at(format!("http://{released_plane}"))
+            .require_minor(1, "this call")
+            .unwrap_err()
+            .to_string(),
+        format!(
+            "This Worker Host (SuperTag {VERSION}) speaks SuperTag protocol 8.1, but the Control Plane at http://{released_plane} runs SuperTag {VERSION} (protocol 8.0), and this call needs protocol 8.1. Upgrade the Control Plane."
+        )
+    );
+    released_server.abort();
 
     // A Worker Host refuses an old Control Plane, and a peer that cannot negotiate at all.
     let (old_plane, old_plane_server) = serve_fake(
@@ -2922,7 +2959,7 @@ async fn services_refuse_incompatible_protocol_peers_with_a_clear_error() -> Res
     for (target, expected) in [
         (
             old_plane,
-            format!("This Worker Host speaks SuperTag protocol 8, but the Control Plane at http://{old_plane} runs SuperTag {VERSION} (protocol 2). Upgrade the Control Plane."),
+            format!("This Worker Host speaks SuperTag protocol 8.1, but the Control Plane at http://{old_plane} runs SuperTag {VERSION} (protocol 2). Upgrade the Control Plane."),
         ),
         (
             foreign,
@@ -2983,10 +3020,22 @@ async fn services_refuse_incompatible_protocol_peers_with_a_clear_error() -> Res
         assert_eq!(
             negotiate(plane.clone(), role, ServiceRole::ControlPlane)
                 .await
-                .map_err(|error| anyhow!("{error}"))?,
-            8
+                .map_err(|error| anyhow!("{error}"))?
+                .version(),
+            Version::current()
         );
     }
+    // A 0.3.17 peer speaks protocol 8 and sends no minor: it connects, and both may use 8.0.
+    let released = negotiate_versions(
+        plane.clone(),
+        ServiceRole::WorkerHost,
+        ServiceRole::ControlPlane,
+        RELEASED_0_3_17,
+    )
+    .await
+    .map_err(|error| anyhow!("{error}"))?;
+    assert_eq!(released.version().to_string(), "8.0");
+    assert_eq!(released.peer_version(), Version::current());
     let old_host = negotiate_versions(
         plane.clone(),
         ServiceRole::WorkerHost,
@@ -3139,7 +3188,7 @@ async fn exercise_protocol_fence(database: String) -> Result<()> {
     let stderr = String::from_utf8_lossy(&refused.stderr);
     ensure!(
         !refused.status.success()
-            && stderr.contains(&format!("This CLI speaks SuperTag protocol 8, but the Gateway at http://{old_plane} runs SuperTag {VERSION} (protocol 2). Upgrade the Gateway.")),
+            && stderr.contains(&format!("This CLI speaks SuperTag protocol 8.1, but the Gateway at http://{old_plane} runs SuperTag {VERSION} (protocol 2). Upgrade the Gateway.")),
         "unclear operator failure: {stderr}"
     );
     old_server.abort();

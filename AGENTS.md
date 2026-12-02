@@ -68,15 +68,29 @@ users to depend on them. The `supertag` PyPI package is the Python SDK in `sdks/
 `core/crates/control-plane/migrations/sqlite` and `core/crates/control-plane/migrations/postgresql`,
 and its tests run on both databases (`::sqlite` and `::postgres` cases).
 
-**Changing `proto/` means deciding the protocol version.** `proto/protocol.lock` pairs the
-protocol version with a digest of `proto/`, and `cargo test -p supertag-protocol --test
-protocol_lock` fails until you update it. If a peer from the last release would misread or refuse
-the change (a removed, renamed or renumbered field, method or message; a changed type; a new
-meaning for an old value), bump `PROTOCOL_VERSIONS` in `core/crates/protocol/src/negotiation.rs`
-and its copies in `sdks/typescript/src/gateway-client.ts` and
-`sdks/python/src/supertag/gateway_client.py`, and write the new version to the lock. Before a
-stable release a build speaks only the current version; peers from earlier releases are refused
-at connect with an error naming both releases.
+**Changing `proto/` means deciding the protocol version.** The protocol version is
+`MAJOR.MINOR`. `proto/protocol.lock` pairs it with a digest of `proto/`, and `cargo test -p
+supertag-protocol --test protocol_lock` fails until you update it. The constants live in
+`core/crates/protocol/src/negotiation.rs` (`PROTOCOL_VERSIONS` lists majors, `PROTOCOL_MINOR`)
+and in copies in `sdks/typescript/src/gateway-client.ts` and
+`sdks/python/src/supertag/gateway_client.py`. Change all three and the lock together.
+
+- **Minor** (`8.1` to `8.2`): an addition that a peer which ignores it handles correctly, and is
+  no less restricted by. A new optional field or a new method usually qualifies. Peers on one
+  major connect whatever their minors, and both use the lower minor.
+- **Major** (`8.2` to `9.0`): anything a peer from the last release would misread or refuse. That
+  covers a removed, renamed or renumbered field, method or message, a changed type, and a new
+  meaning for an old value. It also covers any addition that limits what a Task may do, such as
+  a path scope, a network scope, or an approval requirement. An older Worker Host ignores the
+  new field and runs the Task without the limit, so it must not connect at all. A build accepts
+  only its current major, and refuses other majors at connect with an error naming both
+  releases.
+
+Bump a version once per release: if no release speaks the locked version yet, it already
+covers your change, and you update only the digest. The per-call `x-supertag-protocol` header
+carries the major only. A call that needs a newer minor checks the negotiated version first
+(`Negotiated::require_minor` in Rust, `requireProtocolMinor` in TypeScript, and
+`Negotiation.require_minor` in Python).
 
 **`docs/` is for users and integrators.** Explain how to use SuperTag and how it works.
 Put contributor workflows, repository layout, testing, and simulation instructions in

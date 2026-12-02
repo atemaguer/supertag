@@ -65,7 +65,7 @@ export function connectError(error: unknown): string {
 }
 
 /** What a session knows of a Gateway it has not negotiated with yet. */
-const UNNEGOTIATED: GatewayRelease = { build: "unknown", protocol: 0 };
+const UNNEGOTIATED: GatewayRelease = { build: "unknown", protocol: 0, protocolMinor: 0 };
 
 export class Session {
   constructor(
@@ -98,7 +98,11 @@ export class Session {
     let release: GatewayRelease;
     try {
       const agreed = await client.negotiation();
-      release = { build: agreed.gatewayBuild, protocol: agreed.protocolVersion };
+      release = {
+        build: agreed.gatewayBuild,
+        protocol: agreed.protocolVersion,
+        protocolMinor: agreed.protocolMinor,
+      };
     } catch (error) {
       client.close();
       throw connectError(error);

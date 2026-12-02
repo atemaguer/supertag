@@ -20,7 +20,7 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, ValueEnum};
 use serde::{Deserialize, Serialize};
 use supertag_protocol::{
-    negotiation::{NegotiationError, PROTOCOL_VERSIONS},
+    negotiation::{NegotiationError, PROTOCOL_MINOR, PROTOCOL_VERSIONS},
     v2::{GetHostRequest, SetHostDrainingRequest, operator_client::OperatorClient},
 };
 
@@ -92,6 +92,10 @@ pub struct SupervisorStatus {
     /// record them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub protocols: Vec<u32>,
+    /// The supervisor's minor of its newest protocol major. Releases through 0.3.17 did not
+    /// record it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol_minor: Option<u32>,
     /// The executable the supervisor runs. Releases through 0.3.0 did not record it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executable: Option<Executable>,
@@ -137,23 +141,32 @@ pub fn same_build(status: &SupervisorStatus) -> bool {
         && this_executable().is_none_or(|this| status.executable.as_ref() == Some(this))
 }
 
-/// `protocol 3`, or `protocols 2, 3`.
-fn spoken(protocols: &[u32]) -> String {
-    let items: Vec<String> = protocols.iter().map(u32::to_string).collect();
+/// `protocol 3`, or `protocols 2, 3`. A known `minor` belongs to the newest major:
+/// `protocol 8.1`.
+fn spoken(protocols: &[u32], minor: Option<u32>) -> String {
+    let mut items: Vec<String> = protocols.iter().map(u32::to_string).collect();
+    if let (Some(newest), Some(minor)) = (items.last_mut(), minor) {
+        *newest = format!("{newest}.{minor}");
+    }
     match items.as_slice() {
         [one] => format!("protocol {one}"),
         _ => format!("protocols {}", items.join(", ")),
     }
 }
 
-/// `0.3.0 (protocol 2)`, or `0.3.0` when the protocols are unknown.
-fn release(version: &str, protocols: &[u32]) -> String {
+/// `0.3.0 (protocol 2)`, `0.3.18 (protocol 8.1)`, or `0.3.0` when the protocols are unknown.
+fn release(version: &str, protocols: &[u32], minor: Option<u32>) -> String {
     let version = crate::terminal::text(version);
     if protocols.is_empty() {
         version
     } else {
-        format!("{version} ({})", spoken(protocols))
+        format!("{version} ({})", spoken(protocols, minor))
     }
+}
+
+/// A supervisor's release and protocol, such as `0.3.18 (protocol 8.1)`.
+pub fn supervisor_release(status: &SupervisorStatus) -> String {
+    release(&status.version, &status.protocols, status.protocol_minor)
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -211,6 +224,7 @@ pub fn record(
         endpoint: endpoint.map(str::to_owned),
         services,
         protocols: PROTOCOL_VERSIONS.to_vec(),
+        protocol_minor: Some(PROTOCOL_MINOR),
         executable: this_executable().cloned(),
     };
     write_private(directory, STATUS, &serde_json::to_vec_pretty(&status)?)
@@ -410,17 +424,19 @@ pub async fn up(options: Background) -> Result<()> {
             // speaks, and start this one under the same settings.
             outln!(
                 "SuperTag {} runs in {}, a different build than this CLI, so it restarts with this one.",
-                release(&status.version, &status.protocols),
+                release(&status.version, &status.protocols, status.protocol_minor),
                 options.state.display()
             );
             let undrained = stop(&options.state, Some(&status), options.force).await?;
             if let Some(undrained) = &undrained {
                 outln!("{}", undrained.notice(&status));
             }
-            let protocols = undrained
-                .and_then(|undrained| undrained.peer)
-                .map_or(status.protocols.clone(), |(_, protocols)| protocols);
-            upgraded = Some(release(&status.version, &protocols));
+            // A refusal names the peer's majors only.
+            let (protocols, minor) = undrained.and_then(|undrained| undrained.peer).map_or(
+                (status.protocols.clone(), status.protocol_minor),
+                |(_, protocols)| (protocols, None),
+            );
+            upgraded = Some(release(&status.version, &protocols, minor));
         }
         Supervisor::Running(status) => {
             let unit_current = match (&unit, &manager) {
@@ -532,7 +548,11 @@ pub async fn up(options: Background) -> Result<()> {
         _ => "in the background",
     };
     if let Some(previous) = upgraded {
-        let this = release(env!("CARGO_PKG_VERSION"), PROTOCOL_VERSIONS);
+        let this = release(
+            env!("CARGO_PKG_VERSION"),
+            PROTOCOL_VERSIONS,
+            Some(PROTOCOL_MINOR),
+        );
         if previous == this {
             let path = this_executable().map_or_else(String::new, |executable| {
                 format!(" at {}", crate::terminal::text(&executable.path))
@@ -878,18 +898,21 @@ impl Undrained {
                 return format!(
                     "Stopped SuperTag {} services ({}) without draining through the Control Plane, because this CLI speaks {}. Their Worklets stopped gracefully; Task Attempts they were running follow the recovery rules.",
                     crate::terminal::text(build),
-                    spoken(protocols),
-                    spoken(PROTOCOL_VERSIONS)
+                    spoken(protocols, None),
+                    spoken(PROTOCOL_VERSIONS, Some(PROTOCOL_MINOR))
                 );
             }
             (None, Some(NegotiationError::Mismatch(_))) => {
-                format!("this CLI speaks {}", spoken(PROTOCOL_VERSIONS))
+                format!(
+                    "this CLI speaks {}",
+                    spoken(PROTOCOL_VERSIONS, Some(PROTOCOL_MINOR))
+                )
             }
             _ => "this CLI could not reach it".to_owned(),
         };
         format!(
             "Stopped SuperTag {} services without draining through the Control Plane, because {why}: {}. Their Worklets stopped gracefully; Task Attempts they were running follow the recovery rules.",
-            release(&status.version, &status.protocols),
+            release(&status.version, &status.protocols, status.protocol_minor),
             crate::terminal::text(&format!("{:#}", self.error)).trim_end_matches('.')
         )
     }

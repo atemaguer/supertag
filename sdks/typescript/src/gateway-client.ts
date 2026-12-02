@@ -68,13 +68,15 @@ export interface GatewayClientOptions {
   readonly connectTimeoutMs?: number;
 }
 
-/** Names, on every call, the protocol version this client negotiated with the Gateway. */
+/** Names, on every call, the protocol major this client negotiated with the Gateway. */
 const PROTOCOL_HEADER = "x-supertag-protocol";
-/** The SuperTag protocol versions this client speaks. */
+/** The SuperTag protocol majors this client speaks. */
 const PROTOCOL_VERSIONS = [8];
+/** This client's minor of its newest major: the additions to the protocol since it began. */
+const PROTOCOL_MINOR = 1;
 const protocolVersions: readonly number[] = Object.freeze(PROTOCOL_VERSIONS);
 
-export { protocolVersions as PROTOCOL_VERSIONS };
+export { PROTOCOL_MINOR, protocolVersions as PROTOCOL_VERSIONS };
 
 /** HTTP/2 keepalive, as the Rust transport's KEEPALIVE_INTERVAL and KEEPALIVE_TIMEOUT. */
 const KEEPALIVE_INTERVAL_MS = 10_000;
@@ -288,9 +290,11 @@ function printable(build: string): string {
   return kept.length === 0 ? "unknown" : kept.join("");
 }
 
-/** "protocol 3", or "protocols 2, 3". */
-function spoken(versions: readonly number[]): string {
-  return versions.length === 1 ? `protocol ${versions[0]}` : `protocols ${versions.join(", ")}`;
+/** "protocol 3", or "protocols 2, 3". A known `minor` belongs to the newest major: "protocol 8.1". */
+function spoken(versions: readonly number[], minor?: number): string {
+  const items = versions.map(String);
+  if (minor !== undefined && items.length > 0) items[items.length - 1] += `.${minor}`;
+  return items.length === 1 ? `protocol ${items[0]}` : `protocols ${items.join(", ")}`;
 }
 
 /** The release and versions in a negotiation refusal, if it names them. */
@@ -328,7 +332,7 @@ export class ProtocolMismatchError extends ConnectError {
     peer: { build: string; versions: readonly number[] } | undefined,
     refusal?: string,
   ) {
-    let message = `This client speaks SuperTag ${spoken(PROTOCOL_VERSIONS)}, but the Gateway at ${endpoint} `;
+    let message = `This client speaks SuperTag ${spoken(PROTOCOL_VERSIONS, PROTOCOL_MINOR)}, but the Gateway at ${endpoint} `;
     if (peer === undefined) {
       const reason = (refusal ?? "")
         .replace(/\p{Cc}/gu, "")
@@ -397,10 +401,59 @@ function graphic(value: string, limit: number): boolean {
 
 /** What the Gateway agreed to while negotiating. */
 export interface Negotiation {
-  /** The protocol version every call names. */
+  /** The protocol major every call names. */
   readonly protocolVersion: number;
+  /** The minor both sides may use: the lower of this client's and the Gateway's. */
+  readonly protocolMinor: number;
+  /** The Gateway's own minor; 0 for a release before minors existed. */
+  readonly gatewayProtocolMinor: number;
   /** The Gateway's SuperTag release, such as `0.3.4`; `unknown` when it named none. */
   readonly gatewayBuild: string;
+}
+
+/**
+ * A call needs a newer protocol minor than the Gateway and this client agreed. Retrying cannot
+ * help: the message names both versions, both releases, and which side to upgrade.
+ */
+export class ProtocolMinorError extends ConnectError {
+  /** The minor the call needs. */
+  readonly required: number;
+  /** What this client and the Gateway agreed. */
+  readonly negotiation: Negotiation;
+
+  /** ConnectError's own check accepts any ConnectError; this one follows the prototype chain. */
+  static override [Symbol.hasInstance](value: unknown): boolean {
+    return Function.prototype[Symbol.hasInstance].call(ProtocolMinorError, value);
+  }
+
+  constructor(
+    endpoint: string,
+    buildVersion: string,
+    negotiation: Negotiation,
+    required: number,
+    what: string,
+  ) {
+    const major = negotiation.protocolVersion;
+    const oldClient = PROTOCOL_MINOR < required;
+    const oldGateway = negotiation.gatewayProtocolMinor < required;
+    const fix =
+      oldClient && oldGateway
+        ? "Upgrade both."
+        : oldClient
+          ? "Upgrade this client."
+          : "Upgrade the Gateway.";
+    super(
+      `This client (${release(buildVersion)}) speaks SuperTag protocol ${major}.${PROTOCOL_MINOR}, but the Gateway at ${endpoint} runs SuperTag ${negotiation.gatewayBuild} (protocol ${major}.${negotiation.gatewayProtocolMinor}), and ${what} needs protocol ${major}.${required}. ${fix}`,
+      Code.FailedPrecondition,
+    );
+    this.required = required;
+    this.negotiation = negotiation;
+  }
+}
+
+/** `SuperTag 0.3.18` for a release number; any other build name as it is, such as `supertag-ai`. */
+function release(build: string): string {
+  return /^[0-9]/u.test(build) ? `SuperTag ${build}` : build;
 }
 
 /**
@@ -456,6 +509,7 @@ export function createGatewayClient(options: GatewayClientOptions) {
             role: ServiceRole.CLIENT,
             protocolVersions: [...PROTOCOL_VERSIONS],
             buildVersion,
+            protocolMinor: PROTOCOL_MINOR,
           },
           { timeoutMs: 5_000 + connectTimeoutMs },
         );
@@ -478,8 +532,11 @@ export function createGatewayClient(options: GatewayClientOptions) {
           versions: versions.length > 0 ? versions : [answer.protocolVersion],
         });
       }
+      // A Gateway from a release before minors existed omits its minor, which reads as 0.
       return {
         protocolVersion: answer.protocolVersion,
+        protocolMinor: Math.min(PROTOCOL_MINOR, answer.protocolMinor),
+        gatewayProtocolMinor: answer.protocolMinor,
         gatewayBuild: printable(answer.buildVersion),
       };
     })().catch((error: unknown) => {
@@ -540,9 +597,20 @@ export function createGatewayClient(options: GatewayClientOptions) {
     async negotiate(): Promise<number> {
       return (await negotiateOnce()).protocolVersion;
     },
-    /** Negotiates as {@link negotiate} does, and also returns the Gateway's release. */
+    /** Negotiates as {@link negotiate} does, and also returns the minor and the Gateway's release. */
     negotiation(): Promise<Negotiation> {
       return negotiateOnce();
+    },
+    /**
+     * Negotiates, then rejects with {@link ProtocolMinorError} unless both this client and the
+     * Gateway speak `minor` of the negotiated major. `what` names the caller in the error, such
+     * as `this command`. Check it before a call an older Gateway would answer `UNIMPLEMENTED`,
+     * or before relying on a field it would ignore.
+     */
+    async requireProtocolMinor(minor: number, what = "this call"): Promise<Negotiation> {
+      const agreed = await negotiateOnce();
+      if (agreed.protocolMinor >= minor) return agreed;
+      throw new ProtocolMinorError(endpoint.name, buildVersion, agreed, minor, what);
     },
     close() {
       closed = true;

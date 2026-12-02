@@ -417,7 +417,10 @@ export interface GatewayList {
 export interface GatewayRelease {
   /** Such as `0.3.4`; `unknown` when the Gateway named none. */
   build: string;
+  /** The agreed major; 0 before negotiating. */
   protocol: number;
+  /** The agreed minor: the lower of the app's and the Gateway's. */
+  protocolMinor: number;
 }
 
 export interface GatewayActivation {

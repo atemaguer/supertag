@@ -28,9 +28,9 @@ bearer credential below.
 ## Protocol negotiation
 
 Before any other call, the connector calls `ProtocolNegotiation.Negotiate` with role
-`SERVICE_ROLE_GATEWAY` and the protocol versions it speaks. The Control Plane answers with role
-`SERVICE_ROLE_CONTROL_PLANE` and the selected version. Every later call sends that version in the
-`x-supertag-protocol` header. A call without it fails with `FAILED_PRECONDITION`.
+`SERVICE_ROLE_GATEWAY`, the protocol majors it speaks, and its `protocol_minor`. The Control
+Plane answers with role `SERVICE_ROLE_CONTROL_PLANE`, the selected major, and its own minor. Every
+later call sends that major in the `x-supertag-protocol` header. A call without it fails with `FAILED_PRECONDITION`.
 
 ## Credentials
 

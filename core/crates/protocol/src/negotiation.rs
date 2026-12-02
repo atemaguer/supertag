@@ -6,13 +6,18 @@
 //! call, and both sides refuse a peer that shares no version or connects in the
 //! wrong role.
 //!
-//! [`PROTOCOL_VERSIONS`] changes whenever `proto/` changes incompatibly, and only
-//! the current version is accepted before a stable release: a peer from an
-//! earlier release is refused with a [`VersionMismatch`] that names both sides
-//! and the fix, not left to fail call by call. `proto/protocol.lock` pairs the
-//! version with a digest of `proto/`, and a test fails when they drift.
+//! A protocol version is `MAJOR.MINOR`. [`PROTOCOL_VERSIONS`] lists the majors this
+//! build speaks; it changes whenever `proto/` changes incompatibly, and only the
+//! current major is accepted before a stable release: a peer on another major is
+//! refused with a [`VersionMismatch`] that names both sides and the fix, not left
+//! to fail call by call. [`PROTOCOL_MINOR`] counts the additions to `proto/` since
+//! the current major began. Peers on one major with different minors connect, and
+//! the lower of the two is what both may use ([`Negotiated::version`]). A peer from
+//! a release before minors existed sends none, which reads as 0.
+//! `proto/protocol.lock` pairs the version with a digest of `proto/`, and a test
+//! fails when they drift.
 //!
-//! A negotiated client names its selected version in [`PROTOCOL_HEADER`] on
+//! A negotiated client names its selected major in [`PROTOCOL_HEADER`] on
 //! every later call. [`fence`] refuses a call without it, so a peer that skipped
 //! negotiation cannot reach any service other than negotiation and health.
 use std::{
@@ -35,8 +40,10 @@ use crate::v2::{
     protocol_negotiation_server::{ProtocolNegotiation, ProtocolNegotiationServer},
 };
 
-/// The protocol versions this build speaks, oldest first.
+/// The protocol majors this build speaks, oldest first.
 pub const PROTOCOL_VERSIONS: &[u32] = &[8];
+/// This build's minor of its newest major: the additions to `proto/` since that major began.
+pub const PROTOCOL_MINOR: u32 = 1;
 const NEGOTIATION_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_OFFERED_VERSIONS: usize = 32;
 const MAX_BUILD_VERSION_BYTES: usize = 64;
@@ -52,6 +59,31 @@ pub fn role_name(role: ServiceRole) -> &'static str {
         ServiceRole::WorkerHost => "Worker Host",
         ServiceRole::Client => "operator client",
         ServiceRole::Unspecified => "unidentified service",
+    }
+}
+
+/// A protocol version, shown as `8.1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Version {
+    pub major: u32,
+    pub minor: u32,
+}
+
+impl Version {
+    /// The newest version this build speaks.
+    pub fn current() -> Self {
+        Self {
+            major: *PROTOCOL_VERSIONS
+                .last()
+                .expect("a supported protocol version"),
+            minor: PROTOCOL_MINOR,
+        }
+    }
+}
+
+impl std::fmt::Display for Version {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}", self.major, self.minor)
     }
 }
 
@@ -89,6 +121,7 @@ pub struct Negotiator {
     role: ServiceRole,
     accepts: &'static [ServiceRole],
     versions: &'static [u32],
+    minor: u32,
 }
 
 impl Negotiator {
@@ -97,13 +130,22 @@ impl Negotiator {
             role,
             accepts,
             versions: PROTOCOL_VERSIONS,
+            minor: PROTOCOL_MINOR,
         }
     }
 
-    /// Only for tests that need a peer from another protocol epoch.
+    /// Only for tests that need a peer from another protocol epoch. Such a peer has no minor.
     #[doc(hidden)]
     pub fn with_versions(mut self, versions: &'static [u32]) -> Self {
         self.versions = versions;
+        self.minor = 0;
+        self
+    }
+
+    /// Only for tests that need a peer on another minor of this major.
+    #[doc(hidden)]
+    pub fn with_minor(mut self, minor: u32) -> Self {
+        self.minor = minor;
         self
     }
 
@@ -134,7 +176,8 @@ impl Negotiator {
         let Some(selected) = select_version(self.versions, &request.protocol_versions) else {
             // Clients read this server's release and versions back out of this text (see
             // `VersionMismatch::from_refusal`), as they do from every earlier release: keep
-            // the `(SuperTag BUILD) speaks protocol versions [..]` part.
+            // the `(SuperTag BUILD) speaks protocol versions [..]` part, and keep the list
+            // to majors, which is all those releases can read.
             let fix = match upgrade(self.versions, &request.protocol_versions) {
                 Some(Upgrade::Peer) => format!("upgrade the connecting {peer}"),
                 Some(Upgrade::Local) => format!("upgrade this {local}"),
@@ -152,6 +195,9 @@ impl Negotiator {
             protocol_version: selected,
             protocol_versions: self.versions.to_vec(),
             build_version: build_version().into(),
+            // This service's own minor. The connecting peer takes the lower of the two, as
+            // this service would with `request.protocol_minor` if it kept anything per peer.
+            protocol_minor: self.minor,
         })
     }
 }
@@ -235,9 +281,13 @@ fn upgrade(local: &[u32], peer: &[u32]) -> Option<Upgrade> {
     }
 }
 
-/// `protocol 3`, or `protocols 2, 3`.
-fn spoken(list: &[u32]) -> String {
-    let items = list.iter().map(u32::to_string).collect::<Vec<_>>();
+/// `protocol 3`, or `protocols 2, 3`. A known `minor` belongs to the newest major:
+/// `protocol 8.1`.
+fn spoken(list: &[u32], minor: Option<u32>) -> String {
+    let mut items = list.iter().map(u32::to_string).collect::<Vec<_>>();
+    if let (Some(newest), Some(minor)) = (items.last_mut(), minor) {
+        *newest = format!("{newest}.{minor}");
+    }
     match items.len() {
         1 => format!("protocol {}", items[0]),
         _ => format!("protocols {}", items.join(", ")),
@@ -251,19 +301,22 @@ pub struct VersionMismatch {
     peer: ServiceRole,
     endpoint: Option<String>,
     local_versions: Vec<u32>,
-    /// The peer's release and versions, when it named them.
+    /// This side's minor of its newest major.
+    local_minor: Option<u32>,
+    /// The peer's release and majors, when it named them. A refusal names no minor.
     peer_release: Option<(String, Vec<u32>)>,
     /// The peer's refusal, when it did not name them.
     refusal: Option<String>,
 }
 
 impl VersionMismatch {
-    fn new(local: ServiceRole, peer: ServiceRole, local_versions: &[u32]) -> Self {
+    fn new(local: ServiceRole, peer: ServiceRole, offer: Offer<'_>) -> Self {
         Self {
             subject: format!("This {}", role_name(local)),
             peer,
             endpoint: None,
-            local_versions: local_versions.to_vec(),
+            local_versions: offer.versions.to_vec(),
+            local_minor: offer.minor,
             peer_release: None,
             refusal: None,
         }
@@ -274,10 +327,10 @@ impl VersionMismatch {
     fn from_refusal(
         local: ServiceRole,
         peer: ServiceRole,
-        local_versions: &[u32],
+        offer: Offer<'_>,
         message: &str,
     ) -> Self {
-        let mut mismatch = Self::new(local, peer, local_versions);
+        let mut mismatch = Self::new(local, peer, offer);
         match parse_refusal(message) {
             Some(release) => mismatch.peer_release = Some(release),
             None => mismatch.refusal = Some(printable_message(message)),
@@ -290,7 +343,7 @@ impl VersionMismatch {
         self.peer_release.as_ref().map(|(build, _)| build.as_str())
     }
 
-    /// The protocol versions the peer speaks, when it named them.
+    /// The protocol majors the peer speaks, when it named them.
     pub fn peer_versions(&self) -> Option<&[u32]> {
         self.peer_release
             .as_ref()
@@ -310,11 +363,15 @@ impl std::fmt::Display for VersionMismatch {
             f,
             "{} speaks SuperTag {}, but the {peer}{at} ",
             self.subject,
-            spoken(&self.local_versions)
+            spoken(&self.local_versions, self.local_minor)
         )?;
         match &self.peer_release {
             Some((build, peer_versions)) => {
-                write!(f, "runs SuperTag {build} ({}). ", spoken(peer_versions))?;
+                write!(
+                    f,
+                    "runs SuperTag {build} ({}). ",
+                    spoken(peer_versions, None)
+                )?;
                 match upgrade(&self.local_versions, peer_versions) {
                     Some(Upgrade::Peer) => write!(f, "Upgrade the {peer}."),
                     Some(Upgrade::Local) => {
@@ -365,35 +422,148 @@ fn parse_refusal(message: &str) -> Option<(String, Vec<u32>)> {
 
 impl std::error::Error for NegotiationError {}
 
+/// What this side offers a peer: its majors, and its minor of the newest one. A peer from a
+/// release before minors existed has none.
+#[derive(Clone, Copy)]
+struct Offer<'a> {
+    versions: &'a [u32],
+    minor: Option<u32>,
+}
+
+impl Offer<'static> {
+    fn current() -> Self {
+        Self {
+            versions: PROTOCOL_VERSIONS,
+            minor: Some(PROTOCOL_MINOR),
+        }
+    }
+}
+
+/// What a negotiation agreed, and with whom.
+#[derive(Clone, Debug)]
+pub struct Negotiated {
+    version: Version,
+    peer: ServiceRole,
+    peer_version: Version,
+    peer_build: String,
+    local_version: Version,
+    subject: String,
+    endpoint: Option<String>,
+}
+
+impl Negotiated {
+    /// What both sides may use: the selected major, and the lower of the two minors.
+    pub fn version(&self) -> Version {
+        self.version
+    }
+
+    /// The role the peer answered as.
+    pub fn peer(&self) -> ServiceRole {
+        self.peer
+    }
+
+    /// The peer's own version: the selected major and the minor its build speaks, 0 for a
+    /// release before minors existed.
+    pub fn peer_version(&self) -> Version {
+        self.peer_version
+    }
+
+    /// The peer's release, such as `0.3.17`; `unknown` when it named none.
+    pub fn peer_build(&self) -> &str {
+        &self.peer_build
+    }
+
+    /// Names where the peer was reached, such as `http://127.0.0.1:3434`, in [`Self::require_minor`].
+    pub fn at(mut self, endpoint: impl Into<String>) -> Self {
+        self.endpoint = Some(endpoint.into().trim_end_matches('/').to_owned());
+        self
+    }
+
+    /// Names this side in [`Self::require_minor`], such as `This CLI` or `This app`.
+    pub fn speaking_as(mut self, subject: impl Into<String>) -> Self {
+        self.subject = subject.into();
+        self
+    }
+
+    /// Refuses a call that was added in `minor` of this major when either side is older. `what`
+    /// names the caller in the error, such as `this command`. Check it before a call an older
+    /// peer would answer `UNIMPLEMENTED`, or before relying on a field it would ignore.
+    pub fn require_minor(&self, minor: u32, what: &str) -> Result<(), MinorRequired> {
+        if self.version.minor >= minor {
+            return Ok(());
+        }
+        let peer = role_name(self.peer);
+        let at = self
+            .endpoint
+            .as_deref()
+            .map(|endpoint| format!(" at {endpoint}"))
+            .unwrap_or_default();
+        let fix = match (
+            self.local_version.minor < minor,
+            self.peer_version.minor < minor,
+        ) {
+            (true, true) => "Upgrade both.".to_owned(),
+            (true, false) => format!("Upgrade {}.", lowercase_first(&self.subject)),
+            (false, _) => format!("Upgrade the {peer}."),
+        };
+        Err(MinorRequired(format!(
+            "{} (SuperTag {}) speaks SuperTag protocol {}, but the {peer}{at} runs SuperTag {} (protocol {}), and {what} needs protocol {}.{minor}. {fix}",
+            self.subject,
+            build_version(),
+            self.local_version,
+            self.peer_build,
+            self.peer_version,
+            self.version.major,
+        )))
+    }
+}
+
+/// A call needs a newer minor than a negotiation agreed. Retrying cannot help; the named side
+/// must be upgraded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MinorRequired(String);
+
+impl std::fmt::Display for MinorRequired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for MinorRequired {}
+
 /// Negotiates as `role` with a peer that must answer as `expected`.
 pub async fn negotiate(
     channel: Channel,
     role: ServiceRole,
     expected: ServiceRole,
-) -> Result<u32, NegotiationError> {
-    negotiate_versions(channel, role, expected, PROTOCOL_VERSIONS).await
+) -> Result<Negotiated, NegotiationError> {
+    negotiate_with(channel, role, &[expected], Offer::current()).await
 }
 
+/// Only for tests that need to connect as a peer from another protocol epoch.
 #[doc(hidden)]
 pub async fn negotiate_versions(
     channel: Channel,
     role: ServiceRole,
     expected: ServiceRole,
     local: &[u32],
-) -> Result<u32, NegotiationError> {
-    negotiate_with(channel, role, &[expected], local)
-        .await
-        .map(|(version, _)| version)
+) -> Result<Negotiated, NegotiationError> {
+    let offer = Offer {
+        versions: local,
+        minor: None,
+    };
+    negotiate_with(channel, role, &[expected], offer).await
 }
 
 /// Negotiates as `role` with a peer that must answer as one of `expected_roles`, the first of
-/// which names the peer in errors. Returns the selected version and the peer's role.
+/// which names the peer in errors.
 async fn negotiate_with(
     channel: Channel,
     role: ServiceRole,
     expected_roles: &[ServiceRole],
-    local: &[u32],
-) -> Result<(u32, ServiceRole), NegotiationError> {
+    offer: Offer<'_>,
+) -> Result<Negotiated, NegotiationError> {
+    let local = offer.versions;
     let expected = expected_roles[0];
     let local_name = role_name(role);
     let expected_name = role_name(expected);
@@ -401,6 +571,7 @@ async fn negotiate_with(
         role: role as i32,
         protocol_versions: local.to_vec(),
         build_version: build_version().into(),
+        protocol_minor: offer.minor.unwrap_or(0),
     });
     request.set_timeout(NEGOTIATION_TIMEOUT);
     let response = ProtocolNegotiationClient::new(channel)
@@ -432,7 +603,7 @@ async fn negotiate_with(
             return Err(NegotiationError::Mismatch(VersionMismatch::from_refusal(
                 role,
                 expected,
-                local,
+                offer,
                 status.message(),
             )));
         }
@@ -466,7 +637,7 @@ async fn negotiate_with(
             .protocol_versions
             .contains(&response.protocol_version)
     {
-        let mut mismatch = VersionMismatch::new(role, peer_role, local);
+        let mut mismatch = VersionMismatch::new(role, peer_role, offer);
         let mut peer_versions = response.protocol_versions;
         peer_versions.truncate(MAX_OFFERED_VERSIONS);
         if peer_versions.is_empty() {
@@ -475,15 +646,34 @@ async fn negotiate_with(
         mismatch.peer_release = Some((printable(&response.build_version), peer_versions));
         return Err(NegotiationError::Mismatch(mismatch));
     }
-    Ok((response.protocol_version, peer_role))
+    let major = response.protocol_version;
+    let local_minor = offer.minor.unwrap_or(0);
+    Ok(Negotiated {
+        version: Version {
+            major,
+            minor: local_minor.min(response.protocol_minor),
+        },
+        peer: peer_role,
+        peer_version: Version {
+            major,
+            minor: response.protocol_minor,
+        },
+        peer_build: printable(&response.build_version),
+        local_version: Version {
+            major,
+            minor: local_minor,
+        },
+        subject: format!("This {local_name}"),
+        endpoint: None,
+    })
 }
 
-/// The metadata header that carries a negotiated protocol version on each call.
+/// The metadata header that carries a negotiated protocol major on each call.
 pub const PROTOCOL_HEADER: &str = "x-supertag-protocol";
 const NEGOTIATION_PATH: &str = "/supertag.runtime.v2.ProtocolNegotiation/";
 const HEALTH_PATH: &str = "/grpc.health.v1.Health/";
 
-/// Adds the negotiated protocol version to every call on a channel.
+/// Adds the negotiated protocol major to every call on a channel.
 #[derive(Clone, Debug)]
 pub struct ProtocolVersion(MetadataValue<Ascii>);
 
@@ -502,10 +692,10 @@ impl Interceptor for ProtocolVersion {
     }
 }
 
-/// A channel whose calls carry a negotiated protocol version.
+/// A channel whose calls carry a negotiated protocol major.
 pub type ProtocolChannel = InterceptedService<Channel, ProtocolVersion>;
 
-/// Marks every call on `channel` with a version a negotiation selected.
+/// Marks every call on `channel` with a major a negotiation selected.
 pub fn bind(channel: Channel, version: u32) -> ProtocolChannel {
     InterceptedService::new(channel, ProtocolVersion::new(version))
 }
@@ -522,27 +712,27 @@ pub fn bind_current(channel: Channel) -> ProtocolChannel {
 }
 
 /// Negotiates as `role` with a peer that must answer as `expected`, then
-/// returns the channel bound to the selected version.
+/// returns the channel bound to the selected major.
 pub async fn connect(
     channel: Channel,
     role: ServiceRole,
     expected: ServiceRole,
 ) -> Result<ProtocolChannel, NegotiationError> {
-    let version = negotiate(channel.clone(), role, expected).await?;
-    Ok(bind(channel, version))
+    let negotiated = negotiate(channel.clone(), role, expected).await?;
+    Ok(bind(channel, negotiated.version().major))
 }
 
 /// Negotiates as `role` with a peer that may answer as any of `expected`, the first of which names
-/// the peer in errors, then returns the channel bound to the selected version and the peer's role.
+/// the peer in errors, then returns the channel bound to the selected major and what was agreed,
+/// which names the peer's role.
 pub async fn connect_any(
     channel: Channel,
     role: ServiceRole,
     expected: &[ServiceRole],
-) -> Result<(ProtocolChannel, ServiceRole), NegotiationError> {
+) -> Result<(ProtocolChannel, Negotiated), NegotiationError> {
     assert!(!expected.is_empty(), "an expected peer role is required");
-    let (version, peer) =
-        negotiate_with(channel.clone(), role, expected, PROTOCOL_VERSIONS).await?;
-    Ok((bind(channel, version), peer))
+    let negotiated = negotiate_with(channel.clone(), role, expected, Offer::current()).await?;
+    Ok((bind(channel, negotiated.version().major), negotiated))
 }
 
 /// Refuses every call that does not name a protocol version this service
@@ -658,11 +848,13 @@ mod tests {
             role: role as i32,
             protocol_versions: versions,
             build_version: "0.1.0\u{1b}[31m".into(),
+            protocol_minor: 0,
         };
         let accepted = gateway
             .answer(&request(ServiceRole::WorkerHost, vec![2, 3, 4, 5, 6, 7, 8]))
             .unwrap();
         assert_eq!(accepted.protocol_version, 8);
+        assert_eq!(accepted.protocol_minor, PROTOCOL_MINOR);
         assert_eq!(accepted.role, ServiceRole::Gateway as i32);
         let refused = gateway
             .answer(&request(ServiceRole::WorkerHost, vec![2]))
@@ -703,12 +895,18 @@ mod tests {
     /// The exact refusal a SuperTag 0.3.0 Control Plane (protocol 2) sends this release.
     const RELEASED_0_3_0_REFUSAL: &str = "incompatible SuperTag protocol: this Control Plane (SuperTag 0.3.0) speaks protocol versions [2], but the connecting operator client (SuperTag 0.3.1) offered [3]; run the same SuperTag release on both services";
 
+    /// A release before minors existed, speaking protocol 3.
+    const OLD: Offer<'static> = Offer {
+        versions: &[3],
+        minor: None,
+    };
+
     #[test]
     fn a_mismatch_names_both_releases_where_the_peer_runs_and_the_fix() {
         let older = NegotiationError::Mismatch(VersionMismatch::from_refusal(
             ServiceRole::Client,
             ServiceRole::ControlPlane,
-            &[3],
+            OLD,
             RELEASED_0_3_0_REFUSAL,
         ));
         let NegotiationError::Mismatch(parsed) = &older else {
@@ -726,7 +924,7 @@ mod tests {
         let newer = NegotiationError::Mismatch(VersionMismatch::from_refusal(
             ServiceRole::WorkerHost,
             ServiceRole::ControlPlane,
-            &[3],
+            OLD,
             "incompatible SuperTag protocol: this Control Plane (SuperTag 0.5.0) speaks protocol versions [4, 5], but ...",
         ));
         assert_eq!(
@@ -736,7 +934,7 @@ mod tests {
         let unnamed = NegotiationError::Mismatch(VersionMismatch::from_refusal(
             ServiceRole::Client,
             ServiceRole::ControlPlane,
-            &[3],
+            OLD,
             "incompatible SuperTag protocol: no\u{7}pe.",
         ));
         assert_eq!(
@@ -753,6 +951,7 @@ mod tests {
                 role: ServiceRole::Client as i32,
                 protocol_versions: vec![2],
                 build_version: "0.3.0".into(),
+                protocol_minor: 0,
             })
             .unwrap_err();
         assert_eq!(
@@ -760,6 +959,160 @@ mod tests {
             Some((build_version().to_owned(), PROTOCOL_VERSIONS.to_vec()))
         );
         assert_eq!(parse_refusal("speaks protocol versions [x]"), None);
+    }
+
+    #[test]
+    fn this_build_names_its_minor_and_a_peer_on_another_major_by_its_major() {
+        assert_eq!(Version::current().to_string(), "8.1");
+        let mismatch = NegotiationError::Mismatch(VersionMismatch::from_refusal(
+            ServiceRole::Client,
+            ServiceRole::ControlPlane,
+            Offer::current(),
+            "incompatible SuperTag protocol: this Control Plane (SuperTag 0.9.0) speaks protocol versions [9], but ...",
+        ));
+        assert_eq!(
+            mismatch
+                .speaking_as("This CLI")
+                .at("http://127.0.0.1:3434/")
+                .to_string(),
+            "This CLI speaks SuperTag protocol 8.1, but the Control Plane at http://127.0.0.1:3434 runs SuperTag 0.9.0 (protocol 9). Upgrade this CLI."
+        );
+    }
+
+    /// `NegotiateProtocolRequest` as SuperTag 0.3.17 declares it: no `protocol_minor`.
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct Released0317Request {
+        #[prost(enumeration = "ServiceRole", tag = "1")]
+        role: i32,
+        #[prost(uint32, repeated, tag = "2")]
+        protocol_versions: Vec<u32>,
+        #[prost(string, tag = "3")]
+        build_version: String,
+    }
+
+    /// `NegotiateProtocolResponse` as SuperTag 0.3.17 declares it: no `protocol_minor`.
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct Released0317Response {
+        #[prost(enumeration = "ServiceRole", tag = "1")]
+        role: i32,
+        #[prost(uint32, tag = "2")]
+        protocol_version: u32,
+        #[prost(uint32, repeated, tag = "3")]
+        protocol_versions: Vec<u32>,
+        #[prost(string, tag = "4")]
+        build_version: String,
+    }
+
+    /// What `sender` puts on the wire, as `Receiver` reads it.
+    fn over_the_wire<Receiver: prost::Message + Default>(sender: &impl prost::Message) -> Receiver {
+        Receiver::decode(sender.encode_to_vec().as_slice()).expect("decode")
+    }
+
+    #[test]
+    fn a_0_3_17_client_connects_to_this_build_and_reads_its_answer() {
+        // The bytes a 0.3.17 Worker Host sends: major 8 and no minor field.
+        let request: NegotiateProtocolRequest = over_the_wire(&Released0317Request {
+            role: ServiceRole::WorkerHost as i32,
+            protocol_versions: vec![8],
+            build_version: "0.3.17".into(),
+        });
+        assert_eq!(request.protocol_minor, 0);
+        let answer = Negotiator::new(ServiceRole::ControlPlane, &[ServiceRole::WorkerHost])
+            .answer(&request)
+            .expect("this build accepts a 0.3.17 peer");
+        assert_eq!(answer.protocol_minor, PROTOCOL_MINOR);
+        // 0.3.17 skips the field it does not know and accepts the answer as it checks it:
+        // the selected version is its own and is one the answering service lists.
+        let read: Released0317Response = over_the_wire(&answer);
+        assert_eq!(
+            read,
+            Released0317Response {
+                role: ServiceRole::ControlPlane as i32,
+                protocol_version: 8,
+                protocol_versions: vec![8],
+                build_version: build_version().into(),
+            }
+        );
+    }
+
+    #[test]
+    fn this_build_offers_a_0_3_17_server_what_it_reads_and_reads_its_answer_as_minor_0() {
+        // What this build sends, as a 0.3.17 service reads it.
+        let read: Released0317Request = over_the_wire(&NegotiateProtocolRequest {
+            role: ServiceRole::Client as i32,
+            protocol_versions: PROTOCOL_VERSIONS.to_vec(),
+            build_version: build_version().into(),
+            protocol_minor: PROTOCOL_MINOR,
+        });
+        assert_eq!(read.protocol_versions, vec![8]);
+        assert_eq!(read.role, ServiceRole::Client as i32);
+        // The bytes a 0.3.17 Control Plane answers with: no minor field.
+        let answer: NegotiateProtocolResponse = over_the_wire(&Released0317Response {
+            role: ServiceRole::ControlPlane as i32,
+            protocol_version: 8,
+            protocol_versions: vec![8],
+            build_version: "0.3.17".into(),
+        });
+        assert_eq!(answer.protocol_minor, 0);
+    }
+
+    fn negotiated(local_minor: u32, peer_minor: u32) -> Negotiated {
+        Negotiated {
+            version: Version {
+                major: 8,
+                minor: local_minor.min(peer_minor),
+            },
+            peer: ServiceRole::ControlPlane,
+            peer_version: Version {
+                major: 8,
+                minor: peer_minor,
+            },
+            peer_build: "0.3.17".into(),
+            local_version: Version {
+                major: 8,
+                minor: local_minor,
+            },
+            subject: "This operator client".into(),
+            endpoint: None,
+        }
+    }
+
+    #[test]
+    fn a_call_that_needs_a_newer_minor_names_both_sides_and_which_to_upgrade() {
+        let agreed = negotiated(2, 1);
+        assert_eq!(agreed.version().to_string(), "8.1");
+        assert_eq!(agreed.peer_version().to_string(), "8.1");
+        assert_eq!(agreed.require_minor(0, "this command"), Ok(()));
+        assert_eq!(agreed.require_minor(1, "this command"), Ok(()));
+        let build = build_version();
+        assert_eq!(
+            agreed
+                .clone()
+                .speaking_as("This CLI")
+                .at("http://127.0.0.1:3434/")
+                .require_minor(2, "this command")
+                .unwrap_err()
+                .to_string(),
+            format!(
+                "This CLI (SuperTag {build}) speaks SuperTag protocol 8.2, but the Control Plane at http://127.0.0.1:3434 runs SuperTag 0.3.17 (protocol 8.1), and this command needs protocol 8.2. Upgrade the Control Plane."
+            )
+        );
+        assert_eq!(
+            negotiated(1, 3)
+                .require_minor(2, "watching Schedules")
+                .unwrap_err()
+                .to_string(),
+            format!(
+                "This operator client (SuperTag {build}) speaks SuperTag protocol 8.1, but the Control Plane runs SuperTag 0.3.17 (protocol 8.3), and watching Schedules needs protocol 8.2. Upgrade this operator client."
+            )
+        );
+        assert!(
+            negotiated(1, 0)
+                .require_minor(2, "this command")
+                .unwrap_err()
+                .to_string()
+                .ends_with("needs protocol 8.2. Upgrade both.")
+        );
     }
 
     #[test]
