@@ -158,6 +158,17 @@ async fn contract(store: &Store) {
         store.list_events(&first.task_id, 0, 10).await.unwrap(),
         [accepted]
     );
+    let progress = |sequence, text: &str| AppendEventRequest {
+        sequence,
+        text: text.into(),
+        kind: TaskEventKind::Progress as i32,
+    };
+    for (sequence, text) in [(2, "Reading"), (3, "Testing")] {
+        store
+            .append_event(&access, &progress(sequence, text))
+            .await
+            .unwrap();
+    }
 
     let finish = FinishTaskRequest {
         failure_detail: vec![],
@@ -177,6 +188,24 @@ async fn contract(store: &Store) {
     assert_eq!(completed.state, TaskState::Succeeded as i32);
     assert_eq!(store.finish_task(owner, &finish).await.unwrap(), completed);
     assert_eq!(store.cancel_task(&first.task_id).await.unwrap(), completed);
+    // A progress update retried after the sweep removed it is a no-op; a new one is refused.
+    assert_eq!(store.sweep_task_progress().await.unwrap(), 1);
+    store
+        .append_event(&access, &progress(2, "Reading"))
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .list_events(&first.task_id, 0, 10)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(matches!(
+        store.append_event(&access, &progress(4, "Late")).await,
+        Err(StoreError::FailedPrecondition(_))
+    ));
     let mut conflicting_result = finish;
     conflicting_result.result = "Another result".into();
     assert!(matches!(

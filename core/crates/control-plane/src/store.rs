@@ -27,8 +27,8 @@ mod slack_threads;
 mod sqlite_files;
 pub(crate) mod users;
 pub use attempt_credentials::{AttemptAccess, AttemptCall};
-pub(crate) use authority::ClaimScope;
 pub(crate) use authority::lease_is_live;
+pub(crate) use authority::{ClaimScope, system_now_ms};
 pub(crate) use authority::{
     NOT_REDELIVERED_SHOWN_MS, auto_resolve_at, held_for_person_in, not_redelivered_notice,
 };
@@ -124,7 +124,7 @@ pub const CAPABILITIES: &[&str] = &[
 
 /// The schema version this release migrates a database to, and the only one export and import
 /// accept.
-pub const SCHEMA_VERSION: i64 = 135;
+pub const SCHEMA_VERSION: i64 = 136;
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
@@ -387,6 +387,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0133_drop_unused_tables.sql"),
                 include_str!("../migrations/sqlite/0134_landing_check_failures.sql"),
                 include_str!("../migrations/sqlite/0135_tag_sponsors.sql"),
+                include_str!("../migrations/sqlite/0136_waiting_claims.sql"),
             ]
         } else {
             [
@@ -527,6 +528,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0133_drop_unused_tables.sql"),
                 include_str!("../migrations/postgresql/0134_landing_check_failures.sql"),
                 include_str!("../migrations/postgresql/0135_tag_sponsors.sql"),
+                include_str!("../migrations/postgresql/0136_waiting_claims.sql"),
             ]
         };
         if version < SCHEMA_VERSION {
@@ -1391,8 +1393,8 @@ impl Store {
             contracts,
         };
         *claimed_scope = Some(scope.clone());
-        let waiting = self.live.claims.waiting(&host.principal);
-        let sandboxed = self.live.claims.sandboxed();
+        let (waiting, sandboxed) =
+            crate::claims::waiting_in(&mut transaction, &host.principal).await?;
         let Some((id, attempt_execution)) =
             authority::claim_candidate(&mut transaction, now, &scope, (&waiting, &sandboxed))
                 .await?
@@ -1683,6 +1685,14 @@ impl Store {
                     "event sequence was used with different content".into(),
                 ));
             }
+        } else if kind == supertag_protocol::v2::TaskEventKind::Progress
+            && sequence < row.try_get::<i64, _>("next_sequence")?
+            && matches!(
+                TaskState::try_from(row.try_get::<i64, _>("state")? as i32),
+                Ok(TaskState::Succeeded | TaskState::Failed | TaskState::Cancelled)
+            )
+        {
+            // A retried progress update that sweep_task_progress removed after the Task ended.
         } else {
             if row.try_get::<i64, _>("state")? != TaskState::Running as i64 {
                 return Err(StoreError::FailedPrecondition("Task is not running".into()));

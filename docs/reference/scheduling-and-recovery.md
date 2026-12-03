@@ -23,8 +23,11 @@ A Session stays warm for 5 minutes on the Worker Host its last Task finished on.
 2 seconds, a new Task of that Session is left for the warm host when that host can take it: it is
 waiting to claim and may run the Task, or, seen from another Control Plane replica, it is ready
 with a free slot, bound to the Tag, and serves the Task's harness. A busy, draining, or offline
-warm host is not waited for. Warm Sessions are recorded in the database, so every replica honours
-them and they survive a Control Plane restart.
+warm host is not waited for. Likewise, a Task that a waiting lane which runs commands in a
+sandbox (a `local-vm` lane, or Claude Code with `sandbox-commands`) can run is left to that lane
+rather than one that runs them unsandboxed. Warm Sessions and waiting claims are recorded in the
+database, so every replica honours them and they survive a Control Plane restart; a waiting claim
+whose replica stopped lapses within 3 seconds.
 
 `supertag placement explain TASK_ID` reports which condition keeps a Task queued, and
 `supertag describe task TASK_ID` includes the same explanation as `waiting_for`. Its
