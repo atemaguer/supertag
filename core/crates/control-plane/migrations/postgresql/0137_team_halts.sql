@@ -13,4 +13,4 @@ CREATE TABLE supertag_v2_team_halted_objectives (
 ALTER TABLE supertag_v2_tasks ADD COLUMN halt_requeue BIGINT NOT NULL DEFAULT 0 CHECK (halt_requeue IN (0, 1));
 CREATE INDEX supertag_v2_tasks_halt_requeue ON supertag_v2_tasks(task_id) WHERE halt_requeue = 1;
 
-UPDATE supertag_v2_schema SET version=136 WHERE version=135;
+UPDATE supertag_v2_schema SET version=137 WHERE version=136;

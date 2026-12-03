@@ -230,6 +230,11 @@ succeeds, the Session is merged and checked again. After three such follow-ups i
 Session gets no fourth: `supertag logs` says the merge waits for a person. Continue the Work
 Session with instructions, and its next delivery starts the count again.
 
+When the Session is a Work Session for an **Objective** (a goal its Tag works toward until it is
+met), the Objective's owner hears how its landing ended: once the Session merges, and when it
+stops and waits for a person. The news starts the owner's next turn, also when it reported
+itself blocked waiting for the merge.
+
 Like `setup`, the check runs on your machine outside any harness sandbox, with only `PATH`,
 `HOME`, `USER`, `LOGNAME`, `SHELL`, and the locale variables from your environment. It runs the
 Session's code, so only give a check to a Workspace whose Tags you trust to run code on your

@@ -1665,6 +1665,34 @@ pub(crate) async fn overlap_notice_in(
     internal_turn_in(tx, &record, key, prompt, "notice", now_ms).await
 }
 
+/// Tells an Objective's owner Session what happened to one of its Work Sessions' landings, once
+/// per `key`. A blocked Objective is told too and works again: its owner often waits on exactly
+/// this. A paused, closed, or limit-blocked Objective is not told.
+pub(crate) async fn landing_notice_in(
+    tx: &mut Transaction<'_, Any>,
+    objective_id: &str,
+    key: &str,
+    prompt: &str,
+    now_ms: i64,
+) -> Result<()> {
+    reconcile_in(tx, objective_id, now_ms).await?;
+    let mut record = get_in(tx, objective_id).await?;
+    let status = record.value.status;
+    if !(status == ObjectiveStatus::Working as i32 || status == ObjectiveStatus::Blocked as i32)
+        || record.value.paused_at_ms.is_some()
+        || limits::admission_blocker(&record.limits, timestamp(now_ms)?).is_some()
+    {
+        return Ok(());
+    }
+    if status == ObjectiveStatus::Blocked as i32 {
+        record.idle_wake_count = 0;
+        record.value.idle_since_ms = None;
+        record.change_status(ObjectiveStatus::Working, now_ms);
+        save_in(tx, &record).await?;
+    }
+    internal_turn_in(tx, &record, key, prompt, "notice", now_ms).await
+}
+
 async fn reported_in(
     tx: &mut Transaction<'_, Any>,
     record: &Record,

@@ -16,6 +16,9 @@ service WorkspaceLandings {
   // After three such follow-ups in a row it receives none, and the call fails with
   // FAILED_PRECONDITION: the landing waits for a person.
   rpc ReturnCheckFailure(ReturnLandingCheckFailureRequest) returns (Task);
+  // A local Workspace's Session merged into its target, or stopped and waits for a person: the
+  // Objective its Work Session serves, if any, is told, and a blocked one works again.
+  rpc RecordLocal(RecordLocalLandingRequest) returns (RecordLocalLandingResponse);
 }
 
 // The Worker Host holding a delivery lands it: it pushes the Session's branch, and in merge mode
@@ -127,6 +130,21 @@ message ReturnLandingCheckFailureRequest {
   string target_commit = 5;
   // Why the check failed, ending with its output: untrusted text, at most 16 KiB.
   string failure = 6;
+}
+message RecordLocalLandingRequest {
+  string operation_id = 1;
+  string tag_id = 2;
+  string session_id = 3;
+  // The merge target.
+  string target = 4;
+  // The commit the target names after the merge; empty when the Session did not merge.
+  string landed_commit = 5;
+  // Why the Session did not merge and waits for a person; empty when it merged.
+  string reason = 6;
+}
+message RecordLocalLandingResponse {
+  // Whether an Objective's owner was told.
+  bool notified = 1;
 }
 message ListWorkspaceLandingsRequest {
   string task_id = 1;

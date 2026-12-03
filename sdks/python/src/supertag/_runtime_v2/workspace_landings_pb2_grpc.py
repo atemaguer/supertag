@@ -57,6 +57,11 @@ class WorkspaceLandingsStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.ReturnLandingCheckFailureRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
                 _registered_method=True)
+        self.RecordLocal = channel.unary_unary(
+                '/supertag.runtime.v2.WorkspaceLandings/RecordLocal',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.RecordLocalLandingRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.RecordLocalLandingResponse.FromString,
+                _registered_method=True)
 
 
 class WorkspaceLandingsServicer:
@@ -94,6 +99,14 @@ class WorkspaceLandingsServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def RecordLocal(self, request, context):
+        """A local Workspace's Session merged into its target, or stopped and waits for a person: the
+        Objective its Work Session serves, if any, is told, and a blocked one works again.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_WorkspaceLandingsServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -116,6 +129,11 @@ def add_WorkspaceLandingsServicer_to_server(servicer, server):
                     servicer.ReturnCheckFailure,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.ReturnLandingCheckFailureRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.SerializeToString,
+            ),
+            'RecordLocal': grpc.unary_unary_rpc_method_handler(
+                    servicer.RecordLocal,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.RecordLocalLandingRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.RecordLocalLandingResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -228,6 +246,33 @@ class WorkspaceLandings:
             '/supertag.runtime.v2.WorkspaceLandings/ReturnCheckFailure',
             supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.ReturnLandingCheckFailureRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RecordLocal(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.WorkspaceLandings/RecordLocal',
+            supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.RecordLocalLandingRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.RecordLocalLandingResponse.FromString,
             options,
             channel_credentials,
             insecure,

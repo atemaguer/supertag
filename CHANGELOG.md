@@ -19,6 +19,10 @@ within the pre-1.0 compatibility policy described in
 ### Added
 
 - `supertag team halt NAME` stops a Team's work: its Tags start no Task Attempt, their running Attempts are cancelled and queued again, and their open Objectives pause. `supertag team resume NAME` undoes it, leaving Objectives you paused yourself paused.
+- An Objective's owner hears when one of its Work Sessions lands, or stops and waits for a person,
+  and a blocked Objective works again. Before, a local Workspace's merge told the Control Plane
+  nothing, so an owner waiting on it stayed blocked. Landing follow-ups also commit their fix with
+  their own message.
 - `GetServerInfo` and `supertag get server` also say whether the Control Plane is busy and when it
   next has work of its own to start, so a host can suspend an idle one and wake it in time. The
   protocol is 8.5.
@@ -29,7 +33,10 @@ within the pre-1.0 compatibility policy described in
 ### Changed
 
 - An ended Task keeps only its latest progress update; the Control Plane deletes the earlier
-  ones, including those of Tasks that ended before this release.
+  ones, including those of Tasks that ended before this release. A host that retries a deleted
+  update gets success, not "Task is not running".
+- A Task left for a waiting sandboxed lane stays left for it across Control Plane replicas and
+  restarts: waiting claims are recorded in the database.
 
 ## [0.3.23] - 2026-12-03
 

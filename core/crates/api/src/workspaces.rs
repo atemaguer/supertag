@@ -217,4 +217,15 @@ impl workspace_landings_server::WorkspaceLandings for Api {
         })
         .await
     }
+    async fn record_local(
+        &self,
+        request: Request<RecordLocalLandingRequest>,
+    ) -> Result<Response<RecordLocalLandingResponse>, Status> {
+        self.forward(request, |channel, request| async {
+            workspace_landings_client::WorkspaceLandingsClient::new(channel)
+                .record_local(request)
+                .await
+        })
+        .await
+    }
 }

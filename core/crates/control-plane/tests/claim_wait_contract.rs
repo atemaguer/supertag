@@ -18,11 +18,11 @@ fn claim(operation: &str, wait_ms: u32) -> ClaimTaskRequest {
 /// Waits until `count` of `host`'s claims are held waiting on `store`, failing after 10 s.
 async fn until_waiting(store: &Store, host: &supertag_control_plane::HostAuthority, count: usize) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while store.waiting_claims(host) < count {
+    while store.waiting_claims(host).await.unwrap() < count {
         assert!(
             Instant::now() < deadline,
             "{} of {count} claims held",
-            store.waiting_claims(host)
+            store.waiting_claims(host).await.unwrap()
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
