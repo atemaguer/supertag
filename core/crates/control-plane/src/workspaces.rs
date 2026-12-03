@@ -439,6 +439,28 @@ pub(crate) async fn bind_session_ref_in(
     else {
         return Ok(());
     };
+    // A Session that delivered no commit of its own has nothing to continue from, so its next
+    // Task follows the branch where it is now instead of where the Session first found it: a
+    // long-lived conversation or Objective would otherwise work on its first day's code forever.
+    let head: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT d.reference FROM supertag_v2_workspace_heads h
+           JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id
+          WHERE h.tag_id=$1 AND h.session_id=$2 AND d.committed_at_ms IS NOT NULL",
+    )
+    .bind(tag_id)
+    .bind(session_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let delivered = match head {
+        Some(bytes) => {
+            let head = decode_delivery(bytes)?;
+            head.head_commit != head.base_commit
+        }
+        None => false,
+    };
+    if !delivered {
+        return Ok(());
+    }
     let resolved: Option<String> = sqlx::query_scalar(
         "SELECT workspace_base_commit FROM supertag_v2_tasks
          WHERE tag_id=$1 AND session_id=$2 AND workspace_id=$3 AND workspace_base_ref=$4

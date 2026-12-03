@@ -1315,7 +1315,8 @@ impl Workspace {
     /// Attempt's checkout for its Session's next Attempt on this host, which then starts without
     /// writing its files again. The checkout's `.git`, which the harness could write, is removed
     /// here; the next Attempt rebuilds it from packs SuperTag kept. At most [`MAX_PARKED`]
-    /// Sessions keep one; the oldest is discarded.
+    /// Sessions keep one; the oldest is discarded. With less than [`MIN_FREE_FOR_PARKING`] free on
+    /// the disk, none is kept, and those already kept are discarded.
     pub fn park_checkout(&self, checkout: &Checkout) -> Result<()> {
         if let Err(error) = self.park(checkout) {
             tracing::debug!("checkout was not kept for its Session: {error:#}");
@@ -1329,6 +1330,24 @@ impl Workspace {
             .gate
             .try_lock()
             .context("workspace operation is in progress")?;
+        // A parked checkout holds its build outputs, often gigabytes: below the floor, keep none,
+        // and let go of those already kept. The background purge then frees their space.
+        if free_bytes(&self.inner.root).is_some_and(|free| free < MIN_FREE_FOR_PARKING) {
+            let parked = self.inner.root.join(PARKED);
+            let discarded = self.inner.root.join(DISCARDED);
+            if fs::symlink_metadata(&parked).is_ok() {
+                paths::verify_directory(&parked)?;
+                for entry in fs::read_dir(&parked)? {
+                    let path = entry?.path();
+                    paths::verify_directory(&path)?;
+                    discard(&path, &discarded)?;
+                }
+            }
+            anyhow::bail!(
+                "the disk has less than {} GiB free",
+                MIN_FREE_FOR_PARKING >> 30
+            );
+        }
         let id = identity(&checkout.task_id, &checkout.attempt_id);
         ensure!(
             checkout.path == self.inner.root.join("checkouts").join(&id)
@@ -1533,6 +1552,24 @@ const PARKED: &str = "parked";
 const TRUSTED: &str = "trusted";
 /// How many Sessions keep a checkout in one workspace state directory.
 const MAX_PARKED: usize = 8;
+/// Checkouts are kept for their Sessions only while the disk has this much free.
+const MIN_FREE_FOR_PARKING: u64 = 40 << 30;
+
+/// Bytes available to this process on the filesystem holding `path`.
+fn free_bytes(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `name` is a NUL-terminated path and `stats` is written by statvfs on success.
+    if unsafe { libc::statvfs(name.as_ptr(), stats.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    // SAFETY: statvfs succeeded, so it initialized `stats`.
+    let stats = unsafe { stats.assume_init() };
+    // The two fields' widths differ by platform, so one cast or the other is a no-op.
+    #[allow(clippy::unnecessary_cast)]
+    Some((stats.f_bavail as u64).saturating_mul(stats.f_frsize as u64))
+}
 /// Pack, index and reverse-index files a reused checkout may carry: about 30 reuses.
 const MAX_REUSED_PACK_FILES: usize = 96;
 
@@ -1955,6 +1992,13 @@ mod tests {
         assert!(delivery_excludes(&tree(&["Cargo.toml"])).contains("target/\n"));
         assert!(delivery_excludes(&tree(&["core/crates/a/Cargo.toml"])).contains("target/"));
         assert!(delivery_excludes(&tree(&[])).contains("__pycache__/\n"));
+    }
+
+    #[test]
+    fn free_space_is_read_from_the_filesystem() {
+        let directory = tempfile::tempdir().unwrap();
+        assert!(free_bytes(directory.path()).is_some_and(|free| free > 0));
+        assert_eq!(free_bytes(Path::new("/no/such/directory")), None);
     }
 
     #[test]

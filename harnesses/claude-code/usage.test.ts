@@ -29,7 +29,7 @@ it("retains partial usage without a final result and deduplicates API message up
   });
   expect(claudeUsageTracker()(assistant("a"))).toMatchObject({ totalTokens: 20 });
 });
-it("uses authoritative final totals even when they revise provisional usage downward", () => {
+it("never reports a counter lower than before, even when final totals revise usage downward", () => {
   const track = claudeUsageTracker();
   track(assistant("a", 100));
   expect(
@@ -44,10 +44,11 @@ it("uses authoritative final totals even when they revise provisional usage down
       },
     } as unknown as SDKMessage),
   ).toEqual({
+    // The Control Plane refuses counters that go down, so each keeps its highest value.
     inputTokens: 20,
-    outputTokens: 8,
+    outputTokens: 100,
     cachedInputTokens: 10,
-    totalTokens: 38,
+    totalTokens: 130,
     complete: true,
     reportedCost: { amountMinor: 12, currency: "USD" },
   });
@@ -59,9 +60,10 @@ it("does not require cost to retain tokens or label missing token fields complet
     totalTokens: 20,
     complete: false,
   });
+  // A partial result counts less than what was already reported, so the counters stay.
   expect(
     track({ type: "result", usage: { input_tokens: 5 } } as unknown as SDKMessage),
-  ).toMatchObject({ totalTokens: 5, complete: false });
+  ).toMatchObject({ totalTokens: 20, complete: false });
 });
 it("rejects invalid and overflowing counters", () => {
   expect(() => claudeUsageTracker()(assistant("a", -1))).toThrow("invalid token usage");

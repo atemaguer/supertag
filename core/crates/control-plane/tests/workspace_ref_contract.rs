@@ -172,11 +172,12 @@ async fn exercise(url: &str) {
         .await
         .unwrap();
     assert_eq!(base(&repeated), FIRST);
-    // A queued Task of the Session, and one admitted later, keep the Session's commit.
+    // A queued Task of the Session takes the commit the first Attempt resolved.
     assert_eq!(base(&store.get_task(&queued.task_id).await.unwrap()), FIRST);
+    // One admitted later, while the Session has delivered nothing, looks the branch up again: a
+    // conversation that only directs work follows the branch rather than its first day's code.
     let later = submit(&store, "alpha").await.unwrap();
-    assert_eq!(base(&later), FIRST);
-    assert_eq!(later.workspace.as_ref().unwrap().base_ref, "main");
+    assert_eq!(later.workspace, Some(following("main")));
 
     // Another Session resolves the branch anew.
     let fresh = submit(&store, "beta").await.unwrap();

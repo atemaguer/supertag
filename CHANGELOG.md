@@ -31,12 +31,27 @@ within the pre-1.0 compatibility policy described in
 
 ### Changed
 
+- A Session that follows a local branch (`ref`) and has delivered no commit of its own looks the
+  branch up again for each Task, so a long-lived conversation or Objective that only directs work
+  no longer works from the code it first saw.
 - In Slack, each Tag's replies appear under the Tag's ID when the app has the
   `chat:write.customize` scope, which the starter manifest now requests. An app without the scope
   posts as itself, as before.
 
 ### Fixed
 
+- A local Workspace with `land: { merge: BRANCH, push: REMOTE }` now catches `BRANCH` up with the
+  remote's about once a minute, not only before a merge, so new Sessions start from what others
+  pushed.
+- A Worker Host keeps a finished Task's checkout for its Session's next Task only while the disk has
+  at least 40 GiB free; below that it keeps none and lets go of those it kept, which, with their
+  build outputs, had filled a disk.
+- A merge whose follow-up Task failed, such as when the provider's usage limit was reached, no
+  longer strands the Session's work: the merge runs again with a new follow-up, and waits for a
+  person after three failed follow-ups.
+- The Claude Code adapter no longer reports token counters lower than it reported before, which
+  made the Control Plane refuse them and fail the Task when a final result counted less than the
+  messages before it.
 - When two hosts in `supertag.yaml` mapped the same local Workspace with different `land`,
   `setup`, or `check` settings, the last host's settings silently replaced the others', so a merge
   and its check could be dropped. `supertag up` now refuses such a file and names both hosts.

@@ -637,7 +637,8 @@ A local Workspace needs a full `baseCommit` or a `ref`, never both. New Sessions
 base commit, and later Tasks of a Session continue on the Session's branch,
 `supertag/session/HASH`. `ref` names a local branch, such as `main`, instead: the Worklet
 that starts a Session's first Task records the commit the branch names in its host's checkout, and the
-whole Session works from that commit. See
+Session works from that commit once it has delivered one of its own; until then each Task looks the
+branch up again. See
 [Follow a branch instead of a commit](../guides/workspaces.md#follow-a-branch-instead-of-a-commit).
 A remote Workspace omits both. `mcp` selects servers from the `.mcp.json` at the base commit. The Tag's Tasks run only on
 hosts that serve the Workspace. An Objective has no Workspace of its own: its turns work in the

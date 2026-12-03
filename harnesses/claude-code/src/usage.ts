@@ -3,8 +3,20 @@ import type { ExecutionUsage } from "@supertag/worker-sdk";
 
 // Per invocation, never seeded from a resumed Session's historical transcript.
 // Assistant messages may repeat as their content grows; replace counters per API message.
+// Every report is cumulative: a result's own usage can count less than the assistant messages
+// already reported (the Control Plane refuses counters that go down), so each counter is at least
+// what was reported before.
 export function claudeUsageTracker(): (message: SDKMessage) => ExecutionUsage | undefined {
   const messages = new Map<string, ExecutionUsage>();
+  let reported = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 };
+  const cumulative = <T extends ExecutionUsage>(usage: T): T => {
+    reported = {
+      inputTokens: Math.max(reported.inputTokens, usage.inputTokens),
+      outputTokens: Math.max(reported.outputTokens, usage.outputTokens),
+      cachedInputTokens: Math.max(reported.cachedInputTokens, usage.cachedInputTokens ?? 0),
+    };
+    return { ...usage, ...reported, totalTokens: checkedTotal(reported) };
+  };
   return (message) => {
     if (message.type === "assistant") {
       const raw = message.message.usage;
@@ -19,7 +31,7 @@ export function claudeUsageTracker(): (message: SDKMessage) => ExecutionUsage | 
         next.totalTokens = checkedTotal(next);
       }
       messages.set(id, { ...next, complete: false });
-      return total(messages.values());
+      return cumulative(total(messages.values()));
     }
     if (message.type !== "result") return undefined;
     const raw = (message as unknown as { usage?: Record<string, unknown> }).usage;
@@ -34,11 +46,11 @@ export function claudeUsageTracker(): (message: SDKMessage) => ExecutionUsage | 
         "cache_creation_input_tokens",
         "cache_read_input_tokens",
       ].every((key) => raw[key] !== undefined);
-    if (typeof cost !== "number") return { ...usage, complete };
+    if (typeof cost !== "number") return cumulative({ ...usage, complete });
     const amountMinor = Math.round(cost * 100);
     if (!Number.isFinite(cost) || cost < 0 || !Number.isSafeInteger(amountMinor))
       throw new Error("Claude Code reported an invalid USD cost");
-    return { ...usage, complete, reportedCost: { amountMinor, currency: "USD" } };
+    return cumulative({ ...usage, complete, reportedCost: { amountMinor, currency: "USD" } });
   };
 }
 

@@ -24,8 +24,8 @@ use supertag_protocol::{
     git_remote::{author_name, tag_author_email, valid_merge_target},
     negotiation::ProtocolChannel,
     v2::{
-        GetTagRequest, GetWorkSessionRequest, ReturnLandingCheckFailureRequest,
-        ReturnLandingConflictRequest, Task, WorkSessionCloseReason,
+        GetTagRequest, GetTaskRequest, GetWorkSessionRequest, ReturnLandingCheckFailureRequest,
+        ReturnLandingConflictRequest, Task, TaskState, WorkSessionCloseReason,
         operator_client::OperatorClient, work_sessions_client::WorkSessionsClient,
         workspace_landings_client::WorkspaceLandingsClient,
     },
@@ -73,7 +73,18 @@ pub(crate) struct PendingMerge {
     /// Why the last attempt stopped, logged once.
     #[serde(default)]
     pub blocked: String,
+    /// The follow-up Task a conflict or failed check gave the Session, while it runs. Its
+    /// delivery replaces this entry; if it fails instead, the merge is tried again.
+    #[serde(default)]
+    pub follow_up: String,
+    /// Follow-up Tasks of this delivery that failed; after [`MAX_FOLLOW_UP_FAILURES`] the merge
+    /// waits for a person.
+    #[serde(default)]
+    pub follow_up_failures: u32,
 }
+
+/// Failed follow-up Tasks after which a merge stops trying and waits for a person.
+const MAX_FOLLOW_UP_FAILURES: u32 = 3;
 
 /// Pending merges by `TAG_ID SESSION_ID`.
 pub(crate) type Pending = Arc<Mutex<BTreeMap<String, PendingMerge>>>;
@@ -165,6 +176,8 @@ pub(crate) async fn imported(
                 branch: branch.to_owned(),
                 ready,
                 blocked: String::new(),
+                follow_up: String::new(),
+                follow_up_failures: 0,
             },
         );
     }
@@ -176,10 +189,11 @@ enum Merged {
     /// Not yet: the Session's work is still going on.
     Waiting,
     Done(String),
-    Conflict(String, Vec<String>),
-    /// The check failed on the merge with this target. With a reason, the Session got no
-    /// follow-up Task and waits for a person.
-    CheckFailed(String, Option<String>),
+    /// The merge conflicted with this target, and the Session got this follow-up Task.
+    Conflict(String, Vec<String>, String),
+    /// The check failed on the merge with this target: the Session got this follow-up Task, or
+    /// none, for this reason, and waits for a person.
+    CheckFailed(String, std::result::Result<String, String>),
     /// The target moved while the merge was checked: merge and check again.
     Moved(String),
 }
@@ -207,6 +221,39 @@ pub(crate) async fn merge_pending(
             continue;
         };
         let (tag_id, session_id) = key.split_once(' ').context("invalid pending merge")?;
+        // A follow-up Task is fixing this delivery: wait for it, and try again if it failed.
+        let mut entry = entry;
+        if !entry.follow_up.is_empty() {
+            let state = match follow_up_state(channel, token, &entry.follow_up).await {
+                Ok(state) => state,
+                Err(_) => continue,
+            };
+            if !matches!(state, TaskState::Failed | TaskState::Cancelled) {
+                continue;
+            }
+            let mut pending = pending.lock().await;
+            let Some(stored) = pending.get_mut(&key).filter(|stored| **stored == entry) else {
+                continue;
+            };
+            stored.follow_up_failures += 1;
+            stored.follow_up.clear();
+            changed = true;
+            if stored.follow_up_failures >= MAX_FOLLOW_UP_FAILURES {
+                log(&format!(
+                    "Session {session_id}'s follow-up Tasks failed {MAX_FOLLOW_UP_FAILURES} times, so it was not merged into {}; continue its Work Session to try again",
+                    landing.merge.as_deref().unwrap_or("its branch")
+                ));
+                pending.remove(&key);
+                continue;
+            }
+            log(&format!(
+                "Session {session_id}'s follow-up Task {} ended {}; merging it again",
+                entry.follow_up,
+                state.as_str_name()
+            ));
+            stored.ready = true;
+            entry = stored.clone();
+        }
         let outcome = merge_one(channel, token, checks, landing, tag_id, session_id, &entry).await;
         let mut pending = pending.lock().await;
         // A newer delivery replaced this entry while it was being merged.
@@ -225,21 +272,21 @@ pub(crate) async fn merge_pending(
                     landing.path.display()
                 ));
             }
-            Ok(Merged::Conflict(target, conflicts)) => {
-                pending.remove(&key);
+            Ok(Merged::Conflict(target, conflicts, follow_up)) => {
+                pending.get_mut(&key).expect("present").follow_up = follow_up;
                 log(&format!(
                     "Session {session_id} conflicts with {target} in {}; it received a follow-up Task to resolve them",
                     conflicts.join(", ")
                 ));
             }
-            Ok(Merged::CheckFailed(target, None)) => {
-                pending.remove(&key);
+            Ok(Merged::CheckFailed(target, Ok(follow_up))) => {
+                pending.get_mut(&key).expect("present").follow_up = follow_up;
                 log(&format!(
                     "Session {session_id} failed {target}'s check in {}; it received a follow-up Task to fix it",
                     landing.path.display()
                 ));
             }
-            Ok(Merged::CheckFailed(target, Some(reason))) => {
+            Ok(Merged::CheckFailed(target, Err(reason))) => {
                 pending.remove(&key);
                 log(&format!(
                     "Session {session_id} failed {target}'s check in {} and was not merged: {reason}",
@@ -341,10 +388,13 @@ async fn merge_one(
                     !conflicts.is_empty(),
                     "the merge conflicted without naming files"
                 );
-                landings(channel)
+                let follow_up = landings(channel)
                     .return_conflict(request(
                         ReturnLandingConflictRequest {
-                            operation_id: format!("local-merge-{}-{current}", entry.task_id),
+                            operation_id: format!(
+                                "local-merge-{}-{current}-{}",
+                                entry.task_id, entry.follow_up_failures
+                            ),
                             tag_id: tag_id.into(),
                             session_id: session_id.into(),
                             target: target.into(),
@@ -353,8 +403,10 @@ async fn merge_one(
                         },
                         token,
                     )?)
-                    .await?;
-                return Ok(Merged::Conflict(target.into(), conflicts));
+                    .await?
+                    .into_inner()
+                    .task_id;
+                return Ok(Merged::Conflict(target.into(), conflicts, follow_up));
             }
             _ => bail!("merging into {target} failed: {stderr}"),
         }
@@ -422,7 +474,10 @@ async fn merge_one(
             let returned = landings(channel)
                 .return_check_failure(request(
                     ReturnLandingCheckFailureRequest {
-                        operation_id: format!("local-check-{}-{candidate}", entry.task_id),
+                        operation_id: format!(
+                            "local-check-{}-{candidate}-{}",
+                            entry.task_id, entry.follow_up_failures
+                        ),
                         tag_id: tag_id.into(),
                         session_id: session_id.into(),
                         target: target.into(),
@@ -433,9 +488,12 @@ async fn merge_one(
                 )?)
                 .await;
             return match returned {
-                Ok(_) => Ok(Merged::CheckFailed(target.into(), None)),
+                Ok(task) => Ok(Merged::CheckFailed(
+                    target.into(),
+                    Ok(task.into_inner().task_id),
+                )),
                 Err(status) if status.code() == tonic::Code::FailedPrecondition => Ok(
-                    Merged::CheckFailed(target.into(), Some(status.message().to_owned())),
+                    Merged::CheckFailed(target.into(), Err(status.message().to_owned())),
                 ),
                 Err(status) => Err(status.into()),
             };
@@ -470,10 +528,11 @@ async fn finish(
     Ok(Merged::Done(target.into()))
 }
 
-/// Before merging into `target`, which is pushed to `remote`, fast-forwards the local branch to
-/// the remote's when others pushed there, so their commits are merged with instead of making the
-/// push fail. A branch that diverged from the remote's waits for a person: nothing is rewritten.
-async fn catch_up(repository: &Path, remote: &str, target: &str) -> Result<()> {
+/// Fast-forwards `target`, which is pushed to `remote`, to the remote's when others pushed there:
+/// before each merge, so their commits are merged with instead of making the push fail, and
+/// regularly, so new Sessions start from them. A branch that diverged from the remote's waits for
+/// a person: nothing is rewritten. Returns whether the branch moved.
+pub(crate) async fn catch_up(repository: &Path, remote: &str, target: &str) -> Result<bool> {
     let mut fetch = git(repository, false);
     fetch.args([
         "fetch",
@@ -488,7 +547,7 @@ async fn catch_up(repository: &Path, remote: &str, target: &str) -> Result<()> {
     if code != Some(0) {
         if stderr.contains("couldn't find remote ref") {
             // The first merge creates the remote's branch.
-            return Ok(());
+            return Ok(false);
         }
         bail!("fetching {target} from {remote} failed: {stderr}");
     }
@@ -511,7 +570,7 @@ async fn catch_up(repository: &Path, remote: &str, target: &str) -> Result<()> {
     let local = local.trim().to_owned();
     if code == Some(0) && !local.is_empty() {
         if local == upstream {
-            return Ok(());
+            return Ok(false);
         }
         let mut ancestor = git(repository, true);
         ancestor.args(["merge-base", "--is-ancestor", &local, &upstream]);
@@ -523,7 +582,7 @@ async fn catch_up(repository: &Path, remote: &str, target: &str) -> Result<()> {
                 "{target} and {remote}'s {target} have diverged; merge them yourself, since SuperTag never rewrites a branch"
             );
             // Ahead of the remote: the next push sends it.
-            return Ok(());
+            return Ok(false);
         }
     }
     let mut worktrees = git(repository, true);
@@ -543,7 +602,7 @@ async fn catch_up(repository: &Path, remote: &str, target: &str) -> Result<()> {
         if code == Some(0) { local.as_str() } else { "" },
     ]);
     checked(update, &format!("moving {target} to {remote}'s")).await?;
-    Ok(())
+    Ok(true)
 }
 
 fn landings(channel: &ProtocolChannel) -> WorkspaceLandingsClient<ProtocolChannel> {
@@ -598,6 +657,25 @@ async fn remove_checkout(repository: &Path, scratch: &Path, checkout: &Path) -> 
     prune.args(["worktree", "prune"]);
     checked(prune, "pruning work trees").await?;
     Ok(())
+}
+
+/// The state of a merge's follow-up Task.
+async fn follow_up_state(
+    channel: &ProtocolChannel,
+    token: &str,
+    task_id: &str,
+) -> Result<TaskState> {
+    let task = OperatorClient::new(channel.clone())
+        .max_decoding_message_size(MAX_MESSAGE_BYTES)
+        .get_task(request(
+            GetTaskRequest {
+                task_id: task_id.into(),
+            },
+            token,
+        )?)
+        .await?
+        .into_inner();
+    Ok(task.state())
 }
 
 /// Whether the Session's work was reported done: its Work Session closed for its Tag, an

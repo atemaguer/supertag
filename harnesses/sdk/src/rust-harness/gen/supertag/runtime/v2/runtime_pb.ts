@@ -9391,8 +9391,8 @@ export type WorkspaceSpec = Message<"supertag.runtime.v2.WorkspaceSpec"> & {
 
   /**
    * A local Workspace branch the Tag follows instead of a pinned commit. A Session's first
-   * Attempt resolves it on its Worker Host through `ResolveWorkspaceRef`, and every Task of the
-   * Session keeps that commit.
+   * Attempt resolves it on its Worker Host through `ResolveWorkspaceRef`. Once the Session has
+   * delivered a commit, every later Task keeps that commit; until then each Task resolves it anew.
    *
    * @generated from field: string base_ref = 5;
    */

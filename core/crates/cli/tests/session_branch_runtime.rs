@@ -50,6 +50,10 @@ database_tests! {
     a_pushed_merge_first_catches_up_with_what_others_pushed;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     a_discarded_work_session_never_lands;
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    a_merge_whose_follow_up_fails_is_tried_again_then_waits;
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    a_pushed_merge_branch_follows_its_remote_with_nothing_to_merge;
 }
 
 struct Credentials {
@@ -878,6 +882,110 @@ async fn a_discarded_work_session_never_lands(database: String) -> Result<()> {
         sleep(Duration::from_secs(8)).await;
         assert_eq!(git(&source, &["rev-parse", "agents"]).await?, base);
         ensure!(!marker.exists(), "the check ran for a discarded Session");
+        Ok(())
+    }
+    .await;
+    supervisor.stop().await;
+    result
+}
+
+/// A follow-up Task that fails, as one does when the provider's usage limit is reached, doesn't
+/// strand the Session's work: the merge runs again and gives it a new follow-up, and after three
+/// failed follow-ups it waits for a person.
+async fn a_merge_whose_follow_up_fails_is_tried_again_then_waits(database: String) -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    let (supervisor, session, _, base) = checked_session(
+        root,
+        &database,
+        "/usr/bin/grep -q fixed workspace.txt",
+        "crash",
+    )
+    .await?;
+    let source = root.join("source");
+    let result = async {
+        timeout(WAIT * 6, async {
+            while !supervisor.logs().contains("follow-up Tasks failed 3 times") {
+                sleep(Duration::from_millis(200)).await;
+            }
+        })
+        .await
+        .with_context(|| format!("the merge never gave up: {}", supervisor.logs()))?;
+        ensure!(
+            supervisor.logs().contains("merging it again"),
+            "{}",
+            supervisor.logs()
+        );
+        let tasks = json(supervisor.cli(&["get", "tasks", "--session", &session])).await?;
+        let failed = tasks["tasks"]
+            .as_array()
+            .context("tasks")?
+            .iter()
+            .filter(|task| task["state"] == "TASK_STATE_FAILED")
+            .count();
+        assert_eq!(failed, 3);
+        assert_eq!(git(&source, &["rev-parse", "agents"]).await?, base);
+        Ok(())
+    }
+    .await;
+    supervisor.stop().await;
+    result
+}
+
+/// A pushed merge branch follows what others push to its remote even when nothing waits to be
+/// merged, so a new Session starts from it.
+async fn a_pushed_merge_branch_follows_its_remote_with_nothing_to_merge(
+    database: String,
+) -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    let source = root.join("source");
+    fs::create_dir(&source)?;
+    git(&source, &["init", "--quiet", "--initial-branch=main"]).await?;
+    fs::write(source.join("workspace.txt"), "base\n")?;
+    git(&source, &["add", "workspace.txt"]).await?;
+    git(&source, &["commit", "--quiet", "-m", "Base"]).await?;
+    git(&source, &["branch", "agents"]).await?;
+    git(root, &["init", "--quiet", "--bare", "remote.git"]).await?;
+    let remote = root.join("remote.git");
+    git(
+        &source,
+        &["remote", "add", "origin", &remote.to_string_lossy()],
+    )
+    .await?;
+    git(&source, &["push", "--quiet", "origin", "agents"]).await?;
+    let supervisor = Supervisor::start(
+        root,
+        &database,
+        &["--journey"],
+        serde_json::json!({"path": "./source", "land": {"merge": "agents", "push": "origin"}}),
+    )?;
+    let result = async {
+        // Someone else's commit reaches the remote's agents.
+        git(
+            &source,
+            &["worktree", "add", "--quiet", "-b", "other", "../other"],
+        )
+        .await?;
+        let other = root.join("other");
+        fs::write(other.join("other.txt"), "theirs\n")?;
+        git(&other, &["add", "other.txt"]).await?;
+        git(&other, &["commit", "--quiet", "-m", "Theirs"]).await?;
+        git(&source, &["push", "--quiet", "origin", "other:agents"]).await?;
+        let theirs = git(&remote, &["rev-parse", "agents"]).await?;
+        timeout(Duration::from_secs(120), async {
+            while git(&source, &["rev-parse", "agents"]).await? != theirs {
+                sleep(Duration::from_millis(500)).await;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        .with_context(|| format!("agents never caught up: {}", supervisor.logs()))??;
+        ensure!(
+            supervisor.logs().contains("caught up with origin's"),
+            "{}",
+            supervisor.logs()
+        );
         Ok(())
     }
     .await;

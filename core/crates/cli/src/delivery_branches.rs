@@ -237,8 +237,42 @@ async fn merge_loop(
 ) {
     let mut interval = tokio::time::interval(Duration::from_secs(3));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut ticks: u64 = 0;
+    let mut caught_up_error: BTreeMap<String, String> = BTreeMap::new();
     loop {
         interval.tick().await;
+        // About once a minute, each pushed merge branch catches up with its remote, so new
+        // Sessions, which start from it, start from what others pushed.
+        if ticks.is_multiple_of(20) {
+            for (workspace, landing) in &repositories {
+                let (Some(target), Some(remote)) = (&landing.merge, &landing.push) else {
+                    continue;
+                };
+                match crate::local_landing::catch_up(&landing.path, remote, target).await {
+                    Ok(true) => {
+                        caught_up_error.remove(workspace);
+                        log(&format!(
+                            "{target} in {} caught up with {remote}'s",
+                            landing.path.display()
+                        ));
+                    }
+                    Ok(false) => {
+                        caught_up_error.remove(workspace);
+                    }
+                    Err(error) => {
+                        let reason = format!("{error:#}");
+                        if caught_up_error.get(workspace) != Some(&reason) {
+                            log(&format!(
+                                "{target} in {} did not catch up with {remote}'s: {reason}",
+                                landing.path.display()
+                            ));
+                            caught_up_error.insert(workspace.clone(), reason);
+                        }
+                    }
+                }
+            }
+        }
+        ticks += 1;
         if pending.lock().await.is_empty() {
             continue;
         }

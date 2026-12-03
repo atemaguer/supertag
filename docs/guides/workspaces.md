@@ -108,8 +108,10 @@ its branch itself. `ref` is a short branch name such as `main` or `release/2.1`,
 tag, or a remote-tracking branch.
 
 The Worklet that starts a Session's first Task looks the branch up in its host's checkout of the
-Workspace and records the commit it names. Every later Task of that Session works from the same
-commit, even after the branch moves; the next new Session looks the branch up again. A Work
+Workspace and records the commit it names. Once the Session has delivered a commit, every later
+Task of it works from that same commit and its own branch, even after the branch moves. Until
+then, each Task looks the branch up again, so a long-lived conversation or Objective that only
+directs work sees where the branch is now. The next new Session looks the branch up again too. A Work
 Session a turn starts is a new Session too: it starts from the branch's current commit, not from
 the commit its parent's Session recorded.
 `supertag get task ID` shows the branch as `ref` and the recorded commit as `base_commit`, which
@@ -195,7 +197,10 @@ merges. SuperTag
 records a merge commit authored by the Tag, never rebases, and never force-pushes. With `push`, it
 first fetches the remote's branch and fast-forwards yours when others pushed there, so the Session
 merges with their commits and the push goes through; a branch that diverged from the remote's
-waits until you merge the two yourself. It refuses to
+waits until you merge the two yourself. It also catches your branch up about once a minute when
+nothing waits to merge, so new Sessions start from what others pushed. When a follow-up Task fails,
+such as when the provider's usage limit is reached, the merge runs again and gives the Session a
+new one; after three failed follow-ups it waits for you. It refuses to
 move a branch you have checked out, so merge into a branch you are not working on. A conflict is
 never resolved for you: the Session gets a follow-up Task that starts with the merge in its
 checkout and the conflicting files marked, and it merges again once that Task succeeds.
