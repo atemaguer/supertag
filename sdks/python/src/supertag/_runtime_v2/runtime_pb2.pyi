@@ -46,6 +46,7 @@ class InboxItemKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     INBOX_ITEM_KIND_TASK_ATTENTION: _ClassVar[InboxItemKind]
     INBOX_ITEM_KIND_APPROVAL: _ClassVar[InboxItemKind]
     INBOX_ITEM_KIND_WAKE_LIMIT: _ClassVar[InboxItemKind]
+    INBOX_ITEM_KIND_TEAM_HALT: _ClassVar[InboxItemKind]
     INBOX_ITEM_KIND_MCP_LOGIN: _ClassVar[InboxItemKind]
 
 class InboxNotificationStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
@@ -365,6 +366,7 @@ INBOX_ITEM_KIND_OBJECTIVE_LIMIT: InboxItemKind
 INBOX_ITEM_KIND_TASK_ATTENTION: InboxItemKind
 INBOX_ITEM_KIND_APPROVAL: InboxItemKind
 INBOX_ITEM_KIND_WAKE_LIMIT: InboxItemKind
+INBOX_ITEM_KIND_TEAM_HALT: InboxItemKind
 INBOX_ITEM_KIND_MCP_LOGIN: InboxItemKind
 INBOX_NOTIFICATION_STATUS_UNSPECIFIED: InboxNotificationStatus
 INBOX_NOTIFICATION_STATUS_NOT_CONFIGURED: InboxNotificationStatus
@@ -769,7 +771,7 @@ class ListInboxItemsResponse(_message.Message):
     def __init__(self, as_of_ms: _Optional[int] = ..., items: _Optional[_Iterable[_Union[InboxItem, _Mapping]]] = ..., next_cursor: _Optional[str] = ..., truncated_kinds: _Optional[_Iterable[_Union[InboxItemKind, str]]] = ...) -> None: ...
 
 class InboxItem(_message.Message):
-    __slots__ = ("key", "occurrence", "kind", "objective_id", "task_id", "attempt_id", "operator_eligible", "actionable_since_ms", "reason", "question", "approval", "notification", "uncertain_attempt")
+    __slots__ = ("key", "occurrence", "kind", "objective_id", "task_id", "attempt_id", "operator_eligible", "actionable_since_ms", "reason", "question", "approval", "notification", "uncertain_attempt", "team_halt")
     KEY_FIELD_NUMBER: _ClassVar[int]
     OCCURRENCE_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
@@ -783,6 +785,7 @@ class InboxItem(_message.Message):
     APPROVAL_FIELD_NUMBER: _ClassVar[int]
     NOTIFICATION_FIELD_NUMBER: _ClassVar[int]
     UNCERTAIN_ATTEMPT_FIELD_NUMBER: _ClassVar[int]
+    TEAM_HALT_FIELD_NUMBER: _ClassVar[int]
     key: str
     occurrence: str
     kind: InboxItemKind
@@ -796,7 +799,18 @@ class InboxItem(_message.Message):
     approval: InboxApproval
     notification: InboxNotification
     uncertain_attempt: InboxUncertainAttempt
-    def __init__(self, key: _Optional[str] = ..., occurrence: _Optional[str] = ..., kind: _Optional[_Union[InboxItemKind, str]] = ..., objective_id: _Optional[str] = ..., task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., operator_eligible: _Optional[bool] = ..., actionable_since_ms: _Optional[int] = ..., reason: _Optional[str] = ..., question: _Optional[_Union[InboxQuestion, _Mapping]] = ..., approval: _Optional[_Union[InboxApproval, _Mapping]] = ..., notification: _Optional[_Union[InboxNotification, _Mapping]] = ..., uncertain_attempt: _Optional[_Union[InboxUncertainAttempt, _Mapping]] = ...) -> None: ...
+    team_halt: InboxTeamHalt
+    def __init__(self, key: _Optional[str] = ..., occurrence: _Optional[str] = ..., kind: _Optional[_Union[InboxItemKind, str]] = ..., objective_id: _Optional[str] = ..., task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., operator_eligible: _Optional[bool] = ..., actionable_since_ms: _Optional[int] = ..., reason: _Optional[str] = ..., question: _Optional[_Union[InboxQuestion, _Mapping]] = ..., approval: _Optional[_Union[InboxApproval, _Mapping]] = ..., notification: _Optional[_Union[InboxNotification, _Mapping]] = ..., uncertain_attempt: _Optional[_Union[InboxUncertainAttempt, _Mapping]] = ..., team_halt: _Optional[_Union[InboxTeamHalt, _Mapping]] = ...) -> None: ...
+
+class InboxTeamHalt(_message.Message):
+    __slots__ = ("team_id", "name", "halted_at_ms")
+    TEAM_ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    HALTED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    team_id: str
+    name: str
+    halted_at_ms: int
+    def __init__(self, team_id: _Optional[str] = ..., name: _Optional[str] = ..., halted_at_ms: _Optional[int] = ...) -> None: ...
 
 class InboxUncertainAttempt(_message.Message):
     __slots__ = ("tag_id", "session_id", "blocked_tasks", "execution_report", "auto_resolve_at_ms", "held_reason")

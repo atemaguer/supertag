@@ -302,6 +302,8 @@ enum InboxItemKind {
   INBOX_ITEM_KIND_APPROVAL = 5;
   // Tags hit a wake limit: their messages waited for a later turn instead of waking the recipient.
   INBOX_ITEM_KIND_WAKE_LIMIT = 6;
+  // An operator halted a Team: its Tags start no Task Attempt until it is resumed.
+  INBOX_ITEM_KIND_TEAM_HALT = 7;
   // A queued Task needs an OAuth MCP server whose login lapsed on every Worker Host serving it.
   INBOX_ITEM_KIND_MCP_LOGIN = 1800;
 }
@@ -338,6 +340,15 @@ message InboxItem {
   // For a TASK_ATTENTION item about an uncertain Task Attempt: what it blocks, what its Worker
   // Host confirmed, and whether SuperTag settles it on its own.
   InboxUncertainAttempt uncertain_attempt = 5400;
+  // For a TEAM_HALT item: the halted Team. Resume it with UpdateTeam, halted=false.
+  InboxTeamHalt team_halt = 5500;
+}
+
+// A halted Team. The item goes away once the Team is resumed or deleted.
+message InboxTeamHalt {
+  string team_id = 1;
+  string name = 2;
+  int64 halted_at_ms = 3;
 }
 
 // An uncertain Task Attempt waiting for a decision. Its Session runs no later turn until then.

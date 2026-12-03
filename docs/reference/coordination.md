@@ -1135,8 +1135,14 @@ inbox Sessions and conversations with people. Objectives name no Team.
   queued Tasks wait with the placement requirement `team-halted`. Halting pauses each open
   Objective its members own and records which; resuming unpauses only those, so an Objective an
   operator paused separately stays paused. Both are idempotent, raise the revision only when they
-  change the Team, and are audited as `team.update`. Deleting a halted Team resumes it first. A
-  manifest does not declare a halt.
+  change the Team, and are audited as `team.update`. An Objective whose owner is also in another
+  halted Team stays paused when one resumes, until the last of them resumes. Deleting a halted
+  Team resumes it first. A manifest does not declare a halt.
+- The operator Inbox shows one `team-halt` item (`INBOX_ITEM_KIND_TEAM_HALT`) per halted Team,
+  keyed `team_halt:TEAM_ID`, from `halted_at_ms` until it is resumed or deleted. Its `team_halt`
+  carries the Team's ID, name, and `halted_at_ms`; resume it with `UpdateTeamRequest.halted`
+  false (`supertag team resume NAME`). Only operators see it, and a client whose Auth Key limits
+  its Tags sees only Teams made entirely of those Tags.
 - A Team manifest's `spec.wakeLimits` overrides the [wake limits](#wake-limits). Declared limits
   replace all three; `Team.wake_limits` shows the overrides, and is absent with the defaults.
 - No coordination tool creates or changes a Team. Teams are operator configuration.

@@ -169,6 +169,7 @@ The operator inbox lists what needs a person:
 | `task-attention` | A Task Attempt of any Task, a conversation turn included, is uncertain and needs `supertag task resolve-attempt`, or a Task needs you for another reason |
 | `approval` | An action that requires approval |
 | `mcp-login` | A Task is held until an MCP server is logged in on a Worker Host |
+| `team-halt` | A halted Team, until `supertag team resume NAME` |
 
 ```sh
 supertag get inbox-item --kind question --gateway team

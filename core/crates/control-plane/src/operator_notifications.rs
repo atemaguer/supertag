@@ -708,6 +708,13 @@ fn headline(kind: InboxItemKind, item: &InboxItem, blocking: bool) -> (String, O
                 )),
             )
         }
+        InboxItemKind::TeamHalt => match &item.team_halt {
+            Some(team) => (
+                format!("Team {} is halted", team.name),
+                Some(format!("supertag team resume {}", team.name)),
+            ),
+            None => ("A Team is halted".into(), None),
+        },
         InboxItemKind::McpLogin => {
             let server = item.key.rsplit(':').next().unwrap_or("?");
             (

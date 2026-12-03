@@ -102,7 +102,15 @@ While a Team is halted:
 
 `supertag get team service-identity` shows `halted_at_ms` while the Team is halted. Resuming
 unpauses only the Objectives the halt paused: one you paused yourself stays paused. Both commands
-are idempotent. A Tag in two Teams starts no work while either is halted.
+are idempotent. A Tag in two Teams starts no work while either is halted: resuming one leaves
+its Objectives paused until the other resumes too.
+
+The operator Inbox shows a `team-halt` item for each halted Team, with when it was halted, until
+you resume it:
+
+```sh
+supertag get inbox-item --kind team-halt
+```
 
 ## 5. Delete the Team
 

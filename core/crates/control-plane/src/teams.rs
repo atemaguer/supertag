@@ -374,7 +374,8 @@ async fn halt_in(tx: &mut Transaction<'_, Any>, team: &Team, now: i64) -> Result
     requeue_halted_in(tx, now).await
 }
 
-/// Resumes a halted Team, unpausing the Objectives its halt paused.
+/// Resumes a halted Team, unpausing the Objectives its halt paused, except those whose owner
+/// another halted Team still holds: they pass to that Team's halt.
 async fn resume_in(tx: &mut Transaction<'_, Any>, team_id: &str, now: i64) -> Result<()> {
     sqlx::query("UPDATE supertag_v2_teams SET halted_at_ms=NULL WHERE team_id=$1")
         .bind(team_id)
@@ -387,7 +388,23 @@ async fn resume_in(tx: &mut Transaction<'_, Any>, team_id: &str, now: i64) -> Re
     .fetch_all(&mut **tx)
     .await?;
     for objective in objectives {
-        crate::objectives::set_paused_in(tx, &objective, false, now).await?;
+        // An Objective whose owner is also in another halted Team stays paused, now for that Team.
+        let other: Option<String> = sqlx::query_scalar(
+            "SELECT t.team_id FROM supertag_v2_objectives o JOIN supertag_v2_team_members m ON m.tag_id=o.owner_tag_id JOIN supertag_v2_teams t ON t.team_id=m.team_id WHERE o.objective_id=$1 AND t.team_id<>$2 AND t.halted_at_ms IS NOT NULL ORDER BY t.team_id LIMIT 1",
+        )
+        .bind(&objective)
+        .bind(team_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+        match other {
+            Some(other) => {
+                sqlx::query("INSERT INTO supertag_v2_team_halted_objectives (team_id,objective_id) VALUES ($1,$2)")
+                    .bind(&other).bind(&objective).execute(&mut **tx).await?;
+            }
+            None => {
+                crate::objectives::set_paused_in(tx, &objective, false, now).await?;
+            }
+        }
     }
     sqlx::query("DELETE FROM supertag_v2_team_halted_objectives WHERE team_id=$1")
         .bind(team_id)
@@ -786,4 +803,34 @@ impl teams_server::Teams for ControlPlane {
                 .await?,
         ))
     }
+}
+
+/// Halted Teams `principal` sees, halted by `as_of_ms`, oldest halt first, for the operator
+/// Inbox: at most `limit`, and whether there were more.
+pub(crate) async fn halted_teams_in(
+    tx: &mut Transaction<'_, Any>,
+    principal: &str,
+    as_of_ms: i64,
+    limit: usize,
+) -> Result<(Vec<Team>, bool)> {
+    let rows = sqlx::query(
+        "SELECT * FROM supertag_v2_teams WHERE halted_at_ms IS NOT NULL AND halted_at_ms<=$1 ORDER BY halted_at_ms,team_id",
+    )
+    .bind(as_of_ms)
+    .fetch_all(&mut **tx)
+    .await?;
+    let allowed = crate::store::client_tags_in(tx, principal).await?;
+    let mut teams = Vec::new();
+    for row in &rows {
+        let team = team_with_members(tx, row).await?;
+        if allowed
+            .as_ref()
+            .is_none_or(|tags| team.member_tag_ids.iter().all(|tag| tags.contains(tag)))
+        {
+            teams.push(team);
+        }
+    }
+    let more = teams.len() > limit;
+    teams.truncate(limit);
+    Ok((teams, more))
 }

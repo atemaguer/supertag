@@ -31,13 +31,17 @@ fn objective(id: &str, tag: &str) -> CreateObjectiveRequest {
 }
 
 async fn set_halted(store: &Store, operation: &str, halted: bool) -> Team {
-    let team = store.get_team(OPERATOR, "release").await.unwrap();
+    set_team_halted(store, "release", operation, halted).await
+}
+
+async fn set_team_halted(store: &Store, name: &str, operation: &str, halted: bool) -> Team {
+    let team = store.get_team(OPERATOR, name).await.unwrap();
     store
         .update_team(
             OPERATOR,
             &UpdateTeamRequest {
                 operation_id: operation.into(),
-                team: "release".into(),
+                team: name.into(),
                 expected_revision: team.revision,
                 halted: Some(halted),
                 ..Default::default()
@@ -210,12 +214,113 @@ async fn halt_and_resume(store: &Store) {
     assert!(!claimed.contains(&held.starting_task_id), "{claimed:?}");
 }
 
+/// The halted Teams the operator Inbox shows, as (Team ID, halted at).
+async fn inbox_halts(store: &Store, principal: &str) -> Vec<(String, i64)> {
+    let page = store
+        .list_inbox_items(
+            principal,
+            &ListInboxItemsRequest {
+                kind: InboxItemKind::TeamHalt as i32,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    page.items
+        .into_iter()
+        .map(|item| {
+            let team = item.team_halt.unwrap();
+            assert_eq!(item.key, format!("team_halt:{}", team.team_id));
+            assert_eq!(item.actionable_since_ms, team.halted_at_ms);
+            assert!(
+                item.reason
+                    .contains(&format!("supertag team resume {}", team.name))
+            );
+            (team.team_id, team.halted_at_ms)
+        })
+        .collect()
+}
+
+async fn create_team(store: &Store, id: &str, members: &[&str]) {
+    store
+        .create_team(
+            OPERATOR,
+            &CreateTeamRequest {
+                operation_id: format!("create-{id}"),
+                team_id: id.into(),
+                name: id.into(),
+                member_tag_ids: members.iter().map(|tag| (*tag).into()).collect(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+}
+
+/// A Tag in two Teams stays blocked while either is halted, including an Objective created after
+/// the halt, and the operator Inbox shows each halted Team until it is resumed.
+async fn two_teams(store: &Store) {
+    for id in ["shared", "solo"] {
+        store.put_tag(id, "Review changes", vec![]).await.unwrap();
+    }
+    create_team(store, "alpha", &["shared"]).await;
+    create_team(store, "beta", &["shared", "solo"]).await;
+    let host = support::register_host(store, "worker-two").await;
+    let early = store
+        .create_objective(OPERATOR, &objective("early", "shared"))
+        .await
+        .unwrap();
+    assert!(inbox_halts(store, OPERATOR).await.is_empty());
+
+    set_team_halted(store, "alpha", "halt-alpha", true).await;
+    set_team_halted(store, "beta", "halt-beta", true).await;
+    assert_eq!(
+        inbox_halts(store, OPERATOR).await,
+        [("alpha".to_owned(), NOW), ("beta".to_owned(), NOW)]
+    );
+    // A User does not see an operator's Team halt.
+    assert!(inbox_halts(store, "user:bob").await.is_empty());
+    assert!(paused(store, &early.objective_id).await);
+
+    // An Objective created during the halt starts nothing.
+    let late = store
+        .create_objective(OPERATOR, &objective("late", "shared"))
+        .await
+        .unwrap();
+    assert!(claim_all(store, &host).await.is_empty());
+
+    // Resuming one Team leaves the Tag blocked by the other.
+    set_team_halted(store, "alpha", "resume-alpha", false).await;
+    assert_eq!(
+        inbox_halts(store, OPERATOR).await,
+        [("beta".to_owned(), NOW)]
+    );
+    assert!(paused(store, &early.objective_id).await);
+    assert!(claim_all(store, &host).await.is_empty());
+    assert_eq!(
+        store
+            .diagnose_task_placement(&late.starting_task_id)
+            .await
+            .unwrap()
+            .requirement,
+        "team-halted"
+    );
+
+    set_team_halted(store, "beta", "resume-beta", false).await;
+    assert!(inbox_halts(store, OPERATOR).await.is_empty());
+    assert!(!paused(store, &early.objective_id).await);
+    let claimed = claim_all(store, &host).await;
+    assert!(claimed.contains(&late.starting_task_id), "{claimed:?}");
+    assert!(claimed.contains(&early.starting_task_id), "{claimed:?}");
+}
+
 async fn contract(url: String) {
     let store = Store::open(&url)
         .await
         .unwrap()
         .with_execution_clock(|| NOW);
     halt_and_resume(&store).await;
+    two_teams(&store).await;
     store.close().await;
 }
 
