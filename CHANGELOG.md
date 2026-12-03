@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.24] - 2026-12-03
+
 ### Added
 
 - `GetServerInfo` and `supertag get server` also say whether the Control Plane is busy and when it
@@ -2145,7 +2147,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.23...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.24...HEAD
+[0.3.24]: https://github.com/atemaguer/supertag/compare/v0.3.23...v0.3.24
 [0.3.23]: https://github.com/atemaguer/supertag/compare/v0.3.22...v0.3.23
 [0.3.22]: https://github.com/atemaguer/supertag/compare/v0.3.21...v0.3.22
 [0.3.21]: https://github.com/atemaguer/supertag/compare/v0.3.20...v0.3.21
