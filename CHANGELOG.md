@@ -15,6 +15,11 @@ within the pre-1.0 compatibility policy described in
   next has work of its own to start, so a host can suspend an idle one and wake it in time. The
   protocol is 8.5.
 
+### Changed
+
+- An ended Task keeps only its latest progress update; the Control Plane deletes the earlier
+  ones, including those of Tasks that ended before this release.
+
 ## [0.3.23] - 2026-12-03
 
 ### Added
