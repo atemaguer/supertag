@@ -9,6 +9,13 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Fixed
+
+- The Claude Code and Cursor adapters give the harness's process tree 30 seconds to stop instead
+  of 5, and the process listing they check it with 15 instead of 5. On a loaded machine, with the
+  builds and tests a turn started, a turn that was ending failed with "could not complete its
+  execution safely". The Claude Code adapter also says what stopped the turn when that happens.
+
 ## [0.3.21] - 2026-12-03
 
 ### Added

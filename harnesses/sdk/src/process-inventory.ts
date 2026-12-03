@@ -605,7 +605,7 @@ export function psInventory(options: { selfPid?: number } = {}): ProcessInventor
       try {
         const { stdout } = await run("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
           env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
-          timeout: 5_000,
+          timeout: 15_000,
         });
         const started = normalizeLstart(stdout);
         return started || undefined;
@@ -629,7 +629,7 @@ export function psInventory(options: { selfPid?: number } = {}): ProcessInventor
 function psListing() {
   return run("/bin/ps", ["-ww", "-axo", "pid=,ppid=,pgid=,stat=,lstart="], {
     env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
-    timeout: 5_000,
+    timeout: 15_000,
     maxBuffer: 32 * 1024 * 1024,
   });
 }

@@ -1238,6 +1238,11 @@ export async function runAdapter(
         await stopTree(tree);
         tree = undefined;
       } catch (cause) {
+        // Say what stopped the turn too: the cleanup failure would otherwise hide it.
+        const stopped = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+        process.stderr.write(
+          `Claude adapter stopping after: ${redact(stopped, secrets).replaceAll("\0", "").slice(0, 600)}\n`,
+        );
         throw new ExecutionCleanupError("Claude process cleanup is unconfirmed", { cause });
       }
     }
@@ -1267,8 +1272,11 @@ export async function runAdapter(
   }
 }
 
+/** How long Claude Code's process tree, with whatever builds and tests it started, may take to stop. */
+const STOP_TREE_MS = 30_000;
+
 async function stopTree(tree: ClaudeProcessTree) {
-  const deadline = Date.now() + 5000;
+  const deadline = Date.now() + STOP_TREE_MS;
   try {
     await tree.terminate(deadline);
     await tree.confirm(deadline);
