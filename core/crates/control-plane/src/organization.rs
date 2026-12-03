@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use sqlx::Row;
 use supertag_protocol::v2::{
     Organization, OrganizationTag, OrganizationTeam, OrganizationUser, RoleAssignmentStatus,
+    SponsorSource,
 };
 
 use crate::{Store, store::Result};
@@ -14,8 +15,9 @@ const LIMIT: usize = 5_000;
 
 impl Store {
     /// The directory as `principal` may see it. An operator sees everything. A User sees
-    /// themself, the Tags they may talk to or sponsor, and the Teams made only of Tags they may
-    /// talk to, as `ListTags` and `ListTeams` show them; Roles are an operator's to read.
+    /// themself, the Tags they may talk to or sponsor, the Teams made only of Tags they may talk
+    /// to, as `ListTags` and `ListTeams` show them, and the Teams with no member Tags that they
+    /// lead or are a member of; Roles are an operator's to read.
     pub async fn organization(&self, principal: &str) -> Result<Organization> {
         crate::store::actor(principal)?;
         let operator = principal.starts_with("operator:");
@@ -74,19 +76,36 @@ impl Store {
             }
         }
 
-        let rows = sqlx::query(
-            "SELECT tag_id,name,lead,owner_user,sponsor_user FROM supertag_v2_tags
-             WHERE retired_at_ms IS NULL ORDER BY tag_id",
-        )
+        let rows = sqlx::query(concat!(
+            "SELECT tag.tag_id,tag.name,tag.lead,tag.owner_user,tag.sponsor_user,",
+            crate::tags::home_team_sql!("tag.tag_id"),
+            " AS home_team,",
+            crate::tags::team_sponsor_sql!("tag.tag_id"),
+            " AS team_sponsor,",
+            crate::tags::sponsor_team_sql!("tag.tag_id"),
+            " AS sponsor_team FROM supertag_v2_tags tag
+             WHERE tag.retired_at_ms IS NULL ORDER BY tag.tag_id"
+        ))
         .fetch_all(&mut *tx)
         .await?;
         let mut tags = Vec::new();
         for row in rows {
             let tag_id: String = row.try_get("tag_id")?;
             let owner: Option<String> = row.try_get("owner_user")?;
-            let sponsor = owner
-                .clone()
-                .or(row.try_get::<Option<String>, _>("sponsor_user")?);
+            // The order of `crate::tags::effective_sponsor_in`.
+            let (sponsor, source, sponsor_team) = if let Some(owner) = owner.clone() {
+                (Some(owner), SponsorSource::Owner, None)
+            } else if let Some(named) = row.try_get::<Option<String>, _>("sponsor_user")? {
+                (Some(named), SponsorSource::Named, None)
+            } else if let Some(lead) = row.try_get::<Option<String>, _>("team_sponsor")? {
+                (
+                    Some(lead),
+                    SponsorSource::TeamLead,
+                    row.try_get::<Option<String>, _>("sponsor_team")?,
+                )
+            } else {
+                (None, SponsorSource::Unspecified, None)
+            };
             if !reaches(&tag_id) && (me.is_none() || sponsor.as_deref() != me) {
                 continue;
             }
@@ -98,32 +117,74 @@ impl Store {
                 owner: owner.unwrap_or_default(),
                 sponsor: sponsor.unwrap_or_default(),
                 lead: row.try_get::<i64, _>("lead")? != 0,
+                home_team: row
+                    .try_get::<Option<String>, _>("home_team")?
+                    .unwrap_or_default(),
+                sponsor_source: source as i32,
+                sponsor_team: sponsor_team.unwrap_or_default(),
                 tag_id,
             });
         }
         tags.truncate(cut(tags.len()));
 
         let rows = sqlx::query(
-            "SELECT t.team_id,t.name,m.tag_id FROM supertag_v2_teams t
-             JOIN supertag_v2_team_members m ON m.team_id=t.team_id ORDER BY t.name,m.tag_id",
+            "SELECT t.team_id,t.name,t.parent_team_id,t.lead_user,t.lead_tag_id,m.tag_id
+             FROM supertag_v2_teams t
+             LEFT JOIN supertag_v2_team_members m ON m.team_id=t.team_id ORDER BY t.name,m.tag_id",
         )
         .fetch_all(&mut *tx)
         .await?;
         let mut teams: Vec<OrganizationTeam> = Vec::new();
         for row in rows {
             let team_id: String = row.try_get("team_id")?;
-            let member: String = row.try_get("tag_id")?;
+            // A Team with no member Tags has one row with none.
+            let member: Option<String> = row.try_get("tag_id")?;
             match teams.last_mut().filter(|team| team.team_id == team_id) {
-                Some(team) => team.member_tag_ids.push(member),
+                Some(team) => team.member_tag_ids.extend(member),
                 None => teams.push(OrganizationTeam {
                     team_id,
                     name: row.try_get("name")?,
-                    member_tag_ids: vec![member],
+                    member_tag_ids: member.into_iter().collect(),
+                    parent: row
+                        .try_get::<Option<String>, _>("parent_team_id")?
+                        .unwrap_or_default(),
+                    lead: crate::teams::lead_text(
+                        row.try_get::<Option<String>, _>("lead_user")?.as_deref(),
+                        row.try_get::<Option<String>, _>("lead_tag_id")?.as_deref(),
+                    ),
+                    member_users: Vec::new(),
                 }),
             }
         }
-        // As ListTeams does: a Team with a member the caller may not talk to stays hidden.
-        teams.retain(|team| team.member_tag_ids.iter().all(|tag| reaches(tag)));
+        let rows = sqlx::query(
+            "SELECT team_id,user_name FROM supertag_v2_team_users ORDER BY team_id,user_name",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut member_users: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for row in rows {
+            member_users
+                .entry(row.try_get("team_id")?)
+                .or_default()
+                .push(row.try_get("user_name")?);
+        }
+        for team in &mut teams {
+            team.member_users = member_users.remove(&team.team_id).unwrap_or_default();
+        }
+        // As ListTeams does: a Team with a member Tag the caller may not talk to stays hidden.
+        // A Team with no member Tags is an operator's to see, and that of the Users it names:
+        // its lead and its member Users.
+        teams.retain(|team| {
+            operator
+                || if team.member_tag_ids.is_empty() {
+                    me.is_some_and(|me| {
+                        team.lead.strip_prefix("user:") == Some(me)
+                            || team.member_users.iter().any(|user| user == me)
+                    })
+                } else {
+                    team.member_tag_ids.iter().all(|tag| reaches(tag))
+                }
+        });
         teams.truncate(cut(teams.len()));
         tx.commit().await?;
         Ok(Organization {

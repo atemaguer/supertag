@@ -40,7 +40,15 @@ A Tag can name a Sponsor, the User accountable for it: `tag put TAG --sponsor US
 manifest's `spec.sponsor`, and `--sponsor none` removes it. The Sponsor may decide the Tag's
 approval requests, beside the operators and named approvers, and receives the questions the Tag
 asks from its inbox Session. A personal Tag's owner is already its Sponsor, so it refuses the
-flag. `supertag get org` prints who answers for each Tag, and each Team's members.
+flag. `supertag get org` prints who answers for each Tag and why, and the tree of Teams.
+
+A Team is a unit of the organization: `team create TEAM --member TAG --member-user USER --lead
+user:NAME --parent TEAM`, or a Team manifest's `spec.members`, `spec.memberUsers`, `spec.lead`,
+and `spec.parent`. Teams nest at most three levels. A lead is `user:NAME` or `tag:ID` (a member
+Tag) and only coordinates: it gains no authority over other members. A User who leads is the
+Sponsor of the Team's Tags that have no owner and no named Sponsor, and so is the User leading
+the nearest Team above; a Tag that leads is passed over and never approves. A Tag in several
+Teams posts to no Workstream until `tag put TAG --home-team TEAM` names its home Team.
 
 One Tag may be the Control Plane's lead Tag, the default Tag `supertag init` creates, which the
 desktop app shows first. `tag put TAG --lead` or a manifest's `spec.lead: true`

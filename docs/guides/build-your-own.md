@@ -28,10 +28,10 @@ you (head of marketing)
      └─ research          watches competitors and customer conversations, briefs the team
 ```
 
-The six Tags form one **Team**, `marketing`. A Team is a flat list of Tags that message each other
+The six Tags form one **Team**, `marketing`. A Team is a group of Tags that message each other
 without a grant and share a **Workstream**, a record of posts every member reads. The chart's
-lines are how the work flows, not a hierarchy: SuperTag has no reporting lines. The lead directs
-the others by message, and you direct the lead.
+lines are how the work flows, not a hierarchy: no Tag holds authority over another. The lead
+directs the others by message, and you direct the lead.
 
 | Tag | Role | May | Standing work |
 | --- | --- | --- | --- |

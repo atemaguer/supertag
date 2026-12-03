@@ -259,6 +259,7 @@ async fn contract(url: &str) {
                     team_id: team.into(),
                     name: team.into(),
                     member_tag_ids: members.into_iter().map(str::to_owned).collect(),
+                    ..Default::default()
                 },
             )
             .await

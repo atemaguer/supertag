@@ -2070,7 +2070,7 @@ Manage Teams and read their Workstream posts
 Usage: supertag team [OPTIONS] <COMMAND>
 
 Commands:
-  create  Create a Team from existing Tags
+  create  Create a Team of existing Tags and Users
   update  Replace the selected fields of a Team
   halt    Halt a Team: its Tags start no Task Attempt, their running Attempts stop and run again after resume, and their open Objectives pause
   resume  Resume a halted Team, unpausing only the Objectives its halt paused
@@ -2088,9 +2088,9 @@ Options:
 ## `supertag team create`
 
 ```text
-Create a Team from existing Tags
+Create a Team of existing Tags and Users
 
-Usage: supertag team create [OPTIONS] --member <MEMBER> <TEAM_ID>
+Usage: supertag team create [OPTIONS] <TEAM_ID>
 
 Arguments:
   <TEAM_ID>  
@@ -2104,6 +2104,12 @@ Options:
           Member Tag ID. Repeat for each member
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --member-user <USER>
+          Member User, by name. Repeat for each. Membership lists the User with the Team and grants nothing else
+      --lead <LEAD>
+          The Team's lead: user:NAME, or tag:ID for one of its member Tags. The lead coordinates and holds no authority over the other members; a User who leads answers for the member Tags that name no other Sponsor
+      --parent <TEAM>
+          The Team above this one, by ID or name. Teams nest at most three levels deep
       --operation-id <OPERATION_ID>
           Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
   -h, --help
@@ -2126,9 +2132,15 @@ Options:
       --name <NAME>
           New display name
       --member <MEMBER>
-          Replace the members with these Tag IDs. Repeat for each member
+          Replace the member Tags with these Tag IDs. Repeat for each member; none leaves the Team with no member Tags
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --member-user <USER>
+          Replace the member Users with these, by name. Repeat for each; none leaves the Team with no member Users
+      --lead <LEAD>
+          Name the lead: user:NAME, or tag:ID for one of the member Tags. none removes it
+      --parent <TEAM>
+          Move the Team under this one, by ID or name. none moves it to the top
       --expected-revision <EXPECTED_REVISION>
           The revision you last read. If given, the change is refused when the resource has changed since
       --operation-id <OPERATION_ID>
@@ -3019,6 +3031,8 @@ Options:
           The Volume that keeps the Tag's work beyond any one Worker Host: a copy of every capture, written by the capturing host directly. none removes it. A capture fails when its copy cannot be written. Omit to keep it as it is; a new Tag has none
       --sponsor <USER>
           The Tag's Sponsor: the User accountable for it, who may decide its approval requests and receives the questions it asks. none removes it. Refused for a personal Tag, whose owner is its Sponsor. Omit to keep it as it is; a new Tag has none
+      --home-team <TEAM>
+          The Tag's home Team, by ID or name: the one of its Teams whose Workstream it posts to and whose lead answers for it. A Tag in one Team needs none named. none removes the name. Omit to keep it as it is
   -h, --help
           Print help
 ```
@@ -3723,7 +3737,7 @@ Commands:
   inbox-item        List the questions and work waiting for an operator [alias: inbox-items]
   schedule          Read one Schedule: its next time, recurrence, missed occurrences, and latest turn, or list the Schedules that have not finished [alias: schedules]
   memory            Read one of a Tag's memories, or list them: what its harness keeps itself (such as Claude Code's auto-memory), read from the Worker Hosts on this machine, and what Work Sessions proposed for its daily review. Each is shared or private to one person's conversation [alias: memories]
-  org               Print the organization as a tree: the operators, each User with their personal Tag and the Tags they sponsor, the Tags with no Sponsor, and each Team with its member Tags. Each Tag shows its Roles. A User sees themself and the Tags and Teams they may see [alias: orgs]
+  org               Print the organization as a tree: the operators, each User with their personal Tag and the Tags they sponsor, the Tags with no Sponsor, and the tree of Teams, each with its lead, its member Users, its member Tags, and the Teams under it. Each Tag shows its Roles and, in a Team, its Sponsor and the rule that named them. A User sees themself and the Tags and Teams they may see [alias: orgs]
   server            Print what the Control Plane is: its release, protocol, database schema and kind, and the named capabilities it serves [alias: servers]
   help              Print this message or the help of the given subcommand(s)
 
@@ -4523,7 +4537,7 @@ Options:
 ## `supertag get org`
 
 ```text
-Print the organization as a tree: the operators, each User with their personal Tag and the Tags they sponsor, the Tags with no Sponsor, and each Team with its member Tags. Each Tag shows its Roles. A User sees themself and the Tags and Teams they may see
+Print the organization as a tree: the operators, each User with their personal Tag and the Tags they sponsor, the Tags with no Sponsor, and the tree of Teams, each with its lead, its member Users, its member Tags, and the Teams under it. Each Tag shows its Roles and, in a Team, its Sponsor and the rule that named them. A User sees themself and the Tags and Teams they may see
 
 Usage: supertag get org [OPTIONS]
 

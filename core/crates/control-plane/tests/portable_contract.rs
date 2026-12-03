@@ -97,7 +97,9 @@ fn sqlite_url(directory: &std::path::Path, name: &str) -> String {
 
 async fn round_trip(from: &str, to: &str) {
     let first = export(from).await;
-    let summary = portable::import(to, first.as_slice()).await.unwrap();
+    let summary = portable::import(to, first.as_slice(), |_| {})
+        .await
+        .unwrap();
     let second = export(to).await;
     assert_eq!(tables(&first), tables(&second));
     assert!(summary.rows > 20, "{summary:?}");
@@ -128,18 +130,24 @@ async fn sqlite_portable_contract() {
 
     // A database with tables refuses an import.
     let file = export(&source).await;
-    let error = portable::import(&copy, file.as_slice()).await.unwrap_err();
+    let error = portable::import(&copy, file.as_slice(), |_| {})
+        .await
+        .unwrap_err();
     assert!(error.to_string().contains("empty database"), "{error:#}");
 
     // A file cut short, or not an export, refuses before it touches the database.
     let cut = &file[..file.len() / 2];
     let cut = &cut[..=cut.iter().rposition(|byte| *byte == b'\n').unwrap()];
     let empty = sqlite_url(directory.path(), "empty.sqlite3");
-    let error = portable::import(&empty, cut).await.unwrap_err();
+    let error = portable::import(&empty, cut, |_| {}).await.unwrap_err();
     assert!(error.to_string().contains("ends early"), "{error:#}");
-    let error = portable::import(&sqlite_url(directory.path(), "other.sqlite3"), &b"{}\n"[..])
-        .await
-        .unwrap_err();
+    let error = portable::import(
+        &sqlite_url(directory.path(), "other.sqlite3"),
+        &b"{}\n"[..],
+        |_| {},
+    )
+    .await
+    .unwrap_err();
     assert!(
         error.to_string().contains("not a SuperTag export"),
         "{error:#}"

@@ -20,6 +20,7 @@ fn create_team(id: &str, name: &str, members: &[&str]) -> CreateTeamRequest {
         team_id: id.into(),
         name: name.into(),
         member_tag_ids: members.iter().map(|id| (*id).into()).collect(),
+        ..Default::default()
     }
 }
 
@@ -100,9 +101,35 @@ async fn team_lifecycle(store: &Store) {
             .await,
         Err(StoreError::NotFound(_))
     ));
+    // A Team may have no member Tags: one of people only, or one that holds other Teams.
+    let empty = store
+        .create_team(OPERATOR, &create_team("empty", "Empty", &[]))
+        .await
+        .unwrap();
+    assert!(empty.member_tag_ids.is_empty());
+    assert_eq!(store.get_team(OPERATOR, "empty").await.unwrap(), empty);
+    store
+        .delete_team(
+            OPERATOR,
+            &DeleteTeamRequest {
+                operation_id: "delete-empty".into(),
+                team: "empty".into(),
+                dry_run: false,
+            },
+        )
+        .await
+        .unwrap();
+    let crowd: Vec<String> = (0..101).map(|index| format!("tag-{index}")).collect();
     assert!(matches!(
         store
-            .create_team(OPERATOR, &create_team("empty", "Empty", &[]))
+            .create_team(
+                OPERATOR,
+                &create_team(
+                    "crowd",
+                    "Crowd",
+                    &crowd.iter().map(String::as_str).collect::<Vec<_>>()
+                )
+            )
             .await,
         Err(StoreError::InvalidArgument(_))
     ));
@@ -143,7 +170,7 @@ async fn team_lifecycle(store: &Store) {
         members: Some(TeamMembers {
             tag_ids: vec!["lead".into(), "reviewer".into()],
         }),
-        halted: None,
+        ..Default::default()
     };
     let updated = store.update_team(OPERATOR, &update).await.unwrap();
     assert_eq!(updated.name, "Release engineers");

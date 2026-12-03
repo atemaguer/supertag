@@ -7,7 +7,7 @@ This page is the exact contract behind SuperTag's [Objective](glossary.md#object
 An **Objective** is an outcome a [Tag](glossary.md#tag) owns, with a budget, a deadline and a
 status. A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A
 **Session** is one thread of that Tag's work, and a **Task** is one turn of a Session. A **Team**
-is a flat list of member Tags. A Tag's **Mailbox** is its inbox for messages from other Tags, and
+is a group of member Tags and people. A Tag's **Mailbox** is its inbox for messages from other Tags, and
 a Team's **Workstream** is its shared record of posts.
 
 For procedures, start with [Define and complete an Objective](../guides/objectives.md),
@@ -1096,8 +1096,9 @@ A Team's Workstream is its shared record of posts. Every member can read it, and
   against a [wake limit](#wake-limits). Each Tag named in `to` must be a Team member; it gets one
   more mention and sees the post first in its next digest. To ask a question or raise a blocker,
   send a message instead.
-- The Team is the Tag's only Team. A Tag in several Teams gets 409 listing them; a Tag in none
-  gets 409 saying so. An Objective's conversation has no Workstream.
+- The Team is the Tag's [home Team](#the-home-team): its only Team, or the one an operator named among
+  several. A Tag in several Teams with no home Team named gets 409 saying so, and so does a Tag
+  in none. An Objective's conversation has no Workstream.
 - A post body holds 1 to 16,384 characters, and `to` names at most 20 Tags.
 - Posting the same text to the same Tags again in the same Task stores nothing new and returns
   the earlier post.
@@ -1113,21 +1114,31 @@ A Team's Workstream is its shared record of posts. Every member can read it, and
 
 ## Teams
 
-A Team is a flat list of member Tags. It scopes the Workstream and messaging of its members'
-inbox Sessions and conversations with people. Objectives name no Team.
+A Team is a unit of the organization. It has member Tags, member Users, an optional lead, and
+an optional parent Team. It scopes the Workstream and messaging of its member Tags' inbox
+Sessions and conversations with people. Objectives name no Team.
 
-- `supertag team create NAME --member TAG [--member TAG ...]` creates one, and so does a Team
-  manifest; see [Declarative resources](../operations/resources.md).
-- Every member must be an active Tag, the name must be unused, and a Team holds at most 100
-  members.
-- `supertag team update NAME [--member TAG ...] [--name TEXT] [--expected-revision N]`
-  replaces the fields it names; see [Statuses](#statuses) for the revision check. `supertag get team` and
-  `supertag get team NAME` read them.
+| Field | Flag | Manifest | Rule |
+| --- | --- | --- | --- |
+| Member Tags | `--member TAG` | `spec.members` | Active Tags, at most 100. A Team may have none |
+| Member Users | `--member-user USER` | `spec.memberUsers` | Users who were not removed, at most 100 |
+| Lead | `--lead user:NAME` or `--lead tag:ID` | `spec.lead` | A User who was not removed, or one of the member Tags |
+| Parent | `--parent TEAM` | `spec.parent` | Another Team. At most three levels: a Team, the Teams under it, and the Teams under those |
+
+- `supertag team create NAME [--member TAG ...] [--member-user USER ...] [--lead LEAD]
+  [--parent TEAM]` creates one, and so does a Team manifest; see
+  [Declarative resources](../operations/resources.md). The name must be unused.
+- `supertag team update NAME [--member TAG ...] [--member-user USER ...] [--lead LEAD]
+  [--parent TEAM] [--name TEXT] [--expected-revision N]` replaces the fields it names; see
+  [Statuses](#statuses) for the revision check. `--member` and `--member-user` replace the whole
+  list, and `none` empties it. `--lead none` removes the lead, and `--parent none` moves the Team
+  to the top. `supertag get team` and `supertag get team NAME` read them.
 - `supertag delete team NAME` deletes the Team. Its Workstream posts stay in the Mailboxes of the
   Tags they addressed. A Team created again with a deleted Team's ID continues after the deleted Team's last
   revision, so a revision read before the deletion cannot update the new Team.
-- Membership lets members message one another without a grant, and gives them the Team's
-  Workstream.
+- Membership lets member Tags message one another without a grant, and gives them the Team's
+  Workstream. A member User gains neither: membership lists the User with the Team in
+  `supertag get org` and grants nothing else.
 - `supertag team halt NAME` halts the Team and `supertag team resume NAME` resumes it;
   `UpdateTeamRequest.halted` does the same in the `Teams` service. While `Team.halted_at_ms` is
   set, its members start no Task Attempt: a claimed one is released, and a running one is
@@ -1143,6 +1154,52 @@ inbox Sessions and conversations with people. Objectives name no Team.
   carries the Team's ID, name, and `halted_at_ms`; resume it with `UpdateTeamRequest.halted`
   false (`supertag team resume NAME`). Only operators see it, and a client whose Auth Key limits
   its Tags sees only Teams made entirely of those Tags.
+
+### The Team tree
+
+A Team sits under at most one parent. SuperTag refuses, with 409 and the reason:
+
+- a parent that would put a Team under itself or under a Team below it;
+- a parent that would make the tree deeper than three levels, counting the Teams under the one
+  that moves;
+- deleting a Team that has Teams under it. Move or delete those first.
+
+The tree grants nothing by itself. A Tag in one Team gets no access to the Team above or below:
+it messages only the members of its own Teams, and Tags that granted it a route.
+
+### The lead
+
+A Team names at most one lead, a point of coordination. A lead gains no authority over the
+other members' Sessions, Roles, or Permission Sets, whoever it is.
+
+| Lead | Rule | Effect |
+| --- | --- | --- |
+| `user:NAME` | A User who was not removed. They need not be a member | The [Sponsor](resource-model.md#sponsors) of each Tag whose home Team this is, or is under this one with no nearer User leading, unless the Tag is personal or names a Sponsor |
+| `tag:ID` | One of the Team's member Tags. Removing it from the members is refused until the Team names another lead | None in SuperTag: the Tag coordinates by message and post, as any member does. It decides no approval and is no one's Sponsor |
+
+Removing a User hands the Teams they led to `--transfer-to`, or leaves those Teams with no
+lead. See [Users](resource-model.md#users).
+
+### The home Team
+
+A Tag may be a member of several Teams. One of them is its home Team:
+
+| The Tag is in | Its home Team |
+| --- | --- |
+| No Team | None |
+| One Team | That Team |
+| Several Teams, one named | The named Team |
+| Several Teams, none named | None |
+
+`supertag tag put TAG --instructions TEXT --home-team TEAM` names it, by Team ID or name. The Tag must be a member of that
+Team. `--home-team none` removes the name. A Tag that leaves the Team it named has no named
+home Team afterward. `supertag get tag TAG` prints `home_team`.
+
+The home Team decides three things: the Workstream the Tag posts to and reads with
+[`post` and `read_workstream`](#workstream), the Team whose [wake limits](#wake-limits) apply
+to the messages it sends, and the Team whose lead is its Sponsor. It changes nothing else. A
+Tag still messages the members of every Team it is in, and every inbox turn still opens with a
+digest of each of those Teams' Workstreams.
 - A Team manifest's `spec.wakeLimits` overrides the [wake limits](#wake-limits). Declared limits
   replace all three; `Team.wake_limits` shows the overrides, and is absent with the defaults.
 - No coordination tool creates or changes a Team. Teams are operator configuration.

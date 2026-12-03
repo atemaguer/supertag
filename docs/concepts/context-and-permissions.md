@@ -10,7 +10,7 @@ This is a basic security and governance rule:
 Before a Task runs, SuperTag decides which reusable knowledge may be added and which actions are
 allowed. Other terms on this page (see the [glossary](../reference/glossary.md)): a **Session**
 groups Tasks from the same thread of work; an **Objective** is an outcome a Tag owns; a **Team**
-is a flat list of member Tags; a **Skill** is a reusable package of instructions and supporting files; a
+is a group of member Tags and people; a **Skill** is a reusable package of instructions and supporting files; a
 **Worker Host** is the machine where a Task runs, and a **harness** is the agent system the Task
 runs on; the **Control Plane** stores the **autonomous organization**, all your Teams of Tags with
 their shared rules and record of the work, and applies its policy; a **collaboration surface**

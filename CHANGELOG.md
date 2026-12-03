@@ -21,6 +21,7 @@ within the pre-1.0 compatibility policy described in
 - The operator Inbox shows a `team-halt` item for each halted Team, with when it was halted, until
   `supertag team resume NAME` resumes it.
 
+- A Team is now the organization's unit. It may sit under another Team (`supertag team create NAME --parent TEAM`, at most three levels), name a lead (`--lead user:NAME` or `--lead tag:ID`), and list people as members (`--member-user NAME`). A Tag in several Teams names its home Team with `supertag tag put TAG --home-team TEAM`. A Tag with no owner and no Sponsor of its own answers to the nearest person leading its home Team or a Team above it, and `supertag get org` prints the tree. The tree grants no access: a lead holds no authority over the other members.
 - `supertag status` lists each Tag with its Workspace and, on this machine, the folder; `supertag get tag` and `describe tag` show the folder too. `supertag message` says on standard error where the Tag works when you send from another git repository than its Workspace (#22).
 - A host of a remote Control Plane can name an `operator-token` secret in `supertag.yaml`; with it,
   `supertag up` merges, checks, and pushes the host's Sessions as its Workspaces' `land` says, as it
@@ -46,6 +47,12 @@ within the pre-1.0 compatibility policy described in
   update gets success, not "Task is not running".
 - A Task left for a waiting sandboxed lane stays left for it across Control Plane replicas and
   restarts: waiting claims are recorded in the database.
+
+### Fixed
+
+- Worker Hosts polling for landings no longer grow the database without bound: a landing claim
+  that finds nothing keeps no receipt, and the upgrade deletes the ones kept so far (3.9 million
+  rows, 499 MB, on one deployment). `supertag import` also prints each step as it goes.
 
 ## [0.3.23] - 2026-12-03
 

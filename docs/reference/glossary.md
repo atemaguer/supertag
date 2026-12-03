@@ -41,9 +41,17 @@ whole system rather than another first-class resource.
   work, and its result returns there through the Tag. See
   [across Sessions](../concepts/multiplayer.md#across-sessions-one-tag-many-conversations) and
   [Session](../concepts/tasks.md#session).
-- <a id="team"></a>**Team** — a flat list of member Tags. Members message each other and share the
-  Team's Workstream from their inbox and their conversations with people. See
+- <a id="team"></a>**Team** — a unit of the organization: member Tags, member Users, an optional
+  lead, and an optional parent Team. Member Tags message each other and share the Team's
+  Workstream from their inbox and their conversations with people. See
   [Teams](coordination.md#teams).
+- <a id="lead"></a>**lead** — the User or member Tag a Team names as its point of coordination.
+  A User who leads is the Sponsor of the Team's Tags that name no other; a Tag that leads holds
+  no authority and never decides an approval. Not the same as the Control Plane's one **lead
+  Tag**. See [The lead](coordination.md#the-lead).
+- <a id="home-team"></a>**home Team** — the one Team a Tag belongs to first: its only Team, or
+  the one an operator names among several. The Tag posts to that Team's Workstream, and that
+  Team's lead answers for it. See [The home Team](coordination.md#the-home-team).
 - <a id="workstream"></a>**Workstream** — a Team's shared record of posts. Every member reads it. See
   [Workstream](coordination.md#workstream).
 - <a id="post"></a>**post** — one append-only entry in a Team's Workstream. It is plain text with
@@ -142,8 +150,8 @@ whole system rather than another first-class resource.
   as `user:NAME`. See [Users](resource-model.md#users).
 - <a id="sponsor"></a>**Sponsor** — the person accountable for a Tag: a User who may decide the
   Tag's approval requests and who receives the questions it asks. A personal Tag's owner is its
-  Sponsor, and an operator may name one for any other Tag. See
-  [Sponsors](resource-model.md#sponsors).
+  Sponsor, an operator may name one for any other Tag, and otherwise it is the nearest User who
+  leads the Tag's home Team or a Team above it. See [Sponsors](resource-model.md#sponsors).
 - <a id="client"></a>**client** — a device running the CLI or the desktop app, enrolled with its
   User's invite key as `client:NAME`.
 - <a id="admin-token"></a>**admin token** — the admin Operator Token: the Control Plane's full operator credential, which

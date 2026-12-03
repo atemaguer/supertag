@@ -277,18 +277,10 @@ impl Store {
             &stored.message_id,
         )
         .await?;
-        // The limits of the Tag's Team, as for the messages its inbox Session sends, when it is in
-        // one.
-        let teams: Vec<String> = sqlx::query_scalar(
-            "SELECT team_id FROM supertag_v2_team_members WHERE tag_id=$1 ORDER BY team_id LIMIT 2",
-        )
-        .bind(&task.tag_id)
-        .fetch_all(&mut *tx)
-        .await?;
-        let team = match teams.as_slice() {
-            [only] => Some(only.as_str()),
-            _ => None,
-        };
+        // The limits of the Tag's home Team, as for the messages its inbox Session sends, when
+        // it has one.
+        let team = crate::tags::home_team_in(&mut tx, &task.tag_id).await?;
+        let team = team.as_deref();
         let outcome = wakes::wake_in(
             &mut tx,
             &WakeRequest {

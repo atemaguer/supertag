@@ -154,7 +154,7 @@ a network scope is in [Network scopes](../reference/iam.md#network-scopes).
 | `ContextSet` | Knowledge items a Task may receive, each with an `itemKey`, `type`, `version`, and `config`, and optionally `required` |
 | `Role` | `purpose`, `instructions`, `permissionSets`, `contextSets`, and `execution` |
 | `Tag` | `roles`, `instructions`, `allowedActions`, `execution`, `workspace`, `runsOn`, `acceptsMessagesFrom`, `lead`, `maxWorkSessions`, `workSessionHarness`, `memory`, `startRate`, `volume`, and `sponsor` |
-| `Team` | `members` and `wakeLimits` (`mutualPerTask`, `perTagPerHour`, `perObjectivePerHour`, each 0–1,000); see [Wake limits](../guides/tag-messaging.md#wake-limits) |
+| `Team` | `members` (Tags), `memberUsers` (Users), `lead` (`user:NAME`, or `tag:ID` for a member Tag; `""` removes it), `parent` (the ID of the Team above; `""` moves it to the top), and `wakeLimits` (`mutualPerTask`, `perTagPerHour`, `perObjectivePerHour`, each 0–1,000); see [Teams](../reference/coordination.md#teams) and [Wake limits](../guides/tag-messaging.md#wake-limits). A Team is applied after the Team it names as its parent. A Tag's home Team is set with `supertag tag put --home-team`, not in a manifest |
 | `Objective` | An outcome; see [Declare Objectives](#declare-objectives) |
 | `Schedule` | A recurring wake-up of a Tag: `tag`, `every`, `note`, and optionally `timeZone`; see [Declared Schedules](../reference/resource-model.md#declared-schedules) |
 | `Workspace` | A GitHub repository source: `github` with `accountId`, `repositoryId`, `repository`, and a `revision` or `commitSha`, and optionally `pullRequestBase`. A repository on a Worker Host is not a manifest; map it in the host's `workspaces` in `supertag.yaml` |

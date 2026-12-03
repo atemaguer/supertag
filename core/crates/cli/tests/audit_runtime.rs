@@ -795,16 +795,16 @@ async fn connect_saves_a_proven_token_for_later_commands(database: String) -> Re
         org,
         serde_json::json!({
             "operators": {"tags": [
-                {"tag_id": "hidden", "name": "hidden", "roles": [], "personal": false, "sponsor": null, "lead": false},
+                {"tag_id": "hidden", "name": "hidden", "roles": [], "personal": false, "sponsor": null, "sponsor_source": null, "sponsor_team": null, "home_team": null, "lead": false},
             ]},
             "users": [{
                 "name": "alice",
                 "display_name": "Alice Ng",
                 "personal_tags": [
-                    {"tag_id": "alice", "name": "alice", "roles": [], "personal": true, "sponsor": "alice", "lead": false},
+                    {"tag_id": "alice", "name": "alice", "roles": [], "personal": true, "sponsor": "alice", "sponsor_source": "owner", "sponsor_team": null, "home_team": null, "lead": false},
                 ],
                 "sponsored_tags": [
-                    {"tag_id": "allowed", "name": "allowed", "roles": [], "personal": false, "sponsor": "alice", "lead": false},
+                    {"tag_id": "allowed", "name": "allowed", "roles": [], "personal": false, "sponsor": "alice", "sponsor_source": "named", "sponsor_team": null, "home_team": null, "lead": false},
                 ],
             }],
             "teams": [],
@@ -838,6 +838,172 @@ async fn connect_saves_a_proven_token_for_later_commands(database: String) -> Re
         ])
         .await?;
     assert_eq!(cleared["sponsor"], Value::Null);
+    // Teams as a tree. Alice leads Engineering, a Team of people; Platform sits under it and is
+    // led by one of its member Tags, so its Tags answer to Alice, the nearest person above.
+    let engineering = services
+        .json(&[
+            "team",
+            "create",
+            "eng",
+            "--name",
+            "Engineering",
+            "--lead",
+            "user:alice",
+            "--member-user",
+            "alice",
+        ])
+        .await?;
+    assert_eq!(engineering["lead"], "user:alice");
+    assert_eq!(engineering["member_users"], serde_json::json!(["alice"]));
+    assert_eq!(engineering["member_tag_ids"], serde_json::json!([]));
+    assert_eq!(engineering["parent"], Value::Null);
+    let platform = services
+        .json(&[
+            "team",
+            "create",
+            "platform",
+            "--name",
+            "Platform",
+            "--parent",
+            "Engineering",
+            "--lead",
+            "tag:allowed",
+            "--member",
+            "allowed",
+            "--member",
+            "hidden",
+        ])
+        .await?;
+    assert_eq!(platform["parent"], "eng");
+    assert_eq!(platform["lead"], "tag:allowed");
+    assert_eq!(
+        services.json(&["get", "tag", "hidden"]).await?["home_team"],
+        "platform"
+    );
+    let chart = timeout(WAIT, services.operator(&["get", "org"]).output()).await??;
+    ensure!(
+        chart.status.success(),
+        "{}",
+        String::from_utf8_lossy(&chart.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&chart.stdout),
+        "Operators\n  \
+         alice (Alice Ng)\n    \
+         alice: personal Tag\n    \
+         allowed: sponsored as lead of eng\n    \
+         hidden: sponsored as lead of eng\n\
+         \nTeams\n  \
+         Engineering (eng): lead alice; Users alice\n    \
+         Platform (platform): lead Tag allowed\n      \
+         allowed: Sponsor alice (lead of eng); leads the Team\n      \
+         hidden: Sponsor alice (lead of eng)\n"
+    );
+    let org = services.json(&["get", "org", "--output", "json"]).await?;
+    let member = |tag: &str| {
+        serde_json::json!({
+            "tag_id": tag, "name": tag, "roles": [], "personal": false, "sponsor": "alice",
+            "sponsor_source": "team_lead", "sponsor_team": "eng", "home_team": "platform",
+            "lead": false,
+        })
+    };
+    assert_eq!(org["operators"]["tags"], serde_json::json!([]));
+    assert_eq!(
+        org["users"][0]["sponsored_tags"],
+        serde_json::json!([member("allowed"), member("hidden")])
+    );
+    assert_eq!(
+        org["teams"],
+        serde_json::json!([{
+            "team_id": "eng",
+            "name": "Engineering",
+            "parent": null,
+            "lead": "user:alice",
+            "member_users": ["alice"],
+            "members": [],
+            "teams": [{
+                "team_id": "platform",
+                "name": "Platform",
+                "parent": "eng",
+                "lead": "tag:allowed",
+                "member_users": [],
+                "members": [member("allowed"), member("hidden")],
+                "teams": [],
+            }],
+        }])
+    );
+    // Alice's own read holds the Team she leads and the Tags she answers for through it.
+    let hers = timeout(
+        WAIT,
+        as_client(&["get", "org", "--output", "json"]).output(),
+    )
+    .await??;
+    ensure!(
+        hers.status.success(),
+        "{}",
+        String::from_utf8_lossy(&hers.stderr)
+    );
+    let hers: Value = serde_json::from_slice(&hers.stdout)?;
+    assert_eq!(hers["teams"][0]["team_id"], "eng");
+    assert_eq!(hers["users"][0]["sponsored_tags"][1]["tag_id"], "hidden");
+    // A move that would put a Team under itself is refused, and so is deleting a Team with
+    // Teams under it. `none` moves a Team to the top and removes a lead.
+    for (args, reason) in [
+        (
+            &["team", "update", "eng", "--parent", "platform"][..],
+            "is under Team eng",
+        ),
+        (&["delete", "team", "eng"][..], "has Teams under it"),
+    ] {
+        let refused = timeout(WAIT, services.operator(args).output()).await??;
+        ensure!(
+            !refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains(reason),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&refused.stderr)
+        );
+    }
+    let top = services
+        .json(&[
+            "team", "update", "platform", "--parent", "none", "--lead", "none",
+        ])
+        .await?;
+    assert_eq!(top["parent"], Value::Null);
+    assert_eq!(top["lead"], Value::Null);
+    // A Tag in several Teams names its home Team, and `none` removes the name.
+    services
+        .json(&["team", "update", "eng", "--member", "hidden"])
+        .await?;
+    assert_eq!(
+        services.json(&["get", "tag", "hidden"]).await?["home_team"],
+        Value::Null
+    );
+    let homed = services
+        .json(&[
+            "tag",
+            "put",
+            "hidden",
+            "--instructions",
+            "Help",
+            "--home-team",
+            "Engineering",
+        ])
+        .await?;
+    assert_eq!(homed["home_team"], "eng");
+    let unnamed = services
+        .json(&[
+            "tag",
+            "put",
+            "hidden",
+            "--instructions",
+            "Help",
+            "--home-team",
+            "none",
+        ])
+        .await?;
+    assert_eq!(unnamed["home_team"], Value::Null);
+    for team in ["platform", "eng"] {
+        services.json(&["delete", "team", team]).await?;
+    }
     // The same key joins Alice's second device, and her conversation follows her there: a
     // message sent from the laptop is her work on the desktop too.
     let desktop_home = tempfile::tempdir()?;

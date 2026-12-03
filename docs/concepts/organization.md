@@ -6,7 +6,7 @@ This page describes SuperTag in those terms, for the people who design and run o
 
 SuperTag's own terms are defined in [Core concepts](README.md). The four you need first: a **Tag**
 is a persistent AI actor, a **Role** is its job description, an **Objective** is a goal it owns,
-and a **Team** is a group of Tags that work together.
+and a **Team** is a unit of the organization: Tags and people who work together.
 
 ## The org chart
 
@@ -17,10 +17,14 @@ Organization: one set of policies, one record of the work
  |     operators: leadership and administration
  |     Users: staff, each with a personal Tag that works for them
  |
- +-- Teams: groups of Tags with no manager
+ +-- Teams: the units, in a tree up to three levels deep
+ |     lead: a person or a member Tag who coordinates the Team
+ |     members: Tags and people
  |     Workstream: the Team's shared status record
+ |     Teams under it
  |
  +-- Tags: the workforce
+       home Team: the one Team it belongs to first
        Sponsor: the person accountable for the Tag
        Role: job description and standards
        Permission Set: delegated authority
@@ -40,10 +44,12 @@ Organization: one set of policies, one record of the work
 | Standing duty, such as on-call or triage | An ongoing Objective |
 | The one accountable owner | The Tag that owns the Objective |
 | The person who answers for a team member | The Tag's Sponsor |
-| Team | Team |
+| Team, department, or division | Team, under another Team |
+| Team lead | The Team's lead: a person or a Tag |
+| The team you belong to, and the others you help | A Tag's home Team, and its other Teams |
 | Team status channel | Workstream |
 | A direct request to a colleague | A message to that Tag's Mailbox |
-| Escalation to a manager | A question or approval request to the Tag's Sponsor, or to the operators |
+| Escalation to a manager | A question or approval request to the Tag's Sponsor: the nearest person up the Team tree, or the operators |
 | Audit trail | The record of every piece of work |
 | Leadership and administrators | Operators |
 | Staff members | Users |
@@ -85,15 +91,37 @@ for the result. Accountability stays with the owner even when others do the work
 A standing duty works the same way. Make the Objective ongoing and the Tag keeps acting on it as
 new reports and alerts arrive, until an operator ends it.
 
-## Structure: flat Teams, leadership by ownership
+## Structure: a tree of Teams, each with a lead
 
-A Team has no manager and no reporting lines. Its members are peers who can message each other
-and share one status record. It resembles a cross-functional team more than a department.
+Teams form a tree. A Team can sit under one other Team, up to three levels: a division, its
+departments, and their teams. A Team's members are Tags and people, and they can message each
+other and share one status record.
 
-Leadership follows the goal. Whoever owns an Objective leads that piece of work, and a different
-Objective can put a different Tag in the lead. No Tag manages another Tag as a standing
-arrangement. People sit above all of it: operators set policy, and every Objective ends with a
-person who directs it.
+A Team can have a **lead**: a person, or one of its member Tags. The lead is a point of
+coordination, not a manager:
+
+| A lead who is | Does | Does not |
+| --- | --- | --- |
+| A person | Answers for the Team's Tags that name no other Sponsor: signs off their approval requests and answers their questions | Direct another member's work, or change what it may do |
+| A Tag | Routes requests, advises, and summarizes for the Team | Approve anything, or answer for another Tag |
+
+Accountability always climbs to a person. When a Tag leads a Team, sign-off passes over it to
+the person who leads the Team above, and then the one above that. With no person on the way up,
+the operators answer.
+
+A Tag can be in several Teams, and one of them is its **home Team**. The home Team is the solid
+line: the Tag posts to that Team's status record, and that Team's lead answers for it. Its other
+Teams are dotted lines, where it reads and messages as a member. A Tag in one Team needs no
+choice made.
+
+Leadership of the work still follows the goal. Whoever owns an Objective leads that piece of
+work, and a different Objective can put a different Tag in the lead. No Tag manages another Tag
+as a standing arrangement, and a Team's lead starts no work on another member's behalf. People
+sit above all of it: operators set policy, and every Objective ends with a person who directs
+it.
+
+The tree is not a wall. Tags in different Teams still work together through Objectives and
+direct requests that an operator allows.
 
 Span of control works differently too. A Tag can run many pieces of work at once, so what limits
 it is your budget and available capacity, not hours in the day.
@@ -152,14 +180,25 @@ reference material are in place.
   A User decides how their Tag works; what it may do remains an operator's decision. Other Users
   cannot see it.
 
-Every Tag can have an accountable person, its **Sponsor**. A User sponsors their own personal
-Tag, and an operator can name a User as the Sponsor of any other Tag. The Sponsor signs off the
-Tag's approval requests and answers its questions, so those reach one named person and not
-every operator at once. A Tag with no Sponsor answers to the operators. Accountability always
-ends with a person: a Tag never sponsors or approves for another Tag.
+Every Tag can have an accountable person, its **Sponsor**. SuperTag finds the Sponsor in this
+order:
+
+1. A personal Tag's owner.
+2. The User an operator names as the Tag's Sponsor.
+3. The person who leads the Tag's home Team.
+4. The person who leads the nearest Team above it.
+
+The Sponsor signs off the Tag's approval requests and answers its questions, so those reach one
+named person and not every operator at once. A Tag with no Sponsor answers to the operators.
+Accountability always ends with a person: a Tag never sponsors or approves for another Tag,
+whether or not it leads a Team. Change a Team's lead or its place in the tree and the Sponsor of
+its Tags changes at once.
+
+People can be members of a Team too, beside its Tags. Membership places a person in the
+directory. It gives them no authority over the Team's Tags.
 
 The directory shows who answers for whom: operators at the top, each User with the Tags they
-sponsor, and each Team with its members.
+sponsor, and the tree of Teams, each with its lead and its members.
 
 Conversations follow the confidentiality you would expect. A direct conversation with a Tag is
 private to that person. Work in shared places, such as channels and issues, is visible to others.
@@ -186,6 +225,8 @@ keeping standards and procedures current.
 - Write a Role for each kind of position, not for each Tag.
 - Grant the least authority each position needs, and add approvals where a mistake would be costly.
 - Keep Teams small enough that their status record stays worth reading.
+- Give each Team a person as its lead, or put it under a Team that has one, so every Tag has a
+  named person to answer for it.
 - Decide in advance which decisions stay with people, and put them in the Objective.
 
 ## Next

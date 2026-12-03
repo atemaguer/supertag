@@ -557,6 +557,7 @@ async fn audit_names_every_changed_resource(database: &str) -> Result<()> {
                 team_id: "core".into(),
                 name: "Core".into(),
                 member_tag_ids: vec![sender.clone()],
+                ..Default::default()
             },
             &secret,
         )?)

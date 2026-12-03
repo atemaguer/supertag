@@ -124,7 +124,7 @@ pub const CAPABILITIES: &[&str] = &[
 
 /// The schema version this release migrates a database to, and the only one export and import
 /// accept.
-pub const SCHEMA_VERSION: i64 = 137;
+pub const SCHEMA_VERSION: i64 = 139;
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
@@ -389,6 +389,8 @@ impl Store {
                 include_str!("../migrations/sqlite/0135_tag_sponsors.sql"),
                 include_str!("../migrations/sqlite/0136_waiting_claims.sql"),
                 include_str!("../migrations/sqlite/0137_team_halts.sql"),
+                include_str!("../migrations/sqlite/0138_team_structure.sql"),
+                include_str!("../migrations/sqlite/0139_empty_landing_claims.sql"),
             ]
         } else {
             [
@@ -531,6 +533,8 @@ impl Store {
                 include_str!("../migrations/postgresql/0135_tag_sponsors.sql"),
                 include_str!("../migrations/postgresql/0136_waiting_claims.sql"),
                 include_str!("../migrations/postgresql/0137_team_halts.sql"),
+                include_str!("../migrations/postgresql/0138_team_structure.sql"),
+                include_str!("../migrations/postgresql/0139_empty_landing_claims.sql"),
             ]
         };
         if version < SCHEMA_VERSION {
@@ -710,6 +714,7 @@ impl Store {
             start_rate: None,
             volume: None,
             sponsor: None,
+            home_team: None,
         })
         .await
     }
@@ -742,6 +747,7 @@ impl Store {
             start_rate,
             volume,
             sponsor,
+            home_team,
         } = input;
         let tag_id = tag_id.as_str();
         let instructions = instructions.as_str();
@@ -857,6 +863,7 @@ impl Store {
         let memory = crate::memories::enabled_in(transaction, tag_id, memory).await?;
         let start_rate = crate::start_rates::requested_in(transaction, tag_id, start_rate).await?;
         let volume = crate::artifact_volumes::tag_volume_in(transaction, tag_id, volume).await?;
+        let former_sponsor = crate::tags::effective_sponsor_in(transaction, tag_id).await?;
         let sponsor = crate::tags::sponsor_in(transaction, tag_id, sponsor).await?;
         let row = sqlx::query("INSERT INTO supertag_v2_tags (tag_id, instructions, allowed_actions, revision, workspace_id, workspace_base_commit, harness_kind, approval_rules, execution, name, workspace_mounts, workspace_mcp_servers, workspace_base_ref, lead, max_work_sessions, memory, start_rate_starts, start_rate_per_ms, volume, work_session_harness, sponsor_user) VALUES ($1,$2,$3,1,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) ON CONFLICT(tag_id) DO UPDATE SET instructions = excluded.instructions, allowed_actions = excluded.allowed_actions, revision = supertag_v2_tags.revision + 1, workspace_id = excluded.workspace_id, workspace_base_commit = excluded.workspace_base_commit, harness_kind = excluded.harness_kind, approval_rules = excluded.approval_rules, execution = excluded.execution, name = excluded.name, workspace_mounts=excluded.workspace_mounts, workspace_mcp_servers=excluded.workspace_mcp_servers, workspace_base_ref=excluded.workspace_base_ref, lead=excluded.lead, max_work_sessions=excluded.max_work_sessions, memory=excluded.memory, start_rate_starts=excluded.start_rate_starts, start_rate_per_ms=excluded.start_rate_per_ms, volume=excluded.volume, work_session_harness=excluded.work_session_harness, sponsor_user=excluded.sponsor_user RETURNING revision, memory_reviewed_at_ms, owner_user")
             .bind(tag_id).bind(instructions).bind(actions)
@@ -880,6 +887,13 @@ impl Store {
             .fetch_one(&mut **transaction).await?;
         let revision: i64 = row.try_get("revision")?;
         crate::policy::check_tag_execution_in(transaction, tag_id).await?;
+        if let Some(home_team) = home_team {
+            crate::teams::name_home_in(transaction, tag_id, &home_team).await?;
+        }
+        // The questions the Tag still waits on follow it to its new Sponsor.
+        if crate::tags::effective_sponsor_in(transaction, tag_id).await? != former_sponsor {
+            crate::tags::follow_sponsors_in(transaction, Some(tag_id)).await?;
+        }
         Ok(Tag {
             tag_id: tag_id.into(),
             instructions: instructions.into(),
@@ -910,6 +924,9 @@ impl Store {
                 .try_get::<Option<String>, _>("owner_user")?
                 .unwrap_or_default(),
             sponsor: sponsor.unwrap_or_default(),
+            home_team: crate::tags::home_team_in(transaction, tag_id)
+                .await?
+                .unwrap_or_default(),
         })
     }
 

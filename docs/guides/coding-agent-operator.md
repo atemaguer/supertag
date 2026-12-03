@@ -27,7 +27,7 @@ curl --fail --location \
   --output ~/.local/share/supertag-operator/SKILL.md
 ```
 
-Tags work in Teams, flat lists of member Tags. Together,
+Tags work in Teams, groups of member Tags and people. Together,
 your Teams of Tags make up an **autonomous organization**: Teams may pursue different Objectives but
 share one Control Plane, its rules, and its record of the work. The **Control Plane** stores the
 organization and schedules work. A **Worker Host** provides execution capacity. Check that `supertag status`

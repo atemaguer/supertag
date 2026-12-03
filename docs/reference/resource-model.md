@@ -78,7 +78,8 @@ scheduler then chooses a compatible harness and model on one of those hosts. Non
   See [Users](#users).
 - **Sponsor** — the person accountable for a Tag: a User who may decide the Tag's approval
   requests and who receives the questions it asks. A personal Tag's owner is its Sponsor; an
-  operator names one for any other Tag. A Tag with no Sponsor answers to the operators. See
+  operator names one for any other Tag, and a Tag with neither answers to the nearest User who
+  leads its home Team or a Team above it. A Tag with no Sponsor answers to the operators. See
   [Sponsors](#sponsors).
 - **Objective** — an outcome a Tag owns, with a budget, a deadline, a status and an explicit
   completion assessment. It is a conversation with a goal: it talks in the thread it was created
@@ -86,10 +87,11 @@ scheduler then chooses a compatible harness and model on one of those hosts. Non
   responsibility that only an operator can end. An Objective names no Team: its conversation
   reaches other Tags only by asking its own Tag's inbox. See
   [Objective coordination](coordination.md#objectives).
-- **Team** is a flat list of member Tags. Members may message one another and share the Team's
-  Workstream, from their inbox and their conversations with people. An operator may halt a Team,
-  which stops its members' work and pauses their open Objectives until it resumes. See
-  [Teams](coordination.md#teams).
+- **Team** is a unit of the organization: member Tags, member Users, an optional lead, and an
+  optional parent Team, in a tree at most three levels deep. Member Tags may message one another
+  and share the Team's Workstream, from their inbox and their conversations with people. A Tag
+  in several Teams has one as its home Team. An operator may halt a Team, which stops its
+  members' work and pauses their open Objectives until it resumes. See [Teams](coordination.md#teams).
 - **Workstream** is a Team's shared record of posts. Every member reads it. A post has no type and
   wakes nobody; every inbox turn of a member opens with the posts it has not seen, the ones that
   address it first. See [Workstream](coordination.md#workstream).
@@ -180,7 +182,7 @@ More Tag fields declare where its Tasks run, where the Tag works, and who may me
 | `spec.workSessionHarness` | empty or `any` | Empty runs unnamed work Sessions on the Tag harness. `any` lets the claiming Worker Host select the harness for the work Session. Explicit start harnesses take precedence. |
 | `spec.memory` | `true` or `false` | Whether the Tag keeps [Memory](coordination.md#memory): its harness's own memory and a daily review. Omitted keeps the current value; a new Tag keeps memory. |
 | `spec.volume` | A Volume ID, or `""` | Keeps the Tag's work beyond any one Worker Host: the capturing host's Worklet writes a copy of every capture there, and a capture fails when its copy cannot be written. Its Sessions' checkpoints live there too, so any host that reaches the Volume resumes them; see [Session checkpoints](control-plane.md#session-checkpoints). A file Volume places the Tag only on hosts that map it. Omitted keeps the current value. See [Keep every capture on a Volume](artifacts.md#keep-every-capture-on-a-volume). |
-| `spec.sponsor` | A User's name, or `""` | The Tag's [Sponsor](#sponsors), the person accountable for it. `""` removes it. Omitted keeps the current value; a new Tag has none. Refused on a personal Tag. |
+| `spec.sponsor` | A User's name, or `""` | The Tag's named [Sponsor](#sponsors), the person accountable for it. `""` removes it. Omitted keeps the current value; a new Tag has none. Refused on a personal Tag. |
 | `spec.startRate` | `starts` (1 to 10,000) and `per` (`1m` to `7d`) | At most how many of the Tag's Task Attempts start per period; `starts: 0` removes it. Omitted keeps the current value; a new Tag has none. See [Start rates](scheduling-and-recovery.md#start-rates). |
 
 Where a Tag answers is a separate `SurfaceLocation` resource, a Tag **location**. It names the
@@ -336,10 +338,12 @@ settles under the new owner. Without `--transfer-to`, it is refused while Bob ow
 says what; retire his Tag first if no one should take it over. Bob stays in `supertag get users`
 with `removed_at_ms`, and his name is never reused.
 
-Casey also becomes the [Sponsor](#sponsors) of every Tag Bob sponsored, and receives the
-questions those Tags still wait on. Sponsoring a Tag does not block a removal: without
-`--transfer-to`, those Tags have no Sponsor afterward and answer to the operators again. The
-command prints them as `sponsored_tag_ids`.
+Casey also becomes the [Sponsor](#sponsors) of every Tag Bob sponsored and the lead of every
+Team Bob led, and receives the questions those Tags still wait on. Sponsoring a Tag or leading a
+Team does not block a removal: without `--transfer-to`, those Tags have no named Sponsor
+afterward and those Teams have no lead, so each Tag answers to the next person its Teams give
+it, or to the operators. The command prints the Tags Bob was named on as `sponsored_tag_ids`.
+Bob is a member of no Team afterward.
 
 ### Personal Tags
 
@@ -363,12 +367,20 @@ User's own host runs only their Tags.
 
 ### Sponsors
 
-A **Sponsor** is the person accountable for a Tag. Every Tag can have one:
+A **Sponsor** is the person accountable for a Tag. Every Tag can have one. The first rule that
+names a User decides:
 
-| Tag | Its Sponsor |
-| --- | --- |
-| A personal Tag | Its owner, always |
-| Any other Tag | The User an operator names, or no one |
+| Order | Rule | `get org` shows |
+| --- | --- | --- |
+| 1 | A personal Tag's owner, always | `owner` |
+| 2 | The User an operator names on the Tag | `named` |
+| 3 | The User who leads the Tag's home Team | `lead of TEAM` |
+| 4 | The User who leads the nearest Team above the home Team | `lead of TEAM` |
+| 5 | No one: the operators answer for the Tag | `no Sponsor` |
+
+Rules 3 and 4 walk up the [Team](coordination.md#teams) tree from the Tag's home Team. A Team
+that a Tag leads, or that has no lead, is passed over, so no Tag ever answers for another. A Tag
+in several Teams with no home Team named gets no Sponsor from its Teams.
 
 An operator names a Sponsor with `--sponsor`, or with `spec.sponsor` in a Tag manifest, and
 `--sponsor none` removes it:
@@ -378,9 +390,9 @@ supertag tag put release-bot --instructions "Release engineering" --sponsor alic
 supertag get tag release-bot
 ```
 
-The Sponsor must be a User who was not removed. A personal Tag refuses `--sponsor`, because its
-owner is already its Sponsor. `supertag get tag` prints `sponsor` for a named Sponsor and `owner`
-for a personal Tag.
+A named Sponsor must be a User who was not removed. A personal Tag refuses `--sponsor`, because
+its owner is already its Sponsor. `supertag get tag` prints `sponsor` for a named Sponsor,
+`owner` for a personal Tag, and `home_team` for the Team whose lead answers for it otherwise.
 
 Authority follows the Sponsor:
 
@@ -389,10 +401,11 @@ Authority follows the Sponsor:
 | Approval requests | Sees them in their inbox and may decide them, beside the named approvers and the operators. See [Approvers](iam.md#approvers) |
 | Questions it asks with `ask` from its inbox Session or a conversation with someone else | Receives and answers them. See [the inbox](coordination.md#operator-inbox) |
 
-Authority follows the Sponsor as it is now. When an operator names a new Sponsor, that person
-decides the Tag's pending requests and receives the questions it still waits on. When an operator
-removes the Sponsor and names no one, a question already asked stays with the person the Tag
-asked, and with the operators.
+Authority follows the Sponsor as it is now. A new Sponsor decides the Tag's pending requests
+and receives the questions it still waits on, at once. That holds however the Sponsor changed:
+an operator named another User, a Team got a new lead, a Team moved in the tree, or the Tag's
+home Team changed. When a change leaves the Tag with no Sponsor, a question already asked stays
+with the person the Tag asked, and with the operators, until the Tag has a Sponsor again.
 
 Being a Sponsor grants nothing else. It does not let the Sponsor start a conversation with the
 Tag, change it, or see other people's conversations with it. A Tag with no Sponsor works as
@@ -408,26 +421,47 @@ supertag get org
 Operators
   alice (Alice Ng)
     alice: personal Tag; Roles personal
+    planner: sponsored as lead of engineering; Roles engineer
     release-bot: sponsored; Roles release-engineer
   bob (Bob Ito)
     bob: personal Tag; Roles personal
+    builder: sponsored as lead of platform; Roles engineer
   lead: no Sponsor; lead Tag; Roles engineer
 
 Teams
-  Platform (platform)
-    lead: no Sponsor; lead Tag; Roles engineer
-    release-bot: Sponsor alice; Roles release-engineer
+  Engineering (engineering): lead alice; Users alice, bob
+    planner: Sponsor alice (lead of engineering); Roles engineer
+    Platform (platform): lead bob
+      builder: Sponsor bob (lead of platform); Roles engineer
+      release-bot: Sponsor alice (named); Roles release-engineer
+    Triage (triage): lead Tag planner
+      lead: no Sponsor; lead Tag; Roles engineer
+      planner: Sponsor alice (lead of engineering); leads the Team; home Team engineering; Roles engineer
 ```
 
 Operators stand at the top. Each User holds their personal Tag and the Tags they sponsor, and a
-Tag with no Sponsor stands directly under the operators. Each Team follows with its member
-Tags. `--output json` prints the same tree as one object: `operators.tags`, then `users` with
-`personal_tags` and `sponsored_tags`, then `teams` with `members`, and `truncated`. Every Tag in
-it has `tag_id`, `name`, `roles`, `personal`, `sponsor`, and `lead`. `personal_tags` holds more
-than one Tag for a User who took over a removed User's personal Tag.
+Tag with no Sponsor stands directly under the operators. The Teams follow as a tree: each Team
+with its lead and member Users on its line, then its member Tags, then the Teams under it. A
+member Tag's line says who its Sponsor is and which rule named them, whether it leads the Team,
+and its home Team when that is another Team.
+
+`--output json` prints the same tree as one object:
+
+| Key | Holds |
+| --- | --- |
+| `operators.tags` | The Tags with no Sponsor |
+| `users` | Each User, with `personal_tags` and `sponsored_tags`. `personal_tags` holds more than one Tag for a User who took over a removed User's personal Tag |
+| `teams` | The Teams at the top. Each has `team_id`, `name`, `parent`, `lead` (`user:NAME`, `tag:ID`, or null), `member_users`, `members` (its Tags), and `teams` (the Teams under it, in the same shape) |
+| `truncated` | Whether the organization is larger than one read |
+
+Every Tag in it has `tag_id`, `name`, `roles`, `personal`, `sponsor`, `sponsor_source`
+(`owner`, `named`, `team_lead`, or null), `sponsor_team` (the Team whose lead the Sponsor is, or
+null), `home_team`, and `lead`.
 
 An operator sees the whole organization. A User sees themself, the Tags they may talk to or
-sponsor, and the Teams made only of Tags they may talk to. Roles are shown to operators only.
+sponsor, the Teams made only of Tags they may talk to, and a Team with no member Tags that
+names them as its lead or a member. A Team whose parent the User does not see stands at the
+top of their tree. Roles are shown to operators only.
 One read returns at most 5,000 Users, Tags, and Teams each, and sets `truncated` beyond that.
 
 ## Operator Tokens

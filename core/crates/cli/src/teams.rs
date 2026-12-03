@@ -10,15 +10,27 @@ use crate::{Connection, connect_operator, request};
 
 #[derive(Subcommand)]
 pub enum TeamCommand {
-    /// Create a Team from existing Tags.
+    /// Create a Team of existing Tags and Users.
     Create {
         team_id: String,
         /// Display name. Defaults to the Team ID.
         #[arg(long)]
         name: Option<String>,
         /// Member Tag ID. Repeat for each member.
-        #[arg(long, required = true)]
+        #[arg(long)]
         member: Vec<String>,
+        /// Member User, by name. Repeat for each. Membership lists the User with the Team and
+        /// grants nothing else.
+        #[arg(long, value_name = "USER")]
+        member_user: Vec<String>,
+        /// The Team's lead: user:NAME, or tag:ID for one of its member Tags. The lead coordinates
+        /// and holds no authority over the other members; a User who leads answers for the
+        /// member Tags that name no other Sponsor.
+        #[arg(long, value_name = "LEAD")]
+        lead: Option<String>,
+        /// The Team above this one, by ID or name. Teams nest at most three levels deep.
+        #[arg(long, value_name = "TEAM")]
+        parent: Option<String>,
         /// Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key.
         #[arg(long)]
         operation_id: Option<String>,
@@ -29,9 +41,20 @@ pub enum TeamCommand {
         /// New display name.
         #[arg(long)]
         name: Option<String>,
-        /// Replace the members with these Tag IDs. Repeat for each member.
+        /// Replace the member Tags with these Tag IDs. Repeat for each member; none leaves the
+        /// Team with no member Tags.
         #[arg(long)]
         member: Vec<String>,
+        /// Replace the member Users with these, by name. Repeat for each; none leaves the Team
+        /// with no member Users.
+        #[arg(long, value_name = "USER")]
+        member_user: Vec<String>,
+        /// Name the lead: user:NAME, or tag:ID for one of the member Tags. none removes it.
+        #[arg(long, value_name = "LEAD")]
+        lead: Option<String>,
+        /// Move the Team under this one, by ID or name. none moves it to the top.
+        #[arg(long, value_name = "TEAM")]
+        parent: Option<String>,
         /// The revision you last read. If given, the change is refused when the resource has changed since.
         #[arg(long)]
         expected_revision: Option<u64>,
@@ -175,6 +198,9 @@ pub async fn run(connection: Connection, command: TeamCommand) -> Result<()> {
             team_id,
             name,
             member,
+            member_user,
+            lead,
+            parent,
             operation_id,
         } => {
             let name = name.unwrap_or_else(|| team_id.clone());
@@ -184,6 +210,9 @@ pub async fn run(connection: Connection, command: TeamCommand) -> Result<()> {
                 name,
                 member_tag_ids: member,
                 operation_id: operation(operation_id),
+                parent: parent.unwrap_or_default(),
+                lead: lead.unwrap_or_default(),
+                member_users: member_user,
             };
             team_json(
                 client
@@ -196,12 +225,19 @@ pub async fn run(connection: Connection, command: TeamCommand) -> Result<()> {
             team,
             name,
             member,
+            member_user,
+            lead,
+            parent,
             expected_revision,
             operation_id,
         } => {
             ensure!(
-                name.is_some() || !member.is_empty(),
-                "set at least one of --name or --member"
+                name.is_some()
+                    || !member.is_empty()
+                    || !member_user.is_empty()
+                    || lead.is_some()
+                    || parent.is_some(),
+                "set at least one of --name, --member, --member-user, --lead, or --parent"
             );
             let mut input = UpdateTeamRequest {
                 wake_limits: None,
@@ -209,7 +245,14 @@ pub async fn run(connection: Connection, command: TeamCommand) -> Result<()> {
                 team,
                 expected_revision: expected_revision.unwrap_or_default(),
                 name,
-                members: (!member.is_empty()).then_some(TeamMembers { tag_ids: member }),
+                members: (!member.is_empty()).then(|| TeamMembers {
+                    tag_ids: listed(member),
+                }),
+                member_users: (!member_user.is_empty()).then(|| TeamUsers {
+                    names: listed(member_user),
+                }),
+                lead: lead.map(cleared),
+                parent: parent.map(cleared),
                 halted: None,
             };
             let observed = if expected_revision.is_none() {
@@ -285,6 +328,26 @@ async fn get(
 fn unchanged_fields(request: &UpdateTeamRequest, before: &Team, current: &Team) -> bool {
     (request.name.is_none() || before.name == current.name)
         && (request.members.is_none() || before.member_tag_ids == current.member_tag_ids)
+        && (request.member_users.is_none() || before.member_users == current.member_users)
+        && (request.lead.is_none() || before.lead == current.lead)
+        && (request.parent.is_none() || before.parent == current.parent)
+}
+
+/// What a replacing list flag names: `none` alone is the empty list.
+fn listed(values: Vec<String>) -> Vec<String> {
+    match values.as_slice() {
+        [only] if only.eq_ignore_ascii_case("none") => Vec::new(),
+        _ => values,
+    }
+}
+
+/// What a flag that names one thing sets: `none` removes it.
+fn cleared(value: String) -> String {
+    if value.eq_ignore_ascii_case("none") {
+        String::new()
+    } else {
+        value
+    }
 }
 
 fn operation(value: Option<String>) -> String {
@@ -296,6 +359,9 @@ pub(crate) fn team_json(team: Team) -> Value {
         "team_id": team.team_id,
         "name": team.name,
         "member_tag_ids": team.member_tag_ids,
+        "member_users": team.member_users,
+        "lead": (!team.lead.is_empty()).then_some(&team.lead),
+        "parent": (!team.parent.is_empty()).then_some(&team.parent),
         // Each absent limit is the default: 3 mutual wakes per Task, 20 per Tag and 60 per
         // Objective per hour.
         "wake_limits": team.wake_limits.map(|limits| json!({

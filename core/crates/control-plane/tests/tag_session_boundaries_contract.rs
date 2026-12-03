@@ -117,6 +117,7 @@ async fn contract(url: &str) {
                 name: "crew".into(),
                 member_tag_ids: vec!["helper".into(), "lead".into()],
                 wake_limits: None,
+                ..Default::default()
             },
         )
         .await

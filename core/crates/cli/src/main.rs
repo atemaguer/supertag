@@ -2675,6 +2675,7 @@ fn tag_json(tag: &Tag) -> serde_json::Value {
         // A personal Tag's owner, and a shared Tag's Sponsor: the User accountable for it.
         "owner": (!tag.owner.is_empty()).then_some(&tag.owner),
         "sponsor": (!tag.sponsor.is_empty()).then_some(&tag.sponsor),
+        "home_team": (!tag.home_team.is_empty()).then_some(&tag.home_team),
         // How the Tag's unprompted messages were received; only `describe tag` reads it.
         "attention": tag.attention.as_ref().map(|attention| json!({
             "window_days": attention.window_days,

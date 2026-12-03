@@ -568,8 +568,10 @@ pub enum GetCommand {
         list: memories::ListArgs,
     },
     /// Print the organization as a tree: the operators, each User with their personal Tag and
-    /// the Tags they sponsor, the Tags with no Sponsor, and each Team with its member Tags.
-    /// Each Tag shows its Roles. A User sees themself and the Tags and Teams they may see.
+    /// the Tags they sponsor, the Tags with no Sponsor, and the tree of Teams, each with its
+    /// lead, its member Users, its member Tags, and the Teams under it. Each Tag shows its Roles
+    /// and, in a Team, its Sponsor and the rule that named them. A User sees themself and the
+    /// Tags and Teams they may see.
     #[command(visible_alias = "orgs")]
     Org {
         #[command(flatten)]

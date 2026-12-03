@@ -10,6 +10,74 @@ use crate::{
     store::{Result, invalid, name},
 };
 
+/// SQL for the ID of a Tag's home Team, given SQL for the Tag's ID: its only Team, or the one
+/// membership marked `home` among several. NULL for a Tag in no Team, and for one in several
+/// with none marked.
+macro_rules! home_team_sql {
+    ($tag_id:literal) => {
+        concat!(
+            "(SELECT CASE WHEN COUNT(*)=1 THEN MIN(st_home.team_id)
+              ELSE MIN(CASE WHEN st_home.home=1 THEN st_home.team_id END) END
+              FROM supertag_v2_team_members st_home WHERE st_home.tag_id=",
+            $tag_id,
+            ")"
+        )
+    };
+}
+pub(crate) use home_team_sql;
+
+/// SQL for the nearest Team a User leads, walking up from a Tag's home Team through the three
+/// levels a tree has, given what to select from it and SQL for the Tag's ID. A Team a Tag
+/// leads, or that has no lead, is passed over. NULL when no Team on the way has a User as lead.
+macro_rules! team_lead_sql {
+    ($select:literal, $tag_id:literal) => {
+        concat!(
+            "(SELECT ",
+            $select,
+            " FROM supertag_v2_teams st_h
+              LEFT JOIN supertag_v2_teams st_p ON st_p.team_id=st_h.parent_team_id
+              LEFT JOIN supertag_v2_teams st_g ON st_g.team_id=st_p.parent_team_id
+              WHERE st_h.team_id=",
+            crate::tags::home_team_sql!($tag_id),
+            ")"
+        )
+    };
+}
+pub(crate) use team_lead_sql;
+
+/// SQL for the User who is the Tag's Sponsor through its Teams, given SQL for the Tag's ID.
+macro_rules! team_sponsor_sql {
+    ($tag_id:literal) => {
+        crate::tags::team_lead_sql!(
+            "COALESCE(st_h.lead_user,st_p.lead_user,st_g.lead_user)",
+            $tag_id
+        )
+    };
+}
+pub(crate) use team_sponsor_sql;
+
+/// SQL for the Team whose lead [`team_sponsor_sql`] finds.
+macro_rules! sponsor_team_sql {
+    ($tag_id:literal) => {
+        crate::tags::team_lead_sql!(
+            "CASE WHEN st_h.lead_user IS NOT NULL THEN st_h.team_id
+                  WHEN st_p.lead_user IS NOT NULL THEN st_p.team_id
+                  WHEN st_g.lead_user IS NOT NULL THEN st_g.team_id END",
+            $tag_id
+        )
+    };
+}
+pub(crate) use sponsor_team_sql;
+
+/// SQL for the User accountable for the Tag in the row `tag`, the rule of
+/// [`effective_sponsor_in`]: its owner, else the Sponsor an operator named, else the nearest
+/// User who leads its home Team or a Team above it. NULL when only operators answer for it.
+pub(crate) const SPONSOR_SQL: &str = concat!(
+    "COALESCE(tag.owner_user,tag.sponsor_user,",
+    team_sponsor_sql!("tag.tag_id"),
+    ")"
+);
+
 pub(crate) fn validate_display_name(value: &str) -> Result<()> {
     name("Tag name", value)?;
     if value.trim() != value {
@@ -107,13 +175,18 @@ pub(crate) fn tag_from_row(row: &AnyRow) -> Result<Tag> {
         sponsor: row
             .try_get::<Option<String>, _>("sponsor_user")?
             .unwrap_or_default(),
+        // Only Tag reads find it.
+        home_team: row
+            .try_get::<Option<String>, _>("home_team")
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
     })
 }
 
 /// The Sponsor a Tag being written has: as requested, else as it was. A named Sponsor is a
 /// User who was not removed, and a personal Tag takes none, because its owner is its Sponsor.
-/// A new Sponsor takes over the questions the Tag still waits on; when the Sponsor is removed
-/// and none replaces them, those stay with the person the Tag asked, and with the operators.
+/// The caller moves the questions the Tag still waits on: see [`follow_sponsors_in`].
 pub(crate) async fn sponsor_in(
     tx: &mut Transaction<'_, Any>,
     tag_id: &str,
@@ -144,34 +217,64 @@ pub(crate) async fn sponsor_in(
         Some(user) if user.removed_at_ms.is_some() => Err(StoreError::FailedPrecondition(format!(
             "User {requested} was removed and cannot sponsor a Tag"
         ))),
-        Some(_) => {
-            if let Some(former) = sponsor {
-                // The questions the Tag still waits on follow it to its new Sponsor.
-                sqlx::query("UPDATE supertag_v2_objective_questions SET recipient_user=$1 WHERE recipient_user=$2 AND answer_task_id IS NULL AND task_id IN (SELECT task_id FROM supertag_v2_tasks WHERE tag_id=$3)")
-                    .bind(&requested)
-                    .bind(former)
-                    .bind(tag_id)
-                    .execute(&mut **tx)
-                    .await?;
-            }
-            Ok(Some(requested))
-        }
+        Some(_) => Ok(Some(requested)),
     }
 }
 
-/// The User accountable for a Tag: a personal Tag's owner, else the Sponsor an operator named.
-/// `None` when only operators answer for it.
+/// The User accountable for a Tag, by the first rule that names one: a personal Tag's owner;
+/// the Sponsor an operator named; the User who leads the Tag's home Team; the User who leads
+/// the nearest Team above it. A Team that a Tag leads, or that has no lead, is passed over: no
+/// Tag is ever accountable for another. `None` when only operators answer for it.
 pub(crate) async fn effective_sponsor_in(
     tx: &mut Transaction<'_, Any>,
     tag_id: &str,
 ) -> Result<Option<String>> {
-    Ok(sqlx::query_scalar::<_, Option<String>>(
-        "SELECT COALESCE(owner_user,sponsor_user) FROM supertag_v2_tags WHERE tag_id=$1",
-    )
+    Ok(sqlx::query_scalar::<_, Option<String>>(&format!(
+        "SELECT {SPONSOR_SQL} FROM supertag_v2_tags tag WHERE tag.tag_id=$1"
+    ))
     .bind(tag_id)
     .fetch_optional(&mut **tx)
     .await?
     .flatten())
+}
+
+/// The ID of a Tag's home Team: its only Team, or the one named among several. `None` for a
+/// Tag in no Team, and for one in several with none named.
+pub(crate) async fn home_team_in(
+    tx: &mut Transaction<'_, Any>,
+    tag_id: &str,
+) -> Result<Option<String>> {
+    Ok(
+        sqlx::query_scalar::<_, Option<String>>(concat!("SELECT ", home_team_sql!("$1")))
+            .bind(tag_id)
+            .fetch_one(&mut **tx)
+            .await?,
+    )
+}
+
+/// Sends the waiting questions that Tags asked their Sponsor to the Sponsor each Tag has now:
+/// those of `tag_id`, or of every Tag. A question whose Tag has no Sponsor now stays with the
+/// person it asked, and with the operators.
+pub(crate) async fn follow_sponsors_in(
+    tx: &mut Transaction<'_, Any>,
+    tag_id: Option<&str>,
+) -> Result<()> {
+    // Only a question asked outside an Objective names a recipient: the Sponsor of its time.
+    sqlx::query(&format!(
+        "UPDATE supertag_v2_objective_questions SET recipient_user=({current})
+         WHERE recipient_user IS NOT NULL AND answer_task_id IS NULL
+         AND ({current})<>recipient_user
+         AND ($1='' OR task_id IN (SELECT task_id FROM supertag_v2_tasks WHERE tag_id=$1))",
+        current = format_args!(
+            "SELECT {SPONSOR_SQL} FROM supertag_v2_tasks task
+             JOIN supertag_v2_tags tag ON tag.tag_id=task.tag_id
+             WHERE task.task_id=supertag_v2_objective_questions.task_id"
+        )
+    ))
+    .bind(tag_id.unwrap_or_default())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// Whether a Tag being written is the lead: as requested, else as it was. Refuses a second
@@ -211,9 +314,12 @@ fn missing(tag_id: &str) -> StoreError {
 }
 
 /// A Tag as GetTag and ListTags read it: with its open Work Sessions.
-pub(crate) const READ: &str = "t.*, (SELECT COUNT(*) FROM supertag_v2_work_sessions w
-    WHERE w.parent_tag_id=t.tag_id AND w.closed_at_ms IS NULL) AS open_work_sessions
-    FROM supertag_v2_tags t";
+pub(crate) const READ: &str = concat!(
+    "t.*, (SELECT COUNT(*) FROM supertag_v2_work_sessions w
+    WHERE w.parent_tag_id=t.tag_id AND w.closed_at_ms IS NULL) AS open_work_sessions, ",
+    home_team_sql!("t.tag_id"),
+    " AS home_team FROM supertag_v2_tags t"
+);
 
 impl Store {
     /// Writes a Tag for `principal`. An operator writes any Tag. A User writes only their own
@@ -271,6 +377,10 @@ impl Store {
                 .sponsor
                 .as_ref()
                 .is_some_and(|sponsor| sponsor != &current.sponsor)
+            || input
+                .home_team
+                .as_ref()
+                .is_some_and(|home| home != &current.home_team)
         {
             return Err(StoreError::PermissionDenied);
         }
@@ -283,6 +393,7 @@ impl Store {
         input.start_rate = current.start_rate;
         input.volume = Some(current.volume);
         input.sponsor = None;
+        input.home_team = None;
         let tag = Self::put_tag_in(&mut tx, input).await?;
         tx.commit().await?;
         Ok(tag)

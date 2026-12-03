@@ -35,7 +35,7 @@ attach to the Tag across harness sessions and execution processes.
 Terms used on this page (see the [glossary](../reference/glossary.md)):
 
 - A **Role** describes how a Tag works and what it may do.
-- A **Team** is a flat list of member Tags.
+- A **Team** is a group of member Tags and people.
 - A **Session** groups Tasks from the same conversation.
 - A **Context Set** selects reusable knowledge that may be added to a Task; a **Permission Set**
   selects allowed actions.
@@ -71,11 +71,17 @@ answers, it asks its Sponsor.
 
 A **User** is a person admitted to the organization, and each gets a personal Tag when they
 join. A personal Tag is sponsored by its owner. An operator, one of the people who administer the
-organization, may name a User as the Sponsor of any other Tag. A Tag with no Sponsor answers to
-the operators.
+organization, may name a User as the Sponsor of any other Tag. Otherwise the Tag's Teams decide:
+its Sponsor is the person who leads its home Team, or the nearest Team above that one. A Tag
+with no Sponsor answers to the operators.
+
+A Tag can be in several Teams. Its **home Team** is the one it belongs to first: the Team whose
+status record it posts to, and whose lead answers for it. A Tag in one Team has that Team as its
+home.
 
 A Sponsor is always a person. No Tag sponsors another Tag, and no Tag approves another Tag's
-work. See [the organizational model](organization.md#people-in-the-organization).
+work, even a Tag that leads a Team. See
+[the organizational model](organization.md#people-in-the-organization).
 
 ## Where people can call on a Tag
 

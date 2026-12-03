@@ -485,6 +485,7 @@ async fn exercise_split_runtime(database: &str, directory: &Path) -> Result<()> 
             start_rate: None,
             volume: None,
             sponsor: None,
+            ..Default::default()
         })?)
         .await?
         .into_inner();
@@ -878,6 +879,7 @@ async fn attempt_time_limit_stops_the_adapter_and_fails_the_task(database: Strin
             start_rate: None,
             volume: None,
             sponsor: None,
+            ..Default::default()
         })?)
         .await?;
     let accepted = client
@@ -955,6 +957,7 @@ async fn killed_worker_host_stops_adapter_and_restart_reclaims_without_rerunning
             start_rate: None,
             volume: None,
             sponsor: None,
+            ..Default::default()
         })?)
         .await?;
     let accepted = client
@@ -1214,6 +1217,7 @@ async fn killed_local_supervisor_stops_services_and_refuses_stale_endpoint(
             start_rate: None,
             volume: None,
             sponsor: None,
+            ..Default::default()
         })?)
         .await?;
     let children = direct_children(restarted.child.id())?;
@@ -1257,6 +1261,7 @@ async fn local_shutdown_replays_finish_before_next_session_task_without_rerunnin
             start_rate: None,
             volume: None,
             sponsor: None,
+            ..Default::default()
         })?)
         .await?;
     let first = client
@@ -1798,6 +1803,7 @@ async fn signed_slack_event_and_reply_receipt_survive_gateway_restart_without_re
             start_rate: None,
             volume: None,
             sponsor: None,
+            ..Default::default()
         })?)
         .await?;
     let mut policy =
@@ -2120,6 +2126,7 @@ async fn configure_slack_surface(services: &Services, credentials: &Credentials)
             start_rate: None,
             volume: None,
             sponsor: None,
+            ..Default::default()
         })?)
         .await?;
     let mut policy =
@@ -2744,6 +2751,7 @@ async fn control_plane_partition_expires_execution_and_requires_audited_retry_be
             start_rate: None,
             volume: None,
             sponsor: None,
+            ..Default::default()
         })?)
         .await?;
     let accepted = operator
