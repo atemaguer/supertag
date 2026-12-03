@@ -17,15 +17,15 @@ Python dependencies are declared in [pyproject.toml](pyproject.toml).
 Install the published SDK from PyPI, pinned to the version of your CLI:
 
 ```sh
-python -m pip install 'supertag==0.3.22'
-python -m pip install 'supertag[runtime]==0.3.22'
+python -m pip install 'supertag==0.3.23'
+python -m pip install 'supertag[runtime]==0.3.23'
 ```
 
 The `runtime` extra installs gRPC and protobuf for the adapter and Gateway clients. Add the
 harness integrations you use:
 
 ```sh
-python -m pip install 'supertag[agents]==0.3.22'
+python -m pip install 'supertag[agents]==0.3.23'
 ```
 
 `agents` installs the OpenAI Agents SDK. For source development, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
