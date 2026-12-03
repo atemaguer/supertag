@@ -98,6 +98,8 @@ pub enum Kind {
     Memory,
     #[value(alias = "orgs")]
     Org,
+    #[value(alias = "servers")]
+    Server,
 }
 
 /// One row of the resource kind table. Outside `describe`'s title, the command tree carries these
@@ -292,6 +294,7 @@ pub(crate) const KINDS: &[KindSpec] = &[
         [true, true, true, false],
     ),
     kind(Kind::Org, "org", "orgs", "Organization", LIST_ONLY),
+    kind(Kind::Server, "server", "servers", "Server", LIST_ONLY),
 ];
 
 pub(crate) fn spec(kind: Kind) -> &'static KindSpec {
@@ -574,6 +577,7 @@ pub enum GetCommand {
     },
     /// Print what the Control Plane is: its release, protocol, database schema and kind, and the
     /// named capabilities it serves.
+    #[command(visible_alias = "servers")]
     Server,
 }
 
@@ -861,6 +865,7 @@ async fn fetch(channel: ProtocolChannel, token: &str, kind: Kind, id: String) ->
         | Kind::Message
         | Kind::WorkstreamPost
         | Kind::Org
+        | Kind::Server
         | Kind::InboxItem => bail!("{} is listed, not read by ID", spec(kind).plural),
     }
 }
