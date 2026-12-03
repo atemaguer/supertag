@@ -9,6 +9,13 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Changed
+
+- The operator API, the harness protocol, and the TypeScript and Python SDK modules for them
+  (`supertag-ai/gateway-client`, `supertag-ai/harness`, `supertag.gateway_client`,
+  `supertag.harness_adapter`) are Beta: ready for real use, with breaking changes called out and,
+  when practical, deprecated for a minor release first. See `docs/reference/api-stability.md`.
+
 ### Added
 
 - `GetServerInfo` and `supertag get server` also say whether the Control Plane is busy and when it
