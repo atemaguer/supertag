@@ -1,7 +1,7 @@
 //! Operator spend report. Each claimed Attempt is counted once, with its
 //! latest native usage receipt and its cumulative reported or estimated cost,
 //! matching the evidence that Objective budget accounting uses.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use prost::Message;
 use sqlx::Row;
@@ -15,6 +15,8 @@ use crate::{
 };
 
 const DAY_MS: i64 = 86_400_000;
+/// The Team grouping's key for the Attempts of Tags with no home Team.
+const NO_HOME_TEAM: &str = "no-home-team";
 
 #[derive(Default)]
 struct Totals {
@@ -28,6 +30,55 @@ struct Totals {
     tokens: Option<u64>,
     unknown_tokens: u64,
     budget: Option<SpendBudget>,
+}
+
+impl Totals {
+    fn add(&mut self, other: &Totals) {
+        self.attempts += other.attempts;
+        for (currency, amount) in &other.cost {
+            let total = self.cost.entry(currency.clone()).or_default();
+            *total = total.saturating_add(*amount);
+        }
+        self.unknown_cost += other.unknown_cost;
+        self.estimated_cost += other.estimated_cost;
+        for (model, attempts) in &other.unpriced {
+            *self.unpriced.entry(model.clone()).or_default() += attempts;
+        }
+        self.unpriced_tokens = self.unpriced_tokens.saturating_add(other.unpriced_tokens);
+        if let Some(tokens) = other.tokens {
+            self.tokens = Some(self.tokens.unwrap_or(0).saturating_add(tokens));
+        }
+        self.unknown_tokens += other.unknown_tokens;
+    }
+
+    fn group(self, key: String) -> SpendGroup {
+        SpendGroup {
+            key,
+            name: self.name,
+            attempts: self.attempts,
+            reported_cost: self
+                .cost
+                .into_iter()
+                .map(|(currency, amount_minor)| SpendAmount {
+                    currency,
+                    amount_minor,
+                })
+                .collect(),
+            unknown_cost_attempts: self.unknown_cost,
+            estimated_cost_attempts: self.estimated_cost,
+            unpriced_models: self
+                .unpriced
+                .into_iter()
+                .map(|(model, attempts)| SpendUnpricedModel { model, attempts })
+                .collect(),
+            unpriced_tokens: self.unpriced_tokens,
+            reported_tokens: self.tokens,
+            unknown_token_attempts: self.unknown_tokens,
+            budget: self.budget,
+            parent: String::new(),
+            rolled_up: None,
+        }
+    }
 }
 
 impl Store {
@@ -64,10 +115,31 @@ impl Store {
         .bind(request.since_ms.unwrap_or(-1))
         .fetch_all(&self.pool)
         .await?;
+        // Each Tag's home Team as membership stands now, by the one rule Tags follow.
+        let mut homes = HashMap::<String, String>::new();
+        if by == SpendGrouping::Team {
+            let rows = sqlx::query(concat!(
+                "SELECT tag.tag_id,",
+                crate::tags::home_team_sql!("tag.tag_id"),
+                " AS home_team FROM supertag_v2_tags tag"
+            ))
+            .fetch_all(&self.pool)
+            .await?;
+            for row in rows {
+                if let Some(home) = row.try_get::<Option<String>, _>("home_team")? {
+                    homes.insert(row.try_get("tag_id")?, home);
+                }
+            }
+        }
         let mut groups = BTreeMap::<String, Totals>::new();
         for row in rows {
             let key = match by {
                 SpendGrouping::Tag => row.try_get::<String, _>("tag_id")?,
+                // Empty, which no Team's ID is, for a Tag with no home Team.
+                SpendGrouping::Team => homes
+                    .get(&row.try_get::<String, _>("tag_id")?)
+                    .cloned()
+                    .unwrap_or_default(),
                 SpendGrouping::Day => match row.try_get::<Option<i64>, _>("claimed_at_ms")? {
                     Some(at) => day(at),
                     None => "undated".into(),
@@ -150,34 +222,72 @@ impl Store {
         Ok(SpendReport {
             by: by as i32,
             since_ms: request.since_ms,
-            groups: groups
-                .into_iter()
-                .map(|(key, totals)| SpendGroup {
-                    key,
-                    name: totals.name,
-                    attempts: totals.attempts,
-                    reported_cost: totals
-                        .cost
-                        .into_iter()
-                        .map(|(currency, amount_minor)| SpendAmount {
-                            currency,
-                            amount_minor,
-                        })
-                        .collect(),
-                    unknown_cost_attempts: totals.unknown_cost,
-                    estimated_cost_attempts: totals.estimated_cost,
-                    unpriced_models: totals
-                        .unpriced
-                        .into_iter()
-                        .map(|(model, attempts)| SpendUnpricedModel { model, attempts })
-                        .collect(),
-                    unpriced_tokens: totals.unpriced_tokens,
-                    reported_tokens: totals.tokens,
-                    unknown_token_attempts: totals.unknown_tokens,
-                    budget: totals.budget,
-                })
-                .collect(),
+            groups: if by == SpendGrouping::Team {
+                self.team_groups(groups).await?
+            } else {
+                groups
+                    .into_iter()
+                    .map(|(key, totals)| totals.group(key))
+                    .collect()
+            },
         })
+    }
+
+    /// The Team grouping's groups from each home Team's own totals: every Team with an Attempt
+    /// in it or under it, a Team before the Teams under it and Teams side by side by name, each
+    /// with its totals rolled up the tree, then the Tags with no home Team.
+    async fn team_groups(&self, mut own: BTreeMap<String, Totals>) -> Result<Vec<SpendGroup>> {
+        let rows = sqlx::query(
+            "SELECT team_id,name,parent_team_id FROM supertag_v2_teams ORDER BY name,team_id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut parents = HashMap::<String, String>::new();
+        let mut names = HashMap::<String, String>::new();
+        // The Teams under each Team, and under none (the empty key), by name.
+        let mut under = HashMap::<String, Vec<String>>::new();
+        for row in rows {
+            let id: String = row.try_get("team_id")?;
+            let parent = row
+                .try_get::<Option<String>, _>("parent_team_id")?
+                .unwrap_or_default();
+            under.entry(parent.clone()).or_default().push(id.clone());
+            names.insert(id.clone(), row.try_get("name")?);
+            parents.insert(id, parent);
+        }
+        let mut rolled = HashMap::<String, Totals>::new();
+        for (key, totals) in &own {
+            let mut team = Some(key);
+            // A tree has three levels, so a Team has at most two above it.
+            for _ in 0..3 {
+                let Some(id) = team else { break };
+                rolled.entry(id.clone()).or_default().add(totals);
+                team = parents.get(id).filter(|parent| !parent.is_empty());
+            }
+        }
+        let mut groups = Vec::new();
+        let mut next: Vec<String> = under.remove("").unwrap_or_default();
+        next.reverse();
+        while let Some(id) = next.pop() {
+            let Some(total) = rolled.remove(&id) else {
+                continue;
+            };
+            next.extend(under.remove(&id).unwrap_or_default().into_iter().rev());
+            let mut group = own.remove(&id).unwrap_or_default().group(id.clone());
+            group.name = names.remove(&id).unwrap_or_default();
+            group.parent = parents.remove(&id).unwrap_or_default();
+            group.rolled_up = Some(Box::new(total.group(String::new())));
+            groups.push(group);
+        }
+        if let Some(total) = rolled.remove("") {
+            let mut group = total.group(NO_HOME_TEAM.into());
+            group.rolled_up = Some(Box::new(SpendGroup {
+                key: String::new(),
+                ..group.clone()
+            }));
+            groups.push(group);
+        }
+        Ok(groups)
     }
 }
 

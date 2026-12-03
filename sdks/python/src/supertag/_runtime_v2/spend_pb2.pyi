@@ -13,10 +13,12 @@ class SpendGrouping(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     SPEND_GROUPING_OBJECTIVE: _ClassVar[SpendGrouping]
     SPEND_GROUPING_TAG: _ClassVar[SpendGrouping]
     SPEND_GROUPING_DAY: _ClassVar[SpendGrouping]
+    SPEND_GROUPING_TEAM: _ClassVar[SpendGrouping]
 SPEND_GROUPING_UNSPECIFIED: SpendGrouping
 SPEND_GROUPING_OBJECTIVE: SpendGrouping
 SPEND_GROUPING_TAG: SpendGrouping
 SPEND_GROUPING_DAY: SpendGrouping
+SPEND_GROUPING_TEAM: SpendGrouping
 
 class GetSpendRequest(_message.Message):
     __slots__ = ("by", "since_ms")
@@ -51,7 +53,7 @@ class SpendBudget(_message.Message):
     def __init__(self, limit_minor: _Optional[int] = ..., currency: _Optional[str] = ...) -> None: ...
 
 class SpendGroup(_message.Message):
-    __slots__ = ("key", "name", "attempts", "reported_cost", "unknown_cost_attempts", "estimated_cost_attempts", "unpriced_models", "unpriced_tokens", "reported_tokens", "unknown_token_attempts", "budget")
+    __slots__ = ("key", "name", "attempts", "reported_cost", "unknown_cost_attempts", "estimated_cost_attempts", "unpriced_models", "unpriced_tokens", "reported_tokens", "unknown_token_attempts", "budget", "parent", "rolled_up")
     KEY_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     ATTEMPTS_FIELD_NUMBER: _ClassVar[int]
@@ -63,6 +65,8 @@ class SpendGroup(_message.Message):
     REPORTED_TOKENS_FIELD_NUMBER: _ClassVar[int]
     UNKNOWN_TOKEN_ATTEMPTS_FIELD_NUMBER: _ClassVar[int]
     BUDGET_FIELD_NUMBER: _ClassVar[int]
+    PARENT_FIELD_NUMBER: _ClassVar[int]
+    ROLLED_UP_FIELD_NUMBER: _ClassVar[int]
     key: str
     name: str
     attempts: int
@@ -74,7 +78,9 @@ class SpendGroup(_message.Message):
     reported_tokens: int
     unknown_token_attempts: int
     budget: SpendBudget
-    def __init__(self, key: _Optional[str] = ..., name: _Optional[str] = ..., attempts: _Optional[int] = ..., reported_cost: _Optional[_Iterable[_Union[SpendAmount, _Mapping]]] = ..., unknown_cost_attempts: _Optional[int] = ..., estimated_cost_attempts: _Optional[int] = ..., unpriced_models: _Optional[_Iterable[_Union[SpendUnpricedModel, _Mapping]]] = ..., unpriced_tokens: _Optional[int] = ..., reported_tokens: _Optional[int] = ..., unknown_token_attempts: _Optional[int] = ..., budget: _Optional[_Union[SpendBudget, _Mapping]] = ...) -> None: ...
+    parent: str
+    rolled_up: SpendGroup
+    def __init__(self, key: _Optional[str] = ..., name: _Optional[str] = ..., attempts: _Optional[int] = ..., reported_cost: _Optional[_Iterable[_Union[SpendAmount, _Mapping]]] = ..., unknown_cost_attempts: _Optional[int] = ..., estimated_cost_attempts: _Optional[int] = ..., unpriced_models: _Optional[_Iterable[_Union[SpendUnpricedModel, _Mapping]]] = ..., unpriced_tokens: _Optional[int] = ..., reported_tokens: _Optional[int] = ..., unknown_token_attempts: _Optional[int] = ..., budget: _Optional[_Union[SpendBudget, _Mapping]] = ..., parent: _Optional[str] = ..., rolled_up: _Optional[_Union[SpendGroup, _Mapping]] = ...) -> None: ...
 
 class SpendReport(_message.Message):
     __slots__ = ("by", "since_ms", "groups")

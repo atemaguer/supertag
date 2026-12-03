@@ -1195,9 +1195,10 @@ A Tag may be a member of several Teams. One of them is its home Team:
 Team. `--home-team none` removes the name. A Tag that leaves the Team it named has no named
 home Team afterward. `supertag get tag TAG` prints `home_team`.
 
-The home Team decides three things: the Workstream the Tag posts to and reads with
+The home Team decides four things: the Workstream the Tag posts to and reads with
 [`post` and `read_workstream`](#workstream), the Team whose [wake limits](#wake-limits) apply
-to the messages it sends, and the Team whose lead is its Sponsor. It changes nothing else. A
+to the messages it sends, the Team whose lead is its Sponsor, and the Team that
+`supertag spend --by team` counts the Tag's spend toward. It changes nothing else. A
 Tag still messages the members of every Team it is in, and every inbox turn still opens with a
 digest of each of those Teams' Workstreams.
 - A Team manifest's `spec.wakeLimits` overrides the [wake limits](#wake-limits). Declared limits
