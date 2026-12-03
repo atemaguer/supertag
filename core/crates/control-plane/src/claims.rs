@@ -168,7 +168,9 @@ impl Store {
                 .map_err(|_| invalid("context contract is too large"))?;
         }
         let sandboxed = scope.profile.remote_file_workspace || scope.profile.command_sandbox;
-        let (mut transaction, _) = self.write().await?;
+        // A claim renews only its own row, about once a second, so it takes no write order: the
+        // write lock serializes every mutation and costs round trips on a remote database.
+        let mut transaction = self.pool.begin().await?;
         sqlx::query("DELETE FROM supertag_v2_waiting_claims WHERE expires_at_ms <= $1")
             .bind(now)
             .execute(&mut *transaction)
