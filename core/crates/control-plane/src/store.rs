@@ -17,6 +17,8 @@ mod lark_events;
 mod linear_events;
 #[path = "microsoft_teams.rs"]
 mod microsoft_teams;
+#[cfg(test)]
+mod progress_tests;
 mod readiness;
 #[cfg(test)]
 mod replica_tests;
@@ -2040,6 +2042,26 @@ impl Store {
             return Err(StoreError::NotFound("Task was not found".into()));
         }
         self.read_events(task_id, after_sequence, limit).await
+    }
+
+    /// Keeps only the latest progress update of each ended Task; its other events stay.
+    pub async fn sweep_task_progress(&self) -> Result<u64> {
+        let (mut tx, _) = self.write().await?;
+        let removed = sqlx::query(
+            "DELETE FROM supertag_v2_task_events WHERE kind=$1
+             AND task_id IN (SELECT task_id FROM supertag_v2_tasks WHERE state IN ($2,$3,$4))
+             AND sequence < (SELECT MAX(l.sequence) FROM supertag_v2_task_events l
+                 WHERE l.task_id=supertag_v2_task_events.task_id AND l.kind=$1)",
+        )
+        .bind(supertag_protocol::v2::TaskEventKind::Progress as i64)
+        .bind(TaskState::Succeeded as i64)
+        .bind(TaskState::Failed as i64)
+        .bind(TaskState::Cancelled as i64)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        Ok(removed)
     }
 
     async fn read_events(

@@ -1,7 +1,7 @@
 #!/bin/sh
 # The check a SuperTag deployment that develops SuperTag runs on each Session's merge before `main`
 # moves (`check` in supertag.yaml; see docs/guides/workspaces.md). It runs the fast, decisive gates
-# in the merged checkout: formatting, generated bindings, clippy, the tests of the Rust crates the
+# in the merged checkout: the TypeScript build, formatting, generated bindings, clippy, the tests of the Rust crates the
 # merge changes, `pnpm check`, and vitest. CI on `main` stays the full gate.
 #
 # The check's environment holds only PATH, HOME, and a few others, so pnpm, node, and uv must be on
@@ -35,6 +35,10 @@ fi
 
 step "pnpm install"
 pnpm install --frozen-lockfile --silent
+
+# The CLI's process tests run the TypeScript harness bridges from their built dist/.
+step "pnpm build"
+pnpm build
 
 step "cargo fmt"
 cargo fmt --manifest-path "$manifest" --all -- --check

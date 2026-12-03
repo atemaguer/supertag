@@ -9,6 +9,13 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Changed
+
+- The operator API, the harness protocol, and the TypeScript and Python SDK modules for them
+  (`supertag-ai/gateway-client`, `supertag-ai/harness`, `supertag.gateway_client`,
+  `supertag.harness_adapter`) are Beta: ready for real use, with breaking changes called out and,
+  when practical, deprecated for a minor release first. See `docs/reference/api-stability.md`.
+
 ### Added
 
 - `supertag team halt NAME` stops a Team's work: its Tags start no Task Attempt, their running Attempts are cancelled and queued again, and their open Objectives pause. `supertag team resume NAME` undoes it, leaving Objectives you paused yourself paused.
@@ -18,6 +25,11 @@ within the pre-1.0 compatibility policy described in
 - `supertag export FILE` writes every row of the Control Plane's database to one file while it
   runs, and `supertag import FILE` loads it into an empty SQLite or PostgreSQL database: a backup
   and restore, a move to a new machine, or a move from SQLite to PostgreSQL.
+
+### Changed
+
+- An ended Task keeps only its latest progress update; the Control Plane deletes the earlier
+  ones, including those of Tasks that ended before this release.
 
 ## [0.3.23] - 2026-12-03
 

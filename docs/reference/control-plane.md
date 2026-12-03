@@ -176,6 +176,9 @@ Besides answering calls, the Control Plane keeps three kinds of work moving:
 | Task dispatch | Durable admitted Tasks | Offering Tasks to eligible Worker Hosts, Task Attempts, retries, and results |
 | Reply delivery | Durable outbound presentations | Gateway delivery, retry, and completion |
 
+Once a Task ends, the Control Plane keeps only its latest progress update, removed within about a
+minute. Its messages and other events stay.
+
 Security admission stays synchronous: none of this work can later broaden a Tag's Context Sets or
 Permission Sets beyond what the Control Plane admitted.
 

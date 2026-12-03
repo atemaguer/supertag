@@ -1108,10 +1108,18 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                 }
                 // The Worker froze and published a successful turn's outputs, and wrote its
                 // Volume copies back, before it handed the outcome over.
-                if outputs
+                if let Some(output) = outputs
                     .as_ref()
-                    .is_some_and(|output| succeeded && (!output.frozen || output.pending()))
+                    .filter(|output| succeeded && (!output.frozen || output.pending()))
                 {
+                    crate::failures::note(
+                        "Task output files could not be captured safely",
+                        &if output.frozen {
+                            "the Worker handed over a successful turn before publishing its outputs"
+                        } else {
+                            "the Worker handed over a successful turn without freezing its outputs"
+                        },
+                    );
                     save_finish(
                         journal,
                         attempt,
