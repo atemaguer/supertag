@@ -256,6 +256,35 @@ message when it is recorded.
 
 ## Back up
 
+`supertag export FILE` writes every row of the database to one file while the Control Plane
+runs. It reads one snapshot, so a write in progress is either all in the file or not in it. The
+command reads `SUPERTAG_DATABASE_URL`, otherwise the local state directory's SQLite database:
+
+```sh
+supertag export ~/supertag-2026-12-03.jsonl
+SUPERTAG_DATABASE_URL=postgresql://... supertag export backup.jsonl
+```
+
+The file holds Task prompts and results, and the hashes of Auth Keys and Operator Tokens, so
+keep it private. It does not hold the Gateway's credential vault, which you back up on its own.
+
+`supertag import FILE` loads an export into an empty database, SQLite or PostgreSQL, whichever
+kind the export came from. It creates the schema first and refuses a database that holds any
+table. Export and import need releases with the same database schema; an older database migrates
+when the Control Plane starts on it. To restore a local install on a new machine, import before
+the first `supertag up`:
+
+```sh
+supertag import ~/supertag-2026-12-03.jsonl
+supertag up
+```
+
+To move a local install from SQLite to PostgreSQL, export it, import it with
+`SUPERTAG_DATABASE_URL` set to the new database, and set the control-plane service's
+`database.url` in [`supertag.yaml`](../reference/supertag-yaml.md) to it.
+
+Copies of the database itself work too:
+
 - **PostgreSQL**: back it up with your provider's backups or `pg_dump`. Back up each Worker Host's
   artifact storage too: it holds the host's artifacts, deliveries, and Session checkpoints.
 - **Local SQLite**: stop the Control Plane first, with `supertag down`, then copy `~/.supertag`.

@@ -2953,6 +2953,7 @@ version = "0.3.23"
 dependencies = [
  "anyhow",
  "async-stream",
+ "base64 0.22.1",
  "bytes",
  "chrono",
  "chrono-tz",

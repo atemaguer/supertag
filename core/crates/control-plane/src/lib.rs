@@ -41,6 +41,7 @@ pub mod operator_notifications;
 mod organization;
 mod placement;
 mod policy;
+pub mod portable;
 mod remote_workspaces;
 mod replies;
 pub mod reply_progress;
@@ -75,7 +76,10 @@ pub use policy::{
     normalize_manifest_role, normalize_tag_execution,
 };
 pub use remote_workspaces::validate_manifest_workspace;
-pub use store::{AttemptAccess, AttemptCall, CAPABILITIES, HostAuthority, Role, Store, StoreError};
+pub use store::{
+    AttemptAccess, AttemptCall, CAPABILITIES, HostAuthority, Role, SCHEMA_VERSION, Store,
+    StoreError,
+};
 pub use surface_policy::{validate_manifest_account, validate_manifest_location};
 pub use watch::OperatorWatch;
 pub use workspace_landings::{GIT_DELIVERY_PRINCIPAL, LandingClaimer};

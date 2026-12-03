@@ -37,6 +37,7 @@ mod organization;
 mod output_policy;
 mod placement;
 mod policy;
+mod portable;
 mod power;
 mod profiles;
 mod remote_workspaces;
@@ -358,6 +359,18 @@ enum Command {
     },
     /// Check that a harness's Worker Host credentials work, and say how to sign in when not.
     SignIn(harness_checks::SignInArgs),
+    /// Write every row of the Control Plane's database to a file, read in one snapshot while it
+    /// runs.
+    ///
+    /// Reads SUPERTAG_DATABASE_URL, otherwise the local state directory's database. The file
+    /// loads into SQLite or PostgreSQL with supertag import, on a release with the same schema
+    /// version.
+    Export(portable::ExportArgs),
+    /// Load a file that supertag export wrote into an empty database, creating its schema first.
+    ///
+    /// Writes SUPERTAG_DATABASE_URL, otherwise a new database in the local state directory, which
+    /// supertag up then runs. The database must hold no tables.
+    Import(portable::ImportArgs),
     /// Print this CLI's version and the version of the running local services.
     Version(status::VersionArgs),
     /// Install the latest SuperTag release, or the one --version names, and restart the local
@@ -771,6 +784,8 @@ fn dispatch(gateway: Option<String>, command: Command) -> Result<()> {
                     | Command::Deploy(_)
                     | Command::Up { .. }
                     | Command::Update(_)
+                    | Command::Export(_)
+                    | Command::Import(_)
                     | Command::ControlPlane { .. }
                     | Command::Gateway {
                         command: None | Some(enrollments::GatewayCommand::Enroll { .. }),
@@ -909,6 +924,8 @@ async fn run(command: Command) -> Result<()> {
         Command::Status(args) => status::status(args).await?,
         Command::Version(args) => status::version(args)?,
         Command::Update(args) => update::run(args).await?,
+        Command::Export(args) => portable::export(args).await?,
+        Command::Import(args) => portable::import(args).await?,
         Command::Config {
             file,
             state_directory,
@@ -2967,8 +2984,9 @@ mod tests {
 
     /// Top-level commands that act on this machine, a deployment, or a report rather than on one
     /// resource kind. `connect` and `update` are the two verbs: `connect` saves a Control Plane on
-    /// this machine, and `update` installs another SuperTag release.
-    const OPERATIONS: [&str; 20] = [
+    /// this machine, and `update` installs another SuperTag release. `export` and `import` copy a
+    /// whole database.
+    const OPERATIONS: [&str; 22] = [
         "message",
         "health",
         "init",
@@ -2980,6 +2998,8 @@ mod tests {
         "status",
         "version",
         "update",
+        "export",
+        "import",
         "config",
         "control-plane",
         "tui",
