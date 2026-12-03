@@ -301,6 +301,12 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         // The Teams they led follow the transfer too, or have no lead; they are a member of none.
+        let led: Vec<String> = sqlx::query_scalar(
+            "SELECT team_id FROM supertag_v2_teams WHERE lead_user=$1 ORDER BY team_id",
+        )
+        .bind(&input.name)
+        .fetch_all(&mut *tx)
+        .await?;
         sqlx::query("UPDATE supertag_v2_teams SET lead_user=$1,revision=revision+1,updated_at_ms=$2 WHERE lead_user=$3")
             .bind(heir)
             .bind(now)
@@ -383,6 +389,7 @@ impl Store {
             },
             revoked_principals,
             sponsored_tag_ids: sponsored,
+            led_team_ids: led,
         })
     }
 

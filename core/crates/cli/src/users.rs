@@ -134,6 +134,7 @@ pub async fn run(connection: Connection, command: UserCommand) -> Result<()> {
                 "transferred_tag_ids": removed.transferred_tag_ids,
                 "transferred_objective_ids": removed.transferred_objective_ids,
                 "sponsored_tag_ids": removed.sponsored_tag_ids,
+                "led_team_ids": removed.led_team_ids,
                 "revoked_principals": removed.revoked_principals,
             })
         }

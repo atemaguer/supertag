@@ -300,7 +300,7 @@ pub(crate) async fn workstream_for_task_in(
     };
     let team = team_by_id_in(tx, &id)
         .await?
-        .ok_or_else(|| StoreError::NotFound("Team was not found".into()))?;
+        .ok_or_else(|| super::not_found(&id))?;
     if !team.member_tag_ids.iter().any(|id| id == author) {
         return Err(StoreError::PermissionDenied);
     }

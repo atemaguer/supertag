@@ -90,8 +90,9 @@ scheduler then chooses a compatible harness and model on one of those hosts. Non
 - **Team** is a unit of the organization: member Tags, member Users, an optional lead, and an
   optional parent Team, in a tree at most three levels deep. Member Tags may message one another
   and share the Team's Workstream, from their inbox and their conversations with people. A Tag
-  in several Teams has one as its home Team. An operator may halt a Team, which stops its
-  members' work and pauses their open Objectives until it resumes. See [Teams](coordination.md#teams).
+  in several Teams has one as its home Team. An operator may halt a Team, which stops the
+  work of its member Tags and of the Tags in the Teams under it, and pauses their open Objectives,
+  until it resumes. See [Teams](coordination.md#teams).
 - **Workstream** is a Team's shared record of posts. Every member reads it. A post has no type and
   wakes nobody; every inbox turn of a member opens with the posts it has not seen, the ones that
   address it first. See [Workstream](coordination.md#workstream).
@@ -342,7 +343,8 @@ Casey also becomes the [Sponsor](#sponsors) of every Tag Bob sponsored and the l
 Team Bob led, and receives the questions those Tags still wait on. Sponsoring a Tag or leading a
 Team does not block a removal: without `--transfer-to`, those Tags have no named Sponsor
 afterward and those Teams have no lead, so each Tag answers to the next person its Teams give
-it, or to the operators. The command prints the Tags Bob was named on as `sponsored_tag_ids`.
+it, or to the operators. The command prints the Tags Bob was named on as `sponsored_tag_ids`
+and the Teams he led as `led_team_ids`.
 Bob is a member of no Team afterward.
 
 ### Personal Tags
@@ -443,7 +445,15 @@ Operators stand at the top. Each User holds their personal Tag and the Tags they
 Tag with no Sponsor stands directly under the operators. The Teams follow as a tree: each Team
 with its lead and member Users on its line, then its member Tags, then the Teams under it. A
 member Tag's line says who its Sponsor is and which rule named them, whether it leads the Team,
-and its home Team when that is another Team.
+and its home Team when that is another Team. A [halted Team](coordination.md#halts-and-the-tree)'s
+line ends with `halted`, and each Team under it says which Team stops its Tags. Here are the
+Team lines alone:
+
+```text
+Teams
+  Engineering (engineering): lead alice; Users alice, bob; halted
+    Platform (platform): lead bob; stopped by engineering
+```
 
 `--output json` prints the same tree as one object:
 
@@ -451,7 +461,7 @@ and its home Team when that is another Team.
 | --- | --- |
 | `operators.tags` | The Tags with no Sponsor |
 | `users` | Each User, with `personal_tags` and `sponsored_tags`. `personal_tags` holds more than one Tag for a User who took over a removed User's personal Tag |
-| `teams` | The Teams at the top. Each has `team_id`, `name`, `parent`, `lead` (`user:NAME`, `tag:ID`, or null), `member_users`, `members` (its Tags), and `teams` (the Teams under it, in the same shape) |
+| `teams` | The Teams at the top. Each has `team_id`, `name`, `parent`, `lead` (`user:NAME`, `tag:ID`, or null), `member_users`, `halted_at_ms` (when an operator halted it, or null), `stopped_by` (the ID of the nearest halted Team above it, or null), `members` (its Tags), and `teams` (the Teams under it, in the same shape) |
 | `truncated` | Whether the organization is larger than one read |
 
 Every Tag in it has `tag_id`, `name`, `roles`, `personal`, `sponsor`, `sponsor_source`

@@ -138,17 +138,36 @@ supertag team halt service-identity
 supertag team resume service-identity
 ```
 
-While a Team is halted:
+A halt reaches down the tree. It stops the Team's member Tags and the member Tags of every Team
+under it, so `supertag team halt engineering` stops `service-identity` too. While a Team is
+halted:
 
-- Its Tags start no Task Attempt (one run of a Task). Their queued Tasks wait, and
-  `supertag placement explain TASK_ID` says the Team is halted.
-- Each running Task Attempt of its Tags is cancelled, and its Worker Host stops it. Once the host
-  confirms it stopped, the Task is queued again, so it runs after you resume.
-- Its Tags' open Objectives are paused.
+- Those Tags start no Task Attempt (one run of a Task). Their queued Tasks wait, and
+  `supertag placement explain TASK_ID` names the halted Team.
+- Each running Task Attempt of those Tags is cancelled, and its Worker Host stops it. Once the
+  host confirms it stopped, the Task is queued again, so it runs after you resume.
+- Those Tags' open Objectives are paused.
 
-`supertag get team service-identity` shows `halted_at_ms` while the Team is halted. Resuming
-unpauses only the Objectives the halt paused: one you paused yourself stays paused. Both commands
-are idempotent. A Tag in two Teams starts no work while either is halted.
+`supertag get team engineering` shows `halted_at_ms` while the Team is halted. A Team under it
+is not halted itself: `supertag get org` marks the halted Team and shows which Team stops each
+Team under it. Here are its Team lines, without the member Tags:
+
+```text
+Teams
+  engineering: lead alice; Users alice, bob; halted
+    service-identity: lead Tag lead; stopped by engineering
+```
+
+Resuming unpauses only the Objectives the halt paused: one you paused yourself stays paused. Both
+commands are idempotent. A Tag starts no work while any Team it is in, or any Team above one of
+those, is halted. You may halt a Team under a halted Team and resume the two in either order:
+its Tags and their Objectives wait until both are resumed.
+
+The rule follows the tree as it is now. A Tag you add to a Team under a halted Team, or a Team
+you move under one, starts no Task Attempt from then on; a Task Attempt already running finishes,
+and its Objectives stay open. A Tag that leaves, or a Team that moves out, starts work again at
+once. An Objective the halt paused stays paused until you resume the halted Team, or resume the
+Objective yourself with `supertag objective resume OBJECTIVE_ID`.
 
 ## 6. Delete the Team
 
@@ -159,7 +178,8 @@ supertag delete team service-identity
 Verify the deletion with `supertag get team`. Its Workstream posts stay in the Mailboxes of the
 Tags they addressed.
 
-Deleting a halted Team resumes it first, so the Objectives its halt paused are unpaused.
+Deleting a halted Team resumes it first, so the Objectives its halt paused are unpaused. A halted
+Team with Teams under it cannot be deleted until they move or go, as any Team with Teams under it.
 
 ## Change how often Tags wake each other
 

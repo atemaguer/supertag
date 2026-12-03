@@ -2029,6 +2029,11 @@ message OrganizationTeam {
   string lead = 5;
   // The Users who are members, by name.
   repeated string member_users = 6;
+  // When an operator halted the Team (see Team.halted_at_ms); unset while it runs.
+  optional int64 halted_at_ms = 7;
+  // The ID of the nearest halted Team above this one, whose halt stops this Team's Tags too;
+  // empty when no Team above is halted. It may name a Team the caller does not see.
+  string stopped_by = 8;
 }
 
 // A working Objective whose owner's last turn left nothing running and asked nothing.
@@ -3486,8 +3491,10 @@ message Team {
   int64 created_at_ms = 6;
   int64 updated_at_ms = 7;
   TeamWakeLimits wake_limits = 8;
-  // When an operator halted the Team; unset while it runs. A halted Team's Tags start no Task
-  // Attempt, and its open Objectives stay paused until it resumes.
+  // When an operator halted the Team; unset while it runs. A halt reaches down the tree: the
+  // member Tags of a halted Team and of every Team under it start no Task Attempt, and their
+  // open Objectives stay paused until it resumes. A Team under a halted Team is stopped by it
+  // and keeps its own `halted_at_ms` unset.
   optional int64 halted_at_ms = 9;
   // The ID of the Team above this one; empty for a Team at the top. Teams form a tree at most
   // three levels deep.

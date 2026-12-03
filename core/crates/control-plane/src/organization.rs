@@ -128,7 +128,7 @@ impl Store {
         tags.truncate(cut(tags.len()));
 
         let rows = sqlx::query(
-            "SELECT t.team_id,t.name,t.parent_team_id,t.lead_user,t.lead_tag_id,m.tag_id
+            "SELECT t.team_id,t.name,t.parent_team_id,t.lead_user,t.lead_tag_id,t.halted_at_ms,m.tag_id
              FROM supertag_v2_teams t
              LEFT JOIN supertag_v2_team_members m ON m.team_id=t.team_id ORDER BY t.name,m.tag_id",
         )
@@ -153,6 +153,8 @@ impl Store {
                         row.try_get::<Option<String>, _>("lead_tag_id")?.as_deref(),
                     ),
                     member_users: Vec::new(),
+                    halted_at_ms: row.try_get("halted_at_ms")?,
+                    stopped_by: String::new(),
                 }),
             }
         }
@@ -168,8 +170,30 @@ impl Store {
                 .or_default()
                 .push(row.try_get("user_name")?);
         }
+        // Read before any Team is hidden: a halt above reaches a Team whoever may see it.
+        let above: BTreeMap<String, (String, bool)> = teams
+            .iter()
+            .map(|team| {
+                (
+                    team.team_id.clone(),
+                    (team.parent.clone(), team.halted_at_ms.is_some()),
+                )
+            })
+            .collect();
         for team in &mut teams {
             team.member_users = member_users.remove(&team.team_id).unwrap_or_default();
+            // The nearest halted Team above; the tree is at most three levels deep.
+            let mut parent = team.parent.as_str();
+            for _ in 0..2 {
+                let Some((next, halted)) = above.get(parent) else {
+                    break;
+                };
+                if *halted {
+                    team.stopped_by = parent.to_owned();
+                    break;
+                }
+                parent = next;
+            }
         }
         // As ListTeams does: a Team with a member Tag the caller may not talk to stays hidden.
         // A Team with no member Tags is an operator's to see, and that of the Users it names:

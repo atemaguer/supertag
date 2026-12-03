@@ -706,7 +706,7 @@ impl Store {
         };
         transaction.commit().await?;
         let missing = missing_labels(&required, &carried);
-        let (requirement, summary) = if let Some(team) = halted {
+        let (requirement, summary) = if let Some((_, team)) = halted {
             (
                 "team-halted".to_owned(),
                 format!(
