@@ -518,6 +518,61 @@ async fn follow_up_in(
     Ok(Ok(next.task_id))
 }
 
+/// Tells the Objective that the Work Session behind `task_id` serves, if any, that its landing
+/// settled, once per `key`. Returns whether an owner was told.
+async fn notify_objective_in(
+    tx: &mut Transaction<'_, Any>,
+    task_id: &str,
+    key: &str,
+    news: impl FnOnce(&str, &str) -> String,
+    now_ms: i64,
+) -> Result<bool> {
+    let row = sqlx::query(
+        "SELECT w.work_session_id,w.title,w.objective_id FROM supertag_v2_work_session_tasks k
+         JOIN supertag_v2_work_sessions w ON w.work_session_id=k.work_session_id WHERE k.task_id=$1",
+    )
+    .bind(task_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(row) = row else {
+        return Ok(false);
+    };
+    let Some(objective) = row.try_get::<Option<String>, _>("objective_id")? else {
+        return Ok(false);
+    };
+    let session: String = row.try_get("work_session_id")?;
+    let title: String = row.try_get("title")?;
+    let prompt = news(&session, &title);
+    let before: Option<String> = sqlx::query_scalar(
+        "SELECT task_id FROM supertag_v2_objective_notices WHERE objective_id=$1 AND notice_key=$2",
+    )
+    .bind(&objective)
+    .bind(key)
+    .fetch_optional(&mut **tx)
+    .await?;
+    crate::objectives::landing_notice_in(tx, &objective, key, &prompt, now_ms).await?;
+    let after: Option<String> = sqlx::query_scalar(
+        "SELECT task_id FROM supertag_v2_objective_notices WHERE objective_id=$1 AND notice_key=$2",
+    )
+    .bind(&objective)
+    .bind(key)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(before.is_none() && after.is_some())
+}
+
+fn landed_news(session: &str, title: &str, target: &str, commit: &str) -> String {
+    format!(
+        "Work Session \"{title}\" ({session}) landed: {target} now names commit {commit}, which holds its changes. Continue the Objective from there."
+    )
+}
+
+fn waiting_news(session: &str, title: &str, target: &str, reason: &str) -> String {
+    format!(
+        "Work Session \"{title}\" ({session}) did not land on {target} and waits for a person: {reason}. Decide whether to continue it, start another, or ask the operator."
+    )
+}
+
 async fn operation_in<T: Message>(
     tx: &mut Transaction<'_, Any>,
     principal: &str,
@@ -841,6 +896,43 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         }
+        let key = format!("landing:{}:{}", value.landing_id, value.state);
+        match desired {
+            WorkspaceLandingState::Landed => {
+                let (target, commit) = (value.target.clone(), value.landed_commit.clone());
+                notify_objective_in(
+                    &mut tx,
+                    &value.task_id,
+                    &key,
+                    |session, title| landed_news(session, title, &target, &commit),
+                    now,
+                )
+                .await?;
+            }
+            WorkspaceLandingState::Held => {
+                let (target, reason) = (value.target.clone(), value.reason.clone());
+                notify_objective_in(
+                    &mut tx,
+                    &value.task_id,
+                    &key,
+                    |session, title| waiting_news(session, title, &target, &reason),
+                    now,
+                )
+                .await?;
+            }
+            WorkspaceLandingState::Conflict if value.follow_up_task_id.is_none() => {
+                let (target, reason) = (value.target.clone(), value.reason.clone());
+                notify_objective_in(
+                    &mut tx,
+                    &value.task_id,
+                    &key,
+                    |session, title| waiting_news(session, title, &target, &reason),
+                    now,
+                )
+                .await?;
+            }
+            _ => {}
+        }
         receipt_in(&mut tx, principal, &input.operation_id, &digest, &value).await?;
         tx.commit().await?;
         Ok(value)
@@ -1052,6 +1144,77 @@ impl Store {
         Ok(task)
     }
 
+    /// A local Workspace's Session merged into its target, or stopped and waits for a person:
+    /// the Objective its Work Session serves is told, once per operation.
+    pub async fn record_local_landing(
+        &self,
+        principal: &str,
+        input: &RecordLocalLandingRequest,
+    ) -> Result<RecordLocalLandingResponse> {
+        policy::operator(principal)?;
+        name("operation ID", &input.operation_id)?;
+        name("Tag ID", &input.tag_id)?;
+        name("Session ID", &input.session_id)?;
+        let merged = !input.landed_commit.is_empty();
+        if !git_remote::valid_merge_target(&input.target)
+            || merged != input.reason.trim().is_empty()
+            || (merged && !supertag_protocol::valid_git_commit(&input.landed_commit))
+            || input.reason.len() > 2000
+        {
+            return Err(invalid(
+                "a local landing names its target and either the commit it landed or why it waits",
+            ));
+        }
+        let digest = policy::digest("record-local-landing", input);
+        let (mut tx, _) = self.write().await?;
+        if let Some(prior) = policy::replay::<RecordLocalLandingResponse>(
+            &mut tx,
+            principal,
+            &input.operation_id,
+            &digest,
+        )
+        .await?
+        {
+            return Ok(prior);
+        }
+        let head: Option<String> = sqlx::query_scalar("SELECT d.task_id FROM supertag_v2_workspace_heads h JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id WHERE h.tag_id=$1 AND h.session_id=$2 AND d.committed_at_ms IS NOT NULL")
+            .bind(&input.tag_id).bind(&input.session_id).fetch_optional(&mut *tx).await?;
+        let head = head.ok_or_else(|| {
+            StoreError::NotFound("the Session has no delivered Workspace commits".into())
+        })?;
+        if !crate::conversations::task_access_in(&mut tx, principal, &head).await? {
+            return Err(StoreError::NotFound(
+                "the Session has no delivered Workspace commits".into(),
+            ));
+        }
+        let now = self.execution_now_ms();
+        let reason: String = input
+            .reason
+            .trim()
+            .chars()
+            .filter(|character| !character.is_control())
+            .collect();
+        let key = format!("local-landing:{}", input.operation_id);
+        let notified = notify_objective_in(
+            &mut tx,
+            &head,
+            &key,
+            |session, title| {
+                if merged {
+                    landed_news(session, title, &input.target, &input.landed_commit)
+                } else {
+                    waiting_news(session, title, &input.target, &reason)
+                }
+            },
+            now,
+        )
+        .await?;
+        let response = RecordLocalLandingResponse { notified };
+        policy::receipt(&mut tx, principal, &input.operation_id, &digest, &response).await?;
+        tx.commit().await?;
+        Ok(response)
+    }
+
     pub async fn get_workspace_landing(
         &self,
         principal: &str,
@@ -1162,6 +1325,18 @@ impl workspace_landings_server::WorkspaceLandings for ControlPlane {
         Ok(Response::new(
             self.store
                 .return_landing_check_failure(&principal, request.get_ref())
+                .await?,
+        ))
+    }
+
+    async fn record_local(
+        &self,
+        request: Request<RecordLocalLandingRequest>,
+    ) -> std::result::Result<Response<RecordLocalLandingResponse>, Status> {
+        let principal = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .record_local_landing(&principal, request.get_ref())
                 .await?,
         ))
     }

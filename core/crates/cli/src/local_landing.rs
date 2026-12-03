@@ -24,9 +24,10 @@ use supertag_protocol::{
     git_remote::{author_name, tag_author_email, valid_merge_target},
     negotiation::ProtocolChannel,
     v2::{
-        GetTagRequest, GetTaskRequest, GetWorkSessionRequest, ReturnLandingCheckFailureRequest,
-        ReturnLandingConflictRequest, Task, TaskState, WorkSessionCloseReason,
-        operator_client::OperatorClient, work_sessions_client::WorkSessionsClient,
+        GetTagRequest, GetTaskRequest, GetWorkSessionRequest, RecordLocalLandingRequest,
+        ReturnLandingCheckFailureRequest, ReturnLandingConflictRequest, Task, TaskState,
+        WorkSessionCloseReason, operator_client::OperatorClient,
+        work_sessions_client::WorkSessionsClient,
         workspace_landings_client::WorkspaceLandingsClient,
     },
 };
@@ -188,7 +189,8 @@ pub(crate) async fn imported(
 enum Merged {
     /// Not yet: the Session's work is still going on.
     Waiting,
-    Done(String),
+    /// Merged into this target, which now names this commit.
+    Done(String, String),
     /// The merge conflicted with this target, and the Session got this follow-up Task.
     Conflict(String, Vec<String>, String),
     /// The check failed on the merge with this target: the Session got this follow-up Task, or
@@ -239,11 +241,24 @@ pub(crate) async fn merge_pending(
             stored.follow_up.clear();
             changed = true;
             if stored.follow_up_failures >= MAX_FOLLOW_UP_FAILURES {
+                let target = landing.merge.as_deref().unwrap_or("its branch");
                 log(&format!(
-                    "Session {session_id}'s follow-up Tasks failed {MAX_FOLLOW_UP_FAILURES} times, so it was not merged into {}; continue its Work Session to try again",
-                    landing.merge.as_deref().unwrap_or("its branch")
+                    "Session {session_id}'s follow-up Tasks failed {MAX_FOLLOW_UP_FAILURES} times, so it was not merged into {target}; continue its Work Session to try again"
                 ));
                 pending.remove(&key);
+                drop(pending);
+                tell(
+                    channel,
+                    token,
+                    (tag_id, session_id, target),
+                    (
+                        &format!("local-follow-ups-failed-{}-{}", entry.task_id, entry.head_commit),
+                        "",
+                        &format!("its follow-up Tasks failed {MAX_FOLLOW_UP_FAILURES} times; continue the Work Session to try again"),
+                    ),
+                    log,
+                )
+                .await;
                 continue;
             }
             log(&format!(
@@ -265,12 +280,25 @@ pub(crate) async fn merge_pending(
             Ok(Merged::Waiting) => {
                 changed = false;
             }
-            Ok(Merged::Done(target)) => {
+            Ok(Merged::Done(target, commit)) => {
                 pending.remove(&key);
                 log(&format!(
                     "Session {session_id} merged into {target} in {}",
                     landing.path.display()
                 ));
+                drop(pending);
+                tell(
+                    channel,
+                    token,
+                    (tag_id, session_id, &target),
+                    (
+                        &format!("local-landed-{}-{commit}", entry.task_id),
+                        &commit,
+                        "",
+                    ),
+                    log,
+                )
+                .await;
             }
             Ok(Merged::Conflict(target, conflicts, follow_up)) => {
                 pending.get_mut(&key).expect("present").follow_up = follow_up;
@@ -292,6 +320,22 @@ pub(crate) async fn merge_pending(
                     "Session {session_id} failed {target}'s check in {} and was not merged: {reason}",
                     landing.path.display()
                 ));
+                drop(pending);
+                tell(
+                    channel,
+                    token,
+                    (tag_id, session_id, &target),
+                    (
+                        &format!(
+                            "local-check-stopped-{}-{}",
+                            entry.task_id, entry.head_commit
+                        ),
+                        "",
+                        &format!("its changes fail the Workspace's check and {reason}"),
+                    ),
+                    log,
+                )
+                .await;
             }
             Ok(Merged::Moved(target)) => {
                 changed = false;
@@ -359,7 +403,7 @@ async fn merge_one(
         ancestor.args(["merge-base", "--is-ancestor", head, &current]);
         if run(ancestor).await?.0 == Some(0) {
             // Already merged, by an earlier attempt or by a person.
-            return finish(repository, landing, entry, target).await;
+            return finish(repository, landing, entry, target, &current).await;
         }
         let mut merge = git(repository, true);
         merge.args([
@@ -512,7 +556,7 @@ async fn merge_one(
         }
         bail!("moving {target} failed: {stderr}");
     }
-    finish(repository, landing, entry, target).await
+    finish(repository, landing, entry, target, &candidate).await
 }
 
 async fn finish(
@@ -520,12 +564,13 @@ async fn finish(
     landing: &LocalLanding,
     entry: &PendingMerge,
     target: &str,
+    commit: &str,
 ) -> Result<Merged> {
     if let Some(remote) = &landing.push {
         push(repository, remote, &entry.branch).await?;
         push(repository, remote, target).await?;
     }
-    Ok(Merged::Done(target.into()))
+    Ok(Merged::Done(target.into(), commit.into()))
 }
 
 /// Fast-forwards `target`, which is pushed to `remote`, to the remote's when others pushed there:
@@ -603,6 +648,40 @@ pub(crate) async fn catch_up(repository: &Path, remote: &str, target: &str) -> R
     ]);
     checked(update, &format!("moving {target} to {remote}'s")).await?;
     Ok(true)
+}
+
+/// Tells the Control Plane that a Session `landed` this commit, or waits for a person for
+/// `reason`, so the Objective its Work Session serves hears of it. Best effort: the merge itself
+/// already happened or stopped, and a failure here is only logged.
+async fn tell(
+    channel: &ProtocolChannel,
+    token: &str,
+    (tag_id, session_id, target): (&str, &str, &str),
+    (operation, landed, reason): (&str, &str, &str),
+    log: &(impl Fn(&str) + Send + Sync),
+) {
+    let recorded = async {
+        landings(channel)
+            .record_local(request(
+                RecordLocalLandingRequest {
+                    operation_id: operation.into(),
+                    tag_id: tag_id.into(),
+                    session_id: session_id.into(),
+                    target: target.into(),
+                    landed_commit: landed.into(),
+                    reason: reason.chars().take(2000).collect(),
+                },
+                token,
+            )?)
+            .await?;
+        anyhow::Ok(())
+    }
+    .await;
+    if let Err(error) = recorded {
+        log(&format!(
+            "Could not tell the Control Plane how Session {session_id} landed: {error:#}"
+        ));
+    }
 }
 
 fn landings(channel: &ProtocolChannel) -> WorkspaceLandingsClient<ProtocolChannel> {

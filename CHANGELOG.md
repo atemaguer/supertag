@@ -18,6 +18,10 @@ within the pre-1.0 compatibility policy described in
 
 ### Added
 
+- An Objective's owner hears when one of its Work Sessions lands, or stops and waits for a person,
+  and a blocked Objective works again. Before, a local Workspace's merge told the Control Plane
+  nothing, so an owner waiting on it stayed blocked. Landing follow-ups also commit their fix with
+  their own message.
 - `GetServerInfo` and `supertag get server` also say whether the Control Plane is busy and when it
   next has work of its own to start, so a host can suspend an idle one and wake it in time. The
   protocol is 8.5.
