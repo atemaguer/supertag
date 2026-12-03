@@ -921,6 +921,7 @@ async fn connect_saves_a_proven_token_for_later_commands(database: String) -> Re
             "lead": "user:alice",
             "member_users": ["alice"],
             "members": [],
+            // Neither Team is halted, nor stopped by a halted Team above it.
             "halted_at_ms": null,
             "stopped_by": null,
             "teams": [{

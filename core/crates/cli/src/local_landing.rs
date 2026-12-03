@@ -143,6 +143,23 @@ async fn push(repository: &Path, remote: &str, branch: &str) -> Result<()> {
     Ok(())
 }
 
+/// Pushes `commit` as `remote`'s `branch`, fast-forward only. Returns false when the remote's
+/// branch moved since this machine last saw it: nothing was pushed.
+async fn push_commit(repository: &Path, remote: &str, commit: &str, branch: &str) -> Result<bool> {
+    let mut command = git(repository, false);
+    command
+        .args(["push", "--porcelain", "--", remote])
+        .arg(format!("{commit}:refs/heads/{branch}"));
+    let (code, stdout, stderr) = run(command).await?;
+    if code == Some(0) {
+        return Ok(true);
+    }
+    if stdout.lines().any(|line| line.starts_with('!')) {
+        return Ok(false);
+    }
+    bail!("pushing {branch} to {remote} failed: {stderr}");
+}
+
 /// After a delivered Task's Session branch was imported: push it, or queue its merge.
 pub(crate) async fn imported(
     task: &Task,
@@ -542,6 +559,14 @@ async fn merge_one(
                 Err(status) => Err(status.into()),
             };
         }
+    }
+    // The remote's branch moves first: when someone pushed there meanwhile, nothing moves here
+    // either, and the Session is merged with theirs and checked again, instead of this
+    // machine's branch diverging from the remote's.
+    if let Some(remote) = &landing.push
+        && !push_commit(repository, remote, &candidate, target).await?
+    {
+        return Ok(Merged::Moved(target.into()));
     }
     // Only the exact commit that passed lands: if the target moved meanwhile, merge again.
     let mut update = git(repository, true);
