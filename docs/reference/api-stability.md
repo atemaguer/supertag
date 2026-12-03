@@ -26,9 +26,9 @@ require changes at any time.
 | The `supertag` command grammar: `get`, `describe`, `delete`, `watch`, `apply`, and `diff` with a kind, and `RESOURCE VERB` commands, as listed in the [CLI reference](cli.md) | Beta | Command and flag names. Readable text output may change; `get` JSON and `--output json` follow the API's field names |
 | Manifests (`apiVersion: supertag/v1`) read by `apply` and `diff` | Beta | The kinds and fields in [Manage Control Plane resources](../operations/resources.md) |
 | `supertag.yaml` (`version: 1`) | Beta | The keys in [supertag.yaml and local state](supertag-yaml.md) |
-| The Control Plane API, protobuf package `supertag.runtime.v2`: operator services | Experimental | [Control Plane API](control-plane-api.md). Field numbers are not reused |
+| The Control Plane API, protobuf package `supertag.runtime.v2`: operator services | Beta | [Control Plane API](control-plane-api.md). Field numbers are not reused. Peers with the same protocol major interoperate, and `GetServerInfo` names the capabilities a client may rely on |
 | Protocol negotiation and the `x-supertag-protocol` header | Beta | A client and a Control Plane that share a protocol version interoperate |
-| The harness protocol: `AdapterBootstrap` and the `Harness` services | Experimental | [Write a harness adapter](../guides/harness-adapters.md) |
+| The harness protocol: `AdapterBootstrap` and the `Harness` services | Beta | [Write a harness adapter](../guides/harness-adapters.md) |
 | The connector protocol: `supertag.runtime.v2.Connector` | Experimental | [Connector contract](connector-contract.md) |
 | The sandbox provider protocol: `RemoteWorkspaceProvider`, `HarnessWorkspace`, and the SDK's `SandboxWorkspaceProvider` | Experimental | [Sandbox provider contract](sandbox-providers.md) and its conformance suite |
 | Generated TypeScript and Python bindings (`harnesses/sdk/src/rust-harness/gen`, `sdks/python/src/supertag/_runtime_v2`) | Experimental | Regenerated from the protos; not published as packages of their own |
@@ -41,11 +41,11 @@ require changes at any time.
 
 | Import | Level | Main exports |
 | --- | --- | --- |
-| `supertag-ai/gateway-client` | Experimental | `createGatewayClient` (native gRPC or a `ws://`/`wss://` WebSocket tunnel), operator service clients, and their `supertag.runtime.v2` protobuf requests, responses, and streams; `Negotiation`, `ProtocolMismatchError`, `ProtocolMinorError`, `PROTOCOL_VERSIONS`, `PROTOCOL_MINOR`, `PrincipalRole` |
-| `supertag-ai/harness` | Experimental | `openHarness`, exact-request receipt retries, Worker-managed effect receipts (`effects`, `EffectReceiptState`), Task event kinds (`TaskEventKind`), and execution-scoped `supertag.runtime.v2` clients |
+| `supertag-ai/gateway-client` | Beta | `createGatewayClient` (native gRPC or a `ws://`/`wss://` WebSocket tunnel), operator service clients, and their `supertag.runtime.v2` protobuf requests, responses, and streams; `Negotiation`, `ProtocolMismatchError`, `ProtocolMinorError`, `PROTOCOL_VERSIONS`, `PROTOCOL_MINOR`, `PrincipalRole` |
+| `supertag-ai/harness` | Beta | `openHarness`, exact-request receipt retries, Worker-managed effect receipts (`effects`, `EffectReceiptState`), Task event kinds (`TaskEventKind`), and execution-scoped `supertag.runtime.v2` clients |
 
-The Python SDK (`supertag` on PyPI) has two Experimental modules, both installed with the
-`runtime` extra. `supertag.gateway_client` provides `GatewayClient` and `GatewayClientSync`,
+The Python SDK (`supertag` on PyPI) has two Beta modules, both installed with the `runtime`
+extra. `supertag.gateway_client` provides `GatewayClient` and `GatewayClientSync`,
 which connect to a Gateway over gRPC and expose the operator services it forwards to the Control
 Plane. `supertag.harness_adapter` provides `open_harness`, which opens a Worklet's
 execution-scoped services for a custom harness adapter from its standard input. The OpenAI Agents
