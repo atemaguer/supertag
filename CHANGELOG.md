@@ -9,6 +9,12 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- `GetServerInfo` and `supertag get server` also say whether the Control Plane is busy and when it
+  next has work of its own to start, so a host can suspend an idle one and wake it in time. The
+  protocol is 8.5.
+
 ## [0.3.23] - 2026-12-03
 
 ### Added

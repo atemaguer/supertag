@@ -1949,6 +1949,12 @@ message ServerInfo {
   string database = 4;
   // Named capabilities, in name order. A client checks for a name before it offers what needs it.
   repeated string capabilities = 5;
+  // Whether a Task is queued, claimed, or running now.
+  bool busy = 6;
+  // When the Control Plane next has work of its own to start, with nothing queued: the earliest
+  // active Schedule's next firing or open Objective's deadline. Absent when none is set. A host
+  // that suspends an idle Control Plane wakes it by then.
+  optional int64 next_wake_at_ms = 7;
 }
 
 // The organization as one directory. Every list is in ID or name order.

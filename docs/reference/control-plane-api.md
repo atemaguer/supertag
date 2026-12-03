@@ -132,10 +132,14 @@ The other services in the package serve Worklets, Gateways, and harness adapters
 `Operator.GetServerInfo` says what a Control Plane is, to any caller: its `release`, the
 `protocol` it speaks, its database `schema_version` and `database` (`sqlite` or `postgresql`),
 and its named `capabilities`. A client checks for a capability before it offers what needs it,
-rather than guessing from a deployment's address or release. `supertag get server` prints it.
+rather than guessing from a deployment's address or release. It also says whether the Control
+Plane is `busy`, with a Task queued, claimed, or running, and `next_wake_at_ms`: when it next has
+work of its own to start, the earliest active Schedule's next firing or open Objective's deadline.
+A host that suspends an idle Control Plane wakes it by then. `supertag get server` prints it.
 
 | Capability | The Control Plane serves |
 | --- | --- |
+| `next-wake` | `busy` and `next_wake_at_ms` in `GetServerInfo` |
 | `organization-directory` | `Operator.GetOrganization` |
 | `report-turn-close` | A report turn closing the Work Session it reports |
 | `tag-sponsors` | A Sponsor on shared Tags |

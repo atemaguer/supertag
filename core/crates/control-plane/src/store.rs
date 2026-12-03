@@ -113,6 +113,7 @@ pub struct Store {
 /// The named capabilities `GetServerInfo` reports, in name order: what clients may rely on
 /// beyond the protocol minor. See "Server information" in docs/reference/control-plane-api.md.
 pub const CAPABILITIES: &[&str] = &[
+    "next-wake",
     "organization-directory",
     "report-turn-close",
     "tag-sponsors",
@@ -568,13 +569,42 @@ impl Store {
         let version: i64 = sqlx::query_scalar("SELECT version FROM supertag_v2_schema")
             .fetch_one(&self.pool)
             .await?;
-        let connection = self.pool.acquire().await?;
-        let database = if connection.backend_name().eq_ignore_ascii_case("sqlite") {
-            "sqlite"
-        } else {
-            "postgresql"
+        // Released before the queries below: an in-memory SQLite pool holds one connection.
+        let database = {
+            let connection = self.pool.acquire().await?;
+            if connection.backend_name().eq_ignore_ascii_case("sqlite") {
+                "sqlite"
+            } else {
+                "postgresql"
+            }
+        };
+        let busy: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_tasks WHERE state IN ($1,$2,$3)")
+                .bind(TaskState::Queued as i64)
+                .bind(TaskState::Claimed as i64)
+                .bind(TaskState::Running as i64)
+                .fetch_one(&self.pool)
+                .await?;
+        let schedule: Option<i64> = sqlx::query_scalar(
+            "SELECT MIN(next_due_at_ms) FROM supertag_v2_schedules WHERE state=$1",
+        )
+        .bind(supertag_protocol::v2::ScheduleState::Active as i64)
+        .fetch_one(&self.pool)
+        .await?;
+        let deadline: Option<i64> = sqlx::query_scalar(
+            "SELECT MIN(deadline_ms) FROM supertag_v2_objectives WHERE status NOT IN ($1,$2)",
+        )
+        .bind(supertag_protocol::v2::ObjectiveStatus::Completed as i64)
+        .bind(supertag_protocol::v2::ObjectiveStatus::Cancelled as i64)
+        .fetch_one(&self.pool)
+        .await?;
+        let next_wake_at_ms = match (schedule, deadline) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
         };
         Ok(supertag_protocol::v2::ServerInfo {
+            busy: busy > 0,
+            next_wake_at_ms,
             release: supertag_protocol::negotiation::build_version().into(),
             protocol: supertag_protocol::negotiation::Version::current().to_string(),
             schema_version: u32::try_from(version).unwrap_or(0),

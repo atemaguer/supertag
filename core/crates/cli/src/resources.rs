@@ -813,6 +813,8 @@ pub async fn get(connection: Connection, command: GetCommand) -> Result<()> {
                 "schema_version": info.schema_version,
                 "database": info.database,
                 "capabilities": info.capabilities,
+                "busy": info.busy,
+                "next_wake_at_ms": info.next_wake_at_ms,
             }))?;
             return Ok(());
         }
