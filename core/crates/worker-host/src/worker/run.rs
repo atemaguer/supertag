@@ -1117,7 +1117,8 @@ async fn captures(
                             } else {
                                 "Task output files could not be captured safely"
                             };
-                            Status::failed_precondition(message)
+                            // The host's log and the failure detail say why.
+                            crate::failures::noted(Status::failed_precondition(message), &error)
                         })
                 })
                 .await;
