@@ -725,7 +725,12 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         let response = match row {
-            None => ClaimWorkspaceLandingResponse::default(),
+            // Nothing to claim: no receipt, since a replay may claim again. Hosts poll, so
+            // receipts of empty claims would grow without bound.
+            None => {
+                tx.commit().await?;
+                return Ok(ClaimWorkspaceLandingResponse::default());
+            }
             Some(row) => {
                 let mut value = decode(&row)?;
                 value.state = WorkspaceLandingState::Claimed as i32;

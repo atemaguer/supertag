@@ -85,9 +85,15 @@ pub(crate) async fn import(args: ImportArgs) -> Result<()> {
         1 << 20,
         File::open(&args.file).with_context(|| format!("open {}", args.file.display()))?,
     );
-    let summary = supertag_control_plane::portable::import(&url, input)
-        .await
-        .with_context(|| format!("import {}", args.file.display()))?;
+    let started = std::time::Instant::now();
+    let summary = supertag_control_plane::portable::import(&url, input, |step| {
+        crate::terminal::write_stderr(&format!(
+            "[{:>6.1}s] {step}\n",
+            started.elapsed().as_secs_f64()
+        ));
+    })
+    .await
+    .with_context(|| format!("import {}", args.file.display()))?;
     outln!(
         "Imported {} rows into {} tables at schema version {}.",
         summary.rows,

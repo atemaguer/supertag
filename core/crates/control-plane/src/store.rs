@@ -124,7 +124,7 @@ pub const CAPABILITIES: &[&str] = &[
 
 /// The schema version this release migrates a database to, and the only one export and import
 /// accept.
-pub const SCHEMA_VERSION: i64 = 138;
+pub const SCHEMA_VERSION: i64 = 139;
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
@@ -390,6 +390,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0136_waiting_claims.sql"),
                 include_str!("../migrations/sqlite/0137_team_halts.sql"),
                 include_str!("../migrations/sqlite/0138_team_structure.sql"),
+                include_str!("../migrations/sqlite/0139_empty_landing_claims.sql"),
             ]
         } else {
             [
@@ -533,6 +534,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0136_waiting_claims.sql"),
                 include_str!("../migrations/postgresql/0137_team_halts.sql"),
                 include_str!("../migrations/postgresql/0138_team_structure.sql"),
+                include_str!("../migrations/postgresql/0139_empty_landing_claims.sql"),
             ]
         };
         if version < SCHEMA_VERSION {
