@@ -67,6 +67,11 @@ struct TagView {
     id: String,
     name: String,
     harness: String,
+    /// The Workspace the Tag works in, and its folder when a Worker Host on this machine maps it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace_path: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -220,6 +225,10 @@ pub async fn status(args: StatusArgs) -> Result<()> {
         }
         cursor = page.next_cursor;
     }
+    let paths = local
+        .as_deref()
+        .map(crate::local_workspaces::paths)
+        .unwrap_or_default();
     let view = StatusView {
         memory_endpoint_problems: crate::memories::endpoint_problems(local.as_deref()),
         worker_hosts: hosts
@@ -239,10 +248,22 @@ pub async fn status(args: StatusArgs) -> Result<()> {
             .collect(),
         tags: tags
             .iter()
-            .map(|tag| TagView {
-                id: tag.tag_id.clone(),
-                name: tag.name.clone(),
-                harness: harness(tag.harness_kind().as_str_name()),
+            .map(|tag| {
+                let workspace = tag
+                    .workspace
+                    .as_ref()
+                    .map(|spec| spec.workspace_id.clone())
+                    .filter(|id| !id.is_empty());
+                TagView {
+                    id: tag.tag_id.clone(),
+                    name: tag.name.clone(),
+                    harness: harness(tag.harness_kind().as_str_name()),
+                    workspace_path: workspace
+                        .as_ref()
+                        .and_then(|id| paths.get(id))
+                        .map(|path| path.display().to_string()),
+                    workspace,
+                }
             })
             .collect(),
         objectives: objectives
@@ -345,7 +366,12 @@ fn format_status(view: &StatusView, now_ms: i64) -> String {
         } else {
             format!(" ({})", tag.name)
         };
-        lines.push(format!("  {}{name}  {}", tag.id, tag.harness));
+        let works_in = match (&tag.workspace, &tag.workspace_path) {
+            (Some(workspace), Some(path)) => format!("  works in Workspace {workspace} ({path})"),
+            (Some(workspace), None) => format!("  works in Workspace {workspace}"),
+            (None, _) => String::new(),
+        };
+        lines.push(format!("  {}{name}  {}{works_in}", tag.id, tag.harness));
     }
     lines.push(String::new());
     lines.push("Objectives not finished".into());
@@ -534,6 +560,8 @@ mod tests {
                 id: "lead".into(),
                 name: "Lead\u{1b}[31m".into(),
                 harness: "codex".into(),
+                workspace: Some("app".into()),
+                workspace_path: Some("/work/app".into()),
             }],
             objectives: vec![ObjectiveView {
                 id: "ship".into(),
@@ -564,6 +592,10 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains('\u{1b}'), "{text}");
+        assert!(
+            text.contains("  codex  works in Workspace app (/work/app)\n"),
+            "{text}"
+        );
         assert!(text.contains("  ship  working; owner lead; 120 of 1000 USD minor units; deadline in 3h 5m; 2 need you\n"), "{text}");
         assert!(
             text.ends_with("Operator inbox: 2 items; see supertag get inbox-items\n"),

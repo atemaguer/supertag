@@ -1,7 +1,10 @@
 //! `supertag workspace add`: makes a git repository on this machine a Workspace of the local
 //! Worker Host. It adds the repository under the host's `workspaces` in supertag.yaml, then
 //! applies the file to the running services as `supertag up` does.
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
@@ -251,6 +254,74 @@ fn taken(document: &Value, workspace: &str) -> Option<String> {
         })
 }
 
+/// Where this machine's own Worker Hosts keep each Workspace, by Workspace name, as the
+/// supertag.yaml in `state` maps them. Empty when the file is missing or unreadable, so a
+/// command that only reports the paths says nothing instead of failing.
+pub(crate) fn paths(state: &Path) -> BTreeMap<String, PathBuf> {
+    std::fs::read_to_string(state.join("supertag.yaml"))
+        .ok()
+        .and_then(|text| init::yaml_document(&text).ok())
+        .map(|document| paths_in(&document))
+        .unwrap_or_default()
+}
+
+fn paths_in(document: &Value) -> BTreeMap<String, PathBuf> {
+    let mut paths = BTreeMap::new();
+    for host in init::local_hosts(document) {
+        let Some(workspaces) = document["services"][&host]["workspaces"].as_object() else {
+            continue;
+        };
+        for (name, mapping) in workspaces {
+            if let Some(source) = mapping.as_str().or_else(|| mapping["path"].as_str()) {
+                let path = init::expand_home(source);
+                paths
+                    .entry(name.clone())
+                    .or_insert_with(|| path.canonicalize().unwrap_or(path));
+            }
+        }
+    }
+    paths
+}
+
+/// The line for someone who messages `tag` from `directory`, a folder of another git repository
+/// than `home`, the Tag's Workspace on this machine: the Tag works in its Workspace, not where
+/// the shell is. `None` when `directory` is in no git repository, when it is in the Workspace's
+/// repository (a linked worktree of it included), or when git can't tell.
+pub(crate) fn works_elsewhere(
+    tag: &str,
+    workspace: &str,
+    home: &Path,
+    directory: &Path,
+) -> Option<String> {
+    let here = git_directory(directory)?;
+    if git_directory(home)? == here {
+        return None;
+    }
+    Some(format!(
+        "Tag {tag} works in {} (Workspace {workspace}), not in this folder's repository. For a Tag that works here, run supertag init.",
+        home.display()
+    ))
+}
+
+/// The git directory the repository at `directory` shares with its linked worktrees.
+fn git_directory(directory: &Path) -> Option<PathBuf> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(directory)
+        .args(["rev-parse", "--git-common-dir"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    // git prints the path relative to `directory` unless it is absolute.
+    directory
+        .join(String::from_utf8(output.stdout).ok()?.trim())
+        .canonicalize()
+        .ok()
+}
+
 /// Why `folder` can't be a Workspace, as one error with its fix.
 fn not_a_repository(problem: &RepositoryProblem, folder: &Path) -> Fixable {
     match problem {
@@ -292,6 +363,82 @@ mod tests {
             Some("a remote Workspace")
         );
         assert_eq!(taken(&document, "site"), None);
+    }
+
+    #[test]
+    fn local_hosts_map_workspace_names_to_paths() {
+        let document = json!({
+            "services": {
+                "control-plane": { "type": "control-plane" },
+                "laptop": { "type": "host", "workspaces": { "app": "/work/app", "docs": { "path": "/work/docs" } } },
+                "remote": { "type": "host", "control-plane": "https://p.example", "workspaces": { "handbook": { "remote": true }, "site": "/work/site" } },
+            }
+        });
+        let paths = paths_in(&document);
+        assert_eq!(paths["app"], Path::new("/work/app"));
+        assert_eq!(paths["docs"], Path::new("/work/docs"));
+        // A remote Workspace has no folder here, and another Control Plane's host is not ours.
+        assert_eq!(paths.len(), 2);
+        assert!(super::paths(Path::new("/no/such/state")).is_empty());
+    }
+
+    #[test]
+    fn a_message_from_another_repository_says_where_the_tag_works() {
+        let temp = tempfile::tempdir().unwrap();
+        let git = |directory: &Path, arguments: &[&str]| {
+            assert!(
+                std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(directory)
+                    .args(arguments)
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            );
+        };
+        let [home, other, plain] = ["home", "other", "plain"].map(|name| {
+            let directory = temp.path().join(name);
+            std::fs::create_dir_all(directory.join("nested")).unwrap();
+            directory
+        });
+        git(&home, &["init", "--quiet"]);
+        git(&other, &["init", "--quiet"]);
+
+        let line = works_elsewhere("lead", "app", &home, &other.join("nested")).unwrap();
+        assert!(line.starts_with(&format!(
+            "Tag lead works in {} (Workspace app)",
+            home.display()
+        )));
+        assert!(line.contains("supertag init"));
+        // In the Workspace, in a linked worktree of it, and outside any repository: nothing.
+        assert_eq!(
+            works_elsewhere("lead", "app", &home, &home.join("nested")),
+            None
+        );
+        git(
+            &home,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "-m",
+                "first",
+            ],
+        );
+        let linked = temp.path().join("linked");
+        git(
+            &home,
+            &["worktree", "add", "--quiet", linked.to_str().unwrap()],
+        );
+        assert_eq!(works_elsewhere("lead", "app", &home, &linked), None);
+        assert_eq!(works_elsewhere("lead", "app", &home, &plain), None);
+        // A Workspace folder that is no longer a repository: git can't tell, so nothing.
+        assert_eq!(works_elsewhere("lead", "app", &plain, &other), None);
     }
 
     #[test]

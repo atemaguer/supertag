@@ -150,7 +150,7 @@ A script or app can run `init` without a terminal:
 | `supertag ps` | Lists this machine's services and their state, and under each Worker Host its running Workers |
 | `supertag logs -f` | Follows the service logs; name `control-plane`, `gateway`, or a host to narrow them |
 | `supertag config` | Prints the resolved `supertag.yaml`, or every problem in it |
-| `supertag status` | Shows Worker Hosts, Tags, unfinished Objectives, and the operator inbox |
+| `supertag status` | Shows Worker Hosts, Tags with the Workspace each works in and its folder on this machine, unfinished Objectives, and the operator inbox |
 | `supertag version` | Prints this CLI's version and the version of the running services |
 | `supertag update` | Installs the latest release and restarts the local services on it when no Task Attempt is running |
 
@@ -248,6 +248,8 @@ place to run the commands makes every Task of the lead wait, with `unsandboxed-c
 ## Talk to a Tag
 
 `supertag message TAG TEXT` sends to your conversation with a Tag and prints its reply.
+The Tag works in its Workspace wherever you run the command; from a folder of another git
+repository, the command first says on standard error where the Tag works.
 `supertag task submit` sends a turn in a Session you name, which `task events`, `task input`, and
 `task cancel` follow and steer. See
 [Talk to a Tag from your terminal](../guides/talk-to-a-tag.md) and its

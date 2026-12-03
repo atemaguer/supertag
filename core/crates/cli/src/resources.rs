@@ -822,8 +822,26 @@ pub async fn get(connection: Connection, command: GetCommand) -> Result<()> {
             return print(memories::list(connection, list)).await;
         }
     };
+    let state = crate::local_state_of(&connection)?;
     let (channel, token) = connect_operator(connection).await?;
-    print(fetch(channel, &token, kind, id)).await
+    let mut value = fetch(channel, &token, kind, id).await?;
+    if kind == Kind::Tag {
+        workspace_path(&mut value, state.as_deref());
+    }
+    crate::terminal::print_json(&value)?;
+    Ok(())
+}
+
+/// Adds the folder of the Tag's Workspace on this machine, when the command reaches the local
+/// services and one of their Worker Hosts maps it.
+fn workspace_path(tag: &mut Value, state: Option<&std::path::Path>) {
+    let Some(state) = state else { return };
+    let path = tag["workspace"]["workspace_id"]
+        .as_str()
+        .and_then(|id| crate::local_workspaces::paths(state).remove(id));
+    if let Some(path) = path {
+        tag["workspace"]["path"] = path.display().to_string().into();
+    }
 }
 
 async fn print(value: impl Future<Output = Result<Value>>) -> Result<()> {
@@ -921,6 +939,9 @@ pub async fn describe(connection: Connection, args: DescribeArgs) -> Result<()> 
         let (permissions, execution) = policy.describe();
         value["permissions"] = permissions;
         value["execution"] = execution;
+    }
+    if args.kind == Kind::Tag {
+        workspace_path(&mut value, state.as_deref());
     }
     // How the Tag's memory is used, from the Worker Hosts on this machine: counts only.
     if args.kind == Kind::Tag
