@@ -91,6 +91,10 @@ enum Service {
         control_plane: Option<String>,
         #[serde(default, rename = "auth-key")]
         auth_key: Option<String>,
+        /// The secret holding an Operator Token for the remote Control Plane: with it, this
+        /// machine merges and checks the host's Sessions into its Workspaces' `land` branches.
+        #[serde(default, rename = "operator-token")]
+        operator_token: Option<String>,
         #[serde(default)]
         harnesses: Vec<String>,
         #[serde(default)]
@@ -349,6 +353,8 @@ pub struct Host {
     pub name: String,
     pub control_plane: Option<String>,
     pub key: Option<Secret>,
+    /// A remote host's Operator Token, with which this machine lands its Sessions.
+    pub operator_token: Option<Secret>,
     /// One entry per configured harness, or the single protocol adapter.
     pub harnesses: Vec<AdapterOptions>,
     /// Each harness's own limit within `concurrency`, in the order of `harnesses`.
@@ -366,8 +372,8 @@ pub struct Host {
     /// File Volumes this host maps, by Volume ID.
     pub volumes: BTreeMap<String, PathBuf>,
     /// Repositories, by Workspace ID, that receive each delivered Task as its Session branch.
-    /// Only a Host of this file's own Control Plane has them; the supervisor imports with the
-    /// local operator credential.
+    /// A Host of this file's own Control Plane has them, and the supervisor imports with the local
+    /// operator credential; a remote Host has them with its `operator-token`.
     pub session_branches: crate::delivery_branches::Repositories,
     /// Remote Workspaces this Host of the file's own Control Plane serves, which `supertag up`
     /// checks exist there.
@@ -684,6 +690,7 @@ pub(crate) fn parse(
         let Service::Host {
             control_plane,
             auth_key,
+            operator_token,
             harnesses,
             adapter,
             adapter_args,
@@ -809,6 +816,18 @@ pub(crate) fn parse(
             remote.is_some() || key.is_none(),
             "local hosts enroll using the local operator credential"
         );
+        let operator_token = operator_token
+            .as_ref()
+            .map(|secret| {
+                secrets.get(secret).cloned().with_context(|| {
+                    format!("host {name}: operator-token must reference a named environment or file secret")
+                })
+            })
+            .transpose()?;
+        ensure!(
+            remote.is_some() || operator_token.is_none(),
+            "host {name}: operator-token is for a host of a remote Control Plane; local hosts land with the local operator credential"
+        );
         ensure!(
             (adapter.is_some() && harnesses.is_empty())
                 || (adapter.is_none() && (1..=MAX_HARNESSES).contains(&harnesses.len())),
@@ -894,14 +913,19 @@ pub(crate) fn parse(
                 }
             };
             match landing {
-                Some(landing) if remote.is_none() => {
+                Some(landing) if remote.is_none() || operator_token.is_some() => {
                     session_branches.insert(id.clone(), landing);
                 }
+                // A remote host writes its Session branches; merging or pushing them needs an
+                // Operator Token for its Control Plane.
+                Some(landing) => ensure!(
+                    landing.merge.is_none() && landing.push.is_none(),
+                    "Workspace {id}: a host of a remote Control Plane merges or pushes Sessions only with an operator-token secret"
+                ),
                 // `land: patch`: the host writes no Session branch into the repository.
                 None => {
                     setups.push(OsString::from(format!("--workspace-patch={id}")));
                 }
-                _ => {}
             }
             mapping.extend([
                 OsString::from("--workspace-id"),
@@ -1049,6 +1073,7 @@ pub(crate) fn parse(
             name,
             control_plane: remote,
             key,
+            operator_token,
             harnesses: selected,
             concurrency,
             attempt_timeout_seconds,
@@ -2212,6 +2237,39 @@ secrets:
                 .expect("must reject");
             assert!(!error.to_string().contains("literal-secret"));
         }
+    }
+    #[test]
+    fn remote_hosts_land_sessions_only_with_an_operator_token() {
+        let parsed = |host: &str| {
+            let input = format!(
+                "services: {{laptop: {{type: host, control-plane: https://example.com, harnesses: [codex], workspaces: {{repo: {{path: /trusted/repo, land: {{merge: main}}}}}}{host}}}}}\nsecrets: {{token: {{environment: TOKEN}}}}"
+            );
+            parse(input.as_bytes(), Path::new("/trusted"), |_| None)
+        };
+        let error = parsed("").err().expect("land needs a token").to_string();
+        assert!(
+            error.contains("only with an operator-token secret"),
+            "{error}"
+        );
+        let config = parsed(", operator-token: token").unwrap();
+        let host = &config.hosts[0];
+        assert!(host.operator_token.is_some());
+        assert!(host.session_branches.contains_key("repo"));
+        let error = parsed(", operator-token: missing")
+            .err()
+            .expect("an unknown secret")
+            .to_string();
+        assert!(error.contains("operator-token must reference"), "{error}");
+        // A host of this file's own Control Plane lands with the local operator credential.
+        let local = "services: {cp: {type: control-plane}, laptop: {type: host, harnesses: [codex], operator-token: token}}\nsecrets: {token: {environment: TOKEN}}";
+        let error = parse(local.as_bytes(), Path::new("/trusted"), |_| None)
+            .err()
+            .expect("a local host refuses a token")
+            .to_string();
+        assert!(
+            error.contains("for a host of a remote Control Plane"),
+            "{error}"
+        );
     }
     #[test]
     fn local_vm_hosts_run_claude_code_cursor_and_opencode_with_a_workspace() {

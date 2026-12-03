@@ -1034,13 +1034,36 @@ pub async fn configured(
     let mut announced: Option<String> = None;
     let mut hosts = Vec::new();
     let mut importer = None;
+    let mut importers = Vec::new();
     let mut updater = None;
     let updates = config.updates.clone();
     let session_branches: crate::delivery_branches::Repositories = config
         .hosts
         .iter()
+        .filter(|host| host.control_plane.is_none())
         .flat_map(|host| host.session_branches.clone())
         .collect();
+    // Hosts of a remote Control Plane land their Sessions here with their Operator Token.
+    let mut remote_landings: BTreeMap<(String, String), crate::delivery_branches::Repositories> =
+        BTreeMap::new();
+    for host in &config.hosts {
+        if let (Some(url), Some(token)) = (&host.control_plane, &host.operator_token)
+            && !host.session_branches.is_empty()
+        {
+            let token = token
+                .read(&environment)
+                .with_context(|| format!("read host {}'s operator-token", host.name))?;
+            remote_landings
+                .entry((url.clone(), token))
+                .or_default()
+                .extend(host.session_branches.clone());
+        }
+    }
+    // One follower keeps one resume token in the state directory.
+    ensure!(
+        remote_landings.len() + usize::from(!session_branches.is_empty()) <= 1,
+        "this machine lands Sessions for one Control Plane: its hosts' land settings name more than one, or a remote one beside the local one"
+    );
     let remote_workspaces: Vec<String> = config
         .hosts
         .iter()
@@ -1153,6 +1176,15 @@ pub async fn configured(
                 )));
             }
         }
+        for ((url, token), branches) in std::mem::take(&mut remote_landings) {
+            importers.push(tokio::spawn(crate::delivery_branches::follow(
+                url,
+                token,
+                directory.clone(),
+                branches,
+                supervisor_log,
+            )));
+        }
         if let Some(updates) = &updates {
             updater = Some(tokio::spawn(crate::update::follow_releases(
                 directory.clone(),
@@ -1220,6 +1252,9 @@ pub async fn configured(
         updater.abort();
     }
     if let Some(importer) = importer.take() {
+        importer.abort();
+    }
+    for importer in importers.drain(..) {
         importer.abort();
     }
     let mut failures = Vec::new();
