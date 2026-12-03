@@ -18,6 +18,11 @@ within the pre-1.0 compatibility policy described in
 
 ### Added
 
+- A host of a remote Control Plane can name an `operator-token` secret in `supertag.yaml`; with it,
+  `supertag up` merges, checks, and pushes the host's Sessions as its Workspaces' `land` says, as it
+  does beside a local Control Plane. Before, a remote host's merge or push was silently skipped.
+  `supertag update` also restarts such a machine's services once its hosts run no Task Attempt.
+
 - `supertag team halt NAME` stops a Team's work: its Tags start no Task Attempt, their running Attempts are cancelled and queued again, and their open Objectives pause. `supertag team resume NAME` undoes it, leaving Objectives you paused yourself paused.
 - An Objective's owner hears when one of its Work Sessions lands, or stops and waits for a person,
   and a blocked Objective works again. Before, a local Workspace's merge told the Control Plane

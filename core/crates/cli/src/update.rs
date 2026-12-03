@@ -963,8 +963,12 @@ fn restore_database(state: &Path, backup: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Task Attempts running on the local Control Plane's Worker Hosts.
+/// Task Attempts running on this machine's Worker Hosts: as the local Control Plane counts them,
+/// or, when the hosts serve a remote Control Plane, from their journals.
 async fn running_attempts(state: &Path) -> Result<u64> {
+    if supertag_local_state::control_plane(state)?.is_none() {
+        return journal_attempts(state);
+    }
     let (url, token) = local::connection(state)?;
     let endpoint = crate::network::endpoint(url).await?;
     let mut client = OperatorClient::new(crate::network::operator_channel(&endpoint).await?);
@@ -995,9 +999,56 @@ async fn running_attempts(state: &Path) -> Result<u64> {
     Ok(total)
 }
 
+/// Task Attempts the local hosts' journals hold: each Worker slot keeps `attempt.json` while it
+/// runs one (and `claim.json` while it waits for work).
+fn journal_attempts(state: &Path) -> Result<u64> {
+    let mut total = 0;
+    let hosts = match fs::read_dir(state.join("hosts")) {
+        Ok(hosts) => hosts,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error.into()),
+    };
+    for host in hosts {
+        let slots = match fs::read_dir(host?.path().join("slots")) {
+            Ok(slots) => slots,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        for slot in slots {
+            if slot?.path().join("attempt.json").exists() {
+                total += 1;
+            }
+        }
+    }
+    Ok(total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_journals_count_only_slots_running_an_attempt() -> Result<()> {
+        let state = tempfile::tempdir()?;
+        assert_eq!(journal_attempts(state.path())?, 0);
+        for (host, slot, file) in [
+            ("laptop", "0", "attempt.json"),
+            ("laptop", "1", "claim.json"),
+            ("verify", "0", "attempt.json"),
+        ] {
+            let directory = state
+                .path()
+                .join("hosts")
+                .join(host)
+                .join("slots")
+                .join(slot);
+            fs::create_dir_all(&directory)?;
+            fs::write(directory.join(file), "{}")?;
+        }
+        fs::create_dir_all(state.path().join("hosts/idle/slots/0"))?;
+        assert_eq!(journal_attempts(state.path())?, 2);
+        Ok(())
+    }
 
     const SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
