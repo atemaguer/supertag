@@ -2984,8 +2984,9 @@ mod tests {
 
     /// Top-level commands that act on this machine, a deployment, or a report rather than on one
     /// resource kind. `connect` and `update` are the two verbs: `connect` saves a Control Plane on
-    /// this machine, and `update` installs another SuperTag release.
-    const OPERATIONS: [&str; 20] = [
+    /// this machine, and `update` installs another SuperTag release. `export` and `import` copy a
+    /// whole database.
+    const OPERATIONS: [&str; 22] = [
         "message",
         "health",
         "init",
@@ -2997,6 +2998,8 @@ mod tests {
         "status",
         "version",
         "update",
+        "export",
+        "import",
         "config",
         "control-plane",
         "tui",

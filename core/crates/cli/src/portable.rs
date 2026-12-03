@@ -1,7 +1,7 @@
 //! `supertag export` and `supertag import`: a portable copy of a Control Plane database.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufReader, BufWriter, Write};
+use std::io::{BufReader, BufWriter};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
@@ -69,7 +69,7 @@ pub(crate) async fn export(args: ExportArgs) -> Result<()> {
             return Err(error);
         }
     };
-    println!(
+    outln!(
         "Exported {} rows from {} tables at schema version {} to {}. It holds Task prompts, results, and Auth Key and Operator Token hashes: keep it private. Secrets in the Gateway's credential vault are not in it.",
         summary.rows,
         summary.tables,
@@ -88,10 +88,11 @@ pub(crate) async fn import(args: ImportArgs) -> Result<()> {
     let summary = supertag_control_plane::portable::import(&url, input)
         .await
         .with_context(|| format!("import {}", args.file.display()))?;
-    println!(
+    outln!(
         "Imported {} rows into {} tables at schema version {}.",
-        summary.rows, summary.tables, summary.schema_version
+        summary.rows,
+        summary.tables,
+        summary.schema_version
     );
-    std::io::stdout().flush()?;
     Ok(())
 }
