@@ -696,6 +696,8 @@ async fn a_sessions_next_task_reuses_its_checkout_on_the_same_host(database: Str
         .to_owned();
         let mut worker = services.worker(&state, Some(&services.host), &[("app", &app)]);
         worker.arg(format!("--workspace-setup=app={install}"));
+        // The host keeps the checkout whatever this machine's free space.
+        worker.env("SUPERTAG_TEST_PARK_MIN_FREE_BYTES", "0");
         success(worker).await?;
         let task = json(cli(&["get", "task", &task])).await?;
         assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
