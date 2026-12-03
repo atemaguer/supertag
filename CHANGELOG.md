@@ -18,6 +18,11 @@ within the pre-1.0 compatibility policy described in
   runs, and `supertag import FILE` loads it into an empty SQLite or PostgreSQL database: a backup
   and restore, a move to a new machine, or a move from SQLite to PostgreSQL.
 
+### Changed
+
+- An ended Task keeps only its latest progress update; the Control Plane deletes the earlier
+  ones, including those of Tasks that ended before this release.
+
 ## [0.3.23] - 2026-12-03
 
 ### Added

@@ -102,9 +102,16 @@ mod tests {
         admissions.record("slack", Duration::from_millis(100), true);
         admissions.record("slack", Duration::from_millis(2_500), true);
         admissions.record("slack", Duration::from_millis(300), false);
+        let outer = Instant::now();
         let timed: Result<(), ()> = admissions.time("teams", async { Err(()) }).await;
+        let bound = i64::try_from(outer.elapsed().as_millis()).unwrap();
         assert!(timed.is_err());
-        let snapshot = admissions.snapshot();
+        let mut snapshot = admissions.snapshot();
+        // The timed call measures real time: it is at most what the test saw around it.
+        let teams = &mut snapshot.surfaces[1];
+        assert!(teams.maximum_ms <= bound && teams.average_ms == teams.maximum_ms);
+        teams.maximum_ms = 0;
+        teams.average_ms = 0;
         assert!(snapshot.since_ms > 0);
         assert_eq!(
             snapshot.surfaces,
