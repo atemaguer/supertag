@@ -921,6 +921,8 @@ async fn connect_saves_a_proven_token_for_later_commands(database: String) -> Re
             "lead": "user:alice",
             "member_users": ["alice"],
             "members": [],
+            "halted_at_ms": null,
+            "stopped_by": null,
             "teams": [{
                 "team_id": "platform",
                 "name": "Platform",
@@ -928,6 +930,8 @@ async fn connect_saves_a_proven_token_for_later_commands(database: String) -> Re
                 "lead": "tag:allowed",
                 "member_users": [],
                 "members": [member("allowed"), member("hidden")],
+                "halted_at_ms": null,
+                "stopped_by": null,
                 "teams": [],
             }],
         }])
