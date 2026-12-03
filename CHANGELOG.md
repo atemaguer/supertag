@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.22] - 2026-12-03
+
 ### Fixed
 
 - The Claude Code and Cursor adapters give the harness's process tree 30 seconds to stop instead
@@ -2122,7 +2124,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.21...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.22...HEAD
+[0.3.22]: https://github.com/atemaguer/supertag/compare/v0.3.21...v0.3.22
 [0.3.21]: https://github.com/atemaguer/supertag/compare/v0.3.20...v0.3.21
 [0.3.20]: https://github.com/atemaguer/supertag/compare/v0.3.19...v0.3.20
 [0.3.19]: https://github.com/atemaguer/supertag/compare/v0.3.18...v0.3.19
