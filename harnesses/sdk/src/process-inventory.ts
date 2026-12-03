@@ -402,6 +402,19 @@ export function procInventory(
                   if (vanished(threadError)) return; // This thread exited during the scan.
                   throw threadError;
                 }
+                // An exiting thread stays listed as a zombie of a live process, and its children
+                // file is gone already: it has no children left to stop.
+                try {
+                  const thread = parseProcStat(await readFile(join(task, tid, "stat"), "utf8"));
+                  if (
+                    thread &&
+                    (thread.state === "Z" || thread.state === "X" || thread.state === "x")
+                  )
+                    return;
+                } catch (threadError) {
+                  if (vanished(threadError)) return;
+                  throw threadError;
+                }
               }
               throw error; // A missing children file on a live thread is not an empty list.
             }
