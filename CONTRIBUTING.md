@@ -295,6 +295,22 @@ separately from log tails; a child may not print anything before a short deadlin
 Add or update tests for changed behavior. If a required check cannot run in
 your environment, say so in the pull request and describe what you verified.
 
+### Scale benchmark
+
+When you change how Tasks are claimed, started, or finished, or how Work Sessions start, run the
+scale benchmark before and after. It starts eight Work Sessions for each of `SUPERTAG_SCALE_TAGS`
+Tags (40 by default) and has `SUPERTAG_SCALE_HOSTS` Worker Hosts (16) claim and finish every Task,
+then prints each call's latency percentiles and the Tasks finished per second:
+
+```sh
+SUPERTAG_SCALE_BENCHMARK=1 cargo test --manifest-path core/Cargo.toml --release \
+  -p supertag-control-plane --test scale_benchmark -- --ignored --nocapture
+```
+
+The PostgreSQL case also needs `SUPERTAG_RUST_TEST_POSTGRES_URL_FILE`. Other work on the machine
+moves its numbers a great deal, so compare runs on a quiet one: the **Scale** workflow
+(`scale.yml`) runs it on a fresh runner for the shapes you give it.
+
 ### Attention eval
 
 When you change what makes a Tag speak or stay quiet, such as the Schedule wake-up prompt or the
