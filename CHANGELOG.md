@@ -48,6 +48,10 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- A User can no longer point their personal Tag at a cataloged remote Workspace, or change the
+  Volumes it copies in, and a Worker Host a User owns receives only minted git credentials. Before,
+  a User with their own host could receive the organization's stored token or SSH key for any
+  remote Workspace.
 - Worker Hosts polling for landings no longer grow the database without bound: a landing claim
   that finds nothing keeps no receipt, and the upgrade deletes the ones kept so far (3.9 million
   rows, 499 MB, on one deployment). `supertag import` also prints each step as it goes.
