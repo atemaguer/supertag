@@ -324,7 +324,8 @@ pub(crate) const READ: &str = concat!(
 impl Store {
     /// Writes a Tag for `principal`. An operator writes any Tag. A User writes only their own
     /// personal Tag, and only how it works: its instructions, harness, model settings,
-    /// Workspace, and display name. What it may do (actions, approval rules, Roles, placement,
+    /// Workspace (one its hosts map, not a cataloged remote one or new Volume copies), and
+    /// display name. What it may do (actions, approval rules, Roles, placement,
     /// and the rest) keeps its current value, and asking to change it is refused: the operator
     /// grants, the owner configures.
     pub async fn put_tag_as(&self, principal: &str, mut input: PutTagRequest) -> Result<Tag> {
@@ -382,6 +383,26 @@ impl Store {
                 .as_ref()
                 .is_some_and(|home| home != &current.home_team)
         {
+            return Err(StoreError::PermissionDenied);
+        }
+        // An owner may move their Tag between Workspaces their own hosts map, but reaching a
+        // cataloged remote Workspace, whose git credentials its hosts receive, or changing which
+        // Volumes it copies in, is an operator's grant.
+        let current_workspace = current.workspace.as_ref();
+        if let Some(next) = input.workspace.as_ref() {
+            let moved = current_workspace.is_none_or(|now| now.workspace_id != next.workspace_id);
+            if moved
+                && crate::remote_workspaces::catalog_in(&mut tx, &next.workspace_id)
+                    .await?
+                    .is_some()
+            {
+                return Err(StoreError::PermissionDenied);
+            }
+        }
+        let mounts = |spec: Option<&supertag_protocol::v2::WorkspaceSpec>| {
+            spec.map(|spec| spec.mounts.clone()).unwrap_or_default()
+        };
+        if mounts(input.workspace.as_ref()) != mounts(current_workspace) {
             return Err(StoreError::PermissionDenied);
         }
         input.allowed_actions = current.allowed_actions;

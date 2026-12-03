@@ -41,7 +41,7 @@ each host's state: busy, offline, draining, or a slot kept by an uncertain Task 
 the Task's harness. A Task waiting for the Session's last delivery reports `workspace-holder` with
 the name of the Worker Host holding it: a local Workspace's Session continues only on that host,
 and a remote Workspace's waits until that host's Worklet has pushed the Session's branch. It is
-`team-halted` while a [Team](coordination.md#teams) the Task's Tag belongs to is halted. The desktop app shows this summary under a waiting message.
+`team-halted` while a [Team](coordination.md#halts-and-the-tree) the Task's Tag belongs to, or a Team above one, is halted, and names that Team. The desktop app shows this summary under a waiting message.
 
 ## Placement by harness and model
 

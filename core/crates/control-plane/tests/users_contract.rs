@@ -330,6 +330,108 @@ async fn exercise(url: &str) {
             .await,
         Err(StoreError::PermissionDenied)
     ));
+    // Her hosts map the Workspaces she may choose; a cataloged remote Workspace, whose git
+    // credentials its hosts receive, is the operator's to grant, as are Volume copies.
+    store
+        .put_workspace_credential(
+            OPERATOR,
+            &PutWorkspaceCredentialRequest {
+                operation_id: "infra-key".into(),
+                credential: Some(WorkspaceCredential {
+                    name: "infra".into(),
+                    kind: WorkspaceCredentialKind::SshKey as i32,
+                    identifier: "SHA256:fixture".into(),
+                    revision: 0,
+                }),
+                expected_revision: None,
+            },
+        )
+        .await
+        .unwrap();
+    store
+        .put_workspace(
+            OPERATOR,
+            &PutWorkspaceRequest {
+                operation_id: "infra".into(),
+                workspace: Some(Workspace {
+                    workspace_id: "infra".into(),
+                    remote: "ssh://git@example.com/acme/infra.git".into(),
+                    r#ref: "main".into(),
+                    credentials: Some(WorkspaceCredentialNames {
+                        read: "infra".into(),
+                        push: "infra".into(),
+                    }),
+                    ..Default::default()
+                }),
+                expected_revision: None,
+            },
+        )
+        .await
+        .unwrap();
+    for workspace in [
+        WorkspaceSpec {
+            workspace_id: "infra".into(),
+            ..Default::default()
+        },
+        WorkspaceSpec {
+            workspace_id: "notes".into(),
+            mounts: vec![WorkspaceCopyMount {
+                volume_id: "shared".into(),
+                destination: "shared".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    ] {
+        assert!(
+            matches!(
+                store
+                    .put_tag_as(
+                        "user:alice",
+                        PutTagRequest {
+                            tag_id: "alice".into(),
+                            instructions: "Keep my notes short".into(),
+                            workspace: Some(workspace.clone()),
+                            ..Default::default()
+                        },
+                    )
+                    .await,
+                Err(StoreError::PermissionDenied)
+            ),
+            "{workspace:?}"
+        );
+    }
+    let local = store
+        .put_tag_as(
+            "user:alice",
+            PutTagRequest {
+                tag_id: "alice".into(),
+                instructions: "Keep my notes short".into(),
+                harness_kind: HarnessKind::Codex.into(),
+                workspace: Some(WorkspaceSpec {
+                    workspace_id: "notes".into(),
+                    base_ref: "main".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(local.workspace.unwrap().workspace_id, "notes");
+    let cleared = store
+        .put_tag_as(
+            "user:alice",
+            PutTagRequest {
+                tag_id: "alice".into(),
+                instructions: "Keep my notes short".into(),
+                harness_kind: HarnessKind::Codex.into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(cleared.workspace.is_none());
     for (who, tag) in [("user:alice", "release-bot"), ("user:bob", "alice")] {
         assert!(
             matches!(
@@ -392,6 +494,13 @@ async fn exercise(url: &str) {
     let shared = submit("release-bot", "first").await;
     let _ = (&alices, &shared);
     let shared_host = support_host(&store, "shared-box").await;
+    assert!(
+        !store
+            .minted_credentials_only(&shared_host, &shared)
+            .await
+            .unwrap(),
+        "an operator's shared host keeps its stored credentials"
+    );
     assert_eq!(
         claimed(shared_host.clone()).await.as_deref(),
         Some("release-bot")
@@ -403,6 +512,13 @@ async fn exercise(url: &str) {
     );
     let alice_box = host_authority("alice-box").await;
     assert_eq!(claimed(alice_box.clone()).await.as_deref(), Some("alice"));
+    // A host a User owns receives only minted Workspace credentials, never a stored key.
+    assert!(
+        store
+            .minted_credentials_only(&alice_box, &alices)
+            .await
+            .unwrap()
+    );
     submit("release-bot", "second").await;
     assert_eq!(
         claimed(alice_box).await,

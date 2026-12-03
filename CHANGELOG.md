@@ -21,6 +21,7 @@ within the pre-1.0 compatibility policy described in
 - The operator Inbox shows a `team-halt` item for each halted Team, with when it was halted, until
   `supertag team resume NAME` resumes it.
 
+- Halting a Team now stops the Tags of every Team under it too: a Tag starts no Task Attempt while a Team it is in, or a Team above one of those, is halted. `supertag get org` marks a halted Team and the Teams stopped by it, a missing Team's error names the Team, and removing a User lists the Teams whose lead changed (`led_team_ids`).
 - `supertag spend --by team` reports recorded spend by Team: each Tag's spend counts toward its home Team as membership stands now, each Team shows its own total and the total with the Teams under it, and Tags with no home Team share one `no-home-team` group.
 - A Team is now the organization's unit. It may sit under another Team (`supertag team create NAME --parent TEAM`, at most three levels), name a lead (`--lead user:NAME` or `--lead tag:ID`), and list people as members (`--member-user NAME`). A Tag in several Teams names its home Team with `supertag tag put TAG --home-team TEAM`. A Tag with no owner and no Sponsor of its own answers to the nearest person leading its home Team or a Team above it, and `supertag get org` prints the tree. The tree grants no access: a lead holds no authority over the other members.
 - `supertag status` lists each Tag with its Workspace and, on this machine, the folder; `supertag get tag` and `describe tag` show the folder too. `supertag message` says on standard error where the Tag works when you send from another git repository than its Workspace (#22).
@@ -51,6 +52,10 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- A User can no longer point their personal Tag at a cataloged remote Workspace, or change the
+  Volumes it copies in, and a Worker Host a User owns receives only minted git credentials. Before,
+  a User with their own host could receive the organization's stored token or SSH key for any
+  remote Workspace.
 - Worker Hosts polling for landings no longer grow the database without bound: a landing claim
   that finds nothing keeps no receipt, and the upgrade deletes the ones kept so far (3.9 million
   rows, 499 MB, on one deployment). `supertag import` also prints each step as it goes.

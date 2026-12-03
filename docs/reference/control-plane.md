@@ -148,7 +148,10 @@ A client is a device, and it acts for its User. The User sees only the work they
 of their devices, never work without an owner, and never Worker Host status. Their Inbox lists the
 questions and limits of their own Objectives, never execution recovery or MCP logins, which are
 Worker Host work. They start work only through conversations and Objectives, and change only
-their own personal Tag's instructions, harness, model settings, Workspace, and display name. They
+their own personal Tag's instructions, harness, model settings, Workspace, and display name. The
+Workspace may be one their own hosts map; pointing the Tag at a cataloged remote Workspace, or
+changing the Volumes it copies in, is an operator's grant. A Worker Host a User owns receives only
+short-lived minted git credentials, never a Workspace's stored token or key. They
 decide an approval only when a Permission Set names them as `user:NAME`. The audit log records every
 caller by its full principal, and an enrollment by the Auth Key that admitted it,
 `auth-key:NAME`. Client certificates are an optional network filter in front of all of this.

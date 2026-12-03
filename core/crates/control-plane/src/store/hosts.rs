@@ -44,7 +44,9 @@ impl HostAuthority {
 }
 
 impl Store {
-    /// A work-only binding may receive minted Workspace credentials for this Task.
+    /// Whether this host may receive only minted Workspace credentials for this Task, never a
+    /// stored token or key: a work-only binding, or a host a User owns, the least trusted
+    /// machines.
     pub async fn minted_credentials_only(
         &self,
         host: &HostAuthority,
@@ -57,7 +59,16 @@ impl Store {
         .bind(task_id)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(value == Some(1))
+        if value == Some(1) {
+            return Ok(true);
+        }
+        let owned: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM supertag_v2_hosts WHERE host_id=$1 AND owner_user IS NOT NULL",
+        )
+        .bind(host.id())
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(owned.is_some())
     }
 }
 

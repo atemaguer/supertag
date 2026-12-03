@@ -973,7 +973,7 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     let before = store.get_team(OPERATOR, "platform").await.unwrap().revision;
-    store
+    let removed = store
         .remove_user(
             OPERATOR,
             &RemoveUserRequest {
@@ -983,6 +983,8 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
+    // The Teams whose lead changed are reported, as the Tags and Objectives are.
+    assert_eq!(removed.led_team_ids, ["platform"]);
     let platform = store.get_team(OPERATOR, "platform").await.unwrap();
     assert_eq!(platform.lead, "user:casey");
     assert_eq!(platform.revision, before + 1);
@@ -998,7 +1000,7 @@ async fn contract(url: &str) {
     for tag in ["bob", "casey"] {
         store.retire_tag(tag, false).await.unwrap();
     }
-    store
+    let removed = store
         .remove_user(
             OPERATOR,
             &RemoveUserRequest {
@@ -1008,6 +1010,7 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
+    assert_eq!(removed.led_team_ids, ["platform"]);
     assert_eq!(store.get_team(OPERATOR, "platform").await.unwrap().lead, "");
     assert_eq!(
         accountable(&store.organization(OPERATOR).await.unwrap(), "builder"),

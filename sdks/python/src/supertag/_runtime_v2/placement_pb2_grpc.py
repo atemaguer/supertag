@@ -378,7 +378,8 @@ class UsersServicer:
 
     def RemoveUser(self, request, context):
         """Revokes every device, Worker Host, and invite key of the User at once, and moves their
-        personal Tags, the Tags they sponsor, and unfinished Objectives to `transfer_to`. Refused
+        personal Tags, the Tags they sponsor, the Teams they lead, and unfinished Objectives to
+        `transfer_to`. Refused
         while the User owns anything and names no one to take it; a Tag they only sponsor then has
         no Sponsor. Removing a removed User changes nothing.
         """
