@@ -739,7 +739,7 @@ pub(crate) fn write_private(directory: &Path, name: &str, bytes: &[u8]) -> Resul
     written.with_context(|| format!("write local {name}"))
 }
 
-fn sqlite_url(database: &Path) -> Result<String> {
+pub(crate) fn sqlite_url(database: &Path) -> Result<String> {
     let mut url = String::from("sqlite://");
     let path = database
         .to_str()

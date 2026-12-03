@@ -46,6 +46,8 @@ Commands:
   audit             List recorded operator changes, newest first, with actor, action, target, and outcome
   team              Manage Teams and read their Workstream posts
   sign-in           Check that a harness's Worker Host credentials work, and say how to sign in when not
+  export            Write every row of the Control Plane's database to a file, read in one snapshot while it runs
+  import            Load a file that supertag export wrote into an empty database, creating its schema first
   version           Print this CLI's version and the version of the running local services
   update            Install the latest SuperTag release, or the one --version names, and restart the local services on it
   config            Print the resolved supertag.yaml that supertag up runs
@@ -2152,6 +2154,48 @@ Options:
           Service configuration whose env_file supplies credentials; otherwise STATE_DIRECTORY/supertag.yaml when present
   -h, --help
           Print help
+```
+
+## `supertag export`
+
+```text
+Write every row of the Control Plane's database to a file, read in one snapshot while it runs.
+
+Reads SUPERTAG_DATABASE_URL, otherwise the local state directory's database. The file loads into SQLite or PostgreSQL with supertag import, on a release with the same schema version.
+
+Usage: supertag export [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+          File to write, created owner-only. It must not exist
+
+Options:
+      --state-directory <STATE_DIRECTORY>
+          Local state directory whose database to read when SUPERTAG_DATABASE_URL is not set (default: ~/.supertag or SUPERTAG_STATE_DIR)
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+## `supertag import`
+
+```text
+Load a file that supertag export wrote into an empty database, creating its schema first.
+
+Writes SUPERTAG_DATABASE_URL, otherwise a new database in the local state directory, which supertag up then runs. The database must hold no tables.
+
+Usage: supertag import [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+          File that supertag export wrote
+
+Options:
+      --state-directory <STATE_DIRECTORY>
+          Local state directory whose database to create when SUPERTAG_DATABASE_URL is not set (default: ~/.supertag or SUPERTAG_STATE_DIR)
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ## `supertag version`

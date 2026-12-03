@@ -14,6 +14,9 @@ within the pre-1.0 compatibility policy described in
 - `GetServerInfo` and `supertag get server` also say whether the Control Plane is busy and when it
   next has work of its own to start, so a host can suspend an idle one and wake it in time. The
   protocol is 8.5.
+- `supertag export FILE` writes every row of the Control Plane's database to one file while it
+  runs, and `supertag import FILE` loads it into an empty SQLite or PostgreSQL database: a backup
+  and restore, a move to a new machine, or a move from SQLite to PostgreSQL.
 
 ## [0.3.23] - 2026-12-03
 

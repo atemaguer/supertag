@@ -120,9 +120,12 @@ pub const CAPABILITIES: &[&str] = &[
     "work-session-discard",
 ];
 
+/// The schema version this release migrates a database to, and the only one export and import
+/// accept.
+pub const SCHEMA_VERSION: i64 = 135;
+
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
-        const SCHEMA_VERSION: i64 = 135;
         /// `pg_advisory_xact_lock` key that serializes schema checks and migrations.
         const SCHEMA_LOCK: i64 = 0x5375_7065_7254_6167;
         sqlx::any::install_default_drivers();
