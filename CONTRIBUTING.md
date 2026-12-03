@@ -467,6 +467,12 @@ SUPERTAG_DOWNLOAD_URL=file:///tmp/supertag-assets HOME=$(mktemp -d) sh install.s
 
 `scripts/test_install_script.py` runs the installer against fixture archives; CI runs it
 with the other `scripts/` Python tests on every pull request.
+`scripts/test_upgrades.py` checks that every published release from protocol 8 on upgrades to a
+build with its data: each release's local services record a Tag and a Task, then the build's
+`supertag up` migrates their state and must still list them. Run it with
+`SUPERTAG_UPGRADE_BINARY` naming the build, and `SUPERTAG_UPGRADE_FROM=0.3.20,0.3.21` to pick
+releases; the **End to end** workflow runs it on every push to `main`.
+
 `scripts/smoke-installed-supertag.sh PATH_TO_SUPERTAG` starts an installed command's local
 services with a temporary state directory, lists Tags, and stops them.
 
