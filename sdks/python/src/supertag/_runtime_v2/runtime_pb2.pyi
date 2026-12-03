@@ -4112,7 +4112,7 @@ class TeamWakeLimits(_message.Message):
     def __init__(self, mutual_per_task: _Optional[int] = ..., per_tag_per_hour: _Optional[int] = ..., per_objective_per_hour: _Optional[int] = ...) -> None: ...
 
 class Team(_message.Message):
-    __slots__ = ("team_id", "name", "member_tag_ids", "revision", "created_at_ms", "updated_at_ms", "wake_limits")
+    __slots__ = ("team_id", "name", "member_tag_ids", "revision", "created_at_ms", "updated_at_ms", "wake_limits", "halted_at_ms")
     TEAM_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     MEMBER_TAG_IDS_FIELD_NUMBER: _ClassVar[int]
@@ -4120,6 +4120,7 @@ class Team(_message.Message):
     CREATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     UPDATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     WAKE_LIMITS_FIELD_NUMBER: _ClassVar[int]
+    HALTED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     team_id: str
     name: str
     member_tag_ids: _containers.RepeatedScalarFieldContainer[str]
@@ -4127,7 +4128,8 @@ class Team(_message.Message):
     created_at_ms: int
     updated_at_ms: int
     wake_limits: TeamWakeLimits
-    def __init__(self, team_id: _Optional[str] = ..., name: _Optional[str] = ..., member_tag_ids: _Optional[_Iterable[str]] = ..., revision: _Optional[int] = ..., created_at_ms: _Optional[int] = ..., updated_at_ms: _Optional[int] = ..., wake_limits: _Optional[_Union[TeamWakeLimits, _Mapping]] = ...) -> None: ...
+    halted_at_ms: int
+    def __init__(self, team_id: _Optional[str] = ..., name: _Optional[str] = ..., member_tag_ids: _Optional[_Iterable[str]] = ..., revision: _Optional[int] = ..., created_at_ms: _Optional[int] = ..., updated_at_ms: _Optional[int] = ..., wake_limits: _Optional[_Union[TeamWakeLimits, _Mapping]] = ..., halted_at_ms: _Optional[int] = ...) -> None: ...
 
 class CreateTeamRequest(_message.Message):
     __slots__ = ("operation_id", "team_id", "name", "member_tag_ids", "wake_limits")
@@ -4174,20 +4176,22 @@ class TeamMembers(_message.Message):
     def __init__(self, tag_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class UpdateTeamRequest(_message.Message):
-    __slots__ = ("operation_id", "team", "expected_revision", "name", "members", "wake_limits")
+    __slots__ = ("operation_id", "team", "expected_revision", "name", "members", "wake_limits", "halted")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     TEAM_FIELD_NUMBER: _ClassVar[int]
     EXPECTED_REVISION_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     MEMBERS_FIELD_NUMBER: _ClassVar[int]
     WAKE_LIMITS_FIELD_NUMBER: _ClassVar[int]
+    HALTED_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     team: str
     expected_revision: int
     name: str
     members: TeamMembers
     wake_limits: TeamWakeLimits
-    def __init__(self, operation_id: _Optional[str] = ..., team: _Optional[str] = ..., expected_revision: _Optional[int] = ..., name: _Optional[str] = ..., members: _Optional[_Union[TeamMembers, _Mapping]] = ..., wake_limits: _Optional[_Union[TeamWakeLimits, _Mapping]] = ...) -> None: ...
+    halted: bool
+    def __init__(self, operation_id: _Optional[str] = ..., team: _Optional[str] = ..., expected_revision: _Optional[int] = ..., name: _Optional[str] = ..., members: _Optional[_Union[TeamMembers, _Mapping]] = ..., wake_limits: _Optional[_Union[TeamWakeLimits, _Mapping]] = ..., halted: _Optional[bool] = ...) -> None: ...
 
 class DeleteTeamRequest(_message.Message):
     __slots__ = ("operation_id", "team", "dry_run")

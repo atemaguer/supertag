@@ -2072,6 +2072,8 @@ Usage: supertag team [OPTIONS] <COMMAND>
 Commands:
   create  Create a Team from existing Tags
   update  Replace the selected fields of a Team
+  halt    Halt a Team: its Tags start no Task Attempt, their running Attempts stop and run again after resume, and their open Objectives pause
+  resume  Resume a halted Team, unpausing only the Objectives its halt paused
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2131,6 +2133,48 @@ Options:
           The revision you last read. If given, the change is refused when the resource has changed since
       --operation-id <OPERATION_ID>
           Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
+  -h, --help
+          Print help
+```
+
+## `supertag team halt`
+
+```text
+Halt a Team: its Tags start no Task Attempt, their running Attempts stop and run again after resume, and their open Objectives pause
+
+Usage: supertag team halt [OPTIONS] <TEAM>
+
+Arguments:
+  <TEAM>  The Team, by ID or name
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --operation-id <OPERATION_ID>
+          Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag team resume`
+
+```text
+Resume a halted Team, unpausing only the Objectives its halt paused
+
+Usage: supertag team resume [OPTIONS] <TEAM>
+
+Arguments:
+  <TEAM>  The Team, by ID or name
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --operation-id <OPERATION_ID>
+          Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
   -h, --help
           Print help
 ```

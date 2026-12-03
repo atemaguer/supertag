@@ -1084,6 +1084,60 @@ impl Store {
     }
 }
 
+/// Pauses or resumes an open Objective, and says whether that changed it. A closed or already
+/// matching Objective is left as it is. Resuming queues the Objective's next continuation.
+pub(crate) async fn set_paused_in(
+    tx: &mut Transaction<'_, Any>,
+    objective_id: &str,
+    paused: bool,
+    now_ms: i64,
+) -> Result<bool> {
+    let mut record = get_in(tx, objective_id).await?;
+    if record.closed() || record.value.paused_at_ms.is_some() == paused {
+        return Ok(false);
+    }
+    if paused {
+        record.value.paused_at_ms = Some(now_ms);
+        record.limits.paused_at = Some(timestamp(now_ms)?);
+        record.changed(now_ms);
+        save_in(tx, &record).await?;
+        return Ok(true);
+    }
+    let paused_at = record.value.paused_at_ms.take().unwrap_or(now_ms);
+    record.limits.paused_at = None;
+    record.changed(now_ms);
+    // Admission must observe the cleared pause. A valid approval wait owns the next
+    // continuation and must not be displaced by the generic resume turn.
+    save_in(tx, &record).await?;
+    if crate::approvals::resume_wait_in(tx, objective_id, now_ms).await? {
+        return Ok(true);
+    }
+    let counts = sqlx::query("SELECT t.state, COUNT(*) AS total FROM supertag_v2_tasks t JOIN supertag_v2_objective_tasks ot ON ot.task_id=t.task_id WHERE ot.objective_id=$1 GROUP BY t.state").bind(objective_id).fetch_all(&mut **tx).await?;
+    let mut summary = format!(
+        "An operator resumed the Objective after its pause at {}. Recorded Task states at resume:",
+        timestamp(paused_at)?
+    );
+    for count in counts {
+        let state = TaskState::try_from(count.try_get::<i64, _>("state")? as i32)
+            .map_err(|_| refused("stored Task state is invalid"))?;
+        summary.push_str(&format!(
+            " {:?}: {}.",
+            state,
+            count.try_get::<i64, _>("total")?
+        ));
+    }
+    internal_turn_in(
+        tx,
+        &record,
+        &format!("resumed:{paused_at}"),
+        &summary,
+        "resume",
+        now_ms,
+    )
+    .await?;
+    Ok(true)
+}
+
 /// Pause, resume, or cancel inside the caller's transaction. Callers authorize
 /// `principal` and check the operation receipt first.
 pub(crate) async fn objective_action_in(
@@ -1096,55 +1150,16 @@ pub(crate) async fn objective_action_in(
 ) -> Result<Objective> {
     let mut record = get_in(tx, &input.objective_id).await?;
     match action {
-        "pause" => {
+        "pause" | "resume" => {
             if record.closed() {
-                return Err(refused("a closed Objective cannot be paused"));
-            }
-            if record.value.paused_at_ms.is_none() {
-                record.value.paused_at_ms = Some(now_ms);
-                record.limits.paused_at = Some(timestamp(now_ms)?);
-                record.changed(now_ms);
-            }
-        }
-        "resume" => {
-            if record.closed() {
-                return Err(refused("a closed Objective cannot be resumed"));
-            }
-            if let Some(paused_at) = record.value.paused_at_ms.take() {
-                record.limits.paused_at = None;
-                record.changed(now_ms);
-                // Admission must observe the cleared pause. A valid approval
-                // wait owns the next continuation and must not be displaced
-                // by the generic resume turn.
-                save_in(tx, &record).await?;
-                if crate::approvals::resume_wait_in(tx, &input.objective_id, now_ms).await? {
-                    record = get_in(tx, &input.objective_id).await?;
+                return Err(refused(if action == "pause" {
+                    "a closed Objective cannot be paused"
                 } else {
-                    let counts = sqlx::query("SELECT t.state, COUNT(*) AS total FROM supertag_v2_tasks t JOIN supertag_v2_objective_tasks ot ON ot.task_id=t.task_id WHERE ot.objective_id=$1 GROUP BY t.state").bind(&input.objective_id).fetch_all(&mut **tx).await?;
-                    let mut summary = format!(
-                        "An operator resumed the Objective after its pause at {}. Recorded Task states at resume:",
-                        timestamp(paused_at)?
-                    );
-                    for count in counts {
-                        let state = TaskState::try_from(count.try_get::<i64, _>("state")? as i32)
-                            .map_err(|_| refused("stored Task state is invalid"))?;
-                        summary.push_str(&format!(
-                            " {:?}: {}.",
-                            state,
-                            count.try_get::<i64, _>("total")?
-                        ));
-                    }
-                    internal_turn_in(
-                        tx,
-                        &record,
-                        &format!("resumed:{paused_at}"),
-                        &summary,
-                        "resume",
-                        now_ms,
-                    )
-                    .await?;
-                }
+                    "a closed Objective cannot be resumed"
+                }));
             }
+            set_paused_in(tx, &input.objective_id, action == "pause", now_ms).await?;
+            record = get_in(tx, &input.objective_id).await?;
         }
         "cancel" => {
             if record.value.status == ObjectiveStatus::Completed as i32 {

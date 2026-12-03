@@ -124,7 +124,7 @@ pub const CAPABILITIES: &[&str] = &[
 
 /// The schema version this release migrates a database to, and the only one export and import
 /// accept.
-pub const SCHEMA_VERSION: i64 = 136;
+pub const SCHEMA_VERSION: i64 = 137;
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
@@ -388,6 +388,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0134_landing_check_failures.sql"),
                 include_str!("../migrations/sqlite/0135_tag_sponsors.sql"),
                 include_str!("../migrations/sqlite/0136_waiting_claims.sql"),
+                include_str!("../migrations/sqlite/0137_team_halts.sql"),
             ]
         } else {
             [
@@ -529,6 +530,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0134_landing_check_failures.sql"),
                 include_str!("../migrations/postgresql/0135_tag_sponsors.sql"),
                 include_str!("../migrations/postgresql/0136_waiting_claims.sql"),
+                include_str!("../migrations/postgresql/0137_team_halts.sql"),
             ]
         };
         if version < SCHEMA_VERSION {
@@ -1089,6 +1091,11 @@ impl Store {
                 .execute(&mut *transaction)
                 .await?;
         }
+        // Cancelling a Task a halt stopped keeps it cancelled after its Attempt stops.
+        sqlx::query("UPDATE supertag_v2_tasks SET halt_requeue = 0 WHERE task_id = $1")
+            .bind(task_id)
+            .execute(&mut *transaction)
+            .await?;
         let task = task_in(&mut transaction, task_id).await?;
         let now = self.execution_now_ms();
         crate::work_sessions::reports::settle_in(&mut transaction, &task, now).await?;
@@ -1498,6 +1505,9 @@ impl Store {
                 now,
             )
             .await?
+                || crate::teams::halted_team_in(&mut transaction, &task_row(&row)?.tag_id)
+                    .await?
+                    .is_some()
             {
                 // This reservation never authorized native execution. Retire it
                 // immediately so a paused Objective cannot occupy its host until
@@ -1508,7 +1518,7 @@ impl Store {
                     .execute(&mut *transaction).await?;
                 transaction.commit().await?;
                 return Err(StoreError::FailedPrecondition(
-                    "Objective does not allow this Task to start".into(),
+                    "its Objective or Team does not allow this Task to start".into(),
                 ));
             }
             let deadline = crate::objectives::objective_lease_deadline_in(
@@ -1813,6 +1823,8 @@ impl Store {
                 .bind(&input.task_id)
                 .execute(&mut *transaction)
                 .await?;
+            // A Task its Team's halt cancelled runs again after the Team resumes.
+            crate::teams::requeue_halted_in(&mut transaction, now).await?;
         } else if state == TaskState::Uncertain {
             // The host can confirm cleanup after its execution authority expired.
             // The recovery decision remains with the operator.

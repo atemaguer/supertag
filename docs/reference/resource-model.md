@@ -87,7 +87,8 @@ scheduler then chooses a compatible harness and model on one of those hosts. Non
   reaches other Tags only by asking its own Tag's inbox. See
   [Objective coordination](coordination.md#objectives).
 - **Team** is a flat list of member Tags. Members may message one another and share the Team's
-  Workstream, from their inbox and their conversations with people. See
+  Workstream, from their inbox and their conversations with people. An operator may halt a Team,
+  which stops its members' work and pauses their open Objectives until it resumes. See
   [Teams](coordination.md#teams).
 - **Workstream** is a Team's shared record of posts. Every member reads it. A post has no type and
   wakes nobody; every inbox turn of a member opens with the posts it has not seen, the ones that

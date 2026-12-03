@@ -367,6 +367,7 @@ regular sweep.
 - A pause records `pausedAt` and leaves `status` unchanged. While it is set, no turn of any of the
   Objective's Sessions starts: deliveries stay pending rather than failing. Running Task Attempts
   keep their authority and settle normally.
+- [Halting a Team](#teams) pauses its members' open Objectives, and resuming it unpauses them.
 - Resuming clears `pausedAt` and delivers a turn summarizing what changed while the Objective was
   paused. Completed and cancelled Objectives cannot be paused. Both calls are idempotent and
   report `changed`.
@@ -1127,6 +1128,15 @@ inbox Sessions and conversations with people. Objectives name no Team.
   revision, so a revision read before the deletion cannot update the new Team.
 - Membership lets members message one another without a grant, and gives them the Team's
   Workstream.
+- `supertag team halt NAME` halts the Team and `supertag team resume NAME` resumes it;
+  `UpdateTeamRequest.halted` does the same in the `Teams` service. While `Team.halted_at_ms` is
+  set, its members start no Task Attempt: a claimed one is released, and a running one is
+  cancelled, its Task queued again once its Worker Host confirms it stopped. Their
+  queued Tasks wait with the placement requirement `team-halted`. Halting pauses each open
+  Objective its members own and records which; resuming unpauses only those, so an Objective an
+  operator paused separately stays paused. Both are idempotent, raise the revision only when they
+  change the Team, and are audited as `team.update`. Deleting a halted Team resumes it first. A
+  manifest does not declare a halt.
 - A Team manifest's `spec.wakeLimits` overrides the [wake limits](#wake-limits). Declared limits
   replace all three; `Team.wake_limits` shows the overrides, and is absent with the defaults.
 - No coordination tool creates or changes a Team. Teams are operator configuration.

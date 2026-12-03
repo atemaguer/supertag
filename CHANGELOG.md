@@ -18,6 +18,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Added
 
+- `supertag team halt NAME` stops a Team's work: its Tags start no Task Attempt, their running Attempts are cancelled and queued again, and their open Objectives pause. `supertag team resume NAME` undoes it, leaving Objectives you paused yourself paused.
 - An Objective's owner hears when one of its Work Sessions lands, or stops and waits for a person,
   and a blocked Objective works again. Before, a local Workspace's merge told the Control Plane
   nothing, so an owner waiting on it stayed blocked. Landing follow-ups also commit their fix with

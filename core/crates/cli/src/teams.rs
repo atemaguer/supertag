@@ -39,6 +39,22 @@ pub enum TeamCommand {
         #[arg(long)]
         operation_id: Option<String>,
     },
+    /// Halt a Team: its Tags start no Task Attempt, their running Attempts stop and run again after resume, and their open Objectives pause.
+    Halt {
+        /// The Team, by ID or name.
+        team: String,
+        /// Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key.
+        #[arg(long)]
+        operation_id: Option<String>,
+    },
+    /// Resume a halted Team, unpausing only the Objectives its halt paused.
+    Resume {
+        /// The Team, by ID or name.
+        team: String,
+        /// Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key.
+        #[arg(long)]
+        operation_id: Option<String>,
+    },
 }
 
 // Options for `supertag get teams`.
@@ -194,6 +210,7 @@ pub async fn run(connection: Connection, command: TeamCommand) -> Result<()> {
                 expected_revision: expected_revision.unwrap_or_default(),
                 name,
                 members: (!member.is_empty()).then_some(TeamMembers { tag_ids: member }),
+                halted: None,
             };
             let observed = if expected_revision.is_none() {
                 let current = get(&mut client, &token, input.team.clone()).await?;
@@ -217,9 +234,41 @@ pub async fn run(connection: Connection, command: TeamCommand) -> Result<()> {
             };
             team_json(updated.into_inner())
         }
+        TeamCommand::Halt { team, operation_id } => {
+            set_halted(&mut client, &token, team, true, operation(operation_id)).await?
+        }
+        TeamCommand::Resume { team, operation_id } => {
+            set_halted(&mut client, &token, team, false, operation(operation_id)).await?
+        }
     };
     crate::terminal::print_json(&output)?;
     Ok(())
+}
+
+/// Halts or resumes a Team at its current revision, rereading it once if another change landed
+/// in between: a halt does not depend on the Team's other fields.
+async fn set_halted(
+    client: &mut teams_client::TeamsClient<ProtocolChannel>,
+    token: &str,
+    team: String,
+    halted: bool,
+    operation_id: String,
+) -> Result<Value> {
+    let mut retried = false;
+    loop {
+        let current = get(client, token, team.clone()).await?;
+        let input = UpdateTeamRequest {
+            operation_id: operation_id.clone(),
+            team: current.team_id,
+            expected_revision: current.revision,
+            halted: Some(halted),
+            ..Default::default()
+        };
+        match client.update_team(request(input, token)?).await {
+            Err(error) if error.code() == Code::FailedPrecondition && !retried => retried = true,
+            outcome => return Ok(team_json(outcome?.into_inner())),
+        }
+    }
 }
 
 async fn get(
@@ -257,6 +306,7 @@ pub(crate) fn team_json(team: Team) -> Value {
         "revision": team.revision,
         "created_at_ms": team.created_at_ms,
         "updated_at_ms": team.updated_at_ms,
+        "halted_at_ms": team.halted_at_ms,
     })
 }
 
