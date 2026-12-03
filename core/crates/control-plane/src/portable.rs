@@ -458,7 +458,11 @@ macro_rules! flush {
 }
 
 /// Loads an export into the empty database at `url`, creating and migrating it first.
-pub async fn import(url: &str, input: impl BufRead) -> Result<Summary> {
+pub async fn import(
+    url: &str,
+    input: impl BufRead,
+    mut progress: impl FnMut(&str),
+) -> Result<Summary> {
     let mut lines = input.lines();
     let header = read_line(&mut lines)?;
     ensure!(
@@ -483,10 +487,12 @@ pub async fn import(url: &str, input: impl BufRead) -> Result<Summary> {
         "import needs an empty database, and this one already has tables"
     );
     // Creates the schema at this release's version, then lets go of the database.
+    progress("Creating the schema");
     let store = crate::Store::open(url).await?;
     store.pool.close().await;
     drop(store);
 
+    progress("Turning off triggers and foreign keys");
     let mut database = connect(url, false).await?;
     let tables = database.tables().await?;
     // Derived rows are part of the export, so triggers that would write them again stay off,
@@ -609,6 +615,7 @@ pub async fn import(url: &str, input: impl BufRead) -> Result<Summary> {
             .find(|table| table.name == name)
             .with_context(|| format!("this release has no table {name}"))?;
         ensure!(seen.insert(name.to_owned()), "the export repeats {name}");
+        progress(&format!("Loading {name}"));
         let file_columns = item["columns"]
             .as_array()
             .with_context(|| format!("{name} has no columns"))?;
@@ -656,6 +663,7 @@ pub async fn import(url: &str, input: impl BufRead) -> Result<Summary> {
         "the export continues past its last line"
     );
 
+    progress("Restoring triggers and checking foreign keys");
     for sql in &restore {
         database.execute(sql).await?;
     }

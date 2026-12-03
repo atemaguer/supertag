@@ -44,6 +44,12 @@ within the pre-1.0 compatibility policy described in
 - A Task left for a waiting sandboxed lane stays left for it across Control Plane replicas and
   restarts: waiting claims are recorded in the database.
 
+### Fixed
+
+- Worker Hosts polling for landings no longer grow the database without bound: a landing claim
+  that finds nothing keeps no receipt, and the upgrade deletes the ones kept so far (3.9 million
+  rows, 499 MB, on one deployment). `supertag import` also prints each step as it goes.
+
 ## [0.3.23] - 2026-12-03
 
 ### Added

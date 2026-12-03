@@ -566,6 +566,19 @@ async fn branch_contract(url: String) {
             .landing
             .is_none()
     );
+    // Hosts poll for landings: a claim that finds none keeps no receipt, which would pile up.
+    let receipts: i64 = {
+        let mut database = sqlx::AnyConnection::connect(&url).await.unwrap();
+        let count = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM supertag_v2_workspace_landing_operations WHERE principal='host:other-host'",
+        )
+        .fetch_one(&mut database)
+        .await
+        .unwrap();
+        database.close().await.unwrap();
+        count
+    };
+    assert_eq!(receipts, 0);
     let lease = WorkspaceLandingLease {
         landing_id: landing.landing_id.clone(),
         lease_token: claimed.lease_token.clone(),
