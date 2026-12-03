@@ -3449,6 +3449,9 @@ message Team {
   int64 created_at_ms = 6;
   int64 updated_at_ms = 7;
   TeamWakeLimits wake_limits = 8;
+  // When an operator halted the Team; unset while it runs. A halted Team's Tags start no Task
+  // Attempt, and its open Objectives stay paused until it resumes.
+  optional int64 halted_at_ms = 9;
 }
 
 message CreateTeamRequest {
@@ -3490,6 +3493,10 @@ message UpdateTeamRequest {
   reserved "max_concurrency";
   // When present, replaces all three limits.
   TeamWakeLimits wake_limits = 7;
+  // True halts the Team: its Tags start no Task Attempt, their running Attempts are cancelled
+  // and their Tasks queued again, and its open Objectives are paused. False resumes it, and
+  // unpauses only the Objectives the halt paused.
+  optional bool halted = 8;
 }
 
 message DeleteTeamRequest {

@@ -191,7 +191,7 @@ impl Store {
                 .ok_or(StoreError::PermissionDenied)?
                 .try_get("generation")?;
             fence_execution_in(&mut transaction, &id, generation, now).await?;
-            settle_removed_host_in(&mut transaction, &id, generation).await?;
+            settle_removed_host_in(&mut transaction, &id, generation, now).await?;
             sqlx::query("UPDATE supertag_v2_hosts SET generation=$1,revoked_at_ms=$2,removed_at_ms=$2,all_tags=0 WHERE host_id=$3")
                 .bind(next_generation(generation)?).bind(now).bind(&id)
                 .execute(&mut *transaction).await?;
@@ -312,6 +312,7 @@ async fn settle_removed_host_in(
     transaction: &mut Transaction<'_, Any>,
     id: &str,
     generation: i64,
+    now: i64,
 ) -> Result<()> {
     if generation == 0 {
         return Ok(());
@@ -323,7 +324,7 @@ async fn settle_removed_host_in(
     sqlx::query("UPDATE supertag_v2_tasks SET cleanup_pending=0,cleanup_observed=1 WHERE host_principal=$1 AND host_generation=$2 AND state=$3 AND cleanup_pending=1")
         .bind(&principal).bind(generation).bind(TaskState::Cancelled as i64)
         .execute(&mut **transaction).await?;
-    Ok(())
+    crate::teams::requeue_halted_in(transaction, now).await
 }
 
 fn next_generation(generation: i64) -> Result<i64> {

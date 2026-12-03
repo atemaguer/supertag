@@ -264,6 +264,7 @@ impl Store {
             };
             sqlx::query("UPDATE supertag_v2_tasks SET state = $1, cleanup_pending = 0, cleanup_observed = 1 WHERE task_id = $2")
                 .bind(state as i64).bind(&input.task_id).execute(&mut *transaction).await?;
+            crate::teams::requeue_halted_in(&mut transaction, now).await?;
         }
         crate::objectives::objective_sweep_in(&mut transaction, now).await?;
         transaction.commit().await?;
@@ -402,6 +403,7 @@ impl Store {
                 // A cancelled Task keeps its cancellation as its result.
                 .bind(state as i64).bind(not_redelivered.as_deref().map(reclaimed_result)).bind(&attempt.task_id)
                 .execute(&mut *transaction).await?;
+            crate::teams::requeue_halted_in(&mut transaction, now).await?;
         }
         crate::objectives::objective_sweep_in(&mut transaction, now).await?;
         transaction.commit().await?;
@@ -666,6 +668,9 @@ impl ClaimScope {
             && crate::context::task_supported(task, self.contracts())
             && crate::inputs::can_claim_in(transaction, task, accepted_order).await?
             && crate::objectives::objective_task_can_start_in(transaction, task, now).await?
+            && crate::teams::halted_team_in(transaction, &task.tag_id)
+                .await?
+                .is_none()
             && crate::start_rates::can_start_in(transaction, task, now).await?;
         Ok(admitted.then_some(attempt_execution))
     }

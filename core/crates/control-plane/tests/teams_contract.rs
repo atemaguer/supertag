@@ -143,6 +143,7 @@ async fn team_lifecycle(store: &Store) {
         members: Some(TeamMembers {
             tag_ids: vec!["lead".into(), "reviewer".into()],
         }),
+        halted: None,
     };
     let updated = store.update_team(OPERATOR, &update).await.unwrap();
     assert_eq!(updated.name, "Release engineers");

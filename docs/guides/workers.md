@@ -170,7 +170,7 @@ supertag placement explain TASK_ID --gateway team
 ```
 
 `placement explain` says why a queued Task waits: no host may run its Tag, the eligible hosts lack
-a label, or they are busy or draining. `describe task` includes the same explanation.
+a label, they are busy or draining, or the Tag's Team is halted. `describe task` includes the same explanation.
 
 ## Choose a harness
 

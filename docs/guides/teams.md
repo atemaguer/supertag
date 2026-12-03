@@ -41,7 +41,8 @@ supertag get team
 supertag get team service-identity
 ```
 
-`team create` and `get team NAME` print the Team as JSON: its ID, name, members, and revision.
+`team create` and `get team NAME` print the Team as JSON: its ID, name, members, revision, and
+`halted_at_ms` when it is halted.
 `get team` alone lists every Team.
 
 A Team has a name and its members. There is no lead, no hierarchy, and no Objective of its own.
@@ -81,7 +82,29 @@ retirement of the shared keys.
 Each Tag weighs a request against its other work and may push back; no Tag runs another Tag's
 Roles. See [Asking the Tag](../reference/coordination.md#asking-the-tag).
 
-## 4. Delete the Team
+## 4. Halt the Team
+
+Halt a Team to stop all of its work at once, for example when its Tags are working from a wrong
+assumption. Resume it when they may continue:
+
+```sh
+supertag team halt service-identity
+supertag team resume service-identity
+```
+
+While a Team is halted:
+
+- Its Tags start no Task Attempt (one run of a Task). Their queued Tasks wait, and
+  `supertag placement explain TASK_ID` says the Team is halted.
+- Each running Task Attempt of its Tags is cancelled, and its Worker Host stops it. Once the host
+  confirms it stopped, the Task is queued again, so it runs after you resume.
+- Its Tags' open Objectives are paused.
+
+`supertag get team service-identity` shows `halted_at_ms` while the Team is halted. Resuming
+unpauses only the Objectives the halt paused: one you paused yourself stays paused. Both commands
+are idempotent. A Tag in two Teams starts no work while either is halted.
+
+## 5. Delete the Team
 
 ```sh
 supertag delete team service-identity
@@ -89,6 +112,8 @@ supertag delete team service-identity
 
 Verify the deletion with `supertag get team`. Its Workstream posts stay in the Mailboxes of the
 Tags they addressed.
+
+Deleting a halted Team resumes it first, so the Objectives its halt paused are unpaused.
 
 ## Change how often Tags wake each other
 

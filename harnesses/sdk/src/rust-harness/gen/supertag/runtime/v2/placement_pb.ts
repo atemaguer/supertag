@@ -886,7 +886,8 @@ export type TaskPlacementDiagnosis = Message<"supertag.runtime.v2.TaskPlacementD
   /**
    * A scheduling requirement such as labels:macos,gpu. execution-limits,
    * runtime-actions, or context when the Task's harness cannot enforce its
-   * accepted limits or actions, or load its required Skills.
+   * accepted limits or actions, or load its required Skills. team-halted
+   * when a Team the Tag belongs to is halted.
    * Empty when nothing found keeps a bound host from taking the Task.
    *
    * @generated from field: string requirement = 6;

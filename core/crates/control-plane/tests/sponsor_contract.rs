@@ -229,7 +229,10 @@ async fn contract(url: &str) {
     seed_prior_version(url).await;
     let store = Store::open(url).await.unwrap();
     // The migration: a Tag that existed has no Sponsor, and a personal Tag keeps its owner.
-    assert_eq!(store.migrated(), Some((i64::from(PRIOR), 135)));
+    assert_eq!(
+        store.migrated(),
+        Some((i64::from(PRIOR), supertag_control_plane::SCHEMA_VERSION))
+    );
     let legacy = store.get_tag("legacy").await.unwrap();
     assert_eq!((legacy.owner.as_str(), legacy.sponsor.as_str()), ("", ""));
     let personal = store.get_tag("zed").await.unwrap();

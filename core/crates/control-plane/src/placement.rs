@@ -699,11 +699,22 @@ impl Store {
         } else {
             None
         };
+        let halted = if task.state() == TaskState::Queued {
+            crate::teams::halted_team_in(&mut transaction, &task.tag_id).await?
+        } else {
+            None
+        };
         transaction.commit().await?;
         let missing = missing_labels(&required, &carried);
-        let (requirement, summary) = if let Some(holder) =
-            task.waiting_for_holder.as_ref().or(local_holder.as_ref())
-        {
+        let (requirement, summary) = if let Some(team) = halted {
+            (
+                "team-halted".to_owned(),
+                format!(
+                    "Waiting: Team {team} is halted, so Tag {} starts no Task Attempt until an operator resumes it",
+                    task.tag_id
+                ),
+            )
+        } else if let Some(holder) = task.waiting_for_holder.as_ref().or(local_holder.as_ref()) {
             (
                 "workspace-holder".to_owned(),
                 supertag_protocol::waiting_for_holder(holder),

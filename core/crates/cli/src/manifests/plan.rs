@@ -1683,6 +1683,8 @@ impl<'a> Catalog<'a> {
                         expected_revision: prior.revision,
                         name: Some(display),
                         members: Some(TeamMembers { tag_ids: members }),
+                        // A halt is operational state, not part of a Team's definition.
+                        halted: None,
                     }),
                 ))
             }

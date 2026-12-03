@@ -287,7 +287,8 @@ message TaskPlacementDiagnosis {
   repeated string missing_labels = 5;
   // A scheduling requirement such as labels:macos,gpu. execution-limits,
   // runtime-actions, or context when the Task's harness cannot enforce its
-  // accepted limits or actions, or load its required Skills.
+  // accepted limits or actions, or load its required Skills. team-halted
+  // when a Team the Tag belongs to is halted.
   // Empty when nothing found keeps a bound host from taking the Task.
   string requirement = 6;
   // A readable explanation, or empty when requirement is empty.

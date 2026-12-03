@@ -77,6 +77,7 @@ impl Store {
                 revision: revision as u64,
                 created_at_ms: now,
                 updated_at_ms: now,
+                halted_at_ms: None,
             }
         };
         receipt(
@@ -208,9 +209,9 @@ impl Store {
             .as_ref()
             .map(|limits| wake_limits(Some(limits)))
             .transpose()?;
-        if label.is_none() && members.is_none() && wakes.is_none() {
+        if label.is_none() && members.is_none() && wakes.is_none() && input.halted.is_none() {
             return Err(invalid(
-                "set at least one of Team name, members, or wake limits",
+                "set at least one of Team name, members, wake limits, or halted",
             ));
         }
         // A caller may refresh its revision before replaying an update. The
@@ -226,6 +227,7 @@ impl Store {
                 expected_revision: 0,
                 name: label.map(str::to_owned),
                 members: members.clone().map(|tag_ids| TeamMembers { tag_ids }),
+                halted: input.halted,
             },
         );
         let (mut tx, order) = self.write().await?;
@@ -238,7 +240,10 @@ impl Store {
             && members
                 .as_ref()
                 .is_none_or(|members| team.member_tag_ids == *members)
-            && wakes.is_none_or(|wakes| team.wake_limits == wakes);
+            && wakes.is_none_or(|wakes| team.wake_limits == wakes)
+            && input
+                .halted
+                .is_none_or(|halted| team.halted_at_ms.is_some() == halted);
         if input.expected_revision > team.revision
             || (input.expected_revision < team.revision && !satisfied)
         {
@@ -260,6 +265,17 @@ impl Store {
                 team.member_tag_ids = members;
             }
             team.wake_limits = wakes.unwrap_or(team.wake_limits);
+            match input.halted {
+                Some(true) if team.halted_at_ms.is_none() => {
+                    halt_in(&mut tx, &team, now).await?;
+                    team.halted_at_ms = Some(now);
+                }
+                Some(false) if team.halted_at_ms.is_some() => {
+                    resume_in(&mut tx, &team.team_id, now).await?;
+                    team.halted_at_ms = None;
+                }
+                _ => {}
+            }
             team.revision = next_revision(team.revision as i64)? as u64;
             team.updated_at_ms = now;
             let (mutual, per_tag, per_objective) = wake_limit_columns(team.wake_limits);
@@ -316,6 +332,103 @@ impl Store {
     }
 }
 
+/// Halts a Team, with its current members: claimed Attempts of its Tags are released and their
+/// running Attempts cancelled, each Task queued again once its Worker Host confirms the Attempt
+/// stopped, and its Tags' open Objectives are paused, recording which so resuming unpauses only
+/// those.
+async fn halt_in(tx: &mut Transaction<'_, Any>, team: &Team, now: i64) -> Result<()> {
+    sqlx::query("UPDATE supertag_v2_teams SET halted_at_ms=$1 WHERE team_id=$2")
+        .bind(now)
+        .bind(&team.team_id)
+        .execute(&mut **tx)
+        .await?;
+    for tag in &team.member_tag_ids {
+        // A claimed Attempt never started executing, so its reservation simply ends.
+        sqlx::query("UPDATE supertag_v2_tasks SET state=$1, attempt_id=NULL, host_principal=NULL, host_generation=NULL, lease_token=NULL, lease_expires_at_ms=NULL, event_sequence_base=0 WHERE tag_id=$2 AND state=$3")
+            .bind(TaskState::Queued as i64).bind(tag).bind(TaskState::Claimed as i64)
+            .execute(&mut **tx).await?;
+        // A running Attempt is cancelled as CancelTask cancels it: its Worker Host stops it.
+        sqlx::query(
+            "UPDATE supertag_v2_tasks SET state=$1, halt_requeue=1 WHERE tag_id=$2 AND state=$3",
+        )
+        .bind(TaskState::Cancelled as i64)
+        .bind(tag)
+        .bind(TaskState::Running as i64)
+        .execute(&mut **tx)
+        .await?;
+        let objectives: Vec<String> = sqlx::query_scalar(
+            "SELECT objective_id FROM supertag_v2_objectives WHERE owner_tag_id=$1 AND paused_at_ms IS NULL AND status NOT IN ($2,$3) ORDER BY objective_id",
+        )
+        .bind(tag)
+        .bind(ObjectiveStatus::Completed as i64)
+        .bind(ObjectiveStatus::Cancelled as i64)
+        .fetch_all(&mut **tx)
+        .await?;
+        for objective in objectives {
+            if crate::objectives::set_paused_in(tx, &objective, true, now).await? {
+                sqlx::query("INSERT INTO supertag_v2_team_halted_objectives (team_id,objective_id) VALUES ($1,$2)")
+                    .bind(&team.team_id).bind(&objective).execute(&mut **tx).await?;
+            }
+        }
+    }
+    requeue_halted_in(tx, now).await
+}
+
+/// Resumes a halted Team, unpausing the Objectives its halt paused.
+async fn resume_in(tx: &mut Transaction<'_, Any>, team_id: &str, now: i64) -> Result<()> {
+    sqlx::query("UPDATE supertag_v2_teams SET halted_at_ms=NULL WHERE team_id=$1")
+        .bind(team_id)
+        .execute(&mut **tx)
+        .await?;
+    let objectives: Vec<String> = sqlx::query_scalar(
+        "SELECT objective_id FROM supertag_v2_team_halted_objectives WHERE team_id=$1 ORDER BY objective_id",
+    )
+    .bind(team_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    for objective in objectives {
+        crate::objectives::set_paused_in(tx, &objective, false, now).await?;
+    }
+    sqlx::query("DELETE FROM supertag_v2_team_halted_objectives WHERE team_id=$1")
+        .bind(team_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// The name of a halted Team that `tag_id` belongs to, which keeps the Tag from starting a Task
+/// Attempt.
+pub(crate) async fn halted_team_in(
+    tx: &mut Transaction<'_, Any>,
+    tag_id: &str,
+) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT t.name FROM supertag_v2_teams t JOIN supertag_v2_team_members m ON m.team_id=t.team_id WHERE m.tag_id=$1 AND t.halted_at_ms IS NOT NULL ORDER BY t.name LIMIT 1",
+    )
+    .bind(tag_id)
+    .fetch_optional(&mut **tx)
+    .await?)
+}
+
+/// Queues again each Task whose running Attempt a halt cancelled, once its Worker Host has
+/// confirmed the Attempt stopped. Messages the Attempt was given go to its next Attempt.
+pub(crate) async fn requeue_halted_in(tx: &mut Transaction<'_, Any>, now: i64) -> Result<()> {
+    let stopped: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT task_id,attempt_id FROM supertag_v2_tasks WHERE halt_requeue=1 AND state=$1 AND cleanup_pending=0",
+    )
+    .bind(TaskState::Cancelled as i64)
+    .fetch_all(&mut **tx)
+    .await?;
+    for (task_id, attempt_id) in stopped {
+        sqlx::query("UPDATE supertag_v2_tasks SET state=$1, result=NULL, attempt_id=NULL, host_principal=NULL, host_generation=NULL, lease_token=NULL, lease_expires_at_ms=NULL, cleanup_pending=0, cleanup_observed=0, cleanup_failure=NULL, event_sequence_base=0, finish_objective_signal=0, halt_requeue=0 WHERE task_id=$2")
+            .bind(TaskState::Queued as i64).bind(&task_id).execute(&mut **tx).await?;
+        if let Some(attempt_id) = attempt_id {
+            crate::session_inputs::redeliver_in(tx, &task_id, &attempt_id, now).await?;
+        }
+    }
+    Ok(())
+}
+
 /// Deletes a Team. With `expected_revision`, refuses a Team another writer changed.
 pub(crate) async fn delete_team_in(
     tx: &mut Transaction<'_, Any>,
@@ -325,6 +438,10 @@ pub(crate) async fn delete_team_in(
 ) -> Result<()> {
     if expected_revision.is_some_and(|revision| revision != team.revision) {
         return Err(StoreError::Conflict("Team revision changed".into()));
+    }
+    // Resuming first unpauses the Objectives its halt paused, which would otherwise stay paused.
+    if team.halted_at_ms.is_some() {
+        resume_in(tx, &team.team_id, now).await?;
     }
     // Its membership cascades with the definition, while receipts stay audited. Its Workstream channel is archived and kept as a
     // record, as the Mailbox copies of its addressed posts are.
@@ -421,6 +538,7 @@ fn team_row(row: &AnyRow) -> Result<Team> {
         revision: row.try_get::<i64, _>("revision")? as u64,
         created_at_ms: row.try_get("created_at_ms")?,
         updated_at_ms: row.try_get("updated_at_ms")?,
+        halted_at_ms: row.try_get("halted_at_ms")?,
     })
 }
 

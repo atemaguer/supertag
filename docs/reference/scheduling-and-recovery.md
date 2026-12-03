@@ -37,7 +37,8 @@ each host's state: busy, offline, draining, or a slot kept by an uncertain Task 
 `supertag task resolve-attempt` command that frees it. It is `harness` when no eligible host runs
 the Task's harness. A Task waiting for the Session's last delivery reports `workspace-holder` with
 the name of the Worker Host holding it: a local Workspace's Session continues only on that host,
-and a remote Workspace's waits until that host's Worklet has pushed the Session's branch. The desktop app shows this summary under a waiting message.
+and a remote Workspace's waits until that host's Worklet has pushed the Session's branch. It is
+`team-halted` while a [Team](coordination.md#teams) the Task's Tag belongs to is halted. The desktop app shows this summary under a waiting message.
 
 ## Placement by harness and model
 
