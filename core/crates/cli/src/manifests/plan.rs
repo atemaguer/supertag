@@ -1184,6 +1184,8 @@ impl<'a> Catalog<'a> {
                 .transpose()?,
             volume: spec.volume,
             sponsor: spec.sponsor,
+            // A Tag is written before the Teams that list it, so a manifest names no home Team.
+            home_team: None,
         };
         ensure!(
             value.instructions.len() <= 65_536,
@@ -1566,6 +1568,9 @@ impl<'a> Catalog<'a> {
         let declared = [
             spec.name.is_some(),
             spec.members.is_some(),
+            spec.member_users.is_some(),
+            spec.lead.is_some(),
+            spec.parent.is_some(),
             wakes_declared,
             wakes_declared,
             wakes_declared,
@@ -1606,12 +1611,53 @@ impl<'a> Catalog<'a> {
                 .map_or_else(Vec::new, |prior| prior.member_tag_ids.clone())
         });
         references(&mut members, "a Team member")?;
-        ensure!(
-            (1..=100).contains(&members.len()),
-            "a Team needs 1–100 distinct members"
-        );
+        ensure!(members.len() <= 100, "a Team has at most 100 member Tags");
         for member in &members {
             self.require_tag(declarations, member).await?;
+        }
+        let mut users = spec.member_users.unwrap_or_else(|| {
+            prior
+                .as_ref()
+                .map_or_else(Vec::new, |prior| prior.member_users.clone())
+        });
+        users.sort_unstable();
+        users.dedup();
+        ensure!(
+            users.len() <= 100 && users.iter().all(|user| valid_name(user)),
+            "a Team has at most 100 member Users, each named"
+        );
+        let lead = spec
+            .lead
+            .unwrap_or_else(|| prior.as_ref().map_or_else(String::new, |v| v.lead.clone()));
+        match (lead.strip_prefix("user:"), lead.strip_prefix("tag:")) {
+            (Some(user), _) => ensure!(valid_name(user), "invalid Team lead"),
+            (None, Some(tag)) => ensure!(
+                members.iter().any(|member| member == tag),
+                "a Tag that leads a Team is one of its members"
+            ),
+            (None, None) => ensure!(lead.is_empty(), "a Team lead is user:NAME or tag:ID"),
+        }
+        let parent = spec.parent.unwrap_or_else(|| {
+            prior
+                .as_ref()
+                .map_or_else(String::new, |v| v.parent.clone())
+        });
+        if !parent.is_empty() {
+            ensure!(
+                supertag_protocol::valid_resource_id(&parent) && parent != name,
+                "spec.parent is the ID of another Team"
+            );
+            if declarations.resource_id(Kind::Team, &parent).is_none() {
+                lookup(self.teams.get_team(request(
+                    GetTeamRequest {
+                        team: parent.clone(),
+                    },
+                    self.token,
+                )?))
+                .await?
+                .filter(|team| team.team_id == parent)
+                .ok_or_else(|| missing(Kind::Team, &parent))?;
+            }
         }
         for reference in [name, &display] {
             let key = (Kind::Team, reference.into());
@@ -1649,6 +1695,21 @@ impl<'a> Catalog<'a> {
                 list(&members),
             ),
             field(
+                "spec.memberUsers",
+                old.map(|v| list(&v.member_users)),
+                list(&users),
+            ),
+            field(
+                "spec.lead",
+                old.map(|v| v.lead.as_bytes().to_vec()),
+                lead.as_bytes().to_vec(),
+            ),
+            field(
+                "spec.parent",
+                old.map(|v| v.parent.as_bytes().to_vec()),
+                parent.as_bytes().to_vec(),
+            ),
+            field(
                 "spec.wakeLimits.mutualPerTask",
                 old.map(|v| limit(v.wake_limits.and_then(|w| w.mutual_per_task))),
                 limit(wakes.mutual_per_task),
@@ -1672,6 +1733,9 @@ impl<'a> Catalog<'a> {
             Some(prior)
                 if prior.name != display
                     || prior.member_tag_ids != members
+                    || prior.member_users != users
+                    || prior.lead != lead
+                    || prior.parent != parent
                     || (wakes_declared && prior.wake_limits != desired_wakes) =>
             {
                 Some((
@@ -1685,6 +1749,9 @@ impl<'a> Catalog<'a> {
                         members: Some(TeamMembers { tag_ids: members }),
                         // A halt is operational state, not part of a Team's definition.
                         halted: None,
+                        member_users: Some(TeamUsers { names: users }),
+                        lead: Some(lead),
+                        parent: Some(parent),
                     }),
                 ))
             }
@@ -1697,6 +1764,9 @@ impl<'a> Catalog<'a> {
                     team_id: name.into(),
                     name: display,
                     member_tag_ids: members,
+                    member_users: users,
+                    lead,
+                    parent,
                 }),
             )),
         };

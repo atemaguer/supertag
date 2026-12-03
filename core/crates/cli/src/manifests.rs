@@ -181,7 +181,16 @@ struct StartRateSpec {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct TeamSpec {
     name: Option<String>,
+    /// The member Tags, by ID. Omitted keeps the current members.
     members: Option<Vec<String>>,
+    /// The member Users, by name. Omitted keeps the current ones.
+    member_users: Option<Vec<String>>,
+    /// The lead: `user:NAME`, or `tag:ID` for one of the member Tags. Omitted keeps the current
+    /// lead; an empty string removes it.
+    lead: Option<String>,
+    /// The ID of the Team above this one. Omitted keeps the current one; an empty string moves
+    /// the Team to the top.
+    parent: Option<String>,
     /// Declared limits replace all three; an omitted one keeps its default.
     wake_limits: Option<WakeLimitsSpec>,
 }
@@ -551,7 +560,32 @@ fn load(sources: Vec<ProvisionSource>, provision: bool) -> Result<Vec<Manifest>>
     if manifests.is_empty() {
         bail!("no resource manifests found");
     }
-    manifests.sort_by(|a, b| (a.kind, &a.name).cmp(&(b.kind, &b.name)));
+    // A Team is written after the Team it sits under.
+    let parents: std::collections::BTreeMap<String, String> = manifests
+        .iter()
+        .filter_map(|manifest| match &manifest.resource {
+            Resource::Team(TeamSpec {
+                parent: Some(parent),
+                ..
+            }) if !parent.is_empty() => Some((manifest.name.clone(), parent.clone())),
+            _ => None,
+        })
+        .collect();
+    let level = |manifest: &Manifest| {
+        let mut level = 0;
+        let mut team = &manifest.name;
+        // The server refuses a deeper tree, and a cycle.
+        while manifest.kind == Kind::Team
+            && level < 3
+            && let Some(parent) = parents.get(team)
+        {
+            level += 1;
+            team = parent;
+        }
+        level
+    };
+    manifests
+        .sort_by_cached_key(|manifest| (manifest.kind, level(manifest), manifest.name.clone()));
     Ok(manifests)
 }
 

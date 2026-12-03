@@ -476,6 +476,7 @@ async fn put_tag(public: &str, credentials: &Credentials) -> Result<()> {
             start_rate: None,
             volume: None,
             sponsor: None,
+            ..Default::default()
         })?)
         .await?;
     Ok(())

@@ -33,8 +33,9 @@ service Operator {
   rpc ListReplyDeliveries(ListReplyDeliveriesRequest) returns (ListReplyDeliveriesResponse);
   rpc ResolveReply(ResolveReplyRequest) returns (ReplyDelivery);
   // The organization's directory: its people, its active Tags with the person accountable for
-  // each, and its Teams. An operator reads all of it. A User reads themself, the Tags they may
-  // talk to or sponsor, and the Teams made only of Tags they may talk to.
+  // each, and its Teams with their place in the tree. An operator reads all of it. A User reads
+  // themself, the Tags they may talk to or sponsor, the Teams made only of Tags they may talk
+  // to, and the Teams with no member Tags that name them as lead or member.
   rpc GetOrganization(GetOrganizationRequest) returns (Organization);
   // What this Control Plane is: its release, protocol, database schema and kind, and the named
   // capabilities it serves, so a client adapts to what a deployment offers rather than to its
@@ -1878,6 +1879,11 @@ message PutTagRequest {
   // receives its questions. Only an operator sets it. Omitted keeps the current value; empty
   // removes it. Refused for a personal Tag, whose owner is its Sponsor. A new Tag has none.
   optional string sponsor = 7500;
+  // The Tag's home Team, by ID or name: one of the Teams it is a member of. A Tag in one Team
+  // has that Team as its home whether or not it is named. Only an operator sets it. Omitted
+  // keeps the current value; empty removes the name, which leaves a Tag in several Teams with
+  // no home Team.
+  optional string home_team = 7600;
 }
 
 // A cap on how often a Tag's Task Attempts start: at most `starts` in any `per_ms` window. A
@@ -1932,6 +1938,10 @@ message Tag {
   // A shared Tag's Sponsor: the User accountable for it (see PutTagRequest.sponsor). Empty for
   // a personal Tag, whose owner is its Sponsor, and for a Tag only operators answer for.
   string sponsor = 7500;
+  // The ID of the Tag's home Team: its only Team, or the one named among several (see
+  // PutTagRequest.home_team). Empty for a Tag in no Team, and for one in several with none
+  // named. The Tag posts to this Team's Workstream.
+  string home_team = 7600;
 }
 
 message GetOrganizationRequest {}
@@ -1983,15 +1993,42 @@ message OrganizationTag {
   // A personal Tag: the User who owns it, who is its Sponsor.
   string owner = 4;
   // The User accountable for the Tag: its owner if it is personal, else the Sponsor an
-  // operator named. Empty when only operators answer for it.
+  // operator named, else the nearest User who leads its home Team or a Team above it. Empty
+  // when only operators answer for it.
   string sponsor = 5;
   bool lead = 6;
+  // The ID of the Tag's home Team (see Tag.home_team); empty for none.
+  string home_team = 7;
+  // How `sponsor` was found.
+  SponsorSource sponsor_source = 8;
+  // With SPONSOR_SOURCE_TEAM_LEAD, the ID of the Team whose lead the Sponsor is: the Tag's
+  // home Team or a Team above it.
+  string sponsor_team = 9;
+}
+
+// How a Tag's Sponsor was found, in the order the rules apply.
+enum SponsorSource {
+  // No person answers for the Tag: the operators do.
+  SPONSOR_SOURCE_UNSPECIFIED = 0;
+  // The owner of a personal Tag.
+  SPONSOR_SOURCE_OWNER = 1;
+  // The Sponsor an operator named on the Tag.
+  SPONSOR_SOURCE_NAMED = 2;
+  // The User who leads the Tag's home Team, or the nearest Team above it that a User leads.
+  SPONSOR_SOURCE_TEAM_LEAD = 3;
 }
 
 message OrganizationTeam {
   string team_id = 1;
   string name = 2;
   repeated string member_tag_ids = 3;
+  // The ID of the Team above this one; empty for a Team at the top. It may name a Team the
+  // caller does not see.
+  string parent = 4;
+  // The Team's lead, `user:NAME` or `tag:ID`; empty for none.
+  string lead = 5;
+  // The Users who are members, by name.
+  repeated string member_users = 6;
 }
 
 // A working Objective whose owner's last turn left nothing running and asked nothing.
@@ -3452,16 +3489,36 @@ message Team {
   // When an operator halted the Team; unset while it runs. A halted Team's Tags start no Task
   // Attempt, and its open Objectives stay paused until it resumes.
   optional int64 halted_at_ms = 9;
+  // The ID of the Team above this one; empty for a Team at the top. Teams form a tree at most
+  // three levels deep.
+  string parent = 10;
+  // The Team's lead, `user:NAME` or `tag:ID`; empty for none. The lead is a point of
+  // coordination and holds no authority over the other members. A User who leads is the
+  // Sponsor of the member Tags that name no other (see OrganizationTag.sponsor); a Tag that
+  // leads is a member, and never decides an approval.
+  string lead = 11;
+  // The Users who are members, by name. Membership lists a User in the directory and grants
+  // nothing else.
+  repeated string member_users = 12;
 }
 
 message CreateTeamRequest {
   string operation_id = 1;
   string team_id = 2;
   string name = 3;
+  // At most 100 Tags. A Team may have none.
   repeated string member_tag_ids = 4;
   reserved 5;
   reserved "max_concurrency";
   TeamWakeLimits wake_limits = 6;
+  // The Team above this one, by ID or name; empty for a Team at the top. Refused when it would
+  // make the tree deeper than three levels.
+  string parent = 7;
+  // The Team's lead: `user:NAME`, a User who was not removed, or `tag:ID`, one of
+  // `member_tag_ids`. Empty for none.
+  string lead = 8;
+  // At most 100 Users who were not removed, by name.
+  repeated string member_users = 9;
 }
 
 message GetTeamRequest {
@@ -3483,6 +3540,10 @@ message TeamMembers {
   repeated string tag_ids = 1;
 }
 
+message TeamUsers {
+  repeated string names = 1;
+}
+
 message UpdateTeamRequest {
   string operation_id = 1;
   string team = 2;
@@ -3497,6 +3558,13 @@ message UpdateTeamRequest {
   // and their Tasks queued again, and its open Objectives are paused. False resumes it, and
   // unpauses only the Objectives the halt paused.
   optional bool halted = 8;
+  // When present, moves the Team under this one, by ID or name; empty moves it to the top.
+  // Refused when it would make a cycle or a tree deeper than three levels.
+  optional string parent = 9;
+  // When present, names the lead as CreateTeamRequest.lead does; empty removes it.
+  optional string lead = 10;
+  // When present, replaces the member Users.
+  TeamUsers member_users = 11;
 }
 
 message DeleteTeamRequest {

@@ -22,7 +22,7 @@ Terms used on this page (see the [glossary](../reference/glossary.md)):
 - A captured artifact preserves reusable work with its producing Task and **Task Attempt**, one
   execution or retry of that Task.
 - An **Objective** is an outcome a Tag owns, with success criteria, a budget, and a deadline.
-- A **Team** is a flat list of member Tags.
+- A **Team** is a group of member Tags and people.
 - A Team's **Workstream** is its shared record of posts, and a Tag's **Mailbox** is its inbox for
   messages from other Tags. Teams use these resources to coordinate without merging the private
   conversations of their execution systems.

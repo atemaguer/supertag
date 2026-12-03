@@ -102,7 +102,8 @@ async fn access_in(
 /// The SQL form of [`access_in`] for the approval `a` and the principal in `$4`.
 fn access_sql() -> String {
     format!(
-        "(EXISTS (SELECT 1 FROM supertag_v2_tags tag WHERE tag.tag_id=a.tag_id AND ($4='user:'||COALESCE(tag.owner_user,tag.sponsor_user) OR (tag.owner_user IS NOT NULL AND substr(CAST($4 AS TEXT),1,9)='operator:'))) OR (EXISTS (SELECT 1 FROM supertag_v2_tags tag WHERE tag.tag_id=a.tag_id AND tag.owner_user IS NULL) AND EXISTS (SELECT 1 FROM supertag_v2_task_audience audience WHERE audience.task_id=a.task_id AND {})))",
+        "(EXISTS (SELECT 1 FROM supertag_v2_tags tag WHERE tag.tag_id=a.tag_id AND ($4='user:'||{} OR (tag.owner_user IS NOT NULL AND substr(CAST($4 AS TEXT),1,9)='operator:'))) OR (EXISTS (SELECT 1 FROM supertag_v2_tags tag WHERE tag.tag_id=a.tag_id AND tag.owner_user IS NULL) AND EXISTS (SELECT 1 FROM supertag_v2_task_audience audience WHERE audience.task_id=a.task_id AND {})))",
+        crate::tags::SPONSOR_SQL,
         crate::store::sees_owner_sql("audience.owner", "$4")
     )
 }

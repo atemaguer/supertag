@@ -1088,6 +1088,7 @@ async fn exercise_workload(workload: Workload, database: String, label: &str) ->
                 start_rate: None,
                 volume: None,
                 sponsor: None,
+                ..Default::default()
             })?)
             .await?;
     }
@@ -1547,6 +1548,7 @@ async fn exercise_soak(database: String) -> Result<Value> {
                 start_rate: None,
                 volume: None,
                 sponsor: None,
+                ..Default::default()
             })?)
             .await?;
         hosts.push(

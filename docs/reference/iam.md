@@ -103,9 +103,12 @@ its Roles. The result follows three rules, in order:
 
 The approvers of a request are the union of the approvers of the sets that require it.
 A Tag's [Sponsor](resource-model.md#sponsors), the person accountable for it, may also decide
-that Tag's requests, including publication and MCP actions, from any of their devices. A personal
-Tag's owner is its Sponsor, and an operator may name a Sponsor for any other Tag. Operators
-retain their approval access.
+that Tag's requests, including publication and MCP actions, from any of their devices. The
+Sponsor is the first of: a personal Tag's owner; the User an operator named on the Tag; the User
+who leads the Tag's home [Team](coordination.md#teams); the User who leads the nearest Team
+above it. A Team that a Tag leads is passed over, so a Tag that leads a Team decides nothing.
+The Sponsor is read when someone decides, so a new lead or a move in the Team tree changes who
+may decide a pending request at once. Operators retain their approval access.
 
 ### Approvers
 
@@ -116,7 +119,7 @@ retain their approval access.
 | The Tag's Sponsor, never listed | The User accountable for the Tag, for every request of that Tag, whatever `approvers` lists |
 
 A Permission Set that names a Tag (`tag:<id>`) as an approver is refused: approval is a person's
-check on a Tag's work, so no Tag decides one.
+check on a Tag's work, so no Tag decides one. Leading a Team does not change that.
 
 Without `approvers`, any authorized operator decides, and so does the Tag's Sponsor; no other
 User does. Listing operators restricts the operators who decide to them.
@@ -126,7 +129,7 @@ Who sees a request follows who may be asked to decide it:
 | Tag | Who sees its requests |
 | --- | --- |
 | A personal Tag | Its owner and the operators. Other Users do not |
-| A Tag with a named Sponsor | The Sponsor, the operators, and whoever sees the Task that asked |
+| A Tag with a Sponsor, named on it or found through its Teams | The Sponsor, the operators, and whoever sees the Task that asked |
 | A Tag with no Sponsor | The operators, and whoever sees the Task that asked |
 
 A request from a person's private conversation is refused when its `approvers` omit that person

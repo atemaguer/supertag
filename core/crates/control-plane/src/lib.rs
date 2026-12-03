@@ -1210,6 +1210,7 @@ mod tests {
             start_rate: None,
             volume: None,
             sponsor: None,
+            home_team: None,
         };
         assert_eq!(
             cp.put_tag(Request::new(tag.clone()))

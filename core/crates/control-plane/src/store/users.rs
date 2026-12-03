@@ -300,6 +300,25 @@ impl Store {
             .bind(&input.name)
             .execute(&mut *tx)
             .await?;
+        // The Teams they led follow the transfer too, or have no lead; they are a member of none.
+        sqlx::query("UPDATE supertag_v2_teams SET lead_user=$1,revision=revision+1,updated_at_ms=$2 WHERE lead_user=$3")
+            .bind(heir)
+            .bind(now)
+            .bind(&input.name)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE supertag_v2_teams SET revision=revision+1,updated_at_ms=$1 WHERE team_id IN (SELECT team_id FROM supertag_v2_team_users WHERE user_name=$2)")
+            .bind(now)
+            .bind(&input.name)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM supertag_v2_team_users WHERE user_name=$1")
+            .bind(&input.name)
+            .execute(&mut *tx)
+            .await?;
+        // A Tag a Team's lead answered for now answers to the next person up, and the questions
+        // it still waits on go there.
+        crate::tags::follow_sponsors_in(&mut tx, None).await?;
         if let Some(heir) = heir {
             // The questions their Tags still wait on go to whoever took the Tags over.
             sqlx::query("UPDATE supertag_v2_objective_questions SET recipient_user=$1 WHERE recipient_user=$2 AND answer_task_id IS NULL")

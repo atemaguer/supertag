@@ -206,10 +206,17 @@ impl Store {
                 let observed = row
                     .try_get::<Option<i64>, _>("observed_revision")?
                     .map(|value| value as u64);
-                members.push((order(&kind)?, kind, id, observed));
+                // A Team goes before the Team above it, which is deleted only once it has none
+                // under it.
+                let level = if kind == "Team" {
+                    crate::teams::level_in(&mut tx, &id).await?
+                } else {
+                    0
+                };
+                members.push((order(&kind)?, std::cmp::Reverse(level), kind, id, observed));
             }
             members.sort();
-            for (_, kind, id, observed) in members {
+            for (_, _, kind, id, observed) in members {
                 let (action, reason) = match revision(&mut tx, &kind, &id).await? {
                     None => {
                         forget(&mut tx, &kind, &id).await?;

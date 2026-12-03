@@ -3,7 +3,7 @@
 A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Role**
 describes how a Tag works and what it may do. An **Objective** is an outcome owned by a Tag, with a
 budget, a deadline, and a status; it works in **Sessions**, threads of **Tasks** with one Task per
-turn. A **Team** is a flat list of member Tags, and its **Workstream** is the Team's shared record
+turn. A **Team** is a group of member Tags and people, and its **Workstream** is the Team's shared record
 of posts. A **Worker Host** is a machine or sandbox that runs work. See the
 [glossary](../reference/glossary.md) for other terms.
 

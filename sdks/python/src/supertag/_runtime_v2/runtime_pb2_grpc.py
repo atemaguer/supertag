@@ -269,8 +269,9 @@ class OperatorServicer:
 
     def GetOrganization(self, request, context):
         """The organization's directory: its people, its active Tags with the person accountable for
-        each, and its Teams. An operator reads all of it. A User reads themself, the Tags they may
-        talk to or sponsor, and the Teams made only of Tags they may talk to.
+        each, and its Teams with their place in the tree. An operator reads all of it. A User reads
+        themself, the Tags they may talk to or sponsor, the Teams made only of Tags they may talk
+        to, and the Teams with no member Tags that name them as lead or member.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

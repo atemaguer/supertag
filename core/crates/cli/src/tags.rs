@@ -115,6 +115,23 @@ pub struct PutArgs {
     /// is its Sponsor. Omit to keep it as it is; a new Tag has none.
     #[arg(long, value_name = "USER", value_parser = parse_sponsor)]
     sponsor: Option<String>,
+    /// The Tag's home Team, by ID or name: the one of its Teams whose Workstream it posts to and
+    /// whose lead answers for it. A Tag in one Team needs none named. none removes the name.
+    /// Omit to keep it as it is.
+    #[arg(long, value_name = "TEAM", value_parser = parse_home_team)]
+    home_team: Option<String>,
+}
+
+/// A Team's ID or name, or `none`, which removes the Tag's named home Team.
+fn parse_home_team(value: &str) -> Result<String, String> {
+    let value = value.trim();
+    if value.eq_ignore_ascii_case("none") {
+        return Ok(String::new());
+    }
+    if value.is_empty() {
+        return Err("name a Team, or none".into());
+    }
+    Ok(value.to_owned())
 }
 
 /// A User's name, or `none`, which removes the Tag's Sponsor.
@@ -236,6 +253,7 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                 start_rate,
                 volume,
                 sponsor,
+                home_team,
             } = *args;
             let mounts = workspace_mounts
                 .as_deref()
@@ -295,6 +313,7 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                         start_rate,
                         volume,
                         sponsor,
+                        home_team,
                     },
                     &token,
                 )?)
@@ -311,6 +330,7 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                 "start_rate": tag.start_rate.as_ref().map(start_rate_text),
                 "volume": (!tag.volume.is_empty()).then_some(&tag.volume),
                 "sponsor": (!tag.sponsor.is_empty()).then_some(&tag.sponsor),
+                "home_team": (!tag.home_team.is_empty()).then_some(&tag.home_team),
             })
         }
         TagCommand::Retire { tag_id, dry_run } => {
