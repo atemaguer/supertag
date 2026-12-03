@@ -18,6 +18,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Added
 
+- `supertag status` lists each Tag with its Workspace and, on this machine, the folder; `supertag get tag` and `describe tag` show the folder too. `supertag message` says on standard error where the Tag works when you send from another git repository than its Workspace (#22).
 - A host of a remote Control Plane can name an `operator-token` secret in `supertag.yaml`; with it,
   `supertag up` merges, checks, and pushes the host's Sessions as its Workspaces' `land` says, as it
   does beside a local Control Plane. Before, a remote host's merge or push was silently skipped.
