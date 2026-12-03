@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.21] - 2026-12-03
+
 ### Added
 
 - A Tag can have a Sponsor, the person accountable for it: `supertag tag put --sponsor NAME` or
@@ -2113,7 +2115,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.20...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.21...HEAD
+[0.3.21]: https://github.com/atemaguer/supertag/compare/v0.3.20...v0.3.21
 [0.3.20]: https://github.com/atemaguer/supertag/compare/v0.3.19...v0.3.20
 [0.3.19]: https://github.com/atemaguer/supertag/compare/v0.3.18...v0.3.19
 [0.3.18]: https://github.com/atemaguer/supertag/compare/v0.3.17...v0.3.18
