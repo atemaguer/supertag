@@ -67,7 +67,7 @@ Commands:
   schedule          Wake a Tag later in your conversation with it, or pause and resume a Schedule
   input             Resolve a message whose delivery to a running Task is uncertain
   test              Check operator settings by sending a sample
-  spend             Report recorded spend by Objective, Tag, or day
+  spend             Report recorded spend by Objective, Tag, day, or Team
   metrics           Read an operational snapshot: resource and Task counts, usage, Worker Host capacity, Mailbox and reply backlogs, and how Tags' memory is used on this machine's Worker Hosts
   get               Read one resource by kind and ID, or list a kind, as JSON
   describe          Describe one resource in readable text
@@ -3659,7 +3659,7 @@ Options:
 ## `supertag spend`
 
 ```text
-Report recorded spend by Objective, Tag, or day
+Report recorded spend by Objective, Tag, day, or Team
 
 Usage: supertag spend [OPTIONS]
 
@@ -3669,7 +3669,7 @@ Options:
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --by <BY>
-          Group Attempts by Objective (default), Tag, or UTC day claimed [default: objective] [possible values: objective, tag, day]
+          Group Attempts by Objective (default), Tag, UTC day claimed, or the Tag's home Team as membership stands now [default: objective] [possible values: objective, tag, day, team]
       --since <SINCE>
           Only Attempts claimed at or after this RFC 3339 time
       --output <OUTPUT>

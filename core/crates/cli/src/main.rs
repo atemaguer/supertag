@@ -624,7 +624,7 @@ enum Command {
         #[command(subcommand)]
         command: notifications::TestCommand,
     },
-    /// Report recorded spend by Objective, Tag, or day.
+    /// Report recorded spend by Objective, Tag, day, or Team.
     Spend {
         #[command(flatten)]
         connection: Connection,

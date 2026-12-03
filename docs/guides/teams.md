@@ -105,6 +105,9 @@ supertag tag put verification --instructions "Verify each rollout wave." --home-
 `tag put` writes the whole Tag, so pass its other settings as you normally do. A Tag in one Team
 needs no home Team named.
 
+`supertag spend --by team` reports recorded spend down the same tree. Each Tag's spend counts
+toward its home Team, and a Team's line also totals the Teams under it.
+
 ## 4. Give an Objective to a member
 
 An Objective names no Team. Its owner Tag works on it in its own work Sessions, and asks its own

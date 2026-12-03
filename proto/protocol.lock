@@ -1,4 +1,4 @@
 # The SuperTag wire protocol version, MAJOR.MINOR, and a digest of proto/ (comments and layout aside).
 # core/crates/protocol/tests/protocol_lock.rs fails when they drift. See AGENTS.md, "Changing proto/".
 protocol 8.5
-sha256 ea119e5c38a8f092f7d484aa84e38054a27b12e2b53953d8879021abb8610318
+sha256 fa94bcf35ea447e5bae35f90e73a78a8eb8d4938a8c69c8f9cc298b99545c954

@@ -732,6 +732,27 @@ async fn exercise(database_url: &str) -> Result<()> {
     assert_eq!(by_tag["groups"][0]["name"], "Builder");
     assert_eq!(by_tag["groups"][0]["attempts"], 3);
     assert_eq!(by_tag["groups"][0]["reported_tokens"], 360);
+    // The Tag is in no Team, so all its spend is under the group for Tags with no home Team.
+    let by_team = json_of(
+        &home,
+        &[
+            "--gateway",
+            "local",
+            "spend",
+            "--by",
+            "team",
+            "--output",
+            "json",
+        ],
+        None,
+    )
+    .await?;
+    assert_eq!(by_team["by"], "team");
+    assert_eq!(by_team["groups"].as_array().map(Vec::len), Some(1));
+    assert_eq!(by_team["groups"][0]["key"], "no-home-team");
+    assert_eq!(by_team["groups"][0]["parent"], Value::Null);
+    assert_eq!(by_team["groups"][0]["rolled_up"]["attempts"], 3);
+    assert_eq!(by_team["groups"][0]["rolled_up"]["reported_tokens"], 360);
     let by_day = json_of(
         &home,
         &[

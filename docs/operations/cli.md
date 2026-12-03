@@ -378,11 +378,28 @@ local Workspace, or pushes it to a remote Workspace's git server, where you `git
 
 ```sh
 supertag spend --by tag
+supertag spend --by team
 supertag audit --since 2026-11-01
 ```
 
-`spend` reports recorded spend by Objective, Tag, or day. `audit` lists operator changes, newest
-first, with who made them.
+`spend` reports recorded spend by Objective, Tag, day, or Team. `audit` lists operator changes,
+newest first, with who made them.
+
+`--by team` prints the Team tree, as `supertag get org` does. A Tag's spend counts toward its
+[home Team](../reference/coordination.md#the-home-team). Each line shows the spend of the Tags
+whose home is that Team, and a Team with spend under it also shows the total with the Teams
+under it:
+
+```text
+Engineering (eng) | 1 Attempt(s) | cost $1.00 | tokens 1200 | with the Teams under it: 3 Attempt(s) | cost $7.00 | tokens 9400
+  Platform (platform) | 2 Attempt(s) | cost $6.00 | tokens 8200
+no-home-team | 1 Attempt(s) | cost $0.50 | tokens 700
+```
+
+`no-home-team` holds the Tags with no home Team, so the lines at the left edge add up to all
+recorded spend. A Team with no spend in it or under it has no line. The report uses the home
+Team each Tag has now, not the one it had when the work ran. `--output json` gives each Team's
+`parent` and its `rolled_up` totals.
 
 ## Join a teammate's Control Plane
 
