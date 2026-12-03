@@ -9,10 +9,20 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- `Operator.GetServerInfo` and `supertag get server` report a Control Plane's release, protocol,
+  database schema and kind, and named capabilities, so clients adapt to what a deployment
+  offers. The protocol is 8.4.
+
 ## [0.3.22] - 2026-12-03
 
 ### Fixed
 
+- A long-lived conversation or Objective whose only delivery changed nothing failed each Task
+  with "approved continuation belongs to another workspace" once its branch moved, since 0.3.22
+  re-reads the branch for such Sessions. That empty delivery is no longer offered as a
+  continuation.
 - The Claude Code and Cursor adapters give the harness's process tree 30 seconds to stop instead
   of 5, and the process listing they check it with 15 instead of 5. On a loaded machine, with the
   builds and tests a turn started, a turn that was ending failed with "could not complete its
@@ -55,8 +65,8 @@ within the pre-1.0 compatibility policy described in
   remote's about once a minute, not only before a merge, so new Sessions start from what others
   pushed.
 - A Worker Host keeps a finished Task's checkout for its Session's next Task only while the disk has
-  at least 40 GiB free; below that it keeps none and lets go of those it kept, which, with their
-  build outputs, had filled a disk.
+  at least 40 GiB free, or a tenth of a smaller disk; below that it keeps none and lets go of those
+  it kept, which, with their build outputs, had filled a disk.
 - A merge whose follow-up Task failed, such as when the provider's usage limit was reached, no
   longer strands the Session's work: the merge runs again with a new follow-up, and waits for a
   person after three failed follow-ups.

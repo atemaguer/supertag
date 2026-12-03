@@ -2351,6 +2351,24 @@ class GetOrganizationRequest(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
+class GetServerInfoRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class ServerInfo(_message.Message):
+    __slots__ = ("release", "protocol", "schema_version", "database", "capabilities")
+    RELEASE_FIELD_NUMBER: _ClassVar[int]
+    PROTOCOL_FIELD_NUMBER: _ClassVar[int]
+    SCHEMA_VERSION_FIELD_NUMBER: _ClassVar[int]
+    DATABASE_FIELD_NUMBER: _ClassVar[int]
+    CAPABILITIES_FIELD_NUMBER: _ClassVar[int]
+    release: str
+    protocol: str
+    schema_version: int
+    database: str
+    capabilities: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, release: _Optional[str] = ..., protocol: _Optional[str] = ..., schema_version: _Optional[int] = ..., database: _Optional[str] = ..., capabilities: _Optional[_Iterable[str]] = ...) -> None: ...
+
 class Organization(_message.Message):
     __slots__ = ("users", "tags", "teams", "truncated")
     USERS_FIELD_NUMBER: _ClassVar[int]

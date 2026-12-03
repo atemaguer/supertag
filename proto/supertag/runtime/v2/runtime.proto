@@ -36,6 +36,10 @@ service Operator {
   // each, and its Teams. An operator reads all of it. A User reads themself, the Tags they may
   // talk to or sponsor, and the Teams made only of Tags they may talk to.
   rpc GetOrganization(GetOrganizationRequest) returns (Organization);
+  // What this Control Plane is: its release, protocol, database schema and kind, and the named
+  // capabilities it serves, so a client adapts to what a deployment offers rather than to its
+  // address. Any caller may read it.
+  rpc GetServerInfo(GetServerInfoRequest) returns (ServerInfo);
 }
 
 // An operator or client has one conversation with each Tag it may talk to, and reads and sends
@@ -1931,6 +1935,21 @@ message Tag {
 }
 
 message GetOrganizationRequest {}
+
+message GetServerInfoRequest {}
+
+message ServerInfo {
+  // The SuperTag release, such as `0.3.22`.
+  string release = 1;
+  // The protocol version it speaks, `MAJOR.MINOR`.
+  string protocol = 2;
+  // The database schema version its store runs.
+  uint32 schema_version = 3;
+  // `sqlite` or `postgresql`.
+  string database = 4;
+  // Named capabilities, in name order. A client checks for a name before it offers what needs it.
+  repeated string capabilities = 5;
+}
 
 // The organization as one directory. Every list is in ID or name order.
 message Organization {

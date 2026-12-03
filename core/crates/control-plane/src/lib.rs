@@ -75,7 +75,7 @@ pub use policy::{
     normalize_manifest_role, normalize_tag_execution,
 };
 pub use remote_workspaces::validate_manifest_workspace;
-pub use store::{AttemptAccess, AttemptCall, HostAuthority, Role, Store, StoreError};
+pub use store::{AttemptAccess, AttemptCall, CAPABILITIES, HostAuthority, Role, Store, StoreError};
 pub use surface_policy::{validate_manifest_account, validate_manifest_location};
 pub use watch::OperatorWatch;
 pub use workspace_landings::{GIT_DELIVERY_PRINCIPAL, LandingClaimer};
@@ -473,6 +473,14 @@ impl operator_server::Operator for ControlPlane {
     ) -> Result<Response<Organization>, Status> {
         let principal = self.actor(&request)?;
         Ok(Response::new(self.store.organization(&principal).await?))
+    }
+
+    async fn get_server_info(
+        &self,
+        request: Request<GetServerInfoRequest>,
+    ) -> Result<Response<ServerInfo>, Status> {
+        self.actor(&request)?;
+        Ok(Response::new(self.store.server_info().await?))
     }
 
     async fn submit_task(

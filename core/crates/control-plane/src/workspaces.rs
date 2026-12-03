@@ -416,7 +416,17 @@ pub(crate) async fn continuation_in(
         .bind(task.try_get::<String,_>("tag_id")?)
         .bind(task.try_get::<String,_>("session_id")?)
         .fetch_optional(&mut **tx).await?;
-    bytes.map(decode_delivery).transpose()
+    let Some(delivery) = bytes.map(decode_delivery).transpose()? else {
+        return Ok(None);
+    };
+    // A delivery that changed nothing holds no work to continue. A Session that has delivered
+    // none follows its branch anew for each Task (see `bind_session_ref_in`), so such a delivery
+    // from an older commit of the branch is no starting point: the Task starts from its own.
+    let base: String = task.try_get("workspace_base_commit")?;
+    if delivery.head_commit == delivery.base_commit && delivery.base_commit != base {
+        return Ok(None);
+    }
+    Ok(Some(delivery))
 }
 
 /// The stored form of a Workspace's followed branch: absent when it pins a commit.

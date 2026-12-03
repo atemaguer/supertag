@@ -137,6 +137,11 @@ class OperatorStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetOrganizationRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Organization.FromString,
                 _registered_method=True)
+        self.GetServerInfo = channel.unary_unary(
+                '/supertag.runtime.v2.Operator/GetServerInfo',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetServerInfoRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ServerInfo.FromString,
+                _registered_method=True)
 
 
 class OperatorServicer:
@@ -271,6 +276,15 @@ class OperatorServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetServerInfo(self, request, context):
+        """What this Control Plane is: its release, protocol, database schema and kind, and the named
+        capabilities it serves, so a client adapts to what a deployment offers rather than to its
+        address. Any caller may read it.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_OperatorServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -373,6 +387,11 @@ def add_OperatorServicer_to_server(servicer, server):
                     servicer.GetOrganization,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetOrganizationRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Organization.SerializeToString,
+            ),
+            'GetServerInfo': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetServerInfo,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetServerInfoRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ServerInfo.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -918,6 +937,33 @@ class Operator:
             '/supertag.runtime.v2.Operator/GetOrganization',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetOrganizationRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.Organization.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetServerInfo(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Operator/GetServerInfo',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetServerInfoRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ServerInfo.FromString,
             options,
             channel_credentials,
             insecure,

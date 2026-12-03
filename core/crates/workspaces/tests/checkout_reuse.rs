@@ -49,6 +49,10 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        // These tests keep checkouts whatever this machine's free space.
+        // SAFETY: every test sets the same value, and nothing in them reads the environment
+        // concurrently except to read this one.
+        unsafe { std::env::set_var("SUPERTAG_TEST_PARK_MIN_FREE_BYTES", "0") };
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("source");
         fs::create_dir(&source).unwrap();

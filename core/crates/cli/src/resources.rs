@@ -13,7 +13,7 @@ use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::Value;
 use supertag_protocol::v2::objective_overviews_client::ObjectiveOverviewsClient;
-use supertag_protocol::v2::{GetObjectiveOverviewRequest, PrincipalRole};
+use supertag_protocol::v2::{GetObjectiveOverviewRequest, GetServerInfoRequest, PrincipalRole};
 use supertag_protocol::v2::{
     operator_client::OperatorClient, policy_catalog_client::PolicyCatalogClient,
 };
@@ -572,6 +572,9 @@ pub enum GetCommand {
         #[command(flatten)]
         get: organization::GetArgs,
     },
+    /// Print what the Control Plane is: its release, protocol, database schema and kind, and the
+    /// named capabilities it serves.
+    Server,
 }
 
 /// `supertag delete KIND ID`.
@@ -793,6 +796,22 @@ pub async fn get(connection: Connection, command: GetCommand) -> Result<()> {
             return print(memories::fetch(connection, id)).await;
         }
         GetCommand::Org { get } => return organization::get(connection, get).await,
+        GetCommand::Server => {
+            let (channel, token) = connect_operator(connection).await?;
+            let info = OperatorClient::new(channel)
+                .max_decoding_message_size(MAX_MESSAGE_BYTES)
+                .get_server_info(request(GetServerInfoRequest {}, &token)?)
+                .await?
+                .into_inner();
+            crate::terminal::print_json(&serde_json::json!({
+                "release": info.release,
+                "protocol": info.protocol,
+                "schema_version": info.schema_version,
+                "database": info.database,
+                "capabilities": info.capabilities,
+            }))?;
+            return Ok(());
+        }
         GetCommand::Memory { id: None, list } => {
             return print(memories::list(connection, list)).await;
         }

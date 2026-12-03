@@ -101,7 +101,7 @@ name in `supertag audit`.
 
 | Service | For |
 | --- | --- |
-| `Operator` | Tags, Tasks, Worker Hosts, Auth Keys, Task events and usage, reply deliveries, and recovery decisions |
+| `Operator` | Tags, Tasks, Worker Hosts, Auth Keys, Task events and usage, reply deliveries, recovery decisions, the organization directory, and server information |
 | `Conversations` | Your conversation with each Tag: its messages, sending one, following it as it changes, and how far you have read |
 | `OperatorEvents` | `Watch`: change notices with a resume token |
 | `Objectives` | Create an Objective, read and list them, change limits, pause, resume, cancel, review, and complete |
@@ -126,6 +126,20 @@ name in `supertag audit`.
 | `Spend`, `Metrics` | Spend reports and an operational snapshot |
 
 The other services in the package serve Worklets, Gateways, and harness adapters.
+
+## Server information
+
+`Operator.GetServerInfo` says what a Control Plane is, to any caller: its `release`, the
+`protocol` it speaks, its database `schema_version` and `database` (`sqlite` or `postgresql`),
+and its named `capabilities`. A client checks for a capability before it offers what needs it,
+rather than guessing from a deployment's address or release. `supertag get server` prints it.
+
+| Capability | The Control Plane serves |
+| --- | --- |
+| `organization-directory` | `Operator.GetOrganization` |
+| `report-turn-close` | A report turn closing the Work Session it reports |
+| `tag-sponsors` | A Sponsor on shared Tags |
+| `work-session-discard` | Closing a Work Session without landing it |
 
 ## Call it from your application
 

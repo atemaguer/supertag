@@ -270,12 +270,12 @@ fn background_up_runs_until_down_and_reports_through_ps_logs_status_and_version(
     assert_eq!(version["cli"], env!("CARGO_PKG_VERSION"));
     assert_eq!(version["local_services"]["running"], true);
     assert_eq!(version["local_services"]["matches_cli"], true);
-    assert_eq!(version["protocol"], "8.3");
+    assert_eq!(version["protocol"], "8.4");
     let text = machine.ok(&["version"])?;
     let cli = env!("CARGO_PKG_VERSION");
     assert!(
         text.starts_with(&format!(
-            "supertag {cli} (protocol 8.3)\nLocal services: {cli} (protocol 8.3), process "
+            "supertag {cli} (protocol 8.4)\nLocal services: {cli} (protocol 8.4), process "
         )),
         "{text}"
     );
@@ -617,7 +617,7 @@ fn restart_unless_stopped_installs_a_launchd_unit_that_down_stops_and_removes() 
     let version = env!("CARGO_PKG_VERSION");
     assert!(
         upgraded.contains(&format!(
-            "Restarted SuperTag: {version} (protocol 2) → {version} (protocol 8.3)."
+            "Restarted SuperTag: {version} (protocol 2) → {version} (protocol 8.4)."
         )) && upgraded.contains("under its service unit"),
         "{upgraded}"
     );
@@ -1575,7 +1575,7 @@ fn down_and_up_replace_services_from_an_older_release() -> Result<()> {
     let down = machine.ok(&["down"])?;
     let version = env!("CARGO_PKG_VERSION");
     assert!(
-        down.contains(&format!("Stopped SuperTag {version} services (protocol 2) without draining through the Control Plane, because this CLI speaks protocol 8.3.")),
+        down.contains(&format!("Stopped SuperTag {version} services (protocol 2) without draining through the Control Plane, because this CLI speaks protocol 8.4.")),
         "{down}"
     );
     ensure!(
@@ -1613,7 +1613,7 @@ fn down_and_up_replace_services_from_an_older_release() -> Result<()> {
         format!("SuperTag {version} runs in"),
         "a different build than this CLI, so it restarts with this one.".to_owned(),
         format!("Stopped SuperTag {version} services (protocol 2) without draining"),
-        format!("Restarted SuperTag: {version} (protocol 2) → {version} (protocol 8.3)."),
+        format!("Restarted SuperTag: {version} (protocol 2) → {version} (protocol 8.4)."),
         "Started SuperTag in the background".to_owned(),
         format!(
             "Migrated the database schema from version {} to {latest}.",

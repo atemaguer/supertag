@@ -110,6 +110,15 @@ pub struct Store {
     pub(crate) time_zone: chrono_tz::Tz,
 }
 
+/// The named capabilities `GetServerInfo` reports, in name order: what clients may rely on
+/// beyond the protocol minor. See "Server information" in docs/reference/control-plane-api.md.
+pub const CAPABILITIES: &[&str] = &[
+    "organization-directory",
+    "report-turn-close",
+    "tag-sponsors",
+    "work-session-discard",
+];
+
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
         const SCHEMA_VERSION: i64 = 135;
@@ -551,6 +560,26 @@ impl Store {
                 (!sqlite).then_some(listen).flatten(),
             ))),
             time_zone: crate::schedules::default_zone(),
+        })
+    }
+
+    /// What this Control Plane is, for `GetServerInfo`.
+    pub async fn server_info(&self) -> Result<supertag_protocol::v2::ServerInfo> {
+        let version: i64 = sqlx::query_scalar("SELECT version FROM supertag_v2_schema")
+            .fetch_one(&self.pool)
+            .await?;
+        let connection = self.pool.acquire().await?;
+        let database = if connection.backend_name().eq_ignore_ascii_case("sqlite") {
+            "sqlite"
+        } else {
+            "postgresql"
+        };
+        Ok(supertag_protocol::v2::ServerInfo {
+            release: supertag_protocol::negotiation::build_version().into(),
+            protocol: supertag_protocol::negotiation::Version::current().to_string(),
+            schema_version: u32::try_from(version).unwrap_or(0),
+            database: database.into(),
+            capabilities: CAPABILITIES.iter().map(|name| (*name).into()).collect(),
         })
     }
 

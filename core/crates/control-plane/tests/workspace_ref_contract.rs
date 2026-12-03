@@ -230,9 +230,88 @@ async fn exercise(url: &str) {
     store.close().await;
 }
 
+/// A Session whose only delivery changed nothing follows the branch to where it moved: its next
+/// Task resolves the new commit and starts from it, with no continuation from the old commit's
+/// empty delivery.
+async fn empty_delivery_follows_the_branch(url: &str) {
+    let store = Store::open(url).await.unwrap();
+    let host = support::register_host(&store, "primary").await;
+    put(&store, following("main")).await.unwrap();
+    let empty = submit(&store, "gamma").await.unwrap();
+    let attempt = start(&store, &host, &empty.task_id).await;
+    store
+        .resolve_workspace_ref(&host, &resolve(&attempt, FIRST))
+        .await
+        .unwrap();
+    let blob = |bytes: &[u8]| BlobReference {
+        sha256: format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(bytes)),
+        byte_length: bytes.len() as u64,
+    };
+    let reference = WorkspaceDeliveryReference {
+        workspace_id: REPOSITORY.into(),
+        delivery_id: format!(
+            "{:x}",
+            <sha2::Sha256 as sha2::Digest>::digest(
+                serde_json::to_vec(&(&attempt.task_id, &attempt.attempt_id)).unwrap()
+            )
+        ),
+        base_commit: FIRST.into(),
+        start_commit: FIRST.into(),
+        head_commit: FIRST.into(),
+        committed: false,
+        changed_files: 0,
+        patch: Some(blob(b"")),
+        bundle: Some(blob(b"fixture bundle")),
+    };
+    let request = WorkspaceDeliveryRequest {
+        attempt: Some(attempt.clone()),
+        delivery: Some(reference.clone()),
+    };
+    store
+        .reserve_workspace_delivery(&host, &request)
+        .await
+        .unwrap();
+    store
+        .commit_workspace_delivery(&host, &request)
+        .await
+        .unwrap();
+    store
+        .finish_task(
+            &host,
+            &FinishTaskRequest {
+                task_id: attempt.task_id.clone(),
+                attempt_id: attempt.attempt_id.clone(),
+                lease_token: attempt.lease_token.clone(),
+                result: "Nothing to change".into(),
+                succeeded: true,
+                workspace_delivery: Some(reference),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let next = submit(&store, "gamma").await.unwrap();
+    assert_eq!(next.workspace, Some(following("main")));
+    let attempt = start(&store, &host, &next.task_id).await;
+    let resolved = store
+        .resolve_workspace_ref(&host, &resolve(&attempt, MOVED))
+        .await
+        .unwrap();
+    assert_eq!(base(&resolved), MOVED);
+    assert_eq!(
+        store
+            .get_workspace_continuation(&host, &attempt)
+            .await
+            .unwrap(),
+        None
+    );
+    store.close().await;
+}
+
 #[tokio::test]
 async fn sqlite_workspace_ref_contract() {
     exercise("sqlite::memory:").await;
+    empty_delivery_follows_the_branch("sqlite::memory:").await;
 }
 
 #[tokio::test]
@@ -253,6 +332,39 @@ async fn postgres_workspace_ref_contract() {
     let result = local
         .run_until(async move {
             tokio::task::spawn_local(async move { exercise(url.as_str()).await }).await
+        })
+        .await;
+    admin
+        .execute(format!("DROP DATABASE {database} WITH (FORCE)").as_str())
+        .await
+        .unwrap();
+    result.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL test server"]
+async fn postgres_empty_delivery_follows_the_branch() {
+    let path = std::env::var_os("SUPERTAG_RUST_TEST_POSTGRES_URL_FILE")
+        .expect("PostgreSQL test URL file required");
+    let admin_url = std::fs::read_to_string(path).unwrap();
+    let database = format!(
+        "supertag_rust_workspace_ref_empty_{}",
+        Uuid::new_v4().simple()
+    );
+    let mut admin = sqlx::PgConnection::connect(admin_url.trim()).await.unwrap();
+    admin
+        .execute(format!("CREATE DATABASE {database}").as_str())
+        .await
+        .unwrap();
+    let mut url = url::Url::parse(admin_url.trim()).unwrap();
+    url.set_path(&database);
+    let local = tokio::task::LocalSet::new();
+    let result = local
+        .run_until(async move {
+            tokio::task::spawn_local(async move {
+                empty_delivery_follows_the_branch(url.as_str()).await
+            })
+            .await
         })
         .await;
     admin

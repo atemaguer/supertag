@@ -3636,6 +3636,7 @@ Commands:
   schedule          Read one Schedule: its next time, recurrence, missed occurrences, and latest turn, or list the Schedules that have not finished [alias: schedules]
   memory            Read one of a Tag's memories, or list them: what its harness keeps itself (such as Claude Code's auto-memory), read from the Worker Hosts on this machine, and what Work Sessions proposed for its daily review. Each is shared or private to one person's conversation [alias: memories]
   org               Print the organization as a tree: the operators, each User with their personal Tag and the Tags they sponsor, the Tags with no Sponsor, and each Team with its member Tags. Each Tag shows its Roles. A User sees themself and the Tags and Teams they may see [alias: orgs]
+  server            Print what the Control Plane is: its release, protocol, database schema and kind, and the named capabilities it serves
   help              Print this message or the help of the given subcommand(s)
 
 Options:
@@ -4443,6 +4444,22 @@ Options:
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --output <OUTPUT>
           Print the tree as text, or one JSON object [default: text] [possible values: text, json]
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag get server`
+
+```text
+Print what the Control Plane is: its release, protocol, database schema and kind, and the named capabilities it serves
+
+Usage: supertag get server [OPTIONS]
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
   -h, --help

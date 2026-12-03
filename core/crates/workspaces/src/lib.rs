@@ -1316,7 +1316,7 @@ impl Workspace {
     /// writing its files again. The checkout's `.git`, which the harness could write, is removed
     /// here; the next Attempt rebuilds it from packs SuperTag kept. At most [`MAX_PARKED`]
     /// Sessions keep one; the oldest is discarded. With less than [`MIN_FREE_FOR_PARKING`] free on
-    /// the disk, none is kept, and those already kept are discarded.
+    /// the disk (or a tenth of a smaller disk), none is kept, and those already kept are discarded.
     pub fn park_checkout(&self, checkout: &Checkout) -> Result<()> {
         if let Err(error) = self.park(checkout) {
             tracing::debug!("checkout was not kept for its Session: {error:#}");
@@ -1332,7 +1332,7 @@ impl Workspace {
             .context("workspace operation is in progress")?;
         // A parked checkout holds its build outputs, often gigabytes: below the floor, keep none,
         // and let go of those already kept. The background purge then frees their space.
-        if free_bytes(&self.inner.root).is_some_and(|free| free < MIN_FREE_FOR_PARKING) {
+        if low_on_disk(&self.inner.root) {
             let parked = self.inner.root.join(PARKED);
             let discarded = self.inner.root.join(DISCARDED);
             if fs::symlink_metadata(&parked).is_ok() {
@@ -1343,10 +1343,7 @@ impl Workspace {
                     discard(&path, &discarded)?;
                 }
             }
-            anyhow::bail!(
-                "the disk has less than {} GiB free",
-                MIN_FREE_FOR_PARKING >> 30
-            );
+            anyhow::bail!("the disk is low on free space");
         }
         let id = identity(&checkout.task_id, &checkout.attempt_id);
         ensure!(
@@ -1552,11 +1549,26 @@ const PARKED: &str = "parked";
 const TRUSTED: &str = "trusted";
 /// How many Sessions keep a checkout in one workspace state directory.
 const MAX_PARKED: usize = 8;
-/// Checkouts are kept for their Sessions only while the disk has this much free.
+/// Checkouts are kept for their Sessions only while the disk has this much free, or a tenth of
+/// its size when that is less, so a small disk still keeps some.
 const MIN_FREE_FOR_PARKING: u64 = 40 << 30;
 
-/// Bytes available to this process on the filesystem holding `path`.
-fn free_bytes(path: &Path) -> Option<u64> {
+/// Whether the disk holding `path` has too little free to keep checkouts.
+/// `SUPERTAG_TEST_PARK_MIN_FREE_BYTES` replaces the floor, for tests on a machine whose free
+/// space they don't control.
+fn low_on_disk(path: &Path) -> bool {
+    let Some((free, total)) = disk_space(path) else {
+        return false;
+    };
+    let floor = std::env::var("SUPERTAG_TEST_PARK_MIN_FREE_BYTES")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or_else(|| MIN_FREE_FOR_PARKING.min(total / 10));
+    free < floor
+}
+
+/// Bytes available to this process, and the size, of the filesystem holding `path`.
+fn disk_space(path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::ffi::OsStrExt;
     let name = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
@@ -1566,9 +1578,12 @@ fn free_bytes(path: &Path) -> Option<u64> {
     }
     // SAFETY: statvfs succeeded, so it initialized `stats`.
     let stats = unsafe { stats.assume_init() };
-    // The two fields' widths differ by platform, so one cast or the other is a no-op.
+    // The fields' widths differ by platform, so some of these casts are no-ops.
     #[allow(clippy::unnecessary_cast)]
-    Some((stats.f_bavail as u64).saturating_mul(stats.f_frsize as u64))
+    Some((
+        (stats.f_bavail as u64).saturating_mul(stats.f_frsize as u64),
+        (stats.f_blocks as u64).saturating_mul(stats.f_frsize as u64),
+    ))
 }
 /// Pack, index and reverse-index files a reused checkout may carry: about 30 reuses.
 const MAX_REUSED_PACK_FILES: usize = 96;
@@ -1997,8 +2012,10 @@ mod tests {
     #[test]
     fn free_space_is_read_from_the_filesystem() {
         let directory = tempfile::tempdir().unwrap();
-        assert!(free_bytes(directory.path()).is_some_and(|free| free > 0));
-        assert_eq!(free_bytes(Path::new("/no/such/directory")), None);
+        assert!(
+            disk_space(directory.path()).is_some_and(|(free, total)| free > 0 && total >= free)
+        );
+        assert_eq!(disk_space(Path::new("/no/such/directory")), None);
     }
 
     #[test]
