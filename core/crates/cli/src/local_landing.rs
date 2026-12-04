@@ -754,8 +754,19 @@ async fn remove_checkout(repository: &Path, scratch: &Path, checkout: &Path) -> 
         remove.args(["worktree", "remove", "--force"]).arg(checkout);
         let _ = run(remove).await?;
     }
-    if scratch.exists() {
-        std::fs::remove_dir_all(scratch)?;
+    // A process the check started may still be writing into the scratch directory as it goes
+    // (os error 66, "Directory not empty"); give it a few seconds before refusing the landing.
+    for attempt in 0.. {
+        match std::fs::remove_dir_all(scratch) {
+            Ok(()) => break,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty && attempt < 10 => {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+            Err(error) => {
+                return Err(error).with_context(|| format!("removing {}", scratch.display()));
+            }
+        }
     }
     let mut prune = git(repository, true);
     prune.args(["worktree", "prune"]);
