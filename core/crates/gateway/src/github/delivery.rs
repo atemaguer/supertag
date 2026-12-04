@@ -1,6 +1,7 @@
 use super::{Connector, DELIVERY_TIMEOUT, valid_id};
 use crate::delivery_journal::{
-    Claim, Entry, Hold, Outcome, claim_call, settle_call, with_claim_lease,
+    Claim, Entry, Hold, Outcome, Refused, claim_call, paced, rate_limited, settle_call,
+    with_claim_lease,
 };
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
@@ -138,7 +139,17 @@ impl Connector {
                     target: target.clone(),
                 })?;
                 supertag_protocol::crash_point("gateway.github-reply", "sending-journaled");
-                let outcome = self.post(reply, &token).await;
+                let outcome = paced(
+                    token,
+                    |token| async move { self.post(reply, &token).await },
+                    || async {
+                        self.authentication
+                            .access_token(&self.http, &self.api_base)
+                            .await
+                            .ok()
+                    },
+                )
+                .await;
                 supertag_protocol::crash_point("gateway.github-reply", "provider-answered");
                 self.journal.save(&Entry::Settle {
                     target: target.clone(),
@@ -155,9 +166,13 @@ impl Connector {
         self.journal.lapsed(target)
     }
 
-    async fn post(&self, reply: &Reply, token: &super::auth::AccessToken) -> Outcome {
+    async fn post(
+        &self,
+        reply: &Reply,
+        token: &super::auth::AccessToken,
+    ) -> Result<Outcome, Refused> {
         let Some(destination) = &reply.destination else {
-            return Outcome::Failed;
+            return Ok(Outcome::Failed);
         };
         let Some(number) = destination
             .thread_id
@@ -165,28 +180,28 @@ impl Connector {
             .and_then(|id| id.parse::<u64>().ok())
             .filter(|id| valid_id(*id))
         else {
-            return Outcome::Failed;
+            return Ok(Outcome::Failed);
         };
         if reply.account_id != self.config.account_id
             || destination.conversation_id != self.config.repository
             || reply.state() != ReplyState::Claimed
             || reply.text.trim().is_empty()
         {
-            return Outcome::Failed;
+            return Ok(Outcome::Failed);
         }
         let issue = match self
             .api_base
             .join(&format!("repos/{}/issues/{number}", self.config.repository))
         {
             Ok(url) => url,
-            Err(_) => return Outcome::Failed,
+            Err(_) => return Ok(Outcome::Failed),
         };
         let target = match self.api_base.join(&format!(
             "repos/{}/issues/{number}/comments",
             self.config.repository
         )) {
             Ok(url) => url,
-            Err(_) => return Outcome::Failed,
+            Err(_) => return Ok(Outcome::Failed),
         };
         let text = limit_text(&reply.text);
         let response = self
@@ -200,19 +215,23 @@ impl Connector {
             .send()
             .await;
         let Ok(mut response) = response else {
-            return Outcome::Uncertain;
+            return Ok(Outcome::Uncertain);
         };
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             self.authentication.invalidate().await;
+            return Err(Refused::Unauthorized);
+        }
+        if let Some(refused) = rate_limited(&response) {
+            return Err(refused);
         }
         if matches!(
             response.status().as_u16(),
-            400 | 401 | 403 | 404 | 405 | 410 | 422 | 429
+            400 | 403 | 404 | 405 | 410 | 422
         ) {
-            return Outcome::Failed;
+            return Ok(Outcome::Failed);
         }
         if response.status() != reqwest::StatusCode::CREATED {
-            return Outcome::Uncertain;
+            return Ok(Outcome::Uncertain);
         }
         let mut bytes = Vec::new();
         loop {
@@ -221,10 +240,10 @@ impl Connector {
                     bytes.extend_from_slice(&chunk)
                 }
                 Ok(None) => break,
-                _ => return Outcome::Uncertain,
+                _ => return Ok(Outcome::Uncertain),
             }
         }
-        provider_outcome(&bytes, issue.as_str())
+        Ok(provider_outcome(&bytes, issue.as_str()))
     }
 }
 

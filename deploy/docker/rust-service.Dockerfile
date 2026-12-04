@@ -1,7 +1,7 @@
 FROM debian:bookworm-slim AS runtime
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates tini \
+    && apt-get install -y --no-install-recommends ca-certificates git openssh-client tini \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 supertag \
     && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /var/lib/supertag supertag \
