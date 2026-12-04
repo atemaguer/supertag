@@ -54,7 +54,6 @@ within the pre-1.0 compatibility policy described in
 - A Gateway deployed beside the Control Plane on Modal or Cloudflare is reachable at the deployment's URL plus `/gateway`: `supertag control-plane --websocket-forward PATH=ADDRESS` passes that path's tunnel connections, unopened, to the Gateway, which serves with the Control Plane's certificate and, when a client CA is set, requires client certificates. `supertag deploy` prints the Gateway's URL.
 - The operator Inbox shows a `team-halt` item for each halted Team, with when it was halted, until
   `supertag team resume NAME` resumes it.
-
 - `supertag-ai/gateway-client` has `spend` and `metrics`, so an operator program reads recorded spend
   and the operational snapshot through a Gateway, as `supertag spend` and `supertag metrics` do.
 - Email is a collaboration surface: a Tag gets its own mailbox, read over IMAP and answered over SMTP, so it needs no public endpoint. Only senders on `allowed-senders` whose mail the mailbox provider authenticated (DMARC pass) reach the Tag; replies are plain text in the same thread, go only to that sender, and say an AI agent wrote them. Set it up with `supertag setup surface email`. See `docs/surfaces/email.md` for what this first version leaves out.
