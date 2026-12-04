@@ -56,7 +56,9 @@ Control Plane runs. See [Run a harness in a sandbox](workers.md#run-a-harness-in
 - The `supertag` CLI. See [Install SuperTag](../operations/install.md).
 - The Modal CLI at the version in [`requirements.txt`](../../deploy/modal/requirements.txt),
   signed in to your workspace with `modal setup`.
-- A PostgreSQL database reachable from Modal with TLS.
+- A PostgreSQL database reachable from Modal with TLS. Set `modal.region` to the region nearest it,
+  such as `us-east` for a database in AWS us-east-1: unpinned, Modal may run the container on
+  another continent, and every write waits on those round trips.
 
 You build no image and issue no certificate: deploy runs the release's published image and issues
 the certificate itself.

@@ -93,10 +93,11 @@ Worker Host then needs the new CA file.
 | `modal.label` | The app's name | The web endpoint's label: the endpoint is `https://WORKSPACE--LABEL.modal.run` |
 | `modal.workspace` | The workspace the Modal CLI is signed in to | The Modal workspace to deploy to. Deploy refuses when the Modal CLI is signed in to another |
 | `modal.environment` | The workspace's default | A Modal environment. The endpoint's host then also carries its name |
+| `modal.region` | Anywhere Modal chooses | The [Modal region](https://modal.com/docs/guide/region-selection) the container runs in, such as `us-east`. Set it near the database: every write holds the Control Plane's write lock across its database round trips, so a container on another continent slows every write. Modal charges more for a pinned region |
 | `modal.registry-secret` | None | A Modal secret with `REGISTRY_USERNAME` and `REGISTRY_PASSWORD`, to pull `image` from a private registry |
 
-`app`, `label`, `workspace`, and `environment` are each 1 to 40 lowercase letters, digits, and
-hyphens.
+`app`, `label`, `workspace`, `environment`, and `region` are each 1 to 40 lowercase letters,
+digits, and hyphens.
 
 ## Secrets
 

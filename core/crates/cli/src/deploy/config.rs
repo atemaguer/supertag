@@ -95,6 +95,9 @@ pub(crate) struct Modal {
     pub workspace: Option<String>,
     /// The Modal environment, when not the workspace's default.
     pub environment: Option<String>,
+    /// The Modal region the container runs in, such as `us-east`, so it sits near its database.
+    /// Without it Modal places it anywhere, and every database round trip may cross an ocean.
+    pub region: Option<String>,
     /// A Modal secret with REGISTRY_USERNAME and REGISTRY_PASSWORD, for a private image.
     pub registry_secret: Option<String>,
 }

@@ -9,6 +9,12 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- `modal.region` in `supertag-deploy.yaml` pins the Modal container to a region, such as `us-east`,
+  near its database. Unpinned, Modal ran the dogfood's Control Plane in the UK, 78 ms from its
+  database in us-east-1, and every write held the write lock for seconds.
+
 ## [0.3.27] - 2026-12-04
 
 ### Added

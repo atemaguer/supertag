@@ -48,6 +48,7 @@ pub(crate) struct Modal {
     label: String,
     workspace: Option<String>,
     environment: Option<String>,
+    region: Option<String>,
     registry_secret: Option<String>,
     /// The workspace the Modal CLI is signed in to, once `prepare` has asked.
     signed_in: OnceCell<Option<String>>,
@@ -64,6 +65,7 @@ impl Modal {
             ("label", Some(&label)),
             ("workspace", settings.workspace.as_ref()),
             ("environment", settings.environment.as_ref()),
+            ("region", settings.region.as_ref()),
         ] {
             if let Some(value) = value {
                 ensure!(
@@ -87,9 +89,22 @@ impl Modal {
             label,
             workspace: settings.workspace.clone(),
             environment: settings.environment.clone(),
+            region: settings.region.clone(),
             registry_secret: settings.registry_secret.clone(),
             signed_in: OnceCell::new(),
         })
+    }
+
+    /// What `app.py` reads to name the app and its endpoint and to place its container.
+    fn app_environment(&self) -> [(&'static str, String); 3] {
+        [
+            ("SUPERTAG_MODAL_APP", self.app.clone()),
+            ("SUPERTAG_MODAL_LABEL", self.label.clone()),
+            (
+                "SUPERTAG_MODAL_REGION",
+                self.region.clone().unwrap_or_default(),
+            ),
+        ]
     }
 
     /// The one place that names the `modal` program. `arguments` follow the subcommand, and
@@ -525,8 +540,7 @@ impl Target for Modal {
         );
         command
             .env("SUPERTAG_MODAL_IMAGE", rollout.image)
-            .env("SUPERTAG_MODAL_APP", &self.app)
-            .env("SUPERTAG_MODAL_LABEL", &self.label)
+            .envs(self.app_environment())
             .env(
                 "SUPERTAG_MODAL_GATEWAY",
                 if rollout.gateway_flags.is_some() {
@@ -814,6 +828,24 @@ mod tests {
         assert_eq!(
             arguments(modal(config::Modal::default()).modal(&["secret", "list"], &["--json"])),
             ["secret", "list", "--json"]
+        );
+    }
+
+    #[test]
+    fn a_region_places_the_container_and_none_leaves_it_to_modal() {
+        let region = |modal: Modal| modal.app_environment()[2].1.clone();
+        let pinned = modal(config::Modal {
+            region: Some("us-east".into()),
+            ..Default::default()
+        });
+        assert_eq!(region(pinned), "us-east");
+        assert_eq!(region(modal(config::Modal::default())), "");
+        assert!(
+            Modal::new(Some(&config::Modal {
+                region: Some("US East".into()),
+                ..Default::default()
+            }))
+            .is_err()
         );
     }
 }

@@ -144,6 +144,9 @@ gateway = os.environ.get("SUPERTAG_MODAL_GATEWAY", "off")
 gateway_flags = os.environ.get("SUPERTAG_MODAL_GATEWAY_FLAGS", "")
 app_name = os.environ.get("SUPERTAG_MODAL_APP", "supertag")
 label = os.environ.get("SUPERTAG_MODAL_LABEL", "supertag")
+# The region the container runs in. Unset, Modal places it anywhere, so every database round trip
+# may cross an ocean; set it near the database.
+region = os.environ.get("SUPERTAG_MODAL_REGION") or None
 registry_secret = os.environ.get("SUPERTAG_MODAL_REGISTRY_SECRET")
 secret_names = os.environ.get("SUPERTAG_MODAL_SECRETS", "")
 settings_text = os.environ.get("SUPERTAG_MODAL_SETTINGS", "")
@@ -192,6 +195,7 @@ app = modal.App(app_name)
     min_containers=1,
     max_containers=1,
     nonpreemptible=True,
+    region=region,
     cpu=1.0,
     memory=1024,
     # Each open tunnel is one call; Modal closes it after this long and the client reconnects.
