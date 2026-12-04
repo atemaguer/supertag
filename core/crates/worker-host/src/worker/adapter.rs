@@ -1692,7 +1692,9 @@ async fn monitor_authority(bridge: &Bridge, valid_until: &mut Instant) -> Result
                     );
                     *valid_until = deadline;
                     renew_at = renewal_time(deadline);
-                    Ok(authority.task.context("execution authority has no Task")?)
+                    let task = authority.task.context("execution authority has no Task")?;
+                    bridge.revoke_tools(&task.revoked_actions);
+                    Ok(task)
                 }
                 Err(error) => {
                     renew_at = Instant::now() + POLL;

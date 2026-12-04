@@ -46,7 +46,9 @@ The Task freezes:
 - granted actions marked `approvalRequired: true`, with the Permission Sets that require them;
 - capture time.
 
-The Worklet receives this same snapshot. Later policy changes do not rewrite accepted work.
+The Worklet receives this same snapshot. Later policy changes do not rewrite accepted work, and
+never widen it; a change that removes an action stops a running Task's calls of it, as
+[Native tool calls](#native-tool-calls) describes.
 
 ## Effective authorization
 
@@ -184,10 +186,14 @@ is still running, without a network round trip:
 | It reads or writes the Tag's own memory directory | Allowed, whatever the Task's permissions: the memory is the Tag's, not the Workspace's |
 | Its action is not in the snapshot | Refused |
 | After a Tag or Team halt, a revocation, or a lost lease ends the Task Attempt | Refused, whatever its action |
+| A Permission Set change since the Task was accepted removed its action | Refused: `Permission Set changed; ACTION is no longer granted` |
 | Its action requires approval (only with `SUPERTAG_NATIVE_TOOL_APPROVALS=on`) | Asks the Control Plane, as an MCP tool call does. Refused when the Control Plane can't be reached |
 | Otherwise | Allowed |
 
-A Permission Set change applies to Tasks accepted after it; a running Task keeps its snapshot.
+A Permission Set change that removes an action reaches a running Task within about 5 seconds,
+with the Task Attempt's next lease renewal; its calls of that action are then refused for the rest of
+the Task Attempt, without re-admission. A change that adds an action applies only to Tasks accepted
+after it. A Worker Host older than protocol 8.7 keeps the Task's snapshot until the Task ends.
 
 Per-call approval of a harness's own tools is off unless the Control Plane runs with
 `SUPERTAG_NATIVE_TOOL_APPROVALS=on`, because a Worker Host older than protocol 8.6 runs such a

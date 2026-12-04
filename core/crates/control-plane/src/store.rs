@@ -2876,6 +2876,7 @@ pub(crate) fn task_row(row: &AnyRow) -> Result<Task> {
         output_policy: output_policy_from_row(row)?,
         input_artifacts: crate::task_artifact_inputs::from_row(row)?,
         waiting_for_holder: row.try_get("waiting_holder")?,
+        revoked_actions: vec![],
         applied_execution_limits: row
             .try_get::<Option<Vec<u8>>, _>("applied_execution_limits")?
             .as_deref()

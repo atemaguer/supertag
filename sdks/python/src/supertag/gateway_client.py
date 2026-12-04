@@ -99,7 +99,7 @@ def _connection(url: str, token: str, *, ca: bytes | None, identity: tuple[bytes
 _PROTOCOL_HEADER = "x-supertag-protocol"
 _PROTOCOL_VERSIONS = (8,)
 # This client's minor of its newest major: the additions to the protocol since it began.
-_PROTOCOL_MINOR = 6
+_PROTOCOL_MINOR = 7
 _BUILD_VERSION = "supertag-python"
 _NEGOTIATION_TIMEOUT = 5.0
 

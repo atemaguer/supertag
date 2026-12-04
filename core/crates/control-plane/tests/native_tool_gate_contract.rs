@@ -65,6 +65,7 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
+    let engineering_revision = permissions.revision;
     let role = store
         .put_role(
             OP,
@@ -75,7 +76,7 @@ async fn contract(url: String) {
                     name: "Engineer".into(),
                     purpose: "Build".into(),
                     instructions: "Check the evidence".into(),
-                    permission_set_ids: vec![permissions.set_id],
+                    permission_set_ids: vec![permissions.set_id.clone()],
                     status: RoleStatus::Active as i32,
                     ..Default::default()
                 }),
@@ -224,6 +225,40 @@ async fn contract(url: String) {
     invalid.arguments_sha256 = STATUS.into();
     invalid.action = "mcp:slack/post".into();
     assert!(store.gate_tool(&access, &invalid).await.is_err());
+
+    // A renewal names the accepted actions a mid-Task Permission Set change removed.
+    let renewed = store.renew_attempt(&host, &attempt).await.unwrap();
+    assert!(renewed.task.unwrap().revoked_actions.is_empty());
+    store
+        .put_permission_set(
+            OP,
+            &PutPermissionSetRequest {
+                operation_id: "narrow".into(),
+                expected_revision: Some(engineering_revision),
+                permission_set: Some(PermissionSet {
+                    set_id: "engineering".into(),
+                    name: "Engineering".into(),
+                    approvers: vec![OP.into()],
+                    permissions: vec![PolicyPermission {
+                        target: PolicyPermissionTarget::Runtime as i32,
+                        action: "web:fetch".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    let renewed = store
+        .renew_attempt(&host, &attempt)
+        .await
+        .unwrap()
+        .task
+        .unwrap();
+    assert_eq!(renewed.revoked_actions, vec!["commands:execute".to_owned()]);
+    // An addition never widens the running Task.
+    assert!(!renewed.allowed_actions.contains(&"web:fetch".into()));
     store.close().await;
 }
 

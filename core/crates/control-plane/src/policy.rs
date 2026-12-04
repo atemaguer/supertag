@@ -1714,6 +1714,68 @@ pub(crate) async fn admission_in(
     Ok(policy)
 }
 
+/// The Task's accepted actions that the Tag's current grants no longer include: its own actions,
+/// the Permission Sets of its active Role assignments, and, as they read now, the sets its
+/// location selected at acceptance. Actions granted since acceptance are never returned.
+pub(crate) async fn revoked_actions_in(
+    tx: &mut Transaction<'_, Any>,
+    task: &Task,
+) -> Result<Vec<String>> {
+    if task.allowed_actions.is_empty() {
+        return Ok(vec![]);
+    }
+    let Some(tag) = sqlx::query("SELECT allowed_actions FROM supertag_v2_tags WHERE tag_id=$1")
+        .bind(&task.tag_id)
+        .fetch_optional(&mut **tx)
+        .await?
+    else {
+        return Ok(task.allowed_actions.clone());
+    };
+    let mut granted: BTreeSet<String> =
+        serde_json::from_str(&tag.try_get::<String, _>("allowed_actions")?)?;
+    let snapshot = task.policy_snapshot.clone().unwrap_or_default();
+    let admitted_role_sets: BTreeSet<&String> = snapshot
+        .roles
+        .iter()
+        .filter_map(|r| r.role.as_ref())
+        .flat_map(|role| &role.permission_set_ids)
+        .collect();
+    let mut set_ids: BTreeSet<String> = snapshot
+        .permission_sets
+        .iter()
+        .map(|set| &set.set_id)
+        .filter(|id| !admitted_role_sets.contains(id))
+        .cloned()
+        .collect();
+    let rows = sqlx::query("SELECT a.role_id FROM supertag_v2_role_assignments a JOIN supertag_v2_roles r ON a.role_id=r.role_id WHERE a.tag_id=$1 AND a.status=1 AND r.status=1")
+        .bind(&task.tag_id)
+        .fetch_all(&mut **tx)
+        .await?;
+    for row in rows {
+        let role_id: String = row.try_get("role_id")?;
+        if let Some(role) = optional_resource::<Role>(tx, &role_id).await? {
+            set_ids.extend(role.permission_set_ids);
+        }
+    }
+    for id in set_ids {
+        let Some(set) = optional_resource::<PermissionSet>(tx, &id).await? else {
+            continue;
+        };
+        granted.extend(
+            set.permissions
+                .into_iter()
+                .filter(|p| p.target == PolicyPermissionTarget::Runtime as i32)
+                .map(|p| p.action),
+        );
+    }
+    Ok(task
+        .allowed_actions
+        .iter()
+        .filter(|action| !granted.contains(*action))
+        .cloned()
+        .collect())
+}
+
 const FILES_WRITE: &str = "files:write";
 
 fn base_runtime_requirement(rule: &ApprovalRule) -> RuntimeApprovalRequirement {
