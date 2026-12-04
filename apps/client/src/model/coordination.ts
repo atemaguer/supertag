@@ -244,7 +244,14 @@ export function objectiveHomeLine(objective: Objective): string | undefined {
   }
 }
 
-export type InboxKind = "question" | "approval" | "budget" | "limit" | "attention" | "mcp_login";
+export type InboxKind =
+  | "question"
+  | "approval"
+  | "budget"
+  | "limit"
+  | "attention"
+  | "mcp_login"
+  | "team_halt";
 
 /** One item waiting on an operator: a question to answer, an approval to decide, or a held Objective. */
 export interface InboxItem {
