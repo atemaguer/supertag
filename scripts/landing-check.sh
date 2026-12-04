@@ -2,7 +2,8 @@
 # The check a SuperTag deployment that develops SuperTag runs on each Session's merge before `main`
 # moves (`check` in supertag.yaml; see docs/guides/workspaces.md). It runs the fast, decisive gates
 # in the merged checkout: the TypeScript build, formatting, generated bindings, clippy, the tests of the Rust crates the
-# merge changes, `pnpm check`, and vitest. CI on `main` stays the full gate.
+# merge changes, the harness process tests when a harness or the Worker changes, `pnpm check`, and
+# vitest. CI on `main` stays the full gate.
 #
 # The check's environment holds only PATH, HOME, and a few others, so pnpm, node, and uv must be on
 # the PATH `supertag up` ran with; the script adds rustup's ~/.cargo/bin itself. Builds share one
@@ -59,6 +60,16 @@ for crate in $crates; do
   step "cargo test -p $package"
   cargo test --manifest-path "$manifest" --locked -p "$package" --all-features
 done
+
+# A change to a harness or to the Worker that drives it runs the CLI's process tests of every
+# harness with a Node.js bridge, which skip themselves without SUPERTAG_RUST_TEST_NODE. Without
+# this, a Worker change that stopped every Claude Code Task landed (efc09bb58).
+if printf '%s\n' "$changed" | grep -q -E '^(harnesses/|core/crates/worker-host/|proto/)'; then
+  step "harness process tests"
+  SUPERTAG_RUST_TEST_NODE="$(command -v node)" SUPERTAG_RUST_TEST_REQUIRE=node \
+    cargo test --manifest-path "$manifest" --locked -p supertag-cli --features test-fixtures \
+    --test language_runtime -- --include-ignored
+fi
 
 pg_url_file="$HOME/.local/state/supertag-check-pg-url"
 if printf '%s\n' "$changed" | grep -q -E '^core/crates/control-plane/(migrations|src/store)' \
