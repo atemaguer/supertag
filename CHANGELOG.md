@@ -9,12 +9,19 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.24] - 2026-12-03
+
 ### Changed
 
 - The operator API, the harness protocol, and the TypeScript and Python SDK modules for them
   (`supertag-ai/gateway-client`, `supertag-ai/harness`, `supertag.gateway_client`,
   `supertag.harness_adapter`) are Beta: ready for real use, with breaking changes called out and,
   when practical, deprecated for a minor release first. See `docs/reference/api-stability.md`.
+- An ended Task keeps only its latest progress update; the Control Plane deletes the earlier
+  ones, including those of Tasks that ended before this release. A host that retries a deleted
+  update gets success, not "Task is not running".
+- A Task left for a waiting sandboxed lane stays left for it across Control Plane replicas and
+  restarts: waiting claims are recorded in the database.
 
 ### Added
 
@@ -43,21 +50,15 @@ within the pre-1.0 compatibility policy described in
   runs, and `supertag import FILE` loads it into an empty SQLite or PostgreSQL database: a backup
   and restore, a move to a new machine, or a move from SQLite to PostgreSQL.
 
-### Changed
-
-- An ended Task keeps only its latest progress update; the Control Plane deletes the earlier
-  ones, including those of Tasks that ended before this release. A host that retries a deleted
-  update gets success, not "Task is not running".
-- A Task left for a waiting sandboxed lane stays left for it across Control Plane replicas and
-  restarts: waiting claims are recorded in the database.
-
 ### Fixed
 
+- A merge follow-up whose Session already holds the target, or whose merge changes no file, now
+  finishes; before, it failed with "Workspace output no longer matches its receipt".
 - A Worker Host keeps at most eight parked checkouts per slot across all base commits. Each new base
   commit started a workspace state of its own, and the old states' parked checkouts, gigabytes of
   build output each, were never removed.
-- `supertag up` or `supertag down` that gives up waiting for running Task Attempts no longer leaves
-  the Worker Hosts draining: SuperTag keeps running, so they take work again.
+- `supertag up` that gives up waiting for running Task Attempts no longer leaves the Worker Hosts
+  draining: SuperTag keeps running, so they take work again.
 - A User can no longer point their personal Tag at a cataloged remote Workspace, or change the
   Volumes it copies in, and a Worker Host a User owns receives only minted git credentials. Before,
   a User with their own host could receive the organization's stored token or SSH key for any
@@ -2193,7 +2194,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.23...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.24...HEAD
+[0.3.24]: https://github.com/atemaguer/supertag/compare/v0.3.23...v0.3.24
 [0.3.23]: https://github.com/atemaguer/supertag/compare/v0.3.22...v0.3.23
 [0.3.22]: https://github.com/atemaguer/supertag/compare/v0.3.21...v0.3.22
 [0.3.21]: https://github.com/atemaguer/supertag/compare/v0.3.20...v0.3.21
