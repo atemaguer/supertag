@@ -17,7 +17,8 @@ whole system rather than another first-class resource.
   Objectives, and performs work under delegated authority. Its identity, work history, and memory
   outlive the models and machines that run its work. See [Tags](../concepts/tags.md).
 - <a id="lead-tag"></a>**lead Tag** — the Control Plane's default Tag, the one `supertag init` creates,
-  which the desktop app shows first. At most one Tag is the lead. See
+  which the desktop app shows first. At most one Tag is the lead. It is the default Tag that
+  clients open first, and has nothing to do with a Team's [lead](#lead). See
   [the Tag fields](resource-model.md).
 - <a id="role"></a>**Role** — a reusable description of how a Tag works and what it may do. It can include a purpose, instructions,
   reusable knowledge, and allowed actions. See [Roles](../concepts/roles.md).

@@ -62,7 +62,7 @@ Follow this order on your first visit:
 | Answer a question, decide an approval, or review a result | [Respond to an Objective](guides/objective-decisions.md) |
 | Get alerts for inbox decisions | [Set up operator notifications](guides/notifications.md) |
 | Start from a ready-made proactive Tag, teammates' Tags, or review team | [Example organizations](../examples/README.md) |
-| Connect Slack, GitHub, Lark/Feishu, Linear, or Teams | [Connection guides](surfaces/README.md) |
+| Connect Slack, GitHub, Lark/Feishu, Linear, Teams, or a mailbox | [Connection guides](surfaces/README.md) |
 | Run Codex, Claude Code, Cursor, OpenCode, or OpenAI Agents | [Run Worker Hosts](guides/workers.md) |
 | Run Tags on open-weight models such as GLM, Kimi, and DeepSeek | [Run SuperTag on open-weight models](guides/open-models.md) |
 | Let Tags change a repository on their own branches | [Work in a repository with Workspaces](guides/workspaces.md) |
@@ -123,6 +123,7 @@ Choose the tool your team already uses:
 - [Lark / Feishu](surfaces/lark.md)
 - [Linear](surfaces/linear.md)
 - [Microsoft Teams](surfaces/teams.md)
+- [Email](surfaces/email.md) — a mailbox for one Tag, read over IMAP
 
 ## Operate SuperTag
 

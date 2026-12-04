@@ -23,6 +23,7 @@ pub enum Provider {
     Linear,
     Lark,
     Teams,
+    Email,
 }
 
 impl Provider {
@@ -33,6 +34,7 @@ impl Provider {
             Self::Linear => "linear",
             Self::Lark => "lark",
             Self::Teams => "teams",
+            Self::Email => "email",
         }
     }
 }
@@ -40,7 +42,9 @@ impl Provider {
 /// Gateway flags and environment variables for one connector.
 pub type GatewayLaunch = (Vec<OsString>, Vec<(String, String)>);
 
-/// One Surface Account entry. `account` is the provider account that setup verified.
+/// One Surface Account entry. `account` is the provider account that setup verified. An email
+/// entry is a mailbox, not a Surface Account: `account` is its address, and it names its Tag
+/// and allowed senders itself instead of in a `location`.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Surface {
@@ -73,6 +77,21 @@ pub struct Surface {
     pub bot_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_user_id: Option<String>,
+    /// Email: the Tag the mailbox belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    /// Email: `HOST:PORT` of the IMAP server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imap: Option<String>,
+    /// Email: `HOST:PORT` of the SMTP submission server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smtp: Option<String>,
+    /// Email: the name the mailbox provider writes `Authentication-Results` headers under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authentication_results: Option<String>,
+    /// Email: addresses, and `@domain` entries, that may write to the Tag.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_senders: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<Location>,
 }
@@ -123,6 +142,9 @@ impl Location {
                 field(&self.team_id, "team-id")?,
                 field(&self.channel_id, "channel-id")?
             ),
+            Provider::Email => bail!(
+                "an email surface has no location; it names its tag and allowed-senders itself"
+            ),
         })
     }
 
@@ -138,19 +160,26 @@ impl Location {
                 self.team_id.as_deref().unwrap_or_default(),
                 self.channel_id.as_deref().unwrap_or_default()
             ),
+            Provider::Email => String::new(),
         }
     }
 }
 
 impl Surface {
-    /// Lark and Slack Socket Mode keep an outbound connection; the others, and Slack HTTP
-    /// events, receive webhooks on a loopback listener.
+    /// Lark, email, and Slack Socket Mode keep outbound connections; the others, and Slack
+    /// HTTP events, receive webhooks on a loopback listener.
     fn webhook(&self) -> bool {
         match self.provider {
-            Provider::Lark => false,
+            Provider::Lark | Provider::Email => false,
             Provider::Slack => self.transport.as_deref() == Some("http"),
             _ => true,
         }
+    }
+
+    /// Whether the local Gateway runs a connector for this entry: it has a location, or it is
+    /// a mailbox.
+    fn serves(&self) -> bool {
+        self.location.is_some() || self.provider == Provider::Email
     }
 
     /// The credential vault ID that holds this account's secrets.
@@ -170,6 +199,18 @@ impl Surface {
             ("bot-user-id", self.bot_user_id.is_some()),
             ("transport", self.transport.is_some()),
             ("listen", self.listen.is_some()),
+            ("tag", self.tag.is_some()),
+            ("imap", self.imap.is_some()),
+            ("smtp", self.smtp.is_some()),
+            (
+                "authentication-results",
+                self.authentication_results.is_some(),
+            ),
+            ("allowed-senders", !self.allowed_senders.is_empty()),
+            (
+                "location",
+                self.provider == Provider::Email && self.location.is_some(),
+            ),
         ];
         let allowed: &[&str] = match self.provider {
             Provider::Slack if self.webhook() => &["bot-id", "bot-user-id", "transport", "listen"],
@@ -178,6 +219,13 @@ impl Surface {
             Provider::Linear => &["listen"],
             Provider::Lark => &["domain", "tenant-key", "bot-open-id"],
             Provider::Teams => &["app-id", "listen"],
+            Provider::Email => &[
+                "tag",
+                "imap",
+                "smtp",
+                "authentication-results",
+                "allowed-senders",
+            ],
         };
         present
             .into_iter()
@@ -228,6 +276,30 @@ impl Surface {
                 "surface {name}: transport must be socket or http"
             ),
             Provider::Linear => {}
+            // The Gateway checks each value's form when it starts the connector.
+            Provider::Email => {
+                let set = |value: &Option<String>| {
+                    value
+                        .as_deref()
+                        .is_some_and(|value| !value.trim().is_empty())
+                };
+                ensure!(
+                    set(&self.tag) && set(&self.imap) && set(&self.smtp),
+                    "surface {name}: email requires tag, imap, and smtp"
+                );
+                ensure!(
+                    set(&self.authentication_results),
+                    "surface {name}: email requires authentication-results, the name its mailbox provider writes Authentication-Results headers under"
+                );
+                ensure!(
+                    !self.allowed_senders.is_empty()
+                        && self
+                            .allowed_senders
+                            .iter()
+                            .all(|sender| sender.contains('@') && !sender.contains(',')),
+                    "surface {name}: email requires allowed-senders, each an address or @domain"
+                );
+            }
         }
         if let Some(listen) = &self.listen {
             let address: SocketAddr = listen
@@ -262,6 +334,7 @@ impl Surface {
                 Provider::Linear => &["team-id"],
                 Provider::Lark => &["chat-id"],
                 Provider::Teams => &["team-id", "channel-id"],
+                Provider::Email => &[],
             };
             for (key, set) in [
                 ("channel-id", location.channel_id.is_some()),
@@ -313,10 +386,29 @@ impl Surface {
 
     /// Gateway flags and environment for this entry's connector, or `None` without a location.
     pub fn gateway(&self, name: &str, state: &Path) -> Result<Option<GatewayLaunch>> {
+        let directory = state.join("surfaces").join(name);
+        if self.provider == Provider::Email {
+            let text = |value: &Option<String>| value.clone().unwrap_or_default();
+            return Ok(Some((
+                vec!["--email-state-directory".into(), directory.into_os_string()],
+                [
+                    ("ACCOUNT_ID", name.to_owned()),
+                    ("TAG_ID", text(&self.tag)),
+                    ("ADDRESS", self.account.clone()),
+                    ("IMAP", text(&self.imap)),
+                    ("SMTP", text(&self.smtp)),
+                    ("AUTHENTICATION_RESULTS", text(&self.authentication_results)),
+                    ("ALLOWED_SENDERS", self.allowed_senders.join(",")),
+                    ("CREDENTIAL_ID", self.credential_id(name)),
+                ]
+                .into_iter()
+                .map(|(key, value)| (format!("SUPERTAG_EMAIL_{key}"), value))
+                .collect(),
+            )));
+        }
         let Some(location) = &self.location else {
             return Ok(None);
         };
-        let directory = state.join("surfaces").join(name);
         let account = self.location_id(name, location)?;
         let listen = self.listen.clone().unwrap_or_default();
         let (flag, prefix) = match self.provider {
@@ -325,6 +417,7 @@ impl Surface {
             Provider::Linear => ("linear", "SUPERTAG_LINEAR"),
             Provider::Lark => ("lark", "SUPERTAG_LARK"),
             Provider::Teams => ("microsoft-teams", "SUPERTAG_MICROSOFT_TEAMS"),
+            Provider::Email => unreachable!("an email entry is launched above"),
         };
         let mut args = Vec::new();
         if self.webhook() {
@@ -380,6 +473,7 @@ impl Surface {
                 ("TEAM_ID", text(&location.team_id)),
                 ("CHANNEL_ID", text(&location.channel_id)),
             ]),
+            Provider::Email => unreachable!("an email entry is launched above"),
         }
         Ok(Some((
             args,
@@ -466,9 +560,14 @@ pub fn validate(surfaces: &BTreeMap<String, Surface>) -> Result<()> {
                 "surfaces with locations must use different listen addresses"
             );
         }
-        if surface.location.is_some()
+        if surface.serves()
             && let Some(other) = serving.insert(surface.provider, name)
         {
+            if surface.provider == Provider::Email {
+                bail!(
+                    "surfaces {other} and {name} are both mailboxes; the local Gateway serves one mailbox"
+                );
+            }
             bail!(
                 "surfaces {other} and {name} both have a {} location; the local Gateway serves one location per provider",
                 surface.provider.name()
@@ -543,6 +642,101 @@ mod tests {
             notify_slack_account(&located, &notify(&["slack:C0ALERTS"])).unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn an_email_surface_is_one_mailbox_for_one_tag_and_holds_no_secret() {
+        let mailbox = serde_json::json!({
+            "provider": "email", "account": "builder@agents.example", "tag": "builder",
+            "imap": "imap.example.net:993", "smtp": "smtp.example.net:465",
+            "authentication-results": "mx.example.net",
+            "allowed-senders": ["alice@example.com", "@partner.example"],
+        });
+        let one = surfaces(serde_json::json!({ "mail": mailbox }));
+        validate(&one).unwrap();
+        let (args, environment) = one["mail"]
+            .gateway("mail", Path::new("/state"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            args,
+            ["--email-state-directory", "/state/surfaces/mail"].map(OsString::from)
+        );
+        assert_eq!(
+            environment,
+            [
+                ("SUPERTAG_EMAIL_ACCOUNT_ID", "mail"),
+                ("SUPERTAG_EMAIL_TAG_ID", "builder"),
+                ("SUPERTAG_EMAIL_ADDRESS", "builder@agents.example"),
+                ("SUPERTAG_EMAIL_IMAP", "imap.example.net:993"),
+                ("SUPERTAG_EMAIL_SMTP", "smtp.example.net:465"),
+                ("SUPERTAG_EMAIL_AUTHENTICATION_RESULTS", "mx.example.net"),
+                (
+                    "SUPERTAG_EMAIL_ALLOWED_SENDERS",
+                    "alice@example.com,@partner.example"
+                ),
+                ("SUPERTAG_EMAIL_CREDENTIAL_ID", "surface/email/mail"),
+            ]
+            .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        );
+
+        let without = |key: &str| {
+            let mut entry = mailbox.clone();
+            entry.as_object_mut().unwrap().remove(key);
+            entry
+        };
+        let with = |key: &str, value: serde_json::Value| {
+            let mut entry = mailbox.clone();
+            entry[key] = value;
+            entry
+        };
+        for (entry, error) in [
+            (without("tag"), "email requires tag, imap, and smtp"),
+            (without("smtp"), "email requires tag, imap, and smtp"),
+            // No mode trusts a From address on its own.
+            (
+                without("authentication-results"),
+                "email requires authentication-results",
+            ),
+            (without("allowed-senders"), "email requires allowed-senders"),
+            (
+                with("allowed-senders", serde_json::json!(["everyone"])),
+                "email requires allowed-senders",
+            ),
+            (
+                with("listen", serde_json::json!("127.0.0.1:3490")),
+                "email does not use listen",
+            ),
+            (
+                with(
+                    "location",
+                    serde_json::json!({"tag": "builder", "allowed-users": ["alice@example.com"]}),
+                ),
+                "email does not use location",
+            ),
+        ] {
+            let message = validate(&surfaces(serde_json::json!({ "mail": entry })))
+                .unwrap_err()
+                .to_string();
+            assert!(message.contains(error), "{message}");
+        }
+        // A secret has no field to go in.
+        assert!(
+            serde_json::from_value::<Surface>(with("password", serde_json::json!("x"))).is_err()
+        );
+        let message = validate(&surfaces(
+            serde_json::json!({ "mail": mailbox, "other": mailbox }),
+        ))
+        .unwrap_err()
+        .to_string();
+        assert!(message.contains("both mailboxes"), "{message}");
+        // The mailbox fields belong to email alone.
+        let message = validate(&surfaces(serde_json::json!({
+            "ops": {"provider": "linear", "account": "W1", "imap": "imap.example.net:993"},
+        })))
+        .unwrap_err()
+        .to_string();
+        assert!(message.contains("linear does not use imap"), "{message}");
     }
 
     #[test]

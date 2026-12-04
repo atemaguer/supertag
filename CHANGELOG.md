@@ -19,6 +19,7 @@ within the pre-1.0 compatibility policy described in
 ### Added
 
 - Clients reach a Modal or Cloudflare deployment's Gateway at the endpoint's URL plus `/gateway`, which `supertag deploy` reports: the Control Plane's new `--websocket-forward PATH=ADDRESS` relays that path's tunnels, unread, to the Gateway's own tunnel listener, and the Gateway serves the Control Plane's certificate end to end.
+- Email is a collaboration surface: a Tag gets its own mailbox, read over IMAP and answered over SMTP, so it needs no public endpoint. Only senders on `allowed-senders` whose mail the mailbox provider authenticated (DMARC pass) reach the Tag; replies are plain text in the same thread, go only to that sender, and say an AI agent wrote them. Set it up with `supertag setup surface email`. See `docs/surfaces/email.md` for what this first version leaves out.
 - Halting a Team now stops the Tags of every Team under it too: a Tag starts no Task Attempt while a Team it is in, or a Team above one of those, is halted. `supertag get org` marks a halted Team and the Teams stopped by it, a missing Team's error names the Team, and removing a User lists the Teams whose lead changed (`led_team_ids`).
 - `supertag spend --by team` reports recorded spend by Team: each Tag's spend counts toward its home Team as membership stands now, each Team shows its own total and the total with the Teams under it, and Tags with no home Team share one `no-home-team` group.
 - A Team is now the organization's unit. It may sit under another Team (`supertag team create NAME --parent TEAM`, at most three levels), name a lead (`--lead user:NAME` or `--lead tag:ID`), and list people as members (`--member-user NAME`). A Tag in several Teams names its home Team with `supertag tag put TAG --home-team TEAM`. A Tag with no owner and no Sponsor of its own answers to the nearest person leading its home Team or a Team above it, and `supertag get org` prints the tree. The tree grants no access: a lead holds no authority over the other members.
@@ -50,6 +51,11 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- A Worker Host keeps at most eight parked checkouts per slot across all base commits. Each new base
+  commit started a workspace state of its own, and the old states' parked checkouts, gigabytes of
+  build output each, were never removed.
+- `supertag up` that gives up waiting for running Task Attempts no longer leaves the Worker Hosts
+  draining: SuperTag keeps running, so they take work again.
 - A User can no longer point their personal Tag at a cataloged remote Workspace, or change the
   Volumes it copies in, and a Worker Host a User owns receives only minted git credentials. Before,
   a User with their own host could receive the organization's stored token or SSH key for any
