@@ -11,6 +11,11 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- A Control Plane started with a new local Gateway credential replaces the one it recorded, so a
+  database imported from another deployment starts; before, it stopped with "gateway:local is
+  enrolled with a different credential". A Gateway an Auth Key enrolled is still never replaced.
+- `supertag up` waits for a Control Plane that is migrating a large database, up to an hour, instead
+  of stopping it after 15 seconds; each stop rolled the migration back, so it never finished.
 - A Task whose ephemeral Worker Host was removed runs again on another host only when its Task
   Attempt did nothing that running it again could do twice, and within the three-Attempt limit.
   Otherwise it fails, says why, and appears in the operator inbox. Before, every such Task ran
