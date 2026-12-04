@@ -1318,16 +1318,21 @@ fn down_drains_running_work_and_leaves_services_running_until_forced() -> Result
     }
     let running = pids(&machine.ps()?);
 
-    // Down drains the host, waits its bound, then refuses and leaves everything running.
+    // Down drains the host, waits its bound, then refuses and leaves everything running, with
+    // the host taking work again rather than drained until the next restart.
     let refused = machine.fails(&["down"])?;
     assert!(
         refused.contains("still run Task Attempts: laptop (1 Task Attempts)"),
         "{refused}"
     );
+    assert!(
+        refused.contains("its Worker Hosts take work again"),
+        "{refused}"
+    );
     assert!(refused.contains("supertag down --force"), "{refused}");
     let ps = machine.ps()?;
     assert_eq!(pids(&ps), running);
-    assert_eq!(service(&ps, "laptop")?["draining"], true, "{ps}");
+    assert_eq!(service(&ps, "laptop")?["draining"], false, "{ps}");
 
     // Ctrl-C while down waits stops waiting, not the command: everything stops.
     let mut down = machine
