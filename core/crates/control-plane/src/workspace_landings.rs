@@ -238,6 +238,9 @@ pub(crate) async fn finish_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Res
         return Ok(());
     };
     let mode = remote.land.as_ref().and_then(|land| land.mode.as_ref());
+    if discarded_in(tx, &task.session_id).await? {
+        return Ok(());
+    }
     // A merge follow-up resolved its conflicts: the Session lands again at once.
     if let Some(workspace_land::Mode::Merge(merge)) = mode
         && !spec.merge_commit.is_empty()
@@ -288,6 +291,35 @@ pub(crate) async fn finish_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Res
         }) {
             session_done_in(tx, &task.session_id).await?;
         }
+    }
+    Ok(())
+}
+
+/// Whether the Work Session was discarded: nothing of it lands, and no follow-up runs for it.
+async fn discarded_in(tx: &mut Transaction<'_, Any>, work_session_id: &str) -> Result<bool> {
+    let reason: Option<i64> = sqlx::query_scalar(
+        "SELECT close_reason FROM supertag_v2_work_sessions WHERE work_session_id=$1 AND closed_at_ms IS NOT NULL",
+    )
+    .bind(work_session_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(reason == Some(WorkSessionCloseReason::Discarded as i64))
+}
+
+/// A Work Session was discarded: its landings that have not started no longer land. One a
+/// Worker Host already claimed finishes, but its conflict or check failure brings no follow-up.
+pub(crate) async fn session_discarded_in(
+    tx: &mut Transaction<'_, Any>,
+    work_session_id: &str,
+) -> Result<()> {
+    let pending = sqlx::query("SELECT * FROM supertag_v2_workspace_landings WHERE session_id=$1 AND state=$2 AND lease_token IS NULL")
+        .bind(work_session_id).bind(WorkspaceLandingState::Queued as i64)
+        .fetch_all(&mut **tx).await?;
+    for row in pending {
+        let mut prior = decode(&row)?;
+        prior.state = WorkspaceLandingState::Superseded as i32;
+        prior.reason = "its Work Session was discarded".into();
+        save(tx, &prior).await?;
     }
     Ok(())
 }
@@ -423,6 +455,9 @@ async fn follow_up_in(
         return Ok(Err("the Session is not a Work Session".into()));
     };
     let session: String = scope.try_get("work_session_id")?;
+    if discarded_in(tx, &session).await? {
+        return Ok(Err("its Work Session was discarded".into()));
+    }
     if check_failure.is_some() {
         // Check follow-ups since the Session's last Task of any other kind.
         let in_a_row: i64 = sqlx::query_scalar(

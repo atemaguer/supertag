@@ -11,6 +11,9 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- Discarding a Work Session that was already closed for landing takes the landing back: what it
+  delivered no longer lands, and no merge or check follow-up runs for it. Before, the discard
+  answered "closed" while the landing kept going.
 - A Control Plane started with a new local Gateway credential replaces the one it recorded, so a
   database imported from another deployment starts; before, it stopped with "gateway:local is
   enrolled with a different credential". A Gateway an Auth Key enrolled is still never replaced.
