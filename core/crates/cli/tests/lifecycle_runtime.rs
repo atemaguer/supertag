@@ -1604,7 +1604,53 @@ fn down_and_up_replace_services_from_an_older_release() -> Result<()> {
     // Plane migrates the database the old one left.
     let mut old = old_supervisor(&machine, &template)?;
     let latest = previous_schema(&machine)?;
-    let upgraded = machine.ok(&up)?;
+    // While a Task Attempt runs, `up` waits for it, as `supertag update --wait` does, and the
+    // old build keeps running until it finishes.
+    let slot = machine.state.join("hosts/laptop/slots/0");
+    fs::create_dir_all(&slot)?;
+    fs::write(slot.join("attempt.json"), "{}")?;
+    let mut waiting = machine
+        .command(&up)
+        .env("SUPERTAG_TEST_ATTEMPT_POLL_SECONDS", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdout = waiting.stdout.take().context("stdout")?;
+    let (send, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let _ = send.send(line);
+        }
+    });
+    let deadline = Instant::now() + WAIT;
+    let mut seen = Vec::new();
+    while !seen
+        .iter()
+        .any(|line: &String| line.contains("Task Attempts are running"))
+    {
+        ensure!(Instant::now() < deadline, "up never waited: {seen:?}");
+        seen.push(lines.recv_timeout(WAIT)?);
+    }
+    assert!(
+        seen.last().unwrap().contains(&format!(
+            "Task Attempts are running (1); the local services restart on SuperTag {version} when they finish."
+        )),
+        "{seen:?}"
+    );
+    std::thread::sleep(Duration::from_secs(3));
+    ensure!(
+        old.try_wait()?.is_none(),
+        "up restarted under a running Task Attempt"
+    );
+    fs::remove_file(slot.join("attempt.json"))?;
+    let output = waiting.wait_with_output()?;
+    seen.extend(lines.iter());
+    let upgraded = seen.join("\n");
+    ensure!(
+        output.status.success(),
+        "up failed: {upgraded}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     ensure!(
         old.wait()?.success(),
         "the old supervisor did not stop cleanly"

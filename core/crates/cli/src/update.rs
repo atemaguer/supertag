@@ -796,35 +796,71 @@ async fn restart(
         );
         return Ok(());
     }
-    let mut announced = false;
-    loop {
-        match running_attempts(&state).await {
-            Err(error) => {
-                outln!(
-                    "Could not check for running Task Attempts ({}), so the local services keep running SuperTag {running}. Run {later} to restart them on {installed}.",
-                    crate::terminal::text(&format!("{error:#}"))
-                );
-                return Ok(());
-            }
-            Ok(attempts) if attempts > 0 && wait => {
-                if !announced {
-                    outln!(
-                        "Task Attempts are running ({attempts}); the local services restart on SuperTag {installed} when they finish."
-                    );
-                    announced = true;
-                }
-                tokio::time::sleep(Duration::from_secs(15)).await;
-            }
-            Ok(attempts) if attempts > 0 => {
+    let waited = if wait {
+        wait_for_attempts(&state, installed).await
+    } else {
+        attempts_running(&state).await.map(|attempts| {
+            if attempts > 0 {
                 outln!(
                     "Task Attempts are running ({attempts}), so the local services keep running SuperTag {running}. When they finish, run {later} to restart them on {installed}."
                 );
-                return Ok(());
             }
-            Ok(_) => break,
+            attempts == 0
+        })
+    };
+    match waited {
+        Err(error) => {
+            outln!(
+                "Could not check for running Task Attempts ({}), so the local services keep running SuperTag {running}. Run {later} to restart them on {installed}.",
+                crate::terminal::text(&format!("{error:#}"))
+            );
+            Ok(())
+        }
+        Ok(false) => Ok(()),
+        Ok(true) => {
+            replace_services(&state, explicit.as_deref(), command, previous, installed).await
         }
     }
-    replace_services(&state, explicit.as_deref(), command, previous, installed).await
+}
+
+/// Wait until no Task Attempt runs on the local services in `state`, saying once what it waits
+/// for. `supertag update --wait` and `supertag up` onto a newer build restart only after it.
+/// Returns `true` when none runs.
+pub(crate) async fn wait_for_attempts(state: &Path, installed: &str) -> Result<bool> {
+    let mut announced = false;
+    loop {
+        let attempts = attempts_running(state).await?;
+        if attempts == 0 {
+            return Ok(true);
+        }
+        if !announced {
+            outln!(
+                "Task Attempts are running ({attempts}); the local services restart on SuperTag {installed} when they finish."
+            );
+            announced = true;
+        }
+        tokio::time::sleep(attempt_poll()).await;
+    }
+}
+
+/// Running Task Attempts as the Control Plane counts them, or from the hosts' journals when it
+/// cannot answer this CLI, as a Control Plane from another protocol cannot.
+async fn attempts_running(state: &Path) -> Result<u64> {
+    match running_attempts(state).await {
+        Ok(attempts) => Ok(attempts),
+        Err(_) => journal_attempts(state),
+    }
+}
+
+fn attempt_poll() -> Duration {
+    #[cfg(feature = "test-fixtures")]
+    if let Some(seconds) = std::env::var("SUPERTAG_TEST_ATTEMPT_POLL_SECONDS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+    {
+        return Duration::from_secs(seconds);
+    }
+    Duration::from_secs(15)
 }
 
 /// Stops the local services, backs up their SQLite database, and starts them on `command`'s

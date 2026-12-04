@@ -431,6 +431,11 @@ pub async fn up(options: Background) -> Result<()> {
                 release(&status.version, &status.protocols, status.protocol_minor),
                 options.state.display()
             );
+            // As `supertag update --wait` does: the restart waits for running Task Attempts
+            // rather than cutting them off. `--force` restarts at once.
+            if !options.force {
+                crate::update::wait_for_attempts(&options.state, env!("CARGO_PKG_VERSION")).await?;
+            }
             let undrained =
                 stop(&options.state, Some(&status), options.force, Restart::Yes).await?;
             if let Some(undrained) = &undrained {
