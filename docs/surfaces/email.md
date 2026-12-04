@@ -27,15 +27,16 @@ A message becomes work for the Tag only when all of these hold:
    `From` on its own.
 3. **It does not say it is automatic.** SuperTag ignores mail with any `Auto-Submitted` value
    other than `no`; `Precedence: bulk`, `list`, `junk` or `auto_reply`; a `List-Id`,
-   `List-Unsubscribe`, `X-Autoreply`, `X-Autorespond` or `X-Auto-Response-Suppress` header; an
-   empty `Return-Path`; a sender named `mailer-daemon`, `postmaster`, `noreply`, `no-reply`,
-   `donotreply` or `do-not-reply`; and anything the mailbox sent itself.
-4. **The sender is under the hourly limits.** One conversation gets at most 10 turns an hour, and
-   one sender at most 30 over all conversations. The limits are fixed.
+   `X-Autoreply` or `X-Autorespond` header; an empty `Return-Path`; a sender named
+   `mailer-daemon`, `postmaster`, `noreply`, `no-reply`, `donotreply` or `do-not-reply`; and
+   anything the mailbox sent itself. The log line names the rule that applied.
+4. **It is under the hourly limits.** One conversation gets at most 10 turns an hour, one sender
+   at most 30 over all conversations, and the whole mailbox at most 300. The limits are fixed.
 5. **It is small enough.** SuperTag ignores a message over 8 MiB, or with more than about 256 KiB
    of text.
-6. **Its deciding headers are readable.** A `From`, `Authentication-Results`, `Auto-Submitted`,
-   `Precedence` or `Return-Path` header that is not valid text makes SuperTag ignore the message.
+6. **Its deciding headers are plain.** SuperTag ignores a message when one of the headers named
+   in this list is not valid text, or has its name written loosely, for example with a space
+   before the colon.
 
 SuperTag ignores every other message. It marks the message read, writes one line with the reason
 to the Gateway log, and sends nothing back, because an answer to a forged sender would reach
@@ -53,8 +54,9 @@ DMARC vouches for the domain, not for the part before the `@`. A whole-address e
 lets one of its users send as another, SuperTag cannot tell.
 
 Automatic mail that does not mark itself in one of the ways above is not detected. The hourly
-limits bound it: an autoresponder that answers every reply gets 10 answers in an hour, and then
-none until the hour has passed.
+limits bound it. An autoresponder that answers inside the thread gets 10 answers an hour. One
+that starts a new thread with each answer gets 30 an hour, the limit for one sender. All senders
+together get 300 an hour.
 
 ## What the Tag reads and sends
 
@@ -205,7 +207,7 @@ in the mailbox, and when the Tag finishes, its reply arrives in the same thread.
 - **"the provider reported no DMARC result".** The `authentication-results` value does not match
   the name in the header, the header carries no name, or the sender's domain publishes no DMARC
   policy.
-- **"its sender or conversation reached the hourly limit".** Wait an hour, and check whether an
+- **"its conversation, its sender, or the mailbox reached the hourly limit".** Wait an hour, and check whether an
   automatic sender is answering the Tag.
 - **"its sender is not on allowed-senders".** Add the address, or its `@DOMAIN`, and restart.
 - **"reading the mailbox failed".** Check the IMAP host, port, and password. Run setup again to

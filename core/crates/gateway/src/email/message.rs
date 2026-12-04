@@ -3,7 +3,7 @@
 //! Mail is data from an allowed, authenticated person and nothing more. No header selects a
 //! Tag, a Session, or any other SuperTag setting.
 use super::auth;
-use mail_parser::{Address, HeaderValue, MessageParser, MimeHeaders as _};
+use mail_parser::{Address, HeaderValue, MessageParser};
 use sha2::{Digest as _, Sha256};
 
 /// The longest prompt the Control Plane accepts, which bounds the text of one message.
@@ -156,7 +156,7 @@ fn addresses<'a, 'b: 'a>(lists: impl Iterator<Item = &'a Address<'b>>) -> Vec<St
         .collect()
 }
 
-/// Headers that decide admission. One that is not readable text drops the message.
+/// Headers whose values decide admission. One that is not readable text drops the message.
 const DECIDING: [&str; 5] = [
     "from",
     "authentication-results",
@@ -164,32 +164,58 @@ const DECIDING: [&str; 5] = [
     "precedence",
     "return-path",
 ];
-/// Headers that only automatic senders and mailing lists add.
-const AUTOMATIC: [&str; 5] = [
-    "list-id",
-    "list-unsubscribe",
-    "x-autoreply",
-    "x-autorespond",
-    "x-auto-response-suppress",
+/// Headers whose presence marks automatic mail, with the reason logged for each.
+const AUTOMATIC: [(&str, &str); 3] = [
+    ("list-id", "it is automatic mail: it has a List-Id header"),
+    (
+        "x-autoreply",
+        "it is automatic mail: it has an X-Autoreply header",
+    ),
+    (
+        "x-autorespond",
+        "it is automatic mail: it has an X-Autorespond header",
+    ),
 ];
+
+/// The only whitespace a header holds: space, tab, and the line breaks of folding. Other
+/// whitespace is left in place, so the checks see it and fail closed.
+fn trim_blanks(text: &str) -> &str {
+    text.trim_matches([' ', '\t', '\r', '\n'])
+}
 
 /// Decides one raw message. `fallback_id` names the message when it has no usable Message-ID.
 pub(super) fn decide(policy: &Policy, raw: &[u8], fallback_id: &str) -> Decision {
     let Some(message) = MessageParser::default().parse(raw) else {
         return Decision::Drop("it is not a mail message");
     };
-    // Every top-level header by lowercase name, with its raw text when that is readable.
-    let headers: Vec<(String, Option<&str>)> = message
-        .headers()
-        .iter()
-        .map(|header| {
-            let value = raw
-                .get(header.offset_start as usize..header.offset_end as usize)
-                .and_then(|bytes| std::str::from_utf8(bytes).ok())
-                .map(str::trim);
-            (header.name.as_str().to_ascii_lowercase(), value)
-        })
-        .collect();
+    // Every top-level header by its name as written, lowercase, with its raw text when that
+    // is readable. The parser accepts blanks before the colon, and inside the names it knows,
+    // where a mailbox provider looking for its own header may not. So a header that only
+    // loosely names one the checks read is neither trusted nor ignored.
+    let mut headers: Vec<(String, Option<&str>)> = Vec::new();
+    for header in message.headers() {
+        let written = raw
+            .get(header.offset_field as usize..header.offset_start as usize)
+            .unwrap_or_default();
+        let written = written
+            .split(|byte| *byte == b':')
+            .next()
+            .unwrap_or_default();
+        let name = String::from_utf8_lossy(written).to_ascii_lowercase();
+        let loose: String = name.chars().filter(char::is_ascii_graphic).collect();
+        let watched = |name: &str| {
+            DECIDING.contains(&name) || AUTOMATIC.iter().any(|(header, _)| *header == name)
+        };
+        if name != loose && watched(&loose)
+            || watched(&header.name.as_str().to_ascii_lowercase()) && !watched(&name)
+        {
+            return Decision::Drop("a header that decides admission is not written plainly");
+        }
+        let value = raw
+            .get(header.offset_start as usize..header.offset_end as usize)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok());
+        headers.push((name, value));
+    }
     // A header the checks cannot read must not slip past them.
     if headers
         .iter()
@@ -219,34 +245,36 @@ pub(super) fn decide(policy: &Policy, raw: &[u8], fallback_id: &str) -> Decision
     }
     // Mail that says it is automatic never gets an answer. Automatic senders that do not say
     // so are bounded by the hourly limits instead.
-    let automatic = header("auto-submitted").any(|value| {
-        !value
-            .split(';')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .eq_ignore_ascii_case("no")
-    }) || header("precedence").any(|value| {
+    if header("auto-submitted").any(|value| {
+        !trim_blanks(value.split(';').next().unwrap_or_default()).eq_ignore_ascii_case("no")
+    }) {
+        return Decision::Drop("it is automatic mail: Auto-Submitted is not no");
+    }
+    if header("precedence").any(|value| {
         ["bulk", "list", "junk", "auto_reply"]
             .iter()
-            .any(|kind| value.eq_ignore_ascii_case(kind))
-    }) || header("return-path").any(|value| value == "<>")
-        || headers
-            .iter()
-            .any(|(name, _)| AUTOMATIC.contains(&name.as_str()))
-        || matches!(
-            sender.split('@').next(),
-            Some(
-                "mailer-daemon"
-                    | "postmaster"
-                    | "noreply"
-                    | "no-reply"
-                    | "donotreply"
-                    | "do-not-reply"
-            )
+            .any(|kind| trim_blanks(value).eq_ignore_ascii_case(kind))
+    }) {
+        return Decision::Drop(
+            "it is automatic mail: Precedence is bulk, list, junk or auto_reply",
         );
-    if automatic {
-        return Decision::Drop("it is automatic mail");
+    }
+    if header("return-path").any(|value| trim_blanks(value) == "<>") {
+        return Decision::Drop("it is automatic mail: its Return-Path is empty");
+    }
+    if let Some((_, reason)) = AUTOMATIC
+        .iter()
+        .find(|(name, _)| headers.iter().any(|(field, _)| field == name))
+    {
+        return Decision::Drop(reason);
+    }
+    if matches!(
+        sender.split('@').next(),
+        Some(
+            "mailer-daemon" | "postmaster" | "noreply" | "no-reply" | "donotreply" | "do-not-reply"
+        )
+    ) {
+        return Decision::Drop("it is automatic mail: its sender's name is an automatic one");
     }
     if !policy.allows(&sender) {
         return Decision::Drop("its sender is not on allowed-senders");
@@ -309,31 +337,35 @@ pub(super) fn decide(policy: &Policy, raw: &[u8], fallback_id: &str) -> Decision
             }
         ));
     }
-    // A text part is an attachment only when it is sent as one; other text is read below.
-    let attachments = message
-        .attachments()
-        .filter(|part| {
-            !part.is_text()
-                || part
-                    .content_disposition()
-                    .is_some_and(|disposition| disposition.is_attachment())
+    // Every text part in order: the plain-text ones, or a plain rendering of the HTML where
+    // that is all there is. Control characters other than line breaks and tabs are dropped: a
+    // database cannot store some of them, and none carries meaning.
+    let mut shown = Vec::new();
+    let mut texts = Vec::new();
+    for (position, part) in message.text_body.iter().enumerate() {
+        if let Some(text) = message.body_text(position) {
+            shown.push(*part);
+            texts.push(text.trim().to_owned());
+        }
+    }
+    texts.retain(|text| !text.is_empty());
+    let body: String = texts
+        .join("\n\n")
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect();
+    // Everything else is counted, whatever its type, so no part goes missing unmentioned. The
+    // HTML form of a message's text is the same content, not another part.
+    let attachments = (0u32..)
+        .zip(&message.parts)
+        .filter(|(id, part)| {
+            let html_form = part.is_text_html() && message.html_body.contains(id);
+            !(part.is_multipart() || shown.contains(id) || html_form)
         })
         .count();
     if attachments > 0 {
         prompt.push_str(&format!("{attachments} attachment(s) not shown\n"));
     }
-    // Every text part in order: the plain-text ones, or a plain rendering of the HTML where
-    // that is all there is. Control characters other than line breaks and tabs are dropped: a
-    // database cannot store some of them, and none carries meaning.
-    let body: String = (0..message.text_body_count())
-        .filter_map(|part| message.body_text(part))
-        .map(|text| text.trim().to_owned())
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n")
-        .chars()
-        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
-        .collect();
     let body = body.trim();
     // The stated length is the boundary: text in the body that imitates these lines, or
     // claims that the message ended, is still inside it.

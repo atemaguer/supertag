@@ -231,7 +231,7 @@ impl Email {
             .context("invalid email connector credential")?;
         let journal = Journal::open(&config.state_directory, &account, "email")?;
         let threads = Threads::open(&config.state_directory)?;
-        let limits = limits::Limits::open(&config.state_directory);
+        let limits = limits::Limits::open(&config.state_directory, &account);
         Ok(Self(Arc::new(Connector {
             account,
             tag_id: config.tag_id,
@@ -377,7 +377,7 @@ impl Connector {
                         .admit(now, &event_id, &inbound.sender, &inbound.thread)? =>
                 {
                     self.log(&format!(
-                        "ignored message {event_id}: its sender or conversation reached the hourly limit"
+                        "ignored message {event_id}: its conversation, its sender, or the mailbox reached the hourly limit"
                     ));
                 }
                 Decision::Admit(inbound) => {

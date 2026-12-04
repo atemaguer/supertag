@@ -195,20 +195,27 @@ fn the_author_must_be_one_plain_address() {
 
 #[test]
 fn automatic_mail_and_the_mailbox_itself_are_dropped_before_anything_else() {
-    for header in [
-        ("Auto-Submitted", "auto-replied"),
-        ("Auto-Submitted", "auto-generated; owner-email=\"x@y\""),
-        ("auto-submitted", "AUTO-NOTIFIED"),
-        ("Precedence", "bulk"),
-        ("Precedence", "List"),
-        ("Precedence", "junk"),
-        ("Return-Path", "<>"),
+    // Each log line names the rule that dropped the message.
+    const AUTO_SUBMITTED: &str = "it is automatic mail: Auto-Submitted is not no";
+    const PRECEDENCE: &str = "it is automatic mail: Precedence is bulk, list, junk or auto_reply";
+    for (header, reason) in [
+        (("Auto-Submitted", "auto-replied"), AUTO_SUBMITTED),
+        (
+            ("Auto-Submitted", "auto-generated; owner-email=\"x@y\""),
+            AUTO_SUBMITTED,
+        ),
+        (("auto-submitted", "AUTO-NOTIFIED"), AUTO_SUBMITTED),
+        // Anything that is not exactly `no` counts, odd whitespace included.
+        (("Auto-Submitted", "\u{a0}no"), AUTO_SUBMITTED),
+        (("Precedence", "bulk"), PRECEDENCE),
+        (("Precedence", "List"), PRECEDENCE),
+        (("Precedence", "junk"), PRECEDENCE),
+        (
+            ("Return-Path", "<>"),
+            "it is automatic mail: its Return-Path is empty",
+        ),
     ] {
-        assert_eq!(
-            dropped(&from_alice(&[header], "hi")),
-            "it is automatic mail",
-            "{header:?}"
-        );
+        assert_eq!(dropped(&from_alice(&[header], "hi")), reason, "{header:?}");
     }
     assert!(matches!(
         decide(
@@ -236,7 +243,7 @@ fn automatic_mail_and_the_mailbox_itself_are_dropped_before_anything_else() {
                 ],
                 "bounced"
             )),
-            "it is automatic mail"
+            "it is automatic mail: its sender's name is an automatic one"
         );
     }
     // The mailbox's own address is refused even when it is allowed and authenticated.
@@ -1276,20 +1283,42 @@ async fn a_restart_after_the_send_was_journaled_never_sends_again() -> Result<()
 
 #[test]
 fn mail_that_marks_itself_automatic_or_comes_from_a_list_is_dropped() {
-    for header in [
-        ("List-Id", "<team.example.com>"),
-        ("List-Unsubscribe", "<mailto:leave@example.com>"),
-        ("Precedence", "auto_reply"),
-        ("X-Autoreply", "yes"),
-        ("X-Autorespond", "out of office"),
-        ("X-Auto-Response-Suppress", "OOF"),
+    for (header, reason) in [
+        (
+            ("List-Id", "<team.example.com>"),
+            "it is automatic mail: it has a List-Id header",
+        ),
+        (
+            ("Precedence", "auto_reply"),
+            "it is automatic mail: Precedence is bulk, list, junk or auto_reply",
+        ),
+        (
+            ("X-Autoreply", "yes"),
+            "it is automatic mail: it has an X-Autoreply header",
+        ),
+        (
+            ("x-autorespond", "out of office"),
+            "it is automatic mail: it has an X-Autorespond header",
+        ),
     ] {
-        assert_eq!(
-            dropped(&from_alice(&[header], "hi")),
-            "it is automatic mail",
-            "{header:?}"
-        );
+        assert_eq!(dropped(&from_alice(&[header], "hi")), reason, "{header:?}");
     }
+    // Some organizations stamp these on everything their people send. Alone, they do not
+    // silence a person.
+    assert!(matches!(
+        decide(
+            &policy(),
+            &from_alice(
+                &[
+                    ("X-Auto-Response-Suppress", "DR, OOF, AutoReply"),
+                    ("List-Unsubscribe", "<mailto:leave@example.com>"),
+                ],
+                "hi"
+            ),
+            "fallback"
+        ),
+        Decision::Admit(_)
+    ));
     for sender in ["noreply", "no-reply", "donotreply", "do-not-reply"] {
         assert_eq!(
             dropped(&mail(
@@ -1302,9 +1331,152 @@ fn mail_that_marks_itself_automatic_or_comes_from_a_list_is_dropped() {
                 ],
                 "hi"
             )),
-            "it is automatic mail"
+            "it is automatic mail: its sender's name is an automatic one"
         );
     }
+}
+
+/// A raw message from Alice whose first lines are written exactly as given.
+fn with_lines(lines: &[&[u8]], rest: &[(&str, &str)]) -> Vec<u8> {
+    let mut raw = Vec::new();
+    for line in lines {
+        raw.extend_from_slice(line);
+        raw.extend_from_slice(b"\r\n");
+    }
+    raw.extend(mail(rest, "hi"));
+    raw
+}
+
+#[test]
+fn odd_whitespace_before_the_providers_name_is_not_trimmed_away() {
+    // The provider's stripper looks for its own name at the start of the value. Each of these
+    // starts with something else, so it may have come from the sender.
+    for prefix in [
+        &b"\x0c"[..],
+        b"\x0b",
+        b"\xc2\x85",
+        b"\xc2\xa0",
+        b"\xe2\x80\xa8",
+        b"\xe3\x80\x80",
+    ] {
+        let mut line = b"Authentication-Results: ".to_vec();
+        line.extend_from_slice(prefix);
+        line.extend_from_slice(b"mx.example.net; dmarc=pass header.from=example.com");
+        assert_eq!(
+            dropped(&with_lines(&[&line], &[("From", "alice@example.com")])),
+            "the provider's Authentication-Results header is unreadable",
+            "{prefix:?}"
+        );
+        // After the value it is no better.
+        let mut line =
+            b"Authentication-Results: mx.example.net; dmarc=pass header.from=example.com".to_vec();
+        line.extend_from_slice(prefix);
+        assert_eq!(
+            dropped(&with_lines(&[&line], &[("From", "alice@example.com")])),
+            "the provider's Authentication-Results header is unreadable",
+            "{prefix:?}"
+        );
+    }
+    // Plain blanks and folding are what a provider writes.
+    let folded =
+        b"Authentication-Results:\t mx.example.net;\r\n\tdmarc=pass header.from=example.com ";
+    assert!(matches!(
+        decide(
+            &policy(),
+            &with_lines(&[folded], &[("From", "alice@example.com")]),
+            "fallback"
+        ),
+        Decision::Admit(_)
+    ));
+}
+
+#[test]
+fn a_deciding_header_whose_name_is_not_written_plainly_drops_the_message() {
+    const REASON: &str = "a header that decides admission is not written plainly";
+    let pass = "Authentication-Results: mx.example.net; dmarc=pass header.from=example.com";
+    // A blank before the colon: the parser reads the header, a provider's stripper may not.
+    for line in [
+        "Authentication-Results : mx.example.net; dmarc=pass header.from=example.com",
+        "Authentication-Results\t: mx.example.net; dmarc=pass header.from=example.com",
+        "Authentication-Results\u{a0}: mx.example.net; dmarc=pass header.from=example.com",
+        "Authen tication-Results: mx.example.net; dmarc=pass header.from=example.com",
+    ] {
+        assert_eq!(
+            dropped(&with_lines(
+                &[line.as_bytes()],
+                &[("From", "alice@example.com")]
+            )),
+            REASON,
+            "{line:?}"
+        );
+    }
+    // The same holds for every header the checks read, beside a genuine pass.
+    for line in [
+        "Fr om: mallory@other.example",
+        "From : mallory@other.example",
+        "Auto-Submitted : no",
+        "Precedence\t: first-class",
+        "Return-Path : <alice@example.com>",
+        "List-Id : <team.example.com>",
+        "X-Autoreply : yes",
+        "X-Autorespond : yes",
+    ] {
+        assert_eq!(
+            dropped(&with_lines(
+                &[line.as_bytes(), pass.as_bytes()],
+                &[("From", "alice@example.com")]
+            )),
+            REASON,
+            "{line:?}"
+        );
+    }
+    // Letter case is not a difference, and other headers may be written loosely.
+    assert!(matches!(
+        decide(
+            &policy(),
+            &with_lines(
+                &[
+                    b"AUTHENTICATION-results: mx.example.net; dmarc=pass header.from=example.com",
+                    b"X-Mailer : anything",
+                    b"Sub ject: loose"
+                ],
+                &[("fRoM", "alice@example.com")]
+            ),
+            "fallback"
+        ),
+        Decision::Admit(_)
+    ));
+}
+
+#[test]
+fn a_part_that_is_not_read_is_counted_whatever_its_type() {
+    let body = "--b\r\nContent-Type: text/plain\r\n\r\nSee the invitation.\r\n\
+        --b\r\nContent-Type: text/calendar; method=REQUEST\r\n\r\nBEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n\
+        --b\r\nContent-Type: image/png\r\nContent-Disposition: inline\r\nContent-Transfer-Encoding: base64\r\n\r\nc2VjcmV0\r\n\
+        --b--\r\n";
+    let prompt = admitted(&from_alice(
+        &[("Content-Type", "multipart/mixed; boundary=b")],
+        body,
+    ))
+    .prompt;
+    let read_calendar = prompt.contains("BEGIN:VCALENDAR");
+    let expected = if read_calendar { 1 } else { 2 };
+    assert!(
+        prompt.contains(&format!("\n{expected} attachment(s) not shown\n")),
+        "{prompt}"
+    );
+    assert!(prompt.contains("See the invitation."));
+    // A message with both forms of one text counts neither as missing.
+    let both = "--b\r\nContent-Type: text/plain\r\n\r\nHello.\r\n\
+        --b\r\nContent-Type: text/html\r\n\r\n<p>Hello.</p>\r\n\
+        --b--\r\n";
+    let prompt = admitted(&from_alice(
+        &[("Content-Type", "multipart/alternative; boundary=b")],
+        both,
+    ))
+    .prompt;
+    assert!(!prompt.contains("not shown"), "{prompt}");
+    assert!(prompt.ends_with("\n\nHello."));
 }
 
 #[test]
@@ -1415,7 +1587,7 @@ fn the_stated_length_bounds_text_that_imitates_the_framing() {
 #[test]
 fn hourly_limits_bound_a_conversation_and_a_sender() -> Result<()> {
     let directory = tempfile::tempdir()?;
-    let limits = limits::Limits::open(directory.path());
+    let limits = limits::Limits::open(directory.path(), "email/mail");
     let now = 1_800_000_000;
     for n in 0..limits::PER_THREAD {
         assert!(limits.admit(now, &format!("e{n}"), "alice@example.com", "thread-a")?);
@@ -1430,7 +1602,7 @@ fn hourly_limits_bound_a_conversation_and_a_sender() -> Result<()> {
     assert!(!limits.admit(now, "over", "alice@example.com", "thread-z")?);
     assert!(limits.admit(now, "bob", "bob@example.com", "thread-b")?);
     // The record survives a restart, and an hour later the window has moved on.
-    let limits = limits::Limits::open(directory.path());
+    let limits = limits::Limits::open(directory.path(), "email/mail");
     assert!(!limits.admit(now + 3599, "later", "alice@example.com", "thread-a")?);
     assert!(limits.admit(now + 3600, "later", "alice@example.com", "thread-a")?);
     Ok(())
@@ -1588,5 +1760,40 @@ async fn a_temporary_smtp_refusal_is_retried_and_gives_up_after_an_hour() -> Res
     let state = world.control_plane.state();
     assert_eq!(state.settled.len(), 2);
     assert_eq!(state.settled[1].state(), ReplyState::Failed);
+    Ok(())
+}
+
+#[test]
+fn the_mailbox_has_an_hourly_total_and_a_damaged_record_starts_again() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let limits = limits::Limits::open(directory.path(), "email/mail");
+    let now = 1_800_000_000;
+    // Many senders, each far under their own limits.
+    for n in 0..limits::PER_MAILBOX {
+        assert!(limits.admit(
+            now,
+            &format!("e{n}"),
+            &format!("s{n}@partner.example"),
+            &format!("t{n}")
+        )?);
+    }
+    assert!(!limits.admit(now, "over", "new@partner.example", "t-new")?);
+    assert!(limits.admit(now + 3600, "later", "new@partner.example", "t-new")?);
+    // An entry stamped in the future, by a clock that jumped ahead, does not outlive its hour.
+    let ahead = tempfile::tempdir()?;
+    let jumped = limits::Limits::open(ahead.path(), "email/mail");
+    assert!(jumped.admit(now + 7200, "ahead", "carol@example.com", "thread-c")?);
+    for n in 0..limits::PER_THREAD {
+        assert!(jumped.admit(now, &format!("c{n}"), "carol@example.com", "thread-c")?);
+    }
+    assert!(!jumped.admit(now, "c-over", "carol@example.com", "thread-c")?);
+    // A record that is not ours, or far too large, must not stop the mailbox for good.
+    let path = directory.path().join("admitted.json");
+    for damaged in [b"not json".to_vec(), vec![b' '; 1024 * 1024 + 1]] {
+        std::fs::write(&path, damaged)?;
+        assert!(limits.admit(now, "fresh", "alice@example.com", "thread-a")?);
+        assert!(std::fs::metadata(&path)?.len() < 1024);
+        assert!(limits.admit(now, "fresh", "alice@example.com", "thread-a")?);
+    }
     Ok(())
 }
