@@ -229,7 +229,7 @@ fn lineage(archive: &Archive, require_all: bool) -> Result<BTreeSet<String>> {
     Ok(selected)
 }
 
-fn redact_value(value: &mut Value, secrets: &[String]) {
+pub(crate) fn redact_value(value: &mut Value, secrets: &[String]) {
     match value {
         Value::String(text) => *text = crate::auth::redact(std::mem::take(text), secrets),
         Value::Array(values) => values
@@ -387,7 +387,11 @@ pub(crate) fn bind_context(
 
 // Open each component relative to an already-open directory. Native tools cannot
 // race a symlink replacement to make the archive read a file outside sessions.
-fn open_child(directory: &File, name: &std::ffi::OsStr, is_directory: bool) -> Result<File> {
+pub(crate) fn open_child(
+    directory: &File,
+    name: &std::ffi::OsStr,
+    is_directory: bool,
+) -> Result<File> {
     let name = CString::new(name.as_bytes()).context("invalid Codex transcript filename")?;
     let flags = libc::O_RDONLY
         | libc::O_NOFOLLOW

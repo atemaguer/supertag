@@ -291,6 +291,13 @@ class WorkspaceArtifactKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     WORKSPACE_ARTIFACT_KIND_BUNDLE: _ClassVar[WorkspaceArtifactKind]
     WORKSPACE_ARTIFACT_KIND_COMPLETE_BUNDLE: _ClassVar[WorkspaceArtifactKind]
 
+class TraceBackend(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    TRACE_BACKEND_UNSPECIFIED: _ClassVar[TraceBackend]
+    TRACE_BACKEND_DATABASE: _ClassVar[TraceBackend]
+    TRACE_BACKEND_VOLUME: _ClassVar[TraceBackend]
+    TRACE_BACKEND_HOST: _ClassVar[TraceBackend]
+
 class ObjectiveStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
     OBJECTIVE_STATUS_UNSPECIFIED: _ClassVar[ObjectiveStatus]
@@ -525,6 +532,10 @@ WORKSPACE_ARTIFACT_KIND_UNSPECIFIED: WorkspaceArtifactKind
 WORKSPACE_ARTIFACT_KIND_PATCH: WorkspaceArtifactKind
 WORKSPACE_ARTIFACT_KIND_BUNDLE: WorkspaceArtifactKind
 WORKSPACE_ARTIFACT_KIND_COMPLETE_BUNDLE: WorkspaceArtifactKind
+TRACE_BACKEND_UNSPECIFIED: TraceBackend
+TRACE_BACKEND_DATABASE: TraceBackend
+TRACE_BACKEND_VOLUME: TraceBackend
+TRACE_BACKEND_HOST: TraceBackend
 OBJECTIVE_STATUS_UNSPECIFIED: ObjectiveStatus
 OBJECTIVE_STATUS_WORKING: ObjectiveStatus
 OBJECTIVE_STATUS_BLOCKED: ObjectiveStatus
@@ -2757,7 +2768,7 @@ class ExecutionLimits(_message.Message):
     def __init__(self, max_reported_tokens: _Optional[int] = ..., max_reported_cost: _Optional[_Union[ReportedCostLimit, _Mapping]] = ..., max_native_agents: _Optional[int] = ...) -> None: ...
 
 class Task(_message.Message):
-    __slots__ = ("task_id", "tag_id", "session_id", "prompt", "instructions", "allowed_actions", "tag_revision", "state", "result", "attempt_id", "workspace", "workspace_delivery", "harness_kind", "approval_rules", "policy_snapshot", "execution_limits", "execution_selection", "attempt_execution", "artifacts", "output_policy", "input_artifacts", "quiet", "applied_execution_limits", "workspace_mount_writes", "execution_report", "network_logs", "waiting_for_holder", "revoked_actions")
+    __slots__ = ("task_id", "tag_id", "session_id", "prompt", "instructions", "allowed_actions", "tag_revision", "state", "result", "attempt_id", "workspace", "workspace_delivery", "harness_kind", "approval_rules", "policy_snapshot", "execution_limits", "execution_selection", "attempt_execution", "artifacts", "output_policy", "input_artifacts", "quiet", "applied_execution_limits", "workspace_mount_writes", "execution_report", "network_logs", "waiting_for_holder", "revoked_actions", "traces")
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
@@ -2786,6 +2797,7 @@ class Task(_message.Message):
     NETWORK_LOGS_FIELD_NUMBER: _ClassVar[int]
     WAITING_FOR_HOLDER_FIELD_NUMBER: _ClassVar[int]
     REVOKED_ACTIONS_FIELD_NUMBER: _ClassVar[int]
+    TRACES_FIELD_NUMBER: _ClassVar[int]
     task_id: str
     tag_id: str
     session_id: str
@@ -2814,7 +2826,8 @@ class Task(_message.Message):
     network_logs: _containers.RepeatedCompositeFieldContainer[AttemptNetworkLog]
     waiting_for_holder: str
     revoked_actions: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, task_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., prompt: _Optional[str] = ..., instructions: _Optional[str] = ..., allowed_actions: _Optional[_Iterable[str]] = ..., tag_revision: _Optional[int] = ..., state: _Optional[_Union[TaskState, str]] = ..., result: _Optional[str] = ..., attempt_id: _Optional[str] = ..., workspace: _Optional[_Union[WorkspaceSpec, _Mapping]] = ..., workspace_delivery: _Optional[_Union[WorkspaceDeliveryReference, _Mapping]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., approval_rules: _Optional[_Iterable[_Union[ApprovalRule, _Mapping]]] = ..., policy_snapshot: _Optional[_Union[_policy_pb2.TaskPolicySnapshot, _Mapping]] = ..., execution_limits: _Optional[_Union[ExecutionLimits, _Mapping]] = ..., execution_selection: _Optional[_Union[ExecutionSelection, _Mapping]] = ..., attempt_execution: _Optional[_Union[AttemptExecutionSelection, _Mapping]] = ..., artifacts: _Optional[_Iterable[_Union[ArtifactSelection, _Mapping]]] = ..., output_policy: _Optional[_Union[TaskOutputPolicy, _Mapping]] = ..., input_artifacts: _Optional[_Iterable[_Union[AcceptedTaskArtifactInput, _Mapping]]] = ..., quiet: _Optional[bool] = ..., applied_execution_limits: _Optional[_Union[AppliedExecutionLimits, _Mapping]] = ..., workspace_mount_writes: _Optional[_Iterable[_Union[AttemptWorkspaceMountWrites, _Mapping]]] = ..., execution_report: _Optional[_Union[TaskExecutionReport, _Mapping]] = ..., network_logs: _Optional[_Iterable[_Union[AttemptNetworkLog, _Mapping]]] = ..., waiting_for_holder: _Optional[str] = ..., revoked_actions: _Optional[_Iterable[str]] = ...) -> None: ...
+    traces: _containers.RepeatedCompositeFieldContainer[TaskTrace]
+    def __init__(self, task_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., prompt: _Optional[str] = ..., instructions: _Optional[str] = ..., allowed_actions: _Optional[_Iterable[str]] = ..., tag_revision: _Optional[int] = ..., state: _Optional[_Union[TaskState, str]] = ..., result: _Optional[str] = ..., attempt_id: _Optional[str] = ..., workspace: _Optional[_Union[WorkspaceSpec, _Mapping]] = ..., workspace_delivery: _Optional[_Union[WorkspaceDeliveryReference, _Mapping]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., approval_rules: _Optional[_Iterable[_Union[ApprovalRule, _Mapping]]] = ..., policy_snapshot: _Optional[_Union[_policy_pb2.TaskPolicySnapshot, _Mapping]] = ..., execution_limits: _Optional[_Union[ExecutionLimits, _Mapping]] = ..., execution_selection: _Optional[_Union[ExecutionSelection, _Mapping]] = ..., attempt_execution: _Optional[_Union[AttemptExecutionSelection, _Mapping]] = ..., artifacts: _Optional[_Iterable[_Union[ArtifactSelection, _Mapping]]] = ..., output_policy: _Optional[_Union[TaskOutputPolicy, _Mapping]] = ..., input_artifacts: _Optional[_Iterable[_Union[AcceptedTaskArtifactInput, _Mapping]]] = ..., quiet: _Optional[bool] = ..., applied_execution_limits: _Optional[_Union[AppliedExecutionLimits, _Mapping]] = ..., workspace_mount_writes: _Optional[_Iterable[_Union[AttemptWorkspaceMountWrites, _Mapping]]] = ..., execution_report: _Optional[_Union[TaskExecutionReport, _Mapping]] = ..., network_logs: _Optional[_Iterable[_Union[AttemptNetworkLog, _Mapping]]] = ..., waiting_for_holder: _Optional[str] = ..., revoked_actions: _Optional[_Iterable[str]] = ..., traces: _Optional[_Iterable[_Union[TaskTrace, _Mapping]]] = ...) -> None: ...
 
 class ReportWaitingForHolderRequest(_message.Message):
     __slots__ = ("attempt", "waiting")
@@ -3275,7 +3288,7 @@ class ClaimTaskResponse(_message.Message):
     def __init__(self, assignment: _Optional[_Union[Assignment, _Mapping]] = ...) -> None: ...
 
 class Assignment(_message.Message):
-    __slots__ = ("task", "attempt_id", "lease_token", "joined", "native_memory", "volume", "redelivery")
+    __slots__ = ("task", "attempt_id", "lease_token", "joined", "native_memory", "volume", "redelivery", "trace_store")
     TASK_FIELD_NUMBER: _ClassVar[int]
     ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
     LEASE_TOKEN_FIELD_NUMBER: _ClassVar[int]
@@ -3283,6 +3296,7 @@ class Assignment(_message.Message):
     NATIVE_MEMORY_FIELD_NUMBER: _ClassVar[int]
     VOLUME_FIELD_NUMBER: _ClassVar[int]
     REDELIVERY_FIELD_NUMBER: _ClassVar[int]
+    TRACE_STORE_FIELD_NUMBER: _ClassVar[int]
     task: Task
     attempt_id: str
     lease_token: str
@@ -3290,7 +3304,8 @@ class Assignment(_message.Message):
     native_memory: NativeMemoryGrant
     volume: AssignedVolume
     redelivery: Redelivery
-    def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ..., attempt_id: _Optional[str] = ..., lease_token: _Optional[str] = ..., joined: _Optional[_Iterable[_Union[JoinedMessage, _Mapping]]] = ..., native_memory: _Optional[_Union[NativeMemoryGrant, _Mapping]] = ..., volume: _Optional[_Union[AssignedVolume, _Mapping]] = ..., redelivery: _Optional[_Union[Redelivery, _Mapping]] = ...) -> None: ...
+    trace_store: TraceStore
+    def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ..., attempt_id: _Optional[str] = ..., lease_token: _Optional[str] = ..., joined: _Optional[_Iterable[_Union[JoinedMessage, _Mapping]]] = ..., native_memory: _Optional[_Union[NativeMemoryGrant, _Mapping]] = ..., volume: _Optional[_Union[AssignedVolume, _Mapping]] = ..., redelivery: _Optional[_Union[Redelivery, _Mapping]] = ..., trace_store: _Optional[_Union[TraceStore, _Mapping]] = ...) -> None: ...
 
 class Redelivery(_message.Message):
     __slots__ = ("interrupted_attempts", "already_said")
@@ -4089,6 +4104,90 @@ class HarnessCompleteRequest(_message.Message):
     def __init__(self, result: _Optional[str] = ..., succeeded: _Optional[bool] = ..., objective_signal: _Optional[_Union[ObjectiveSignal, str]] = ..., checkpoint: _Optional[_Union[SessionCheckpoint, _Mapping]] = ..., waiting_approval_ids: _Optional[_Iterable[str]] = ..., quiet: _Optional[bool] = ...) -> None: ...
 
 class HarnessCompleteResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class TaskTrace(_message.Message):
+    __slots__ = ("attempt_id", "backend", "volume_id", "holder_host_id", "key_prefix", "harness", "normalized", "schema_version", "step_count", "created_at_ms", "closed_at_ms", "objects")
+    ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
+    BACKEND_FIELD_NUMBER: _ClassVar[int]
+    VOLUME_ID_FIELD_NUMBER: _ClassVar[int]
+    HOLDER_HOST_ID_FIELD_NUMBER: _ClassVar[int]
+    KEY_PREFIX_FIELD_NUMBER: _ClassVar[int]
+    HARNESS_FIELD_NUMBER: _ClassVar[int]
+    NORMALIZED_FIELD_NUMBER: _ClassVar[int]
+    SCHEMA_VERSION_FIELD_NUMBER: _ClassVar[int]
+    STEP_COUNT_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    CLOSED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    OBJECTS_FIELD_NUMBER: _ClassVar[int]
+    attempt_id: str
+    backend: TraceBackend
+    volume_id: str
+    holder_host_id: str
+    key_prefix: str
+    harness: str
+    normalized: bool
+    schema_version: str
+    step_count: int
+    created_at_ms: int
+    closed_at_ms: int
+    objects: _containers.RepeatedCompositeFieldContainer[TraceObject]
+    def __init__(self, attempt_id: _Optional[str] = ..., backend: _Optional[_Union[TraceBackend, str]] = ..., volume_id: _Optional[str] = ..., holder_host_id: _Optional[str] = ..., key_prefix: _Optional[str] = ..., harness: _Optional[str] = ..., normalized: _Optional[bool] = ..., schema_version: _Optional[str] = ..., step_count: _Optional[int] = ..., created_at_ms: _Optional[int] = ..., closed_at_ms: _Optional[int] = ..., objects: _Optional[_Iterable[_Union[TraceObject, _Mapping]]] = ...) -> None: ...
+
+class TraceStore(_message.Message):
+    __slots__ = ("backend", "volume_id")
+    BACKEND_FIELD_NUMBER: _ClassVar[int]
+    VOLUME_ID_FIELD_NUMBER: _ClassVar[int]
+    backend: TraceBackend
+    volume_id: str
+    def __init__(self, backend: _Optional[_Union[TraceBackend, str]] = ..., volume_id: _Optional[str] = ...) -> None: ...
+
+class TraceObject(_message.Message):
+    __slots__ = ("name", "segment", "byte_length", "sha256")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    SEGMENT_FIELD_NUMBER: _ClassVar[int]
+    BYTE_LENGTH_FIELD_NUMBER: _ClassVar[int]
+    SHA256_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    segment: int
+    byte_length: int
+    sha256: str
+    def __init__(self, name: _Optional[str] = ..., segment: _Optional[int] = ..., byte_length: _Optional[int] = ..., sha256: _Optional[str] = ...) -> None: ...
+
+class PutTraceObjectRequest(_message.Message):
+    __slots__ = ("attempt", "object", "content", "part", "parts")
+    ATTEMPT_FIELD_NUMBER: _ClassVar[int]
+    OBJECT_FIELD_NUMBER: _ClassVar[int]
+    CONTENT_FIELD_NUMBER: _ClassVar[int]
+    PART_FIELD_NUMBER: _ClassVar[int]
+    PARTS_FIELD_NUMBER: _ClassVar[int]
+    attempt: InspectAttemptRequest
+    object: TraceObject
+    content: bytes
+    part: int
+    parts: int
+    def __init__(self, attempt: _Optional[_Union[InspectAttemptRequest, _Mapping]] = ..., object: _Optional[_Union[TraceObject, _Mapping]] = ..., content: _Optional[bytes] = ..., part: _Optional[int] = ..., parts: _Optional[int] = ...) -> None: ...
+
+class PutTraceObjectResponse(_message.Message):
+    __slots__ = ("key_prefix",)
+    KEY_PREFIX_FIELD_NUMBER: _ClassVar[int]
+    key_prefix: str
+    def __init__(self, key_prefix: _Optional[str] = ...) -> None: ...
+
+class CloseTraceRequest(_message.Message):
+    __slots__ = ("attempt", "normalized", "schema_version", "step_count")
+    ATTEMPT_FIELD_NUMBER: _ClassVar[int]
+    NORMALIZED_FIELD_NUMBER: _ClassVar[int]
+    SCHEMA_VERSION_FIELD_NUMBER: _ClassVar[int]
+    STEP_COUNT_FIELD_NUMBER: _ClassVar[int]
+    attempt: InspectAttemptRequest
+    normalized: bool
+    schema_version: str
+    step_count: int
+    def __init__(self, attempt: _Optional[_Union[InspectAttemptRequest, _Mapping]] = ..., normalized: _Optional[bool] = ..., schema_version: _Optional[str] = ..., step_count: _Optional[int] = ...) -> None: ...
+
+class CloseTraceResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 

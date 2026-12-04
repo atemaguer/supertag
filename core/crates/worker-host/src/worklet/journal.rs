@@ -43,6 +43,10 @@ pub(crate) struct Attempt {
     /// interrupted.
     #[serde(default)]
     pub redelivery: Option<Redelivery>,
+    /// Where the organization keeps traces, as the claim named it: the backend's number and, for
+    /// a Volume, its ID. Unset when the Control Plane names none.
+    #[serde(default)]
+    pub trace_store: Option<(i32, String)>,
 }
 
 /// One Attempt is the same Attempt whichever credential its latest start returned: a replayed
@@ -60,6 +64,7 @@ impl PartialEq for Attempt {
             native_memory,
             volume,
             redelivery,
+            trace_store,
         } = self;
         *task_id == other.task_id
             && *attempt_id == other.attempt_id
@@ -70,6 +75,7 @@ impl PartialEq for Attempt {
             && *native_memory == other.native_memory
             && *volume == other.volume
             && *redelivery == other.redelivery
+            && *trace_store == other.trace_store
     }
 }
 
@@ -1179,6 +1185,7 @@ mod tests {
         let state = tempfile::tempdir()?;
         let journal = Journal::open(state.path())?;
         let attempt = |id: &str| Attempt {
+            trace_store: None,
             attempt_credential: String::new(),
             native_memory: None,
             task_id: "task".into(),
@@ -1237,6 +1244,7 @@ mod tests {
     fn lost_allocation_acknowledgement_requires_recovery_before_reuse() -> Result<()> {
         let state = tempfile::tempdir()?;
         let attempt = Attempt {
+            trace_store: None,
             attempt_credential: String::new(),
             native_memory: None,
             task_id: "task".into(),
@@ -1403,6 +1411,7 @@ mod tests {
         );
         journal.save(&Entry::Executing {
             attempt: Attempt {
+                trace_store: None,
                 attempt_credential: String::new(),
                 native_memory: None,
                 task_id: "task".into(),

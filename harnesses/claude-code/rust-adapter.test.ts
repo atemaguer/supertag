@@ -168,6 +168,8 @@ async function invoke({
   await mkdir(state, { mode: 0o700 });
   await mkdir(join(state, "tmp"), { mode: 0o700 });
   const memory = join(directory, "memory");
+  // Where the adapter leaves the Task Attempt's trace for the Worker.
+  const trace = join(directory, "trace");
   if (nativeMemory) await mkdir(memory, { mode: 0o700 });
   const completions: HarnessCompleteRequest[] = [];
   const events: string[] = [];
@@ -549,6 +551,7 @@ async function invoke({
         ...process.env,
         ANTHROPIC_API_KEY: providerSecret,
         SUPERTAG_ADAPTER_STATE_DIRECTORY: state,
+        SUPERTAG_TRACE_DIRECTORY: trace,
         SUPERTAG_WORKSPACE_DIRECTORY: workspace,
         SUPERTAG_CONTROLPLANE_TOKEN: "must-not-reach-native",
         AWS_SECRET_ACCESS_KEY: "must-not-reach-native",
@@ -586,6 +589,7 @@ async function invoke({
     state,
     memory,
     completions,
+    trace,
     events,
     kinds,
     usage,
@@ -716,6 +720,31 @@ it("runs the real Node SDK, denies unadmitted tools, mirrors a bounded checkpoin
     cachedInputTokens: 3n,
     outputTokens: 4n,
   });
+  // The turn's trace is in its trace directory for the Worker to ship: the entries Claude
+  // Code mirrored, as they arrived, and the same turn as ATIF without the adapter's secrets.
+  const raw = await readdir(join(run.trace, "raw"));
+  expect(raw).toHaveLength(1);
+  const entries = (await readFile(join(run.trace, "raw", raw[0] ?? ""), "utf8"))
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(entries.at(-1).type).toBe("assistant");
+  const atif = JSON.parse(await readFile(join(run.trace, "trace.atif.json"), "utf8"));
+  expect(atif.schema_version).toBe("ATIF-v1.8");
+  expect(atif.agent.name).toBe("claude-code");
+  expect(atif.extra.supertag).toEqual({
+    tag_id: "actor",
+    session_id: "session",
+    task_id: "task",
+    attempt_id: "attempt",
+  });
+  expect(atif.steps.map((step: { step_id: number }) => step.step_id)).toEqual(
+    atif.steps.map((_: unknown, index: number) => index + 1),
+  );
+  expect(atif.steps.at(-1).source).toBe("agent");
+  expect(JSON.stringify(atif)).toContain("fixture first turn");
+  expect(JSON.stringify(atif)).not.toContain(providerSecret);
+  expect(JSON.stringify(atif)).not.toContain(token);
 }, 30000);
 
 it("resumes an approved transcript in another host directory with the real SDK materializer", async () => {
@@ -735,6 +764,20 @@ it("resumes an approved transcript in another host directory with the real SDK m
   const text = Buffer.from(second.completions[0]?.checkpoint?.payload ?? []).toString("utf8");
   expect(text).not.toContain(first.workspace);
   expect(text).toContain(second.workspace);
+  // The checkpoint holds both turns; each turn's trace holds only its own steps.
+  expect(text).toContain("fixture first turn");
+  const turn = async (run: { trace: string }) => {
+    const [file] = await readdir(join(run.trace, "raw"));
+    return [
+      await readFile(join(run.trace, "raw", file ?? ""), "utf8"),
+      await readFile(join(run.trace, "trace.atif.json"), "utf8"),
+    ];
+  };
+  for (const form of await turn(first)) expect(form).toContain("fixture first turn");
+  for (const form of await turn(second)) {
+    expect(form).toContain("fixture resumed turn");
+    expect(form).not.toContain("fixture first turn");
+  }
 }, 30000);
 
 it("starts a fresh native Session when a conversation's turn gains tools", async () => {

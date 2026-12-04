@@ -82,6 +82,13 @@ result, and the messages the Tag wrote during it. A Tag that reads its Sessions 
 turns with `read_session`, and what happened during one turn with `read_turn`. A Task never
 receives the recap alongside a resume.
 
+A Claude Code or Codex turn also leaves a trace: its reasoning and every tool call with its input
+and output, with credentials hidden. SuperTag stores it outside the harness while the turn runs,
+both as the harness's own records and in one common format, so a turn that fails or loses its
+native state still has its trace. By default traces go in the Control Plane's database; an
+operator can keep them on a Volume or on Worker Hosts instead, and prints one with
+`supertag task trace`. See [Turn traces](../reference/control-plane.md#turn-traces).
+
 The recap covers a first turn, lost state, and a turn that failed for a reason other than its
 spending limit. SuperTag also drops a Session's native state on purpose, so the next turn starts
 from the recap:

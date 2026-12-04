@@ -139,6 +139,8 @@ struct Children {
     proxy: Vec<(String, OsString)>,
     /// The Control Plane's `--audit-log`.
     audit_log: Option<String>,
+    /// The Control Plane's `--traces`.
+    traces: Option<String>,
     /// The Control Plane's time zone for Schedules.
     time_zone: Option<String>,
 }
@@ -201,6 +203,7 @@ impl Children {
             database: None,
             proxy: proxy_environment(&Environment::default()),
             audit_log: None,
+            traces: None,
             time_zone: None,
         })
     }
@@ -256,6 +259,9 @@ impl Children {
             .envs(vault.selected(CREDENTIAL_VAULT_ENVIRONMENT));
         if let Some(audit_log) = &self.audit_log {
             plane.arg("--audit-log").arg(audit_log);
+        }
+        if let Some(traces) = &self.traces {
+            plane.arg("--traces").arg(traces);
         }
         if let Some(zone) = &self.time_zone {
             plane.env("SUPERTAG_TIME_ZONE", zone);
@@ -1146,6 +1152,7 @@ pub async fn configured(
             base.database = postgres_database(plane.database.as_ref(), &environment)?;
             base.proxy = proxy_environment(&environment);
             base.audit_log.clone_from(&plane.audit_log);
+            base.traces.clone_from(&plane.traces);
             base.time_zone.clone_from(&plane.time_zone);
             let endpoint = base
                 .start_base(

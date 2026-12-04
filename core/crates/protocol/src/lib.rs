@@ -4,6 +4,7 @@ use subtle::ConstantTimeEq;
 use tonic::{Request, Status, metadata::MetadataValue};
 
 pub mod artifacts;
+pub mod atif;
 pub mod authorization;
 pub mod changed_paths;
 mod crash_points;
@@ -17,6 +18,7 @@ pub mod git_remote;
 pub mod output_policy;
 pub mod task_artifact_inputs;
 pub mod terminal_text;
+pub mod traces;
 mod workspace_tools;
 pub use workspace_tools::{MAX_WORKSPACE_TOOL_OUTPUT_BYTES, validate_workspace_operation};
 pub mod mcp;

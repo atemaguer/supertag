@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 const KEY: &str = "testVolumeKey";
 const SECRET: &str = "fixture-only-private-key";
 const TOKEN: &str = "fixture-only-sts-token";
-const SOURCE: &str = "s3://evidence-bucket/teams/core";
+pub(crate) const SOURCE: &str = "s3://evidence-bucket/teams/core";
 const PREFIX: &str = "/evidence-bucket/teams/core/tags/";
 
 fn signature_is_valid(method: &Method, path: &str, headers: &HeaderMap, bytes: &[u8]) -> bool {
@@ -66,16 +66,16 @@ fn signature_is_valid(method: &Method, path: &str, headers: &HeaderMap, bytes: &
 
 /// What an S3 test double keeps for a capture uploaded straight from a Worker Host.
 #[derive(Default)]
-struct Bucket {
-    objects: std::collections::BTreeMap<String, (Vec<u8>, String)>,
-    presigned_puts: usize,
-    heads: usize,
-    gets: usize,
-    presigned_gets: usize,
-    deletes: usize,
-    refused: usize,
+pub(crate) struct Bucket {
+    pub(crate) objects: std::collections::BTreeMap<String, (Vec<u8>, String)>,
+    pub(crate) presigned_puts: usize,
+    pub(crate) heads: usize,
+    pub(crate) gets: usize,
+    pub(crate) presigned_gets: usize,
+    pub(crate) deletes: usize,
+    pub(crate) refused: usize,
     /// Answer an upload with success but keep nothing, as a store that lost it.
-    lose_uploads: bool,
+    pub(crate) lose_uploads: bool,
 }
 
 /// RFC 3986 encoding, as SigV4 canonicalizes query values.
@@ -185,7 +185,7 @@ fn presigned_is_valid(
     check().unwrap_or(false)
 }
 
-async fn bucket(
+pub(crate) async fn bucket(
     State(state): State<Arc<Mutex<Bucket>>>,
     request: axum::http::Request<Body>,
 ) -> Response {
@@ -277,7 +277,11 @@ database_tests! {
 
 /// Stores the S3 Volume's signing credential in the Control Plane's vault in `root`, as an
 /// operator does with `supertag volume credential set`.
-async fn store_credential(credentials: &Credentials, root: &Path, endpoint: &str) -> Result<()> {
+pub(crate) async fn store_credential(
+    credentials: &Credentials,
+    root: &Path,
+    endpoint: &str,
+) -> Result<()> {
     let mut command = credentials.command(&[
         "volume",
         "credential",
@@ -497,7 +501,7 @@ async fn after_the_producer(
                 access: VolumeAccess::Read as i32,
                 acquisition_id: acquisition.acquisition_id,
                 path: "report.txt".into(),
-                native_memory_blob: None,
+                ..Default::default()
             },
             generation,
         ))

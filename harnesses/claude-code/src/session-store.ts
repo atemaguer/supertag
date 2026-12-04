@@ -1,3 +1,5 @@
+import { appendFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import type { SessionKey, SessionStore, SessionStoreEntry } from "@anthropic-ai/claude-agent-sdk";
 
 export interface ClaudeTranscript {
@@ -18,16 +20,69 @@ export class ClaudeSessionStore implements SessionStore {
   readonly #unsaved = new Map<string, { key: SessionKey; entries: SessionStoreEntry[] }>();
   #snapshotUnsaved: string | undefined;
   #failure: unknown;
+  // The Task Attempt's trace: every entry this turn appended, by transcript, and the directory
+  // each is written through to as it arrives (`<raw>/<transcript>.jsonl`), if the Worker named
+  // one. An entry lands there before it is saved, so a transcript too big to save keeps its
+  // trace.
+  readonly #raw: string | undefined;
+  readonly #turn = new Map<string, ClaudeTranscript>();
+  readonly #traced = new Map<string, Set<string>>();
 
   constructor(
     save: (sessionId: string, transcripts: readonly ClaudeTranscript[]) => Promise<void>,
     initial: readonly ClaudeTranscript[] = [],
     retryDelaysMs: readonly number[] = [250, 1_000, 4_000],
+    raw?: string,
   ) {
     this.#save = save;
     this.#retryDelaysMs = retryDelaysMs;
-    for (const transcript of initial)
-      this.#transcripts.set(this.#key(transcript), structuredClone(transcript));
+    this.#raw = raw;
+    if (raw) mkdirSync(raw, { recursive: true, mode: 0o700 });
+    for (const transcript of initial) {
+      const id = this.#key(transcript);
+      this.#transcripts.set(id, structuredClone(transcript));
+      // What a resumed Session already held is in earlier turns' traces.
+      this.#traced.set(
+        id,
+        new Set(transcript.entries.flatMap((entry) => (entry.uuid ? [entry.uuid] : []))),
+      );
+    }
+  }
+
+  /** Adds the entries this turn has not traced yet to its trace, in the order they arrive. */
+  #trace(key: SessionKey, entries: readonly SessionStoreEntry[]) {
+    const id = this.#key(key);
+    const seen = this.#traced.get(id) ?? new Set<string>();
+    this.#traced.set(id, seen);
+    // The SDK may send a batch again after a failed save; an entry is traced once.
+    const added = entries.filter((entry) => {
+      if (!entry.uuid) return true;
+      if (seen.has(entry.uuid)) return false;
+      seen.add(entry.uuid);
+      return true;
+    });
+    if (!added.length) return;
+    const turn = this.#turn.get(id);
+    this.#turn.set(id, {
+      sessionId: key.sessionId,
+      ...(key.subpath === undefined ? {} : { subpath: key.subpath }),
+      entries: [...(turn?.entries ?? []), ...added],
+    });
+    if (!this.#raw) return;
+    try {
+      appendFileSync(
+        join(this.#raw, rawFile(key)),
+        added.map((entry) => `${JSON.stringify(entry)}\n`).join(""),
+        { mode: 0o600 },
+      );
+    } catch {
+      // A trace that cannot be written never fails the turn.
+    }
+  }
+
+  /** The entries this turn appended, by transcript: the turn's trace. */
+  turn(): ClaudeTranscript[] {
+    return structuredClone([...this.#turn.values()]);
   }
 
   #key(key: Pick<SessionKey, "sessionId" | "subpath">): string {
@@ -52,6 +107,7 @@ export class ClaudeSessionStore implements SessionStore {
 
   append(key: SessionKey, entries: SessionStoreEntry[]): Promise<void> {
     const copied = structuredClone(entries);
+    this.#trace(key, copied);
     const operation = this.#pending.then(async () => {
       const id = this.#key(key);
       const held = this.#unsaved.get(id)?.entries ?? [];
@@ -142,6 +198,19 @@ export class ClaudeSessionStore implements SessionStore {
       throw new Error(`Claude Session persistence failed${detail}`, { cause });
     }
   }
+}
+
+/**
+ * The raw trace file of a transcript: its native Session, and its subpath for a subagent, as a
+ * name of letters, digits, `.`, `-`, and `_` (see `supertag_protocol::traces::valid_raw_file`).
+ */
+export function rawFile(key: Pick<SessionKey, "sessionId" | "subpath">): string {
+  const name = [key.sessionId, ...(key.subpath === undefined ? [] : [key.subpath])]
+    .join("-")
+    .replace(/[^A-Za-z0-9._-]/g, "-")
+    .replace(/^[^A-Za-z0-9]+/, "")
+    .slice(0, 90);
+  return `${name || "session"}.jsonl`;
 }
 
 export function readClaudeTranscripts(value: unknown): ClaudeTranscript[] | undefined {

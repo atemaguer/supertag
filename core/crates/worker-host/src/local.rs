@@ -41,9 +41,10 @@ use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use supertag_protocol::v2::{
-    AuthorizeArtifactTransferRequest, GetReviewArtifactRequest, HostRecord, InspectAttemptRequest,
-    MintWorkspaceGitAccessRequest, ReportAppliedLimitsRequest, SessionCheckpoint, Task,
-    VerifyWorkspaceOutputRemoteRequest, VolumeObjectGrantRequest,
+    AuthorizeArtifactTransferRequest, CloseTraceRequest, GetReviewArtifactRequest, HostRecord,
+    InspectAttemptRequest, MintWorkspaceGitAccessRequest, PutTraceObjectRequest,
+    ReportAppliedLimitsRequest, SessionCheckpoint, Task, VerifyWorkspaceOutputRemoteRequest,
+    VolumeObjectGrantRequest,
 };
 use supertag_workspaces::TransferArtifact;
 use tokio::{
@@ -331,6 +332,8 @@ pub(crate) enum HostCall {
     Inspect(Proto<InspectAttemptRequest>),
     ReportAppliedLimits(Proto<ReportAppliedLimitsRequest>),
     VolumeGrant(Proto<VolumeObjectGrantRequest>),
+    PutTraceObject(Proto<PutTraceObjectRequest>),
+    CloseTrace(Proto<CloseTraceRequest>),
     AuthorizeArtifactTransfer(Proto<AuthorizeArtifactTransferRequest>),
     ReviewDelivery(Proto<GetReviewArtifactRequest>),
     MintGitAccess(Proto<MintWorkspaceGitAccessRequest>),
@@ -345,6 +348,8 @@ impl HostCall {
             Self::Renew(request) | Self::Inspect(request) => Some(&request.0),
             Self::ReportAppliedLimits(request) => request.0.attempt.as_ref(),
             Self::VolumeGrant(request) => request.0.attempt.as_ref(),
+            Self::PutTraceObject(request) => request.0.attempt.as_ref(),
+            Self::CloseTrace(request) => request.0.attempt.as_ref(),
             Self::ReviewDelivery(request) => request.0.attempt.as_ref(),
             Self::MintGitAccess(request) => request.0.attempt.as_ref(),
             Self::VerifyOutputRemote(request) => request.0.attempt.as_ref(),

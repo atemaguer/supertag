@@ -68,6 +68,21 @@ pub enum TaskCommand {
         #[arg(long, default_value_t = 0)]
         after: u64,
     },
+    /// Print the trace of a Task Attempt: what its harness reasoned, each tool call with its
+    /// input and output, and what it said, as one ATIF document. Operators only.
+    Trace {
+        task_id: String,
+        /// The Task Attempt whose trace to print. Default: the Task's latest that stored one.
+        #[arg(long)]
+        attempt: Option<String>,
+        /// Print the harness's own session records, as JSON lines, instead of the ATIF document.
+        #[arg(long)]
+        raw: bool,
+        /// With traces kept on Worker Hosts: the artifact directory of the Worker Host that
+        /// holds this one, on this machine. Default: the local services' host of that name.
+        #[arg(long, value_name = "DIRECTORY")]
+        host_storage: Option<PathBuf>,
+    },
     /// Read native token usage recorded for a Task Attempt.
     Usage {
         task_id: String,
@@ -177,6 +192,12 @@ pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
                 .into_inner();
             print_task(&task)?;
         }
+        TaskCommand::Trace {
+            task_id,
+            attempt,
+            raw,
+            host_storage,
+        } => crate::traces::print(connection, task_id, attempt, raw, host_storage).await?,
         TaskCommand::Events { task_id, after } => {
             let (mut operator, token) = crate::operator(connection).await?;
             let events = operator

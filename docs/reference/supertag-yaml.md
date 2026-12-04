@@ -156,6 +156,7 @@ echoing secret values.
 | `credentials` | `file` | The credential vault. The local supervisor supports `file` only |
 | `notify` | none | One destination or a list: `webhook:https://HOST/PATH[#SECRET_NAME]` or `slack:CHANNEL_OR_USER` (optionally `slack:WORKSPACE/CHANNEL_OR_USER`). A webhook's secret name must exist under `secrets:`. See [Set up operator notifications](../guides/notifications.md) |
 | `logging.audit` | off | Also write each audit entry as one JSON line to `stderr` or an absolute file path. The database keeps every entry either way. See [Audit log](../operations/control-plane.md#audit-log) |
+| `traces` | `database` | Where the organization keeps the trace of each turn: `database` (this Control Plane's database), `host` (the Worker Host that ran the turn), or `{ volume: NAME }` (a registered Volume). See [Where traces are kept](control-plane.md#where-traces-are-kept) |
 | `provision` | none | Manifests to create when missing, and Sets and Roles to add to existing Roles and Tags. See [Provision resources](#provision-resources) |
 | `restart` | `no` | `unless-stopped` installs a service unit. See [Service units](#service-units) |
 

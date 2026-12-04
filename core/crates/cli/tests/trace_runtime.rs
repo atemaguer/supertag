@@ -1,0 +1,405 @@
+//! A Task Attempt's trace, through separate Control Plane and Worker Host processes. The adapter
+//! leaves its harness's records and the normalized trace in the Attempt's trace directory; the
+//! Worker ships them while the turn runs and when it ends, with credentials hidden and long
+//! texts cut; and an operator prints them with `supertag task trace`. A turn keeps its trace
+//! when its checkpoint is too big to keep, and its harness's records when its adapter dies.
+#![cfg(feature = "test-fixtures")]
+
+#[path = "../../../test-support/prerequisites.rs"]
+mod prerequisites;
+#[path = "support/protocol.rs"]
+mod protocol;
+#[macro_use]
+#[path = "support/database.rs"]
+mod database;
+
+use std::{net::SocketAddr, path::Path, process::Stdio, time::Duration};
+
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use supertag_protocol::{authenticated_request, negotiation::ProtocolChannel, v2::*};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    process::{Child, Command},
+    time::timeout,
+};
+use tonic::transport::Channel;
+use uuid::Uuid;
+
+const BINARY: &str = env!("CARGO_BIN_EXE_supertag");
+const ADAPTER: &str = env!("CARGO_BIN_EXE_supertag-fixture-adapter");
+const WAIT: Duration = Duration::from_secs(30);
+const CUT: usize = 256 * 1024;
+
+fn command(args: &[&str]) -> Command {
+    let mut command = Command::new(BINARY);
+    command
+        .args(args)
+        .env_clear()
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    command
+}
+
+async fn service(mut command: Command) -> Result<(Child, String)> {
+    let mut child = command.stdout(Stdio::piped()).spawn()?;
+    let mut output = BufReader::new(child.stdout.take().context("service stdout")?);
+    let mut ready = String::new();
+    timeout(WAIT, output.read_line(&mut ready)).await??;
+    let address: SocketAddr = ready.trim().parse().context("service bind address")?;
+    ensure!(address.ip().is_loopback() && address.port() != 0);
+    Ok((child, format!("http://{address}")))
+}
+
+struct Deployment {
+    plane: Child,
+    public: String,
+    operator_token: String,
+    host_token: String,
+    client: operator_client::OperatorClient<ProtocolChannel>,
+}
+
+impl Deployment {
+    /// A Control Plane that keeps traces in `traces`, with one Tag.
+    async fn start(database: &str, traces: &str) -> Result<Self> {
+        let service_token =
+            supertag_protocol::new_secret(supertag_protocol::CREDENTIAL_SECRET_PREFIX);
+        let operator_token = Uuid::new_v4().to_string();
+        let host_token = supertag_protocol::new_secret(supertag_protocol::CREDENTIAL_SECRET_PREFIX);
+        let mut plane = command(&["control-plane", "--traces", traces]);
+        plane
+            .env("SUPERTAG_BOOTSTRAP_GATEWAY_CREDENTIAL", &service_token)
+            .env("SUPERTAG_GATEWAY_CREDENTIAL", &service_token)
+            .env("SUPERTAG_OPERATOR_TOKEN", &operator_token)
+            .env("SUPERTAG_BOOTSTRAP_HOST_TOKEN", &host_token)
+            .env("SUPERTAG_DATABASE_URL", database);
+        let (plane, public) = service(plane).await?;
+        let connected = protocol::negotiated(
+            Channel::from_shared(public.clone())?
+                .timeout(WAIT)
+                .connect()
+                .await?,
+        )
+        .await?;
+        let mut client = operator_client::OperatorClient::new(connected);
+        client
+            .put_tag(authenticated_request(
+                PutTagRequest {
+                    tag_id: "keeper".into(),
+                    instructions: "Keep the thread".into(),
+                    allowed_actions: vec!["files:read".into()],
+                    ..Default::default()
+                },
+                &operator_token,
+                None,
+            )?)
+            .await?;
+        Ok(Self {
+            plane,
+            public,
+            operator_token,
+            host_token,
+            client,
+        })
+    }
+
+    /// Runs the Tag's next turn on the Worker Host in `state`, which ships trace records every
+    /// 200 milliseconds, and returns the Task as it ended.
+    async fn turn(&mut self, state: &Path, prompt: &str) -> Result<Task> {
+        let task = self
+            .client
+            .submit_task(authenticated_request(
+                SubmitTaskRequest {
+                    tag_id: "keeper".into(),
+                    session_id: "long-running".into(),
+                    operation_id: Uuid::new_v4().to_string(),
+                    prompt: prompt.into(),
+                    ..Default::default()
+                },
+                &self.operator_token,
+                None,
+            )?)
+            .await?
+            .into_inner();
+        let output = timeout(
+            WAIT,
+            command(&[
+                "worklet",
+                "--control-plane",
+                &self.public,
+                "--state-directory",
+                state.to_str().context("Host state path")?,
+                "--adapter",
+                ADAPTER,
+                "--adapter-arg=--checkpoint-fixture",
+                "--once",
+            ])
+            .env("SUPERTAG_HOST_TOKEN", &self.host_token)
+            .env("SUPERTAG_TEST_TRACE_INTERVAL_MS", "200")
+            .output(),
+        )
+        .await??;
+        let task = self
+            .client
+            .get_task(authenticated_request(
+                GetTaskRequest {
+                    task_id: task.task_id,
+                },
+                &self.operator_token,
+                None,
+            )?)
+            .await?
+            .into_inner();
+        ensure!(
+            matches!(task.state(), TaskState::Succeeded | TaskState::Failed),
+            "{:?} did not end: {:?}\n{}",
+            task.prompt,
+            task.state(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(task)
+    }
+
+    /// An operator's `supertag` command against this Control Plane.
+    async fn cli(&self, args: &[&str]) -> Result<std::process::Output> {
+        let (verb, rest) = args.split_first().context("a command")?;
+        let mut cli = command(&[verb, "--gateway", &self.public]);
+        cli.args(rest)
+            .env("SUPERTAG_OPERATOR_TOKEN", &self.operator_token);
+        Ok(timeout(WAIT, cli.output()).await??)
+    }
+
+    async fn printed(&self, args: &[&str]) -> Result<String> {
+        let output = self.cli(args).await?;
+        ensure!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(String::from_utf8(output.stdout)?)
+    }
+}
+
+/// What the fixture adapter's turn leaves, as an operator reads it back: the same on every
+/// store.
+async fn assert_trace(deployment: &Deployment, task: &Task, extra: &[&str]) -> Result<()> {
+    let mut args = vec!["task", "trace", task.task_id.as_str()];
+    args.extend(extra);
+    let trace: Value = serde_json::from_str(&deployment.printed(&args).await?)?;
+    assert_eq!(supertag_protocol::atif::validate(&trace), Ok(2));
+    assert_eq!(
+        trace["extra"]["supertag"],
+        json!({
+            "tag_id": "keeper",
+            "session_id": "long-running",
+            "task_id": task.task_id,
+            "attempt_id": task.attempt_id(),
+        })
+    );
+    assert_eq!(trace["steps"][0]["message"], task.prompt);
+    // Credentials are hidden before anything leaves the host: a URL's password by its shape,
+    // and the adapter's own credential by its value.
+    let step = &trace["steps"][1];
+    assert_eq!(
+        step["tool_calls"][0]["arguments"]["command"],
+        "git clone https://[REDACTED]@example.test/notes.git"
+    );
+    let output = step["observation"]["results"][0]["content"]
+        .as_str()
+        .context("tool output")?;
+    assert!(
+        output.starts_with("token [REDACTED]\nxxx"),
+        "{}",
+        &output[..64]
+    );
+    // A long text is cut to its limit, and says how long it was.
+    assert!(
+        output.len() <= CUT && output.len() > CUT - 128,
+        "{}",
+        output.len()
+    );
+    assert!(
+        output.ends_with(" bytes]")
+            && output.contains("\n[SuperTag truncated this text: it was 30"),
+        "{}",
+        &output[output.len() - 80..]
+    );
+
+    // The harness's own records, as it wrote them, through the same redaction and cut.
+    args.push("--raw");
+    let raw = deployment.printed(&args).await?;
+    let records: Vec<Value> = raw
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<std::result::Result<_, _>>()?;
+    assert_eq!(records.len(), 2, "{}", &raw[..raw.len().min(400)]);
+    assert_eq!(records[0], json!({"type": "request", "text": task.prompt}));
+    assert_eq!(
+        records[1]["command"],
+        "git clone https://[REDACTED]@example.test/notes.git"
+    );
+    let output = records[1]["output"].as_str().context("raw output")?;
+    assert!(output.starts_with("token [REDACTED]\nxxx") && output.len() <= CUT);
+    Ok(())
+}
+
+database_tests! {
+    #[tokio::test]
+    a_turn_keeps_its_trace_whatever_became_of_its_checkpoint_or_its_adapter;
+}
+
+async fn a_turn_keeps_its_trace_whatever_became_of_its_checkpoint_or_its_adapter(
+    database: String,
+) -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let host = directory.path().join("host");
+    let mut deployment = Deployment::start(&database, "database").await?;
+
+    // The adapter pauses between two records: the Worker ships the first while the turn runs,
+    // so the raw file has more than one segment, each numbered in order.
+    let slow = deployment.turn(&host, "plan the release slowly").await?;
+    assert_eq!(slow.state(), TaskState::Succeeded, "{:?}", slow.result);
+    let [trace] = slow.traces.as_slice() else {
+        panic!("one trace: {:?}", slow.traces)
+    };
+    assert_eq!(trace.attempt_id, slow.attempt_id());
+    assert_eq!(trace.backend(), TraceBackend::Database);
+    assert!(trace.normalized && trace.closed_at_ms.is_some());
+    assert_eq!(
+        (trace.schema_version.as_str(), trace.step_count),
+        ("ATIF-v1.8", 2)
+    );
+    let raw: Vec<u32> = trace
+        .objects
+        .iter()
+        .filter(|object| object.name == "raw/fixture.jsonl")
+        .map(|object| object.segment)
+        .collect();
+    assert!(raw.len() >= 2, "{:?}", trace.objects);
+    assert_eq!(raw, (0..raw.len() as u32).collect::<Vec<_>>());
+    assert_trace(&deployment, &slow, &[]).await?;
+    // `describe task` shows where the trace is and how much, never its content.
+    let described: Value = serde_json::from_str(
+        &deployment
+            .printed(&["describe", "task", &slow.task_id, "--output", "json"])
+            .await?,
+    )?;
+    let shown = &described["traces"][0];
+    assert_eq!(
+        (&shown["store"], &shown["normalized"], &shown["step_count"]),
+        (&json!("database"), &json!(true), &json!(2))
+    );
+    assert_eq!(shown["objects"], trace.objects.len());
+    assert!(shown["raw_bytes"].as_u64() > Some(0) && shown["normalized_bytes"].as_u64() > Some(0));
+    assert!(!described.to_string().contains("example.test"));
+    // The trace directory is the Worker's scratch: nothing of it is left on the host.
+    assert!(!host.join("traces").join(slow.attempt_id()).exists());
+
+    // A turn whose checkpoint is too big to keep still stores its trace.
+    let oversized = deployment.turn(&host, "draft the oversized notes").await?;
+    assert_eq!(oversized.state(), TaskState::Succeeded);
+    let next = deployment.turn(&host, "what were we doing?").await?;
+    let summary: Value = serde_json::from_str(next.result())?;
+    assert_eq!(summary["resumed"], Value::Null, "{summary}");
+    assert_trace(&deployment, &oversized, &[]).await?;
+
+    // An adapter that dies mid-turn fails the turn, and its harness's records are stored all
+    // the same: the Worker ships the directory whatever the outcome.
+    let crashed = deployment.turn(&host, "crash before the end").await?;
+    assert_eq!(crashed.state(), TaskState::Failed, "{:?}", crashed.result);
+    let [trace] = crashed.traces.as_slice() else {
+        panic!("one trace: {:?}", crashed.traces)
+    };
+    assert!(!trace.normalized && trace.closed_at_ms.is_some());
+    assert!(
+        trace
+            .objects
+            .iter()
+            .all(|object| object.name == "raw/fixture.jsonl")
+    );
+    let refused = deployment.cli(&["task", "trace", &crashed.task_id]).await?;
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success()
+            && stderr.contains("left no normalized trace")
+            && stderr.contains("--raw"),
+        "{stderr}"
+    );
+    let raw = deployment
+        .printed(&["task", "trace", &crashed.task_id, "--raw"])
+        .await?;
+    assert_eq!(raw.lines().count(), 2);
+    assert!(
+        raw.starts_with(r#"{"text":"crash before the end","type":"request"}"#),
+        "{}",
+        &raw[..80]
+    );
+    // Each Attempt has its own trace: four turns, four traces, none replaced.
+    for task in [&slow, &oversized, &next] {
+        let listed = deployment
+            .printed(&["describe", "task", &task.task_id, "--output", "json"])
+            .await?;
+        assert_eq!(
+            serde_json::from_str::<Value>(&listed)?["traces"]
+                .as_array()
+                .map(Vec::len),
+            Some(1)
+        );
+    }
+    deployment.plane.kill().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn traces_kept_on_the_worker_host_are_read_where_the_host_is() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let host = directory.path().join("host");
+    let database = format!(
+        "sqlite://{}?mode=rwc",
+        directory.path().join("store.db").display()
+    );
+    let mut deployment = Deployment::start(&database, "host").await?;
+    let task = deployment.turn(&host, "plan the release").await?;
+    assert_eq!(task.state(), TaskState::Succeeded, "{:?}", task.result);
+    let [trace] = task.traces.as_slice() else {
+        panic!("one trace: {:?}", task.traces)
+    };
+    assert_eq!(trace.backend(), TraceBackend::Host);
+    assert!(!trace.holder_host_id.is_empty());
+    // The segments are files in the host's artifact storage, owner-only, beside its checkpoints.
+    let stored = host.join("artifacts").join(&trace.key_prefix);
+    let normalized = stored.join("trace.atif.json");
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&normalized)?.permissions())
+            & 0o777,
+        0o600
+    );
+    assert!(stored.join("raw/fixture.0.jsonl").is_file());
+    assert!(
+        stored
+            .parent()
+            .and_then(Path::parent)
+            .is_some_and(|session| session.join("checkpoint").is_dir())
+    );
+    // An operator on the host's machine reads it through the same command.
+    let storage = host.join("artifacts");
+    assert_trace(
+        &deployment,
+        &task,
+        &["--host-storage", storage.to_str().context("storage path")?],
+    )
+    .await?;
+    // Elsewhere, the command says which host holds it.
+    let elsewhere = deployment.cli(&["task", "trace", &task.task_id]).await?;
+    let stderr = String::from_utf8_lossy(&elsewhere.stderr);
+    assert!(
+        !elsewhere.status.success()
+            && stderr.contains(&format!(
+                "Worker Host {} holds this trace",
+                trace.holder_host_id
+            )),
+        "{stderr}"
+    );
+    deployment.plane.kill().await?;
+    Ok(())
+}

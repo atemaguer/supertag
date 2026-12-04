@@ -1158,6 +1158,7 @@ mod tests {
         let journal = Journal::open(&state)?;
         journal.save(&Entry::Finalizing {
             attempt: Attempt {
+                trace_store: None,
                 attempt_credential: String::new(),
                 native_memory: None,
                 task_id: "task".into(),

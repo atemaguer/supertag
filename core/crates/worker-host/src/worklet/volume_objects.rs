@@ -214,7 +214,7 @@ pub(crate) async fn acquired(
             access: VolumeAccess::Read as i32,
             acquisition_id: acquisition_id.to_owned(),
             path: path.to_owned(),
-            native_memory_blob: None,
+            ..Default::default()
         })
         .await
         .ok()?;

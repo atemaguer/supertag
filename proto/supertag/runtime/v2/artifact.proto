@@ -267,6 +267,12 @@ service ArtifactVolumes {
   rpc Delete(DeleteArtifactVolumeRequest) returns (DeleteArtifactVolumeResponse);
   rpc GetCopy(GetArtifactVolumeCopyRequest) returns (ArtifactVolumeCopy);
   rpc ListCopies(ListArtifactVolumeCopiesRequest) returns (ListArtifactVolumeCopiesResponse);
+  // One segment of a Task Attempt's trace, from whichever store holds it: its bytes for the
+  // database store, a presigned GET or the object's key for a Volume, the holder and key for
+  // host storage. Operators only. Since protocol 8.7.
+  rpc GetTraceObject(GetTraceObjectRequest) returns (StoredTraceObject);
+  // Deletes a Task Attempt's trace record and its stored segments. Operators only.
+  rpc DeleteTrace(DeleteTraceRequest) returns (DeleteTraceResponse);
 }
 // Internal metadata authority behind the API tier.
 service ArtifactVolumeDirectory {
@@ -280,7 +286,47 @@ service ArtifactVolumeDirectory {
   rpc ForgetGarbage(ForgetVolumeGarbageRequest) returns (ForgetVolumeGarbageResponse);
   rpc GetCopy(GetArtifactVolumeCopyRequest) returns (ArtifactVolumeCopy);
   rpc ListCopies(ListArtifactVolumeCopiesRequest) returns (ListArtifactVolumeCopiesResponse);
+  // One segment of a Task Attempt's trace, from whichever store holds it: its bytes for the
+  // database store, a presigned GET or the object's key for a Volume, the holder and key for
+  // host storage. Operators only. Since protocol 8.7.
+  rpc GetTraceObject(GetTraceObjectRequest) returns (StoredTraceObject);
+  // Deletes a Task Attempt's trace record and its stored segments. Operators only.
+  rpc DeleteTrace(DeleteTraceRequest) returns (DeleteTraceResponse);
 }
+message GetTraceObjectRequest {
+  string attempt_id = 1;
+  string name = 2;
+  uint32 segment = 3;
+  // TRACE_BACKEND_DATABASE: which part of the object's bytes, from 0.
+  uint32 part = 4;
+}
+
+// One object of a trace, or where its bytes are.
+message StoredTraceObject {
+  TraceObject object = 1;
+  TraceBackend backend = 2;
+  // TRACE_BACKEND_DATABASE: the bytes of the requested part.
+  bytes content = 3;
+  // TRACE_BACKEND_VOLUME: the Volume, and for an S3 Volume a presigned GET. A file Volume is
+  // read through a mapping of its source.
+  ArtifactVolume volume = 4;
+  ArtifactVolumeUpload presigned = 5;
+  // TRACE_BACKEND_VOLUME and TRACE_BACKEND_HOST: the object's key.
+  string key = 6;
+  // TRACE_BACKEND_HOST: the Worker Host whose artifact storage holds it.
+  string holder_host_id = 7;
+  // TRACE_BACKEND_DATABASE: how many parts `content` is one of.
+  uint32 parts = 8;
+}
+
+message DeleteTraceRequest { string attempt_id = 1; }
+
+message DeleteTraceResponse {
+  // The record and its database segments are gone, and a Volume's objects are queued for
+  // deletion. A host's files are its own to remove: these are their keys.
+  repeated string host_keys = 1;
+}
+
 message ArtifactVolume {
   string volume_id = 1;
   string source = 2;
@@ -352,6 +398,8 @@ message VolumeObjectGrantRequest {
   // VOLUME_OBJECT_PURPOSE_ACQUIRED_FILE: the acquisition and the file's path in it.
   string acquisition_id = 5;
   string path = 6;
+  // VOLUME_OBJECT_PURPOSE_TRACE_OBJECT: the segment.
+  TraceObject trace_object = 7;
 }
 
 // What the object is. The Control Plane resolves its bytes from its own records, so a host never
@@ -370,6 +418,11 @@ enum VolumeObjectPurpose {
   // READ only: a file of an artifact this Attempt acquired, from the producer's verified Volume
   // copy, for when the producing Worker Host cannot serve it. NotFound when it has no such copy.
   VOLUME_OBJECT_PURPOSE_ACQUIRED_FILE = 3;
+  // WRITE only: one segment of this Attempt's trace, on the Volume the organization keeps
+  // traces on (not the Tag's): `tags/<sha256(tag)>/sessions/<sha256(session)>/traces/<attempt
+  // id>/raw/<file>.<segment>.jsonl` or `.../trace.atif.json`. The grant records the
+  // segment, as WorkerHost.PutTraceObject does for the other stores. Since protocol 8.7.
+  VOLUME_OBJECT_PURPOSE_TRACE_OBJECT = 4;
 }
 
 message ListVolumeGarbageRequest {

@@ -322,6 +322,51 @@ impl artifact_volumes_server::ArtifactVolumes for ApiTransfers {
             })
             .await
     }
+    async fn get_trace_object(
+        &self,
+        request: Request<GetTraceObjectRequest>,
+    ) -> Result<Response<StoredTraceObject>, Status> {
+        let mut found = self
+            .api
+            .forward(request, |channel, request| async move {
+                client(channel).get_trace_object(request).await
+            })
+            .await?
+            .into_inner();
+        // An S3 Volume's segment is read with a presigned GET; the reader checks its bytes.
+        if let (Some(volume), Some(object)) = (&found.volume, &found.object)
+            && let Some(signer) = self
+                .signers
+                .signer(&volume.volume_id, &volume.source)
+                .await?
+        {
+            let blob = BlobReference {
+                sha256: object.sha256.clone(),
+                byte_length: object.byte_length,
+            };
+            found.presigned = Some(
+                signer
+                    .presign_get(&found.key, &blob, PRESIGNED_LIFETIME)
+                    .map_err(|_| {
+                        Status::failed_precondition(format!(
+                            "Volume {}: the object could not be signed",
+                            volume.volume_id
+                        ))
+                    })?,
+            );
+        }
+        Ok(Response::new(found))
+    }
+    async fn delete_trace(
+        &self,
+        request: Request<DeleteTraceRequest>,
+    ) -> Result<Response<DeleteTraceResponse>, Status> {
+        self.api
+            .forward(request, |channel, request| async move {
+                client(channel).delete_trace(request).await
+            })
+            .await
+    }
     async fn get_copy(
         &self,
         request: Request<GetArtifactVolumeCopyRequest>,

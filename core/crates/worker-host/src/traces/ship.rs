@@ -1,0 +1,547 @@
+//! Ships a Task Attempt's trace directory to the trace store, knowing no harness's format.
+//!
+//! The adapter's whole contract is the directory: its harness's own records land as append-only
+//! JSONL files under `raw/` while the turn runs, and it writes the normalized `trace.atif.json`
+//! at the end. About every 30 seconds, and once more when the Attempt ends whatever its outcome,
+//! the Worker takes each raw file's new whole lines through the [`Pipeline`] and stores them as
+//! the file's next segments. A segment is cut at a line boundary and holds at most 768 KiB; a
+//! single longer line continues in the next segment, so a file is always its segments joined.
+use std::{
+    collections::{BTreeMap, VecDeque},
+    io::{Read, Seek, SeekFrom},
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+use serde_json::Value;
+use supertag_protocol::{
+    atif,
+    traces::{MAX_SEGMENT_BYTES, NORMALIZED, RAW, raw_name, valid_raw_file},
+};
+use tonic::Status;
+
+use super::{TraceStore, pipeline::Pipeline};
+
+/// How often a running Attempt's new records are shipped.
+const INTERVAL: Duration = Duration::from_secs(30);
+/// The most new bytes of one file read in one pass, to bound what the Worker holds.
+const MAX_PASS_BYTES: u64 = 16 * 1024 * 1024;
+/// The largest normalized trace the Worker reads.
+const MAX_NORMALIZED_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_FILES: usize = 64;
+
+/// How often to ship. A test build may shorten it with `SUPERTAG_TEST_TRACE_INTERVAL_MS`.
+pub(crate) fn interval() -> Duration {
+    #[cfg(feature = "test-fixtures")]
+    if let Some(milliseconds) = std::env::var("SUPERTAG_TEST_TRACE_INTERVAL_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+    {
+        return Duration::from_millis(milliseconds);
+    }
+    INTERVAL
+}
+
+/// Where one raw file's shipping stands.
+#[derive(Default)]
+struct Progress {
+    /// The bytes of the file already cut into segments.
+    offset: u64,
+    /// The next segment's number.
+    segment: u32,
+    /// Segments cut and not yet stored, oldest first. A failed put is repeated with the same
+    /// bytes, since a segment is stored once.
+    waiting: VecDeque<Vec<u8>>,
+}
+
+/// What the Worker learned of the normalized trace when the Attempt ended.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Closed {
+    pub(crate) normalized: bool,
+    pub(crate) schema_version: String,
+    pub(crate) step_count: u32,
+    /// Whether anything was stored at all.
+    pub(crate) stored: bool,
+}
+
+pub(crate) struct Shipper {
+    directory: PathBuf,
+    pipeline: Arc<Pipeline>,
+    store: Box<dyn TraceStore>,
+    files: BTreeMap<String, Progress>,
+    stored: bool,
+}
+
+/// Cuts `lines`, already through the pipeline, into segments of at most `limit` bytes at line
+/// boundaries. A line longer than a segment is split across as many as it needs.
+fn segments(lines: impl IntoIterator<Item = String>, limit: usize) -> Vec<Vec<u8>> {
+    let mut cut = Vec::new();
+    let mut current: Vec<u8> = Vec::new();
+    for line in lines {
+        let mut line = line.into_bytes();
+        line.push(b'\n');
+        if !current.is_empty() && current.len() + line.len() > limit {
+            cut.push(std::mem::take(&mut current));
+        }
+        if line.len() > limit {
+            let mut pieces = line.chunks(limit).map(<[u8]>::to_vec).collect::<Vec<_>>();
+            // The last piece may share its segment with the lines that follow.
+            current = pieces.pop().unwrap_or_default();
+            cut.extend(pieces);
+        } else {
+            current.extend(line);
+        }
+    }
+    if !current.is_empty() {
+        cut.push(current);
+    }
+    cut
+}
+
+/// The raw file's new bytes from `offset`, as segments, and how far they reach. Only whole
+/// lines are taken, unless `last`: then what a stopped harness left of a final line goes too.
+fn read(
+    path: &Path,
+    offset: u64,
+    last: bool,
+    pipeline: &Pipeline,
+) -> std::io::Result<(Vec<Vec<u8>>, u64, bool)> {
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Ok((vec![], offset, false));
+    }
+    file.seek(SeekFrom::Start(offset))?;
+    let mut added = Vec::new();
+    file.take(MAX_PASS_BYTES).read_to_end(&mut added)?;
+    // A pass that filled its limit has more to read, so it ends at a line like any other.
+    let more = added.len() as u64 == MAX_PASS_BYTES;
+    let taken = match added.iter().rposition(|byte| *byte == b'\n') {
+        Some(end) if more || !last => end + 1,
+        Some(_) => added.len(),
+        // No line ended yet: wait for it, unless this is the last pass or the line alone
+        // fills a pass.
+        None if more || last => added.len(),
+        None => 0,
+    };
+    let lines = added[..taken]
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
+        .map(|line| pipeline.line(line));
+    Ok((
+        segments(lines, MAX_SEGMENT_BYTES),
+        offset + taken as u64,
+        more,
+    ))
+}
+
+impl Shipper {
+    pub(crate) fn new(directory: PathBuf, pipeline: Pipeline, store: Box<dyn TraceStore>) -> Self {
+        Self {
+            directory,
+            pipeline: Arc::new(pipeline),
+            store,
+            files: BTreeMap::new(),
+            stored: false,
+        }
+    }
+
+    fn raw_files(&self) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(self.directory.join(RAW)) else {
+            return vec![];
+        };
+        let mut files: Vec<String> = entries
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| valid_raw_file(name))
+            .collect();
+        files.sort();
+        files.truncate(MAX_FILES);
+        files
+    }
+
+    /// Stores the segments `file` has waiting, oldest first.
+    async fn drain(&mut self, file: &str) -> Result<(), Status> {
+        let name = raw_name(file);
+        while let Some(bytes) = self
+            .files
+            .get(file)
+            .and_then(|progress| progress.waiting.front().cloned())
+        {
+            let segment = self.files[file].segment;
+            self.store
+                .put(&super::object(&name, segment, &bytes), &bytes)
+                .await?;
+            self.stored = true;
+            let progress = self.files.get_mut(file).expect("the file's progress");
+            progress.waiting.pop_front();
+            progress.segment += 1;
+        }
+        Ok(())
+    }
+
+    /// Ships what each raw file gained since the last pass. The first failure ends the pass;
+    /// the next one repeats the segment that failed.
+    pub(crate) async fn ship(&mut self, last: bool) -> Result<(), Status> {
+        for file in self.raw_files() {
+            self.files.entry(file.clone()).or_default();
+            loop {
+                self.drain(&file).await?;
+                let (path, offset) = (
+                    self.directory.join(RAW).join(&file),
+                    self.files[&file].offset,
+                );
+                let pipeline = self.pipeline.clone();
+                let (cut, reached, more) =
+                    tokio::task::spawn_blocking(move || read(&path, offset, last, &pipeline))
+                        .await
+                        .map_err(|_| Status::internal("trace records could not be read"))?
+                        .map_err(|error| {
+                            crate::failures::noted(
+                                Status::internal("trace records could not be read"),
+                                &error,
+                            )
+                        })?;
+                let progress = self.files.get_mut(&file).expect("the file's progress");
+                progress.offset = reached;
+                progress.waiting.extend(cut);
+                if !more {
+                    break;
+                }
+            }
+            self.drain(&file).await?;
+        }
+        Ok(())
+    }
+
+    /// The last pass, once the harness has stopped: what is left of the raw files, then the
+    /// normalized trace, when the adapter left a valid one.
+    pub(crate) async fn close(mut self) -> (Closed, Result<(), Status>) {
+        let mut closed = Closed::default();
+        let shipped = async {
+            self.ship(true).await?;
+            let path = self.directory.join(NORMALIZED);
+            let pipeline = self.pipeline.clone();
+            let Some((document, steps, schema_version)) =
+                tokio::task::spawn_blocking(move || normalized(&path, &pipeline))
+                    .await
+                    .map_err(|_| Status::internal("the normalized trace could not be read"))?
+            else {
+                return Ok(());
+            };
+            for (segment, bytes) in document.chunks(MAX_SEGMENT_BYTES).enumerate() {
+                self.store
+                    .put(&super::object(NORMALIZED, segment as u32, bytes), bytes)
+                    .await?;
+                self.stored = true;
+            }
+            closed.normalized = true;
+            closed.schema_version = schema_version;
+            closed.step_count = steps;
+            Ok(())
+        }
+        .await;
+        closed.stored = self.stored;
+        (closed, shipped)
+    }
+}
+
+/// The adapter's normalized trace through the pipeline, with its step count and schema version.
+/// `None` when the adapter left none, or one that is not valid ATIF: the raw records still
+/// hold the turn.
+fn normalized(path: &Path, pipeline: &Pipeline) -> Option<(Vec<u8>, u32, String)> {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let length = file
+        .metadata()
+        .ok()
+        .filter(|metadata| metadata.is_file())?
+        .len();
+    if length > MAX_NORMALIZED_BYTES {
+        crate::failures::note(
+            "The normalized trace is not kept",
+            &format!("it is {length} bytes, over the limit"),
+        );
+        return None;
+    }
+    let document: Value = serde_json::from_reader(std::io::BufReader::new(file)).ok()?;
+    let steps = match atif::validate(&document) {
+        Ok(steps) if steps > 0 => steps,
+        Ok(_) => return None,
+        Err(error) => {
+            crate::failures::note("The normalized trace is not kept", &error);
+            return None;
+        }
+    };
+    let schema_version = document["schema_version"].as_str()?.to_owned();
+    let stored = pipeline.record(document);
+    Some((
+        serde_json::to_vec(&stored).ok()?,
+        steps as u32,
+        schema_version,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use serde_json::json;
+    use supertag_protocol::v2::TraceObject;
+
+    use super::*;
+
+    /// Stored segments, by name and segment number.
+    type Objects = BTreeMap<(String, u32), Vec<u8>>;
+
+    /// A store in memory, which can be told to fail its next puts.
+    #[derive(Clone, Default)]
+    struct Memory {
+        objects: Arc<Mutex<Objects>>,
+        failures: Arc<Mutex<u32>>,
+    }
+
+    #[tonic::async_trait]
+    impl TraceStore for Memory {
+        async fn put(&self, object: &TraceObject, bytes: &[u8]) -> Result<(), Status> {
+            let mut failures = self.failures.lock().unwrap();
+            if *failures > 0 {
+                *failures -= 1;
+                return Err(Status::unavailable("the store is away"));
+            }
+            assert!(
+                supertag_protocol::traces::valid_object(object),
+                "{object:?}"
+            );
+            let mut objects = self.objects.lock().unwrap();
+            let key = (object.name.clone(), object.segment);
+            match objects.get(&key) {
+                Some(stored) if stored != bytes => Err(Status::already_exists("other bytes")),
+                _ => {
+                    objects.insert(key, bytes.to_vec());
+                    Ok(())
+                }
+            }
+        }
+        async fn get(&self, _: &TraceObject) -> Result<Option<Vec<u8>>, Status> {
+            unreachable!()
+        }
+        async fn list(&self) -> Result<Vec<TraceObject>, Status> {
+            unreachable!()
+        }
+        async fn delete(&self) -> Result<(), Status> {
+            unreachable!()
+        }
+    }
+
+    impl Memory {
+        fn file(&self, name: &str) -> String {
+            let objects = self.objects.lock().unwrap();
+            let mut joined = Vec::new();
+            for (index, ((_, segment), bytes)) in objects
+                .iter()
+                .filter(|((stored, _), _)| stored == name)
+                .enumerate()
+            {
+                assert_eq!(*segment as usize, index, "segments are numbered in order");
+                joined.extend(bytes);
+            }
+            String::from_utf8(joined).unwrap()
+        }
+        fn segments(&self, name: &str) -> usize {
+            let objects = self.objects.lock().unwrap();
+            objects.keys().filter(|(stored, _)| stored == name).count()
+        }
+    }
+
+    fn shipper(directory: &Path, store: &Memory) -> Shipper {
+        std::fs::create_dir_all(directory.join(RAW)).unwrap();
+        Shipper::new(
+            directory.to_owned(),
+            Pipeline::new(Arc::new(|text: &str| text.replace("hunter2", "[REDACTED]"))),
+            Box::new(store.clone()),
+        )
+    }
+
+    fn append(path: &Path, text: &str) {
+        use std::io::Write as _;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(path)
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn new_whole_lines_ship_as_the_next_segment_and_the_last_pass_takes_the_rest() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Memory::default();
+        let mut shipper = shipper(directory.path(), &store);
+        let main = directory.path().join("raw/main.jsonl");
+        // Nothing yet: nothing stored.
+        shipper.ship(false).await.unwrap();
+        assert_eq!(store.segments("raw/main.jsonl"), 0);
+
+        append(
+            &main,
+            "{\"n\":1,\"secret\":\"hunter2\"}\n{\"n\":2}\n{\"n\":3,\"par",
+        );
+        append(
+            &directory.path().join("raw/subagent-7.jsonl"),
+            "{\"child\":true}\n",
+        );
+        // A file that is not a raw record file is never shipped.
+        append(&directory.path().join("raw/notes.txt"), "not shipped\n");
+        shipper.ship(false).await.unwrap();
+        assert_eq!(
+            store.file("raw/main.jsonl"),
+            "{\"n\":1,\"secret\":\"[REDACTED]\"}\n{\"n\":2}\n"
+        );
+        assert_eq!(store.file("raw/subagent-7.jsonl"), "{\"child\":true}\n");
+        // No new bytes: no new segment.
+        shipper.ship(false).await.unwrap();
+        assert_eq!(store.segments("raw/main.jsonl"), 1);
+
+        // The line is finished and another begins; the harness then stops mid-line.
+        append(&main, "tial\":false}\n{\"n\":4,\"cut\":\"hunter2");
+        shipper.ship(false).await.unwrap();
+        assert_eq!(store.segments("raw/main.jsonl"), 2);
+        let (closed, shipped) = shipper.close().await;
+        shipped.unwrap();
+        assert_eq!(store.segments("raw/main.jsonl"), 3);
+        assert_eq!(
+            store.file("raw/main.jsonl"),
+            format!(
+                "{{\"n\":1,\"secret\":\"[REDACTED]\"}}\n{{\"n\":2}}\n{{\"n\":3,\"partial\":false}}\n{}\n",
+                json!("{\"n\":4,\"cut\":\"[REDACTED]")
+            )
+        );
+        // The adapter left no normalized trace: the raw records are stored all the same.
+        assert_eq!(
+            closed,
+            Closed {
+                stored: true,
+                ..Default::default()
+            }
+        );
+        assert_eq!(store.objects.lock().unwrap().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn a_segment_holds_at_most_its_limit_and_a_longer_line_spans_several() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Memory::default();
+        let mut shipper = shipper(directory.path(), &store);
+        let main = directory.path().join("raw/main.jsonl");
+        // Three lines of 200 KiB of text each, each cut to its 256 KiB limit or less, then one
+        // line of ten such texts: over a segment by itself.
+        let text = "x".repeat(200 * 1024);
+        let mut expected = String::new();
+        for index in 0..5 {
+            let line = json!({"n": index, "output": text}).to_string();
+            append(&main, &format!("{line}\n"));
+            expected.push_str(&format!("{line}\n"));
+        }
+        let wide = json!({"outputs": vec![text.clone(); 10]}).to_string();
+        append(&main, &format!("{wide}\n{{\"after\":true}}\n"));
+        expected.push_str(&format!("{wide}\n{{\"after\":true}}\n"));
+        shipper.ship(false).await.unwrap();
+        assert_eq!(store.file("raw/main.jsonl"), expected);
+        let objects = store.objects.lock().unwrap();
+        assert!(objects.len() >= 5, "{}", objects.len());
+        assert!(
+            objects
+                .values()
+                .all(|bytes| bytes.len() <= MAX_SEGMENT_BYTES)
+        );
+        // Every segment but one inside the wide line ends at a line boundary.
+        let unended = objects
+            .values()
+            .filter(|bytes| bytes.last() != Some(&b'\n'))
+            .count();
+        assert!((1..=3).contains(&unended), "{unended}");
+    }
+
+    #[tokio::test]
+    async fn a_failed_put_is_repeated_with_the_same_bytes_while_more_arrives() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Memory::default();
+        let mut shipper = shipper(directory.path(), &store);
+        let main = directory.path().join("raw/main.jsonl");
+        append(&main, "{\"n\":1}\n");
+        *store.failures.lock().unwrap() = 1;
+        assert_eq!(
+            shipper.ship(false).await.unwrap_err().code(),
+            tonic::Code::Unavailable
+        );
+        append(&main, "{\"n\":2}\n");
+        shipper.ship(false).await.unwrap();
+        // The first segment is what it was when its put failed; the new line is the second.
+        assert_eq!(
+            *store.objects.lock().unwrap(),
+            BTreeMap::from([
+                (("raw/main.jsonl".to_owned(), 0), b"{\"n\":1}\n".to_vec()),
+                (("raw/main.jsonl".to_owned(), 1), b"{\"n\":2}\n".to_vec()),
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn the_normalized_trace_is_stored_only_when_it_is_valid_atif() {
+        let trace = json!({
+            "schema_version": "ATIF-v1.8",
+            "agent": {"name": "fixture", "version": "1"},
+            "steps": [
+                {"step_id": 1, "source": "user", "message": "use hunter2"},
+                {"step_id": 2, "source": "agent", "message": "x".repeat(900 * 1024)},
+            ],
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let store = Memory::default();
+        let shipper_one = shipper(directory.path(), &store);
+        std::fs::write(directory.path().join(NORMALIZED), trace.to_string()).unwrap();
+        let (closed, shipped) = shipper_one.close().await;
+        shipped.unwrap();
+        assert_eq!(
+            closed,
+            Closed {
+                normalized: true,
+                schema_version: "ATIF-v1.8".into(),
+                step_count: 2,
+                stored: true,
+            }
+        );
+        let stored: Value = serde_json::from_str(&store.file(NORMALIZED)).unwrap();
+        assert_eq!(atif::validate(&stored), Ok(2));
+        assert_eq!(stored["steps"][0]["message"], "use [REDACTED]");
+        // A long message is cut like any text, so the whole fits one segment here.
+        assert_eq!(store.segments(NORMALIZED), 1);
+        assert!(stored["steps"][1]["message"].as_str().unwrap().len() <= 256 * 1024);
+
+        // Step IDs that do not count from 1: not ATIF, so not stored.
+        for invalid in [
+            json!({"schema_version": "ATIF-v1.8", "agent": {"name": "f", "version": "1"},
+                   "steps": [{"step_id": 2, "source": "user", "message": "x"}]})
+            .to_string(),
+            "{\"schema_version\":".to_owned(),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let store = Memory::default();
+            let shipper = shipper(directory.path(), &store);
+            std::fs::write(directory.path().join(NORMALIZED), invalid).unwrap();
+            let (closed, shipped) = shipper.close().await;
+            shipped.unwrap();
+            assert_eq!(closed, Closed::default());
+            assert!(store.objects.lock().unwrap().is_empty());
+        }
+    }
+}

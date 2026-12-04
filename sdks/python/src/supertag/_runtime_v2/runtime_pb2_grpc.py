@@ -3526,6 +3526,16 @@ class WorkerHostStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.FinishTaskRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
                 _registered_method=True)
+        self.PutTraceObject = channel.unary_unary(
+                '/supertag.runtime.v2.WorkerHost/PutTraceObject',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.PutTraceObjectRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.PutTraceObjectResponse.FromString,
+                _registered_method=True)
+        self.CloseTrace = channel.unary_unary(
+                '/supertag.runtime.v2.WorkerHost/CloseTrace',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CloseTraceRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CloseTraceResponse.FromString,
+                _registered_method=True)
         self.ReclaimAttempt = channel.unary_unary(
                 '/supertag.runtime.v2.WorkerHost/ReclaimAttempt',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReclaimAttemptRequest.SerializeToString,
@@ -3684,6 +3694,24 @@ class WorkerHostServicer:
 
     def FinishTask(self, request, context):
         """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def PutTraceObject(self, request, context):
+        """Stores one segment of a running Attempt's trace, or for TRACE_BACKEND_HOST records one the
+        host wrote. Idempotent by Attempt, name, and segment: the same bytes again succeed, other
+        bytes are refused with AlreadyExists. A TRACE_BACKEND_VOLUME segment is written under
+        VolumeObjects.Grant instead. Since protocol 8.7.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CloseTrace(self, request, context):
+        """Records that the Attempt's Worker finished shipping its trace, and what the normalized form
+        holds. Since protocol 8.7.
+        """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
@@ -3855,6 +3883,16 @@ def add_WorkerHostServicer_to_server(servicer, server):
                     servicer.FinishTask,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.FinishTaskRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.SerializeToString,
+            ),
+            'PutTraceObject': grpc.unary_unary_rpc_method_handler(
+                    servicer.PutTraceObject,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.PutTraceObjectRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.PutTraceObjectResponse.SerializeToString,
+            ),
+            'CloseTrace': grpc.unary_unary_rpc_method_handler(
+                    servicer.CloseTrace,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CloseTraceRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CloseTraceResponse.SerializeToString,
             ),
             'ReclaimAttempt': grpc.unary_unary_rpc_method_handler(
                     servicer.ReclaimAttempt,
@@ -4347,6 +4385,60 @@ class WorkerHost:
             '/supertag.runtime.v2.WorkerHost/FinishTask',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.FinishTaskRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PutTraceObject(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.WorkerHost/PutTraceObject',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.PutTraceObjectRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.PutTraceObjectResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CloseTrace(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.WorkerHost/CloseTrace',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.CloseTraceRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.CloseTraceResponse.FromString,
             options,
             channel_credentials,
             insecure,

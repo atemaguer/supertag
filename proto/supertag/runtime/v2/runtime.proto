@@ -943,6 +943,14 @@ service WorkerHost {
   rpc PublishText(PublishTaskTextRequest) returns (PublishTaskTextResponse);
   rpc AskQuestion(AskQuestionRequest) returns (ObjectiveQuestion);
   rpc FinishTask(FinishTaskRequest) returns (Task);
+  // Stores one segment of a running Attempt's trace, or for TRACE_BACKEND_HOST records one the
+  // host wrote. Idempotent by Attempt, name, and segment: the same bytes again succeed, other
+  // bytes are refused with AlreadyExists. A TRACE_BACKEND_VOLUME segment is written under
+  // VolumeObjects.Grant instead. Since protocol 8.7.
+  rpc PutTraceObject(PutTraceObjectRequest) returns (PutTraceObjectResponse);
+  // Records that the Attempt's Worker finished shipping its trace, and what the normalized form
+  // holds. Since protocol 8.7.
+  rpc CloseTrace(CloseTraceRequest) returns (CloseTraceResponse);
   // The restarted host of an interrupted Attempt proves every process it recorded for the
   // Attempt has stopped. Records a failed Attempt whose outcome stays unknown; never a retry.
   rpc ReclaimAttempt(ReclaimAttemptRequest) returns (AttemptResolution);
@@ -2331,6 +2339,8 @@ message Task {
   // only by RenewAttempt: the Worker refuses these actions' native tool calls for the rest of
   // the Attempt. Actions granted since acceptance never appear and never widen the Task.
   repeated string revoked_actions = 5500;
+  // The trace of each Task Attempt that stored one, oldest first. Set only by GetTask.
+  repeated TaskTrace traces = 5600;
 }
 
 message ReportWaitingForHolderRequest {
@@ -2774,6 +2784,9 @@ message Assignment {
   // Set when an earlier Attempt of this Task was interrupted after its harness started and the
   // Task was queued again. The Worker Host tells the harness in its prompt.
   Redelivery redelivery = 7;
+  // Where the organization keeps traces. The Worker ships the Attempt's trace directory there.
+  // Unset by a Control Plane older than protocol 8.7, which keeps none.
+  TraceStore trace_store = 8;
 }
 
 // What a redelivered Attempt is told about the Attempts of its Task that were interrupted.
@@ -3431,6 +3444,89 @@ message HarnessCompleteRequest {
 }
 
 message HarnessCompleteResponse {}
+
+// The trace of one Task Attempt: the harness's own session records (`raw/<file>.jsonl`) and
+// their normalized form (`trace.atif.json`, ATIF v1.8), each stored as ordered segments in the
+// organization's trace store. The Control Plane keeps this record for every store, and the
+// segments themselves only for the database store.
+message TaskTrace {
+  string attempt_id = 1;
+  TraceBackend backend = 2;
+  // TRACE_BACKEND_VOLUME: the Volume holding the objects.
+  string volume_id = 3;
+  // TRACE_BACKEND_HOST: the Worker Host holding the objects in its artifact storage.
+  string holder_host_id = 4;
+  // `tags/<sha256(tag)>/sessions/<sha256(session)>/traces/<attempt id>`: where a Volume or a
+  // host keeps the objects, as `<prefix>/raw/<file>.<segment>.jsonl` and
+  // `<prefix>/trace.atif.json`.
+  string key_prefix = 5;
+  // The harness whose records `raw/` holds, such as `claude-code`; empty for a custom adapter.
+  string harness = 6;
+  // Whether the adapter left a valid normalized trace. Without one, only raw records are kept.
+  bool normalized = 7;
+  // The normalized trace's `schema_version`, such as `ATIF-v1.8`, and how many steps it holds.
+  string schema_version = 8;
+  uint32 step_count = 9;
+  int64 created_at_ms = 10;
+  // When the Worker finished shipping, after its harness stopped. Unset while the Attempt runs,
+  // and for an Attempt whose Worker was lost.
+  optional int64 closed_at_ms = 11;
+  // Every stored object, by name and then segment number.
+  repeated TraceObject objects = 12;
+}
+
+enum TraceBackend {
+  TRACE_BACKEND_UNSPECIFIED = 0;
+  // Rows in the Control Plane's own database.
+  TRACE_BACKEND_DATABASE = 1;
+  // Objects on a Volume: presigned requests for S3, a Worker Host's own mapping for files.
+  TRACE_BACKEND_VOLUME = 2;
+  // Files in the artifact storage of the Worker Host that ran the Attempt.
+  TRACE_BACKEND_HOST = 3;
+}
+
+// Where the organization keeps traces, as its Control Plane is configured.
+message TraceStore {
+  TraceBackend backend = 1;
+  string volume_id = 2;
+}
+
+// One object of a trace. A raw record file is shipped as it grows, so it is a run of segments,
+// and joining a name's segments in order gives the file. The normalized trace is written once,
+// whole, as segment 0.
+message TraceObject {
+  // `raw/<file>.jsonl`, or `trace.atif.json`.
+  string name = 1;
+  uint32 segment = 2;
+  // At most 768 KiB for a raw segment, and 32 MiB for the normalized trace.
+  uint64 byte_length = 3;
+  string sha256 = 4;
+}
+
+message PutTraceObjectRequest {
+  InspectAttemptRequest attempt = 1;
+  TraceObject object = 2;
+  // TRACE_BACKEND_DATABASE: the object's bytes, or one part of them. Empty for
+  // TRACE_BACKEND_HOST, whose host already wrote them under the trace's key prefix.
+  bytes content = 3;
+  // TRACE_BACKEND_DATABASE: an object over 768 KiB is sent as `parts` calls of at most 768 KiB
+  // each, numbered from 0, and is stored once every part has arrived. Unset `parts` means one.
+  uint32 part = 4;
+  uint32 parts = 5;
+}
+
+message PutTraceObjectResponse {
+  string key_prefix = 1;
+}
+
+message CloseTraceRequest {
+  InspectAttemptRequest attempt = 1;
+  bool normalized = 2;
+  string schema_version = 3;
+  uint32 step_count = 4;
+}
+
+message CloseTraceResponse {}
 
 enum ObjectiveStatus {
   OBJECTIVE_STATUS_UNSPECIFIED = 0;

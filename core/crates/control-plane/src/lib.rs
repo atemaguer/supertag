@@ -58,6 +58,7 @@ mod tags;
 mod task_artifact_inputs;
 mod task_files;
 mod teams;
+mod traces;
 mod usage;
 mod volume_garbage;
 mod watch;
@@ -160,6 +161,12 @@ impl ControlPlane {
     pub fn with_time_zone(mut self, zone: &str) -> anyhow::Result<Self> {
         self.store = self.store.with_time_zone(zone)?;
         Ok(self)
+    }
+
+    /// Keeps the organization's traces in `store`; see [`Store::with_trace_store`].
+    pub fn with_trace_store(mut self, store: supertag_protocol::v2::TraceStore) -> Self {
+        self.store = self.store.with_trace_store(store);
+        self
     }
 
     /// Also writes every committed audit entry to `sink`.
@@ -822,6 +829,28 @@ impl worker_host_server::WorkerHost for ControlPlane {
             self.store
                 .reserve_checkpoint(&host, &request.into_inner())
                 .await?,
+        ))
+    }
+
+    async fn put_trace_object(
+        &self,
+        request: Request<PutTraceObjectRequest>,
+    ) -> Result<Response<PutTraceObjectResponse>, Status> {
+        let host = self.host_authority(&request)?;
+        Ok(Response::new(
+            self.store
+                .put_trace_object(&host, &request.into_inner())
+                .await?,
+        ))
+    }
+
+    async fn close_trace(
+        &self,
+        request: Request<CloseTraceRequest>,
+    ) -> Result<Response<CloseTraceResponse>, Status> {
+        let host = self.host_authority(&request)?;
+        Ok(Response::new(
+            self.store.close_trace(&host, &request.into_inner()).await?,
         ))
     }
 

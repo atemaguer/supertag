@@ -27,7 +27,8 @@ const UNKEPT: &str = "((g.kind='checkpoint' AND NOT EXISTS (SELECT 1 FROM supert
     WHERE c.volume_id=g.volume_id AND c.sha256=g.sha256
       AND t.tag_id=g.tag_id AND t.session_id=g.session_id))
   OR (g.kind='native-memory' AND NOT EXISTS (SELECT 1 FROM supertag_v2_native_memory_volume_objects o
-    WHERE o.volume_id=g.volume_id AND o.storage_key=g.storage_key)))";
+    WHERE o.volume_id=g.volume_id AND o.storage_key=g.storage_key))
+  OR g.kind='trace')";
 
 /// Queues one native memory object a store no longer names, when its Volume is still registered.
 pub(crate) async fn queue_native_object_in(
@@ -59,6 +60,43 @@ pub(crate) async fn queue_native_object_in(
     .bind(&blob.sha256)
     .bind(blob.byte_length as i64)
     .bind(tag)
+    .bind(now_ms())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Queues one segment of a deleted trace, when its Volume is still registered.
+pub(crate) async fn queue_trace_object_in(
+    tx: &mut Transaction<'_, Any>,
+    (tag, session): (&str, &str),
+    volume_id: &str,
+    storage_key: &str,
+    blob: &BlobReference,
+) -> Result<()> {
+    let Some(source): Option<String> = sqlx::query_scalar(
+        "SELECT source FROM supertag_v2_artifact_volumes WHERE volume_id=$1 AND deleted=0",
+    )
+    .bind(volume_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    else {
+        return Ok(());
+    };
+    sqlx::query(
+        "INSERT INTO supertag_v2_volume_garbage
+         (volume_id,source,storage_key,sha256,byte_length,tag_id,session_id,queued_at_ms,kind)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'trace')
+         ON CONFLICT(volume_id,storage_key) DO UPDATE SET source=excluded.source,
+           queued_at_ms=excluded.queued_at_ms",
+    )
+    .bind(volume_id)
+    .bind(source)
+    .bind(storage_key)
+    .bind(&blob.sha256)
+    .bind(blob.byte_length as i64)
+    .bind(tag)
+    .bind(session)
     .bind(now_ms())
     .execute(&mut **tx)
     .await?;
