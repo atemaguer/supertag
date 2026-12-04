@@ -18,6 +18,12 @@ within the pre-1.0 compatibility policy described in
 
 ### Added
 
+- Claude Code asks its Worker before every call of its own tools, root or subagent, and the
+  Worker records each decision as a `tool_decision` event of the Task. A runtime action marked
+  `approvalRequired: true`, such as `commands:execute`, now asks approval on each call, with
+  `once` and `objective` scopes, instead of being left out of the Task; such a Task runs only on
+  Claude Code for now. A refused call returns `denied by SuperTag policy: REASON`. The protocol
+  is 8.5.
 - A Team is now the organization's unit. It may sit under another Team (`supertag team create NAME --parent TEAM`, at most three levels), name a lead (`--lead user:NAME` or `--lead tag:ID`), and list people as members (`--member-user NAME`). A Tag in several Teams names its home Team with `supertag tag put TAG --home-team TEAM`. A Tag with no owner and no Sponsor of its own answers to the nearest person leading its home Team or a Team above it, and `supertag get org` prints the tree. The tree grants no access: a lead holds no authority over the other members.
 - `supertag status` lists each Tag with its Workspace and, on this machine, the folder; `supertag get tag` and `describe tag` show the folder too. `supertag message` says on standard error where the Tag works when you send from another git repository than its Workspace (#22).
 - A host of a remote Control Plane can name an `operator-token` secret in `supertag.yaml`; with it,

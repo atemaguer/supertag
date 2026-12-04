@@ -525,7 +525,12 @@ fn supports_execution_limits(harness: HarnessKind, task: &Task) -> bool {
 }
 
 fn supports_runtime_actions(harness: HarnessKind, task: &Task) -> bool {
-    crate::placement::unsupported_runtime_actions(harness, &task.allowed_actions).is_none()
+    crate::placement::unsupported_runtime_actions(
+        harness,
+        &task.allowed_actions,
+        &task.approval_rules,
+    )
+    .is_none()
 }
 
 /// What a Worker Host's claim can run: its identity and Tag scope, and the capabilities its claim

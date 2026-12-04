@@ -124,8 +124,8 @@ commands. `runtimeActions` is the Objective's ceiling for them.
 - Every turn of the Objective, in the owner's conversation and in each work Session, runs with
   that Tag's Roles narrowed to this list. The Permission Sets of the home thread's location do not
   apply: the Objective is not a conversation there.
-- An inherited action keeps its approval requirement. A turn waits for approval when its own
-  Permission Sets, or the owner's, mark the action `approvalRequired: true`.
+- An inherited action keeps its approval requirement. Each call of it waits for approval when the
+  turn's own Permission Sets, or the owner's, mark the action `approvalRequired: true`.
 - Only operators change the list afterwards, with
   `supertag objective set-runtime-actions ID --runtime-action ACTION ...`. The new list replaces the old one,
   stays within the owner's Permission Sets at that moment, and applies to turns admitted
@@ -593,7 +593,7 @@ portfolio is state, not instructions. Its Objectives are bounded to about 3,800 
 - `read_session` returns finished turns of the Tag, each with its request (up to 2,000 characters)
   and result (up to 4,000). Pass a page's `nextBefore` as `before` for the page before it.
 - `read_turn` returns one finished turn's events, each with its sequence, its kind (`message`,
-  `activity`, or `progress`), and its text (up to 4,000 characters). It reads turns of the same
+  `activity`, `progress`, or `tool_decision`), and its text (up to 4,000 characters). It reads turns of the same
   Sessions `read_session` does, the turn's own Session included. Pass a page's `nextAfter` as
   `after` for the next page. Take a `taskId` from `read_session`, `search_sessions`, or the
   Session's recap.

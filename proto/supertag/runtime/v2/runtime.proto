@@ -2627,6 +2627,18 @@ service AttemptMcpEffects {
   // Records the Workspace MCP servers an Attempt resolved, before any of them starts. The first
   // recorded digest of a Task binds every later Attempt of that Task.
   rpc RecordWorkspaceMcp(RecordWorkspaceMcpRequest) returns (RecordWorkspaceMcpResponse);
+  // Asks approval for one native tool call whose runtime action its Permission Set marks
+  // `approvalRequired`, through the same approval path as an MCP tool call.
+  rpc GateTool(GateAttemptToolRequest) returns (RequestApprovalResponse);
+}
+
+message GateAttemptToolRequest {
+  string operation_id = 1;
+  string action = 2;
+  string tool = 3;
+  string arguments_sha256 = 4;
+  // The redacted command line, path, or URL, shown to approvers.
+  string subject = 5;
 }
 
 // The selected `.mcp.json` entries of a Task's Workspace as one Attempt resolved them.
@@ -2968,6 +2980,10 @@ enum TaskEventKind {
   TASK_EVENT_KIND_ACTIVITY = 2;
   // A plan or background progress, as `progress.updated` JSON with a summary and items.
   TASK_EVENT_KIND_PROGRESS = 3;
+  // One native tool call's policy decision, as JSON with `decision` (`allow`, `deny`, or
+  // `pending`), `tool`, `action`, `reason`, the redacted `subject`, and any `approval_id`.
+  // Clients don't show it as a message or status.
+  TASK_EVENT_KIND_TOOL_DECISION = 4;
 }
 
 message TaskEvent {

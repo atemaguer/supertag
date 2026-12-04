@@ -9,6 +9,7 @@ mod review_artifacts;
 mod schedules;
 mod tag_sessions;
 mod text;
+mod tools;
 mod work_sessions;
 pub(crate) mod workspace;
 pub(crate) use workspace::RemoteWorkspace;
@@ -104,6 +105,10 @@ struct Bridge {
     text: text::SharedTextStream,
     /// Counts activity lines that name the memory folder, when the turn has one.
     memory_watch: Option<Arc<crate::memory_stats::Watch>>,
+    /// The protocol minor the Worklet and its Control Plane both speak.
+    protocol_minor: u32,
+    /// What the Worker learned mid-Task that narrows its native tool calls.
+    tool_authority: Arc<std::sync::Mutex<tools::ToolAuthority>>,
 }
 
 #[derive(Default)]
@@ -505,6 +510,8 @@ pub(crate) struct ExecutionInputs<'a> {
     pub sandbox_execution_ends: Option<Instant>,
     /// The Attempt's egress proxy variables for the adapter, when its Task has a network scope.
     pub egress_environment: Vec<(String, std::ffi::OsString)>,
+    /// The protocol minor the Worklet and its Control Plane both speak.
+    pub protocol_minor: u32,
 }
 
 /// Runs the Attempt's adapter. Every error leaves the Attempt's cleanup unconfirmed, and carries
@@ -585,6 +592,7 @@ async fn run(
         processes,
         sandbox_execution_ends,
         egress_environment,
+        protocol_minor,
     }: ExecutionInputs<'_>,
     (host, lease, inputs, coordination, storage): (
         AttemptClient,
@@ -708,6 +716,8 @@ async fn run(
         secrets,
         text: Arc::default(),
         memory_watch,
+        protocol_minor,
+        tool_authority: Arc::default(),
     };
     let stop_server = CancellationToken::new();
     let mut server = tokio::spawn(
@@ -1633,6 +1643,10 @@ async fn monitor(
         biased;
         _ = shutdown.cancelled() => return Err(anyhow!("the Worklet is shutting down")),
         result = monitor_authority(bridge, &mut valid_until) => {
+            if let Err(error) = &result {
+                // A halt, a revocation, or a lost lease ends the Attempt: refuse its tools now.
+                bridge.end_tools(&format!("{error:#}"));
+            }
             result?;
             unreachable!("authority monitoring ends only on rejection")
         },

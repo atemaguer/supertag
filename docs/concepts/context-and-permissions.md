@@ -183,12 +183,13 @@ spec:
       approvalRequired: true
 ```
 
-A gated collaboration surface or MCP call does not run. It returns "approval pending" with a request ID, and the AI
-actor continues other work or waits. A Task that would receive a gated runtime action waits for
-approval before it starts, whatever its manager asked for. The decider approves once, or for every
-matching action in the Objective, so repeated work does not ask again. SuperTag does not gate shell
-commands and file writes inside a harness one by one; the Task-level hold is the control.
-See [IAM approval](../reference/iam.md#approval) for precedence and scope.
+A gated collaboration surface, MCP, or harness tool call does not run. It returns "approval
+pending" with a request ID, and the AI actor's turn ends waiting for the decision, which continues
+its work. Claude Code checks each shell command, file read or write, and web call this way.
+Codex, OpenCode, and Cursor don't check each call yet, so a Task whose runtime action requires
+approval waits for a Claude Code host. The decider approves once, or for every matching action in
+the Objective, so repeated work does not ask again. See
+[IAM approval](../reference/iam.md#approval) for precedence and scope.
 
 Direct activation and Role composition serve different needs. Activate a Context Set or Permission
 Set directly when it applies only at a particular location or situation. Reference the set from a

@@ -540,6 +540,7 @@ mod tests {
             valid_for_ms: 1_000,
             registration: Proto(Default::default()),
             protocol: 1,
+            protocol_minor: 0,
             data_endpoint: "http://127.0.0.1:1".into(),
             secrets: Default::default(),
             resume_captures: None,
@@ -758,6 +759,7 @@ mod tests {
             valid_for_ms: 1_000,
             registration: Proto(Default::default()),
             protocol: 1,
+            protocol_minor: 0,
             data_endpoint: "http://127.0.0.1:1".into(),
             secrets: crate::local::AttemptSecrets {
                 provider: [("OPENAI_API_KEY".to_owned(), "sk-harness".to_owned())].into(),

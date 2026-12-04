@@ -388,6 +388,47 @@ impl Store {
     }
 }
 
+impl Store {
+    /// Asks approval for one native tool call whose runtime action requires it, through the
+    /// approval path MCP tool calls use. A `once` decision covers these exact arguments; an
+    /// `objective` decision covers the tool's later calls of this action in the Objective.
+    pub async fn gate_tool(
+        &self,
+        authority: &AttemptAccess,
+        input: &GateAttemptToolRequest,
+    ) -> Result<RequestApprovalResponse> {
+        if !supertag_protocol::native_tools::is_action(&input.action)
+            || !valid_sha256(&input.arguments_sha256)
+        {
+            return Err(invalid("invalid native tool action or arguments digest"));
+        }
+        name("native tool", &input.tool)?;
+        let subject: String = input
+            .subject
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(400)
+            .collect();
+        let request = RequestApprovalRequest {
+            attempt: Some(authority.lease().clone()),
+            operation_id: input.operation_id.clone(),
+            action: input.action.clone(),
+            resource: input.tool.clone(),
+            arguments_json: serde_json::json!({
+                "tool": input.tool,
+                "arguments_sha256": input.arguments_sha256,
+            })
+            .to_string(),
+            summary: format!("{} ({}): {}", input.tool, input.action, subject.trim()),
+        };
+        let (mut tx, order) = self.write().await?;
+        let now = self.execution_now_ms();
+        let response = approvals::gate_in(&mut tx, authority.host(), &request, now, order).await?;
+        tx.commit().await?;
+        Ok(response)
+    }
+}
+
 pub(crate) async fn require_no_pending_approval_in(
     tx: &mut sqlx::Transaction<'_, sqlx::Any>,
     attempt_id: &str,
@@ -435,6 +476,16 @@ impl attempt_mcp_effects_server::AttemptMcpEffects for ControlPlane {
             .settle_mcp_effect(&host, request.get_ref())
             .await?;
         Ok(Response::new(SettleMcpEffectResponse {}))
+    }
+
+    async fn gate_tool(
+        &self,
+        request: Request<GateAttemptToolRequest>,
+    ) -> std::result::Result<Response<RequestApprovalResponse>, Status> {
+        let host = self.attempt(&request).await?;
+        Ok(Response::new(
+            self.store.gate_tool(&host, request.get_ref()).await?,
+        ))
     }
 
     async fn record_workspace_mcp(
