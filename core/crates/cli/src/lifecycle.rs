@@ -191,6 +191,10 @@ pub struct ServiceStatus {
     /// fenced its registration, because another process registered the host, or revoked it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fenced: Option<String>,
+    /// Why a host's Worklet is not running while the supervisor retries it with a growing
+    /// delay, such as a missed readiness; the host's other Worklets keep running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failing: Option<String>,
 }
 
 fn now_ms() -> u64 {
@@ -754,6 +758,13 @@ fn summary(state: &Path, status: &SupervisorStatus) {
                 .as_deref()
                 .unwrap_or("unknown Control Plane")
         );
+        // `up` still succeeds: the other services run, and the supervisor retries this one.
+        if let Some(reason) = &service.failing {
+            outln!(
+                "  Not ready yet: {}. SuperTag starts it again with a growing delay; check supertag ps.",
+                crate::terminal::text(reason)
+            );
+        }
     }
     outln!("State: {}", state.display());
 }
@@ -1270,6 +1281,9 @@ struct Row {
     /// Why a host stopped for good: the Control Plane fenced or revoked its registration.
     #[serde(skip_serializing_if = "Option::is_none")]
     fenced: Option<String>,
+    /// Why the host's Worklet is not running while the supervisor starts it again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failing: Option<String>,
     /// The host's running Worker processes, one per Task Attempt, as its Worklet lists them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     workers: Vec<WorkerRow>,
@@ -1439,6 +1453,7 @@ pub async fn ps(args: PsArgs) -> Result<()> {
                         // Its Worklet stopped for good; the Control Plane's status, if any, is
                         // the other registration's.
                         (false, _) if service.fenced.is_some() => "fenced",
+                        (false, _) if service.failing.is_some() => "failing",
                         (false, _) => "stopped",
                         (true, Some(false)) => "unhealthy",
                         (true, _) => "running",
@@ -1463,6 +1478,7 @@ pub async fn ps(args: PsArgs) -> Result<()> {
                         .filter(|total| *total > 0),
                     power_warning: None,
                     fenced: service.fenced.clone().filter(|_| !running),
+                    failing: service.failing.clone().filter(|_| !running),
                     workers: if service.kind == HOST {
                         worker_rows(service, running)
                     } else {
@@ -1533,6 +1549,7 @@ fn stopped_row(name: &str, kind: &str, state: &'static str) -> Row {
         uncertain_total: None,
         power_warning: None,
         fenced: None,
+        failing: None,
         workers: Vec::new(),
     }
 }
@@ -1677,6 +1694,12 @@ fn format_ps(report: &PsReport, supervisor: &Supervisor) -> String {
         if let Some(reason) = &service.fenced {
             out.push_str(&format!(
                 "  Stopped for good: {}. Another process registered this Worker Host with its credential, or it was revoked. Stop the other process, then run supertag up.\n",
+                text(reason)
+            ));
+        }
+        if let Some(reason) = &service.failing {
+            out.push_str(&format!(
+                "  Not ready: {}. The supervisor starts it again with a growing delay; see supertag logs.\n",
                 text(reason)
             ));
         }
@@ -1939,6 +1962,7 @@ mod tests {
             uncertain_total: None,
             power_warning: None,
             fenced: None,
+            failing: None,
             workers: Vec::new(),
         };
         let report = PsReport {
@@ -1994,6 +2018,7 @@ mod tests {
             uncertain_total: Some(3),
             power_warning: None,
             fenced: None,
+            failing: None,
             workers: Vec::new(),
         };
         let report = PsReport {
@@ -2056,6 +2081,7 @@ mod tests {
                 uncertain_total: None,
                 power_warning: None,
                 fenced: None,
+                failing: None,
                 workers: Vec::new(),
             }],
         };
@@ -2090,6 +2116,7 @@ mod tests {
                     "warning: Task Attempts are running, but closing the lid will sleep it.".into(),
                 ),
                 fenced: None,
+                failing: None,
                 workers: Vec::new(),
             }],
         };
@@ -2131,6 +2158,27 @@ mod tests {
     }
 
     #[test]
+    fn ps_says_why_a_failing_host_is_not_running() {
+        let mut row = stopped_row("laptop", HOST, "failing");
+        row.failing = Some("Worklet laptop did not become ready".into());
+        let report = PsReport {
+            state_directory: "/tmp/state".into(),
+            supervisor: None,
+            services: vec![row],
+        };
+        let text = format_ps(&report, &Supervisor::Stopped);
+        assert!(text.contains("laptop   host  failing"), "{text}");
+        assert!(
+            text.contains(
+                "  Not ready: Worklet laptop did not become ready. The supervisor starts it again"
+            ),
+            "{text}"
+        );
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["services"][0]["state"], "failing");
+    }
+
+    #[test]
     fn ps_lists_each_worker_under_its_host_row() {
         let worker = supertag_worker_host::RunningWorker {
             pid: 4242,
@@ -2160,6 +2208,7 @@ mod tests {
                 uncertain_total: None,
                 power_warning: None,
                 fenced: None,
+                failing: None,
                 workers: vec![WorkerRow::from(worker, 1_000 + 754_000)],
             }],
         };

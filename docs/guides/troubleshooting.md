@@ -34,6 +34,12 @@ To have SuperTag started again after a failure without you, set `restart: unless
 [Run as a service](../operations/cli.md#run-as-a-service). With it, a host whose Worklet exits
 starts again after 1 second, then after waits that double up to a minute while it keeps exiting.
 
+A host that `ps` shows as `failing` has a Worklet that did not become ready within 90 seconds,
+such as one that can't reach its Control Plane. The other hosts keep running their Task Attempts,
+and the supervisor starts the failing one again after 1 second, then after waits that double up
+to a minute. `supertag up` still succeeds and prints `Not ready yet` with the reason under that
+host; `supertag ps` repeats it under the host's row, and `supertag logs NAME` has each retry.
+
 A host that `ps` shows as `fenced` stopped because another process registered it with the same
 credential, or it was revoked. The other services keep running. Stop that process, then run
 `supertag up`. When SuperTag stops, a service that has not stopped 12 seconds after it was asked
