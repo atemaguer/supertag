@@ -83,6 +83,7 @@ use supertag_api::{Api, transfers::ApiTransfers};
 use supertag_control_plane::ControlPlane;
 use supertag_credential_vault::{CredentialVault, Holder};
 use supertag_gateway::{
+    email::{Email, EmailConfig},
     github::{Github, GithubConfig},
     lark::{Lark, LarkConfig},
     linear::{Linear, LinearConfig},
@@ -152,6 +153,8 @@ enum SetupCommand {
     Surface(surface_setup::SetupCommand),
 }
 
+// Parsed once per process and taken apart at once, so the larger Gateway variant costs nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 enum Command {
     /// Set up SuperTag on this machine for the git repository in the current directory.
@@ -475,6 +478,10 @@ enum Command {
         /// Enable the outbound Lark or Feishu connection and store reply receipts here.
         #[arg(long)]
         lark_state_directory: Option<PathBuf>,
+        /// Enable the email connector, which reads one mailbox over IMAP and replies over
+        /// SMTP, and store its thread records and reply receipts here.
+        #[arg(long)]
+        email_state_directory: Option<PathBuf>,
         /// Address for Microsoft Teams webhooks. Requires the Microsoft Teams state directory.
         #[arg(long, requires = "microsoft_teams_state_directory")]
         microsoft_teams_listen: Option<SocketAddr>,
@@ -624,7 +631,7 @@ enum Command {
         #[command(subcommand)]
         command: notifications::TestCommand,
     },
-    /// Report recorded spend by Objective, Tag, or day.
+    /// Report recorded spend by Objective, Tag, day, or Team.
     Spend {
         #[command(flatten)]
         connection: Connection,
@@ -1002,6 +1009,7 @@ async fn run(command: Command) -> Result<()> {
             linear_listen,
             linear_state_directory,
             lark_state_directory,
+            email_state_directory,
             microsoft_teams_listen,
             microsoft_teams_state_directory,
             notify,
@@ -1029,6 +1037,7 @@ async fn run(command: Command) -> Result<()> {
                     github: github_listen.zip(github_state_directory),
                     linear: linear_listen.zip(linear_state_directory),
                     lark: lark_state_directory,
+                    email: email_state_directory,
                     microsoft_teams: microsoft_teams_listen.zip(microsoft_teams_state_directory),
                     notify,
                 },
@@ -1664,6 +1673,7 @@ struct GatewayConnectors {
     github: Option<(SocketAddr, PathBuf)>,
     linear: Option<(SocketAddr, PathBuf)>,
     lark: Option<PathBuf>,
+    email: Option<PathBuf>,
     microsoft_teams: Option<(SocketAddr, PathBuf)>,
     notify: Vec<String>,
 }
@@ -1785,6 +1795,12 @@ async fn gateway(
         }
         None => None,
     };
+    let email = match connectors.email {
+        Some(directory) => {
+            Some(email_connector(channel.clone(), gateway_token.clone(), directory).await?)
+        }
+        None => None,
+    };
     let slack_sender = match slack.as_ref() {
         Some((slack, _)) => Some(slack.operator_sender()),
         None => notification_slack_sender().await?,
@@ -1882,6 +1898,16 @@ async fn gateway(
             Ok(())
         }
     };
+    let email_connection = async {
+        if let Some(email) = email {
+            let result = email.run(shutdown.clone()).await;
+            shutdown.cancel();
+            result
+        } else {
+            shutdown.cancelled().await;
+            Ok(())
+        }
+    };
     let microsoft_teams_webhook = async {
         if let Some((teams, listener)) = microsoft_teams {
             let result = teams.serve(listener, shutdown.clone()).await;
@@ -1894,12 +1920,13 @@ async fn gateway(
     };
     let notification_loop = notifier.run(shutdown.clone());
     let services = async {
-        let (grpc, slack, github, linear, lark, teams, notifications) = tokio::join!(
+        let (grpc, slack, github, linear, lark, email, teams, notifications) = tokio::join!(
             grpc,
             webhook,
             github_webhook,
             linear_webhook,
             lark_connection,
+            email_connection,
             microsoft_teams_webhook,
             notification_loop,
         );
@@ -1908,6 +1935,7 @@ async fn gateway(
         github?;
         linear?;
         lark?;
+        email?;
         teams?;
         notifications
     };
@@ -2311,6 +2339,44 @@ async fn lark_connector(
         return connector.with_test_origin(&url);
     }
     Ok(connector)
+}
+
+/// The mailbox password comes from `SUPERTAG_EMAIL_PASSWORD`, or the credential vault's
+/// `password`. Every other setting is not secret and comes from the environment.
+async fn email_connector(
+    channel: ProtocolChannel,
+    gateway_token: String,
+    state_directory: PathBuf,
+) -> Result<Email> {
+    let account_id = required_env("SUPERTAG_EMAIL_ACCOUNT_ID")?;
+    let mut secrets = SurfaceSecrets::new("Email", "SUPERTAG_EMAIL", "email", &account_id);
+    let poll_interval = match nonempty_env("SUPERTAG_EMAIL_POLL_SECONDS") {
+        Some(seconds) => Duration::from_secs(
+            seconds
+                .parse()
+                .context("SUPERTAG_EMAIL_POLL_SECONDS must be a number of seconds")?,
+        ),
+        None => supertag_gateway::email::DEFAULT_POLL_INTERVAL,
+    };
+    Email::new(
+        EmailConfig {
+            account_id,
+            tag_id: required_env("SUPERTAG_EMAIL_TAG_ID")?,
+            address: required_env("SUPERTAG_EMAIL_ADDRESS")?,
+            password: secrets.get("SUPERTAG_EMAIL_PASSWORD", "password").await?,
+            imap: required_env("SUPERTAG_EMAIL_IMAP")?,
+            smtp: required_env("SUPERTAG_EMAIL_SMTP")?,
+            authentication_results: required_env("SUPERTAG_EMAIL_AUTHENTICATION_RESULTS")?,
+            allowed_senders: required_env("SUPERTAG_EMAIL_ALLOWED_SENDERS")?
+                .split(',')
+                .map(|value| value.trim().to_owned())
+                .collect(),
+            poll_interval,
+            state_directory,
+        },
+        channel,
+        gateway_token,
+    )
 }
 
 async fn microsoft_teams_connector(

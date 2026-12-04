@@ -367,7 +367,8 @@ regular sweep.
 - A pause records `pausedAt` and leaves `status` unchanged. While it is set, no turn of any of the
   Objective's Sessions starts: deliveries stay pending rather than failing. Running Task Attempts
   keep their authority and settle normally.
-- [Halting a Team](#teams) pauses its members' open Objectives, and resuming it unpauses them.
+- [Halting a Team](#teams) pauses the open Objectives of its member Tags and of the member Tags
+  of the Teams under it, and resuming it unpauses them.
 - Resuming clears `pausedAt` and delivers a turn summarizing what changed while the Objective was
   paused. Completed and cancelled Objectives cannot be paused. Both calls are idempotent and
   report `changed`.
@@ -1140,11 +1141,12 @@ Sessions and conversations with people. Objectives name no Team.
   Workstream. A member User gains neither: membership lists the User with the Team in
   `supertag get org` and grants nothing else.
 - `supertag team halt NAME` halts the Team and `supertag team resume NAME` resumes it;
-  `UpdateTeamRequest.halted` does the same in the `Teams` service. While `Team.halted_at_ms` is
-  set, its members start no Task Attempt: a claimed one is released, and a running one is
-  cancelled, its Task queued again once its Worker Host confirms it stopped. Their
+  `UpdateTeamRequest.halted` does the same in the `Teams` service. A halt reaches
+  [down the tree](#halts-and-the-tree): while `Team.halted_at_ms` is set, the member Tags of the
+  Team and of every Team under it start no Task Attempt. A claimed one is released, and a
+  running one is cancelled, its Task queued again once its Worker Host confirms it stopped. Their
   queued Tasks wait with the placement requirement `team-halted`. Halting pauses each open
-  Objective its members own and records which; resuming unpauses only those, so an Objective an
+  Objective those Tags own and records which; resuming unpauses only those, so an Objective an
   operator paused separately stays paused. Both are idempotent, raise the revision only when they
   change the Team, and are audited as `team.update`. Deleting a halted Team resumes it first. A
   manifest does not declare a halt.
@@ -1161,6 +1163,29 @@ A Team sits under at most one parent. SuperTag refuses, with 409 and the reason:
 The tree grants nothing by itself. A Tag in one Team gets no access to the Team above or below:
 it messages only the members of its own Teams, and Tags that granted it a route.
 
+### Halts and the tree
+
+A halt is a limit, and limits flow down the tree. A Tag starts no Task Attempt while any Team it
+is a member of, or any Team above one of those, is halted.
+
+- SuperTag stores a halt once, on the Team an operator halted. Halting or resuming a Team leaves
+  `halted_at_ms` unset on the Teams under it. `Operator.GetOrganization` and `supertag get org`
+  show the halt: `halted_at_ms` on the halted Team, and `stopped_by` on each Team under it, the
+  ID of the nearest halted Team above.
+- The `team-halted` placement explanation names the halted Team that stops the Tag. With several,
+  it names the first by name.
+- SuperTag checks the rule against the tree as it is when a Worker Host asks for the Task. A Tag
+  added to a Team under a halted Team, or a Team moved under one, starts no Task Attempt from
+  then on. A Tag removed from the Team, or a Team moved out or deleted, starts work again at once.
+- The halt itself acts once, on the Tags under the Team when it is halted: it cancels their
+  running Task Attempts and pauses their open Objectives. A Tag that arrives later keeps a Task
+  Attempt that is already running, and its Objectives stay open. An Objective the halt paused
+  stays paused after its Tag leaves, until the halted Team resumes or an operator resumes the
+  Objective.
+- A Team under a halted Team may be halted too, and the two resumed in either order. Resuming
+  one leaves an Objective paused while the other still stops its Tag; resuming the other
+  unpauses it. The same holds for a Tag in two halted Teams.
+
 ### The lead
 
 A Team names at most one lead, a point of coordination. A lead gains no authority over the
@@ -1172,7 +1197,7 @@ other members' Sessions, Roles, or Permission Sets, whoever it is.
 | `tag:ID` | One of the Team's member Tags. Removing it from the members is refused until the Team names another lead | None in SuperTag: the Tag coordinates by message and post, as any member does. It decides no approval and is no one's Sponsor |
 
 Removing a User hands the Teams they led to `--transfer-to`, or leaves those Teams with no
-lead. See [Users](resource-model.md#users).
+lead, and reports them as `led_team_ids`. See [Users](resource-model.md#users).
 
 ### The home Team
 
@@ -1189,9 +1214,10 @@ A Tag may be a member of several Teams. One of them is its home Team:
 Team. `--home-team none` removes the name. A Tag that leaves the Team it named has no named
 home Team afterward. `supertag get tag TAG` prints `home_team`.
 
-The home Team decides three things: the Workstream the Tag posts to and reads with
+The home Team decides four things: the Workstream the Tag posts to and reads with
 [`post` and `read_workstream`](#workstream), the Team whose [wake limits](#wake-limits) apply
-to the messages it sends, and the Team whose lead is its Sponsor. It changes nothing else. A
+to the messages it sends, the Team whose lead is its Sponsor, and the Team that
+`supertag spend --by team` counts the Tag's spend toward. It changes nothing else. A
 Tag still messages the members of every Team it is in, and every inbox turn still opens with a
 digest of each of those Teams' Workstreams.
 - A Team manifest's `spec.wakeLimits` overrides the [wake limits](#wake-limits). Declared limits
@@ -1365,6 +1391,7 @@ question still goes to its home thread and the operator inbox.
 | `task-attention` | A Task needs a person: an [uncertain Task Attempt](scheduling-and-recovery.md#uncertain-task-attempts) of any Task, a conversation turn included, or for a week, a Task that was interrupted and not [redelivered](scheduling-and-recovery.md#redelivery) |
 | `mcp-login` | A queued Task needs an MCP server whose login lapsed on every Worker Host serving it |
 | `wake-limit` | A [wake limit](#wake-limits) held a Tag's messages in the last 24 hours |
+| `team-halt` | An operator halted a Team; operators only |
 
 - Each item carries `key`, `occurrence`, `kind`, `objective_id`, `task_id`, `reason`, and
   `operator_eligible`, which is false for an item only a Tag can act on. A `question` item
@@ -1385,6 +1412,9 @@ question still goes to its home thread and the operator inbox.
   budget or moves the deadline, or when the Objective finishes.
 - An `mcp-login` item names the server; log the Worker Host in with `supertag mcp login SERVER`.
   See [MCP OAuth login](../surfaces/worker-tools.md#write-the-hosts-catalog).
+- A `team-halt` item has the key `team_halt:TEAM_ID` and names the command that resumes the Team,
+  `supertag team resume TEAM_ID`. Only the halted Team is listed, not the Teams under it that the
+  halt also stops. The item goes away when the Team is resumed.
 
 The inbox remains the stored route in a headless deployment; external delivery is optional. A
 missing or unusable destination never removes an item. `supertag test notification [--objective

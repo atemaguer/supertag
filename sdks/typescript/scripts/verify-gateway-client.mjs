@@ -422,6 +422,9 @@ async function verifyServices(client, taskId) {
   assert.ok(Array.isArray((await client.networkLogs.list({ tagId: "node-sdk" }, options)).logs));
   const located = await client.taskFiles.locate({ taskId, machineId: "" }, options);
   assert.ok(Array.isArray(located.locations));
+  // SpendGrouping.DAY: the report SuperTag Cloud meters from.
+  assert.ok(Array.isArray((await client.spend.getSpend({ by: 3 }, options)).groups));
+  assert.ok(await client.metrics.getMetrics({}, options));
   const scheduleId = `sdk-${randomBytes(4).toString("hex")}`;
   const schedule = await client.schedules.put(
     { scheduleId, tagId: "node-sdk", note: "Summarize the week.", every: "@weekly" },

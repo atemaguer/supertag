@@ -46,6 +46,7 @@ class InboxItemKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     INBOX_ITEM_KIND_TASK_ATTENTION: _ClassVar[InboxItemKind]
     INBOX_ITEM_KIND_APPROVAL: _ClassVar[InboxItemKind]
     INBOX_ITEM_KIND_WAKE_LIMIT: _ClassVar[InboxItemKind]
+    INBOX_ITEM_KIND_TEAM_HALT: _ClassVar[InboxItemKind]
     INBOX_ITEM_KIND_MCP_LOGIN: _ClassVar[InboxItemKind]
 
 class InboxNotificationStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
@@ -373,6 +374,7 @@ INBOX_ITEM_KIND_OBJECTIVE_LIMIT: InboxItemKind
 INBOX_ITEM_KIND_TASK_ATTENTION: InboxItemKind
 INBOX_ITEM_KIND_APPROVAL: InboxItemKind
 INBOX_ITEM_KIND_WAKE_LIMIT: InboxItemKind
+INBOX_ITEM_KIND_TEAM_HALT: InboxItemKind
 INBOX_ITEM_KIND_MCP_LOGIN: InboxItemKind
 INBOX_NOTIFICATION_STATUS_UNSPECIFIED: InboxNotificationStatus
 INBOX_NOTIFICATION_STATUS_NOT_CONFIGURED: InboxNotificationStatus
@@ -2433,20 +2435,24 @@ class OrganizationTag(_message.Message):
     def __init__(self, tag_id: _Optional[str] = ..., name: _Optional[str] = ..., role_ids: _Optional[_Iterable[str]] = ..., owner: _Optional[str] = ..., sponsor: _Optional[str] = ..., lead: _Optional[bool] = ..., home_team: _Optional[str] = ..., sponsor_source: _Optional[_Union[SponsorSource, str]] = ..., sponsor_team: _Optional[str] = ...) -> None: ...
 
 class OrganizationTeam(_message.Message):
-    __slots__ = ("team_id", "name", "member_tag_ids", "parent", "lead", "member_users")
+    __slots__ = ("team_id", "name", "member_tag_ids", "parent", "lead", "member_users", "halted_at_ms", "stopped_by")
     TEAM_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     MEMBER_TAG_IDS_FIELD_NUMBER: _ClassVar[int]
     PARENT_FIELD_NUMBER: _ClassVar[int]
     LEAD_FIELD_NUMBER: _ClassVar[int]
     MEMBER_USERS_FIELD_NUMBER: _ClassVar[int]
+    HALTED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    STOPPED_BY_FIELD_NUMBER: _ClassVar[int]
     team_id: str
     name: str
     member_tag_ids: _containers.RepeatedScalarFieldContainer[str]
     parent: str
     lead: str
     member_users: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, team_id: _Optional[str] = ..., name: _Optional[str] = ..., member_tag_ids: _Optional[_Iterable[str]] = ..., parent: _Optional[str] = ..., lead: _Optional[str] = ..., member_users: _Optional[_Iterable[str]] = ...) -> None: ...
+    halted_at_ms: int
+    stopped_by: str
+    def __init__(self, team_id: _Optional[str] = ..., name: _Optional[str] = ..., member_tag_ids: _Optional[_Iterable[str]] = ..., parent: _Optional[str] = ..., lead: _Optional[str] = ..., member_users: _Optional[_Iterable[str]] = ..., halted_at_ms: _Optional[int] = ..., stopped_by: _Optional[str] = ...) -> None: ...
 
 class IdleObjective(_message.Message):
     __slots__ = ("objective_id", "outcome", "idle_since_ms")

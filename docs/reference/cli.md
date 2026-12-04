@@ -67,7 +67,7 @@ Commands:
   schedule          Wake a Tag later in your conversation with it, or pause and resume a Schedule
   input             Resolve a message whose delivery to a running Task is uncertain
   test              Check operator settings by sending a sample
-  spend             Report recorded spend by Objective, Tag, or day
+  spend             Report recorded spend by Objective, Tag, day, or Team
   metrics           Read an operational snapshot: resource and Task counts, usage, Worker Host capacity, Mailbox and reply backlogs, and how Tags' memory is used on this machine's Worker Hosts
   get               Read one resource by kind and ID, or list a kind, as JSON
   describe          Describe one resource in readable text
@@ -299,7 +299,7 @@ Usage: supertag setup <COMMAND>
 
 Commands:
   deployment  Write private per-role environment files for a hosted deployment
-  surface     Connect a Slack, GitHub, Lark, Linear, or Microsoft Teams account
+  surface     Connect a Slack, GitHub, Lark, Linear, or Microsoft Teams account, or a mailbox
   help        Print this message or the help of the given subcommand(s)
 
 Options:
@@ -346,7 +346,7 @@ Setup reads SUPERTAG_DATABASE_URL, SUPERTAG_GATEWAY_CREDENTIAL, SUPERTAG_OPERATO
 ## `supertag setup surface`
 
 ```text
-Connect a Slack, GitHub, Lark, Linear, or Microsoft Teams account
+Connect a Slack, GitHub, Lark, Linear, or Microsoft Teams account, or a mailbox
 
 Usage: supertag setup surface <COMMAND>
 
@@ -356,6 +356,7 @@ Commands:
   linear  Enroll a Linear workspace API key and webhook signing secret
   lark    Enroll a Lark or Feishu app for long-connection events and thread replies
   teams   Enroll the Microsoft Entra application and tenant of a Teams bot
+  email   Give a Tag a mailbox: log in over IMAP and SMTP, then save it for the local Gateway
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -525,6 +526,44 @@ Optional environment variables:
   TEAMS_APP_SECRET
   TEAMS_TENANT_ID
   TEAMS_TENANT_NAME
+```
+
+## `supertag setup surface email`
+
+```text
+Give a Tag a mailbox: log in over IMAP and SMTP, then save it for the local Gateway
+
+Usage: supertag setup surface email [OPTIONS] --tag <TAG> --address <ADDRESS> --imap <HOST:PORT> --smtp <HOST:PORT> --authentication-results <AUTHSERV_ID> --allowed-sender <ADDRESS|@DOMAIN>
+
+Options:
+      --name <NAME>
+          The surface's name in supertag.yaml and the credential vault [default: email]
+      --tag <TAG>
+          The Tag the mailbox belongs to
+      --address <ADDRESS>
+          The mailbox's address, which is also its IMAP and SMTP user name
+      --imap <HOST:PORT>
+          IMAP server as HOST:PORT. It must speak TLS from the first byte (usually port 993)
+      --smtp <HOST:PORT>
+          SMTP submission server as HOST:PORT: TLS from the first byte on port 465, STARTTLS on any other port (usually 587)
+      --authentication-results <AUTHSERV_ID>
+          The name the mailbox provider writes Authentication-Results headers under, such as mx.google.com. Mail is admitted only when a header under this name reports dmarc=pass
+      --allowed-sender <ADDRESS|@DOMAIN>
+          An address, or @DOMAIN, that may write to the Tag. Repeat for more
+      --gateway <URL|NAME>
+          Gateway URL or saved Gateway name. Defaults to this machine's running local services
+      --state-directory <STATE_DIRECTORY>
+          State directory with supertag.yaml and the file credential vault. Defaults to SUPERTAG_STATE_DIR, then ~/.supertag
+  -f, --file <FILE>
+          Services file to record the surface in. Defaults to STATE_DIRECTORY/supertag.yaml
+  -h, --help
+          Print help
+
+The password is prompted for, and stored in the credential vault only.
+Guide: docs/surfaces/email.md
+
+Optional environment variables:
+  EMAIL_PASSWORD
 ```
 
 ## `supertag check`
@@ -1271,7 +1310,7 @@ Options:
       --tag <TAG>
           The Tag whose surface location the set applies to
       --provider <PROVIDER>
-          The surface the location belongs to [possible values: slack, github, linear, lark, teams]
+          The surface the location belongs to [possible values: slack, github, linear, lark, teams, email]
       --account <ACCOUNT>
           Surface Account name from `supertag setup surface`. Needed when several accounts of the provider exist
       --channel-id <CHANNEL_ID>
@@ -1308,7 +1347,7 @@ Options:
       --tag <TAG>
           The Tag whose surface location the set applies to
       --provider <PROVIDER>
-          The surface the location belongs to [possible values: slack, github, linear, lark, teams]
+          The surface the location belongs to [possible values: slack, github, linear, lark, teams, email]
       --account <ACCOUNT>
           Surface Account name from `supertag setup surface`. Needed when several accounts of the provider exist
       --channel-id <CHANNEL_ID>
@@ -1390,7 +1429,7 @@ Options:
       --tag <TAG>
           The Tag whose surface location the set applies to
       --provider <PROVIDER>
-          The surface the location belongs to [possible values: slack, github, linear, lark, teams]
+          The surface the location belongs to [possible values: slack, github, linear, lark, teams, email]
       --account <ACCOUNT>
           Surface Account name from `supertag setup surface`. Needed when several accounts of the provider exist
       --channel-id <CHANNEL_ID>
@@ -1427,7 +1466,7 @@ Options:
       --tag <TAG>
           The Tag whose surface location the set applies to
       --provider <PROVIDER>
-          The surface the location belongs to [possible values: slack, github, linear, lark, teams]
+          The surface the location belongs to [possible values: slack, github, linear, lark, teams, email]
       --account <ACCOUNT>
           Surface Account name from `supertag setup surface`. Needed when several accounts of the provider exist
       --channel-id <CHANNEL_ID>
@@ -2391,6 +2430,9 @@ Options:
       --lark-state-directory <LARK_STATE_DIRECTORY>
           Enable the outbound Lark or Feishu connection and store reply receipts here
 
+      --email-state-directory <EMAIL_STATE_DIRECTORY>
+          Enable the email connector, which reads one mailbox over IMAP and replies over SMTP, and store its thread records and reply receipts here
+
       --microsoft-teams-listen <MICROSOFT_TEAMS_LISTEN>
           Address for Microsoft Teams webhooks. Requires the Microsoft Teams state directory
 
@@ -3070,9 +3112,9 @@ Arguments:
 
 Options:
       --add-location <PROVIDER>
-          Admit work for the Tag at a location of a connected surface account [possible values: slack, github, linear, lark, teams]
+          Admit work for the Tag at a location of a connected surface account [possible values: slack, github, linear, lark, teams, email]
       --remove-location <PROVIDER>
-          Stop admitting work for the Tag at the location [possible values: slack, github, linear, lark, teams]
+          Stop admitting work for the Tag at the location [possible values: slack, github, linear, lark, teams, email]
       --account <ACCOUNT>
           Surface Account name from `supertag setup surface`. Needed when several accounts of the provider exist
       --channel-id <CHANNEL_ID>
@@ -3659,7 +3701,7 @@ Options:
 ## `supertag spend`
 
 ```text
-Report recorded spend by Objective, Tag, or day
+Report recorded spend by Objective, Tag, day, or Team
 
 Usage: supertag spend [OPTIONS]
 
@@ -3669,7 +3711,7 @@ Options:
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --by <BY>
-          Group Attempts by Objective (default), Tag, or UTC day claimed [default: objective] [possible values: objective, tag, day]
+          Group Attempts by Objective (default), Tag, UTC day claimed, or the Tag's home Team as membership stands now [default: objective] [possible values: objective, tag, day, team]
       --since <SINCE>
           Only Attempts claimed at or after this RFC 3339 time
       --output <OUTPUT>
@@ -4479,7 +4521,7 @@ Options:
       --objective <OBJECTIVE>
           Only items for this Objective [default: ""]
       --kind <KIND>
-          Only items of this kind [possible values: question, budget, limit, task-attention, approval, mcp-login, wake-limit]
+          Only items of this kind [possible values: question, budget, limit, task-attention, approval, mcp-login, wake-limit, team-halt]
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --limit <LIMIT>
@@ -4827,7 +4869,7 @@ Options:
       --objective <OBJECTIVE>
           With `watch inbox-item`: only items for this Objective
       --kind <KIND>
-          With `watch inbox-item`: only items of this kind [possible values: question, budget, limit, task-attention, approval, mcp-login, wake-limit]
+          With `watch inbox-item`: only items of this kind [possible values: question, budget, limit, task-attention, approval, mcp-login, wake-limit, team-halt]
       --settle-seconds <SETTLE_SECONDS>
           With `watch objective ID`: seconds to wait after the Objective closes for its running Sessions to record their turns [default: 10]
       --resume-token <RESUME_TOKEN>

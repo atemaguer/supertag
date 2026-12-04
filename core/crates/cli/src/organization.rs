@@ -76,6 +76,8 @@ fn team(
         "parent": (!team.parent.is_empty()).then_some(&team.parent),
         "lead": (!team.lead.is_empty()).then_some(&team.lead),
         "member_users": team.member_users,
+        "halted_at_ms": team.halted_at_ms,
+        "stopped_by": (!team.stopped_by.is_empty()).then_some(&team.stopped_by),
         "members": team.member_tag_ids.iter().map(|id| match tags.get(id.as_str()) {
             Some(member) => tag(member),
             None => tag(&OrganizationTag {
@@ -96,7 +98,8 @@ fn team(
 /// The directory as a tree: `operators.tags` are the Tags with no Sponsor, each of `users`
 /// holds `personal_tags` (one, or more after a removed User's Tags moved to them) and
 /// `sponsored_tags`, and `teams` are the Teams at the top, each with its `lead`, its
-/// `member_users`, its `members` (Tags), and the `teams` under it. A Team whose parent the read
+/// `member_users`, its `members` (Tags), and the `teams` under it. A halted Team has
+/// `halted_at_ms`, and a Team a halt above it stops names that Team in `stopped_by`. A Team whose parent the read
 /// left out stands at the top. Every Tag has the same fields wherever it appears.
 fn tree(organization: &Organization) -> Value {
     let tags: BTreeMap<&str, &OrganizationTag> = organization
@@ -232,6 +235,13 @@ fn team_text(out: &mut String, indent: usize, team: &Value) {
     if !users.is_empty() {
         let _ = write!(line, "; Users {}", users.join(", "));
     }
+    // A halt reaches the Teams under the halted one, which say which Team stops them.
+    if !team["halted_at_ms"].is_null() {
+        line.push_str("; halted");
+    }
+    if let Some(above) = team["stopped_by"].as_str() {
+        let _ = write!(line, "; stopped by {above}");
+    }
     let _ = writeln!(out, "{line}");
     for member in list(&team["members"]) {
         let mut relation = sponsor_text(&member);
@@ -343,6 +353,7 @@ mod tests {
                     parent: parent.into(),
                     lead: lead.into(),
                     member_users: users.iter().map(|user| (*user).into()).collect(),
+                    ..Default::default()
                 }
             };
         Organization {
@@ -467,7 +478,42 @@ mod tests {
         assert_eq!(platform["lead"], "tag:planner");
         assert_eq!(platform["members"][0], builder);
         assert_eq!(platform["teams"], json!([]));
+        assert_eq!(eng["halted_at_ms"], Value::Null);
+        assert_eq!(platform["stopped_by"], Value::Null);
         assert_eq!(tree["truncated"], false);
+    }
+
+    /// A halted Team says so, and each Team under it names the halted Team that stops it.
+    #[test]
+    fn the_tree_marks_a_halted_team_and_the_teams_it_stops() {
+        let mut halted = organization();
+        halted.tags.clear();
+        halted.users.clear();
+        for team in &mut halted.teams {
+            team.member_tag_ids.clear();
+            match team.team_id.as_str() {
+                "eng" => team.halted_at_ms = Some(7),
+                "apps" => {
+                    team.halted_at_ms = Some(9);
+                    team.stopped_by = "eng".into();
+                }
+                _ => team.stopped_by = "eng".into(),
+            }
+        }
+        let tree = tree(&halted);
+        assert_eq!(
+            text(&tree),
+            "Operators\n\nTeams\n  \
+             Engineering (eng): lead alice; Users alice, bob; halted\n    \
+             Apps (apps): no lead; halted; stopped by eng\n    \
+             Platform (platform): lead Tag planner; stopped by eng\n"
+        );
+        let eng = &tree["teams"][0];
+        assert_eq!(eng["halted_at_ms"], 7);
+        assert_eq!(eng["stopped_by"], Value::Null);
+        assert_eq!(eng["teams"][0]["halted_at_ms"], 9);
+        assert_eq!(eng["teams"][1]["halted_at_ms"], Value::Null);
+        assert_eq!(eng["teams"][1]["stopped_by"], "eng");
     }
 
     /// A User's read names a Sponsor it does not list as a User, a Team may name a Tag the

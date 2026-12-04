@@ -342,17 +342,6 @@ impl Store {
                 team.parent = parent;
             }
             team.wake_limits = wakes.unwrap_or(team.wake_limits);
-            match input.halted {
-                Some(true) if team.halted_at_ms.is_none() => {
-                    halt_in(&mut tx, &team, now).await?;
-                    team.halted_at_ms = Some(now);
-                }
-                Some(false) if team.halted_at_ms.is_some() => {
-                    resume_in(&mut tx, &team.team_id, now).await?;
-                    team.halted_at_ms = None;
-                }
-                _ => {}
-            }
             team.revision = next_revision(team.revision as i64)? as u64;
             team.updated_at_ms = now;
             let (mutual, per_tag, per_objective) = wake_limit_columns(team.wake_limits);
@@ -364,6 +353,18 @@ impl Store {
                 .bind((!team.parent.is_empty()).then_some(&team.parent))
                 .bind(lead_user).bind(lead_tag)
                 .execute(&mut *tx).await?;
+            // After the members and the parent are stored: a halt reads the tree as it is now.
+            match input.halted {
+                Some(true) if team.halted_at_ms.is_none() => {
+                    halt_in(&mut tx, &team, now).await?;
+                    team.halted_at_ms = Some(now);
+                }
+                Some(false) if team.halted_at_ms.is_some() => {
+                    resume_in(&mut tx, &team.team_id, now).await?;
+                    team.halted_at_ms = None;
+                }
+                _ => {}
+            }
             // Who leads, who is under whom, and whose home this is decide each member's Sponsor
             // at once, and the questions its Tags still wait on follow.
             crate::tags::follow_sponsors_in(&mut tx, None).await?;
@@ -416,17 +417,26 @@ impl Store {
     }
 }
 
-/// Halts a Team, with its current members: claimed Attempts of its Tags are released and their
-/// running Attempts cancelled, each Task queued again once its Worker Host confirms the Attempt
-/// stopped, and its Tags' open Objectives are paused, recording which so resuming unpauses only
-/// those.
+/// Halts a Team. A halt reaches down the tree: for each member Tag of the Team and of the Teams
+/// under it, claimed Attempts are released and running Attempts cancelled, each Task queued again
+/// once its Worker Host confirms the Attempt stopped, and the Tag's open Objectives are paused,
+/// recording which so resuming unpauses only those. The Teams under it are not marked halted.
 async fn halt_in(tx: &mut Transaction<'_, Any>, team: &Team, now: i64) -> Result<()> {
     sqlx::query("UPDATE supertag_v2_teams SET halted_at_ms=$1 WHERE team_id=$2")
         .bind(now)
         .bind(&team.team_id)
         .execute(&mut **tx)
         .await?;
-    for tag in &team.member_tag_ids {
+    let tags: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT m.tag_id FROM supertag_v2_team_members m
+         JOIN supertag_v2_teams t ON t.team_id=m.team_id
+         LEFT JOIN supertag_v2_teams p ON p.team_id=t.parent_team_id
+         WHERE t.team_id=$1 OR t.parent_team_id=$1 OR p.parent_team_id=$1 ORDER BY m.tag_id",
+    )
+    .bind(&team.team_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    for tag in &tags {
         // A claimed Attempt never started executing, so its reservation simply ends.
         sqlx::query("UPDATE supertag_v2_tasks SET state=$1, attempt_id=NULL, host_principal=NULL, host_generation=NULL, lease_token=NULL, lease_expires_at_ms=NULL, event_sequence_base=0 WHERE tag_id=$2 AND state=$3")
             .bind(TaskState::Queued as i64).bind(tag).bind(TaskState::Claimed as i64)
@@ -458,36 +468,56 @@ async fn halt_in(tx: &mut Transaction<'_, Any>, team: &Team, now: i64) -> Result
     requeue_halted_in(tx, now).await
 }
 
-/// Resumes a halted Team, unpausing the Objectives its halt paused.
+/// Resumes a halted Team, unpausing the Objectives its halt paused. An Objective whose Tag
+/// another halted Team still stops stays paused, and that Team's resume unpauses it.
 async fn resume_in(tx: &mut Transaction<'_, Any>, team_id: &str, now: i64) -> Result<()> {
     sqlx::query("UPDATE supertag_v2_teams SET halted_at_ms=NULL WHERE team_id=$1")
         .bind(team_id)
         .execute(&mut **tx)
         .await?;
-    let objectives: Vec<String> = sqlx::query_scalar(
-        "SELECT objective_id FROM supertag_v2_team_halted_objectives WHERE team_id=$1 ORDER BY objective_id",
+    let objectives: Vec<(String, String)> = sqlx::query_as(
+        "SELECT h.objective_id,o.owner_tag_id FROM supertag_v2_team_halted_objectives h JOIN supertag_v2_objectives o ON o.objective_id=h.objective_id WHERE h.team_id=$1 ORDER BY h.objective_id",
     )
     .bind(team_id)
     .fetch_all(&mut **tx)
     .await?;
-    for objective in objectives {
-        crate::objectives::set_paused_in(tx, &objective, false, now).await?;
-    }
     sqlx::query("DELETE FROM supertag_v2_team_halted_objectives WHERE team_id=$1")
         .bind(team_id)
         .execute(&mut **tx)
         .await?;
+    for (objective, owner) in objectives {
+        let Some((other, _)) = halted_team_in(tx, &owner).await? else {
+            crate::objectives::set_paused_in(tx, &objective, false, now).await?;
+            continue;
+        };
+        let held: Option<String> = sqlx::query_scalar(
+            "SELECT team_id FROM supertag_v2_team_halted_objectives WHERE objective_id=$1 LIMIT 1",
+        )
+        .bind(&objective)
+        .fetch_optional(&mut **tx)
+        .await?;
+        if held.is_none() {
+            sqlx::query("INSERT INTO supertag_v2_team_halted_objectives (team_id,objective_id) VALUES ($1,$2)")
+                .bind(&other).bind(&objective).execute(&mut **tx).await?;
+        }
+    }
     Ok(())
 }
 
-/// The name of a halted Team that `tag_id` belongs to, which keeps the Tag from starting a Task
-/// Attempt.
+/// The halted Team that keeps `tag_id` from starting a Task Attempt, as its ID and name: a Team
+/// the Tag is a member of, or a Team above one of those. A halt is stored once, on the Team an
+/// operator halted, and read here through the tree, so a Tag or Team that moves under a halted
+/// Team or out from under one is stopped or freed at once.
 pub(crate) async fn halted_team_in(
     tx: &mut Transaction<'_, Any>,
     tag_id: &str,
-) -> Result<Option<String>> {
-    Ok(sqlx::query_scalar(
-        "SELECT t.name FROM supertag_v2_teams t JOIN supertag_v2_team_members m ON m.team_id=t.team_id WHERE m.tag_id=$1 AND t.halted_at_ms IS NOT NULL ORDER BY t.name LIMIT 1",
+) -> Result<Option<(String, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT h.team_id,h.name FROM supertag_v2_team_members m
+         JOIN supertag_v2_teams t ON t.team_id=m.team_id
+         LEFT JOIN supertag_v2_teams p ON p.team_id=t.parent_team_id
+         JOIN supertag_v2_teams h ON h.team_id IN (t.team_id,t.parent_team_id,p.parent_team_id)
+         WHERE m.tag_id=$1 AND h.halted_at_ms IS NOT NULL ORDER BY h.name,h.team_id LIMIT 1",
     )
     .bind(tag_id)
     .fetch_optional(&mut **tx)
@@ -563,7 +593,7 @@ pub(crate) async fn visible_team_in(
         && (team.member_tag_ids.is_empty()
             || !team.member_tag_ids.iter().all(|tag| tags.contains(tag)))
     {
-        return Err(StoreError::NotFound("Team was not found".into()));
+        return Err(not_found(reference));
     }
     Ok(team)
 }
@@ -580,8 +610,14 @@ pub(crate) async fn team_by_reference_in(
     .bind(reference)
     .fetch_optional(&mut **tx)
     .await?
-    .ok_or_else(|| StoreError::NotFound("Team was not found".into()))?;
+    .ok_or_else(|| not_found(reference))?;
     team_with_members(tx, &row).await
+}
+
+/// The answer for a Team that does not exist, or that the caller may not see, naming the Team
+/// the caller asked for.
+pub(crate) fn not_found(reference: &str) -> StoreError {
+    StoreError::NotFound(format!("Team {reference} was not found"))
 }
 
 async fn team_by_id_in(tx: &mut Transaction<'_, Any>, id: &str) -> Result<Option<Team>> {

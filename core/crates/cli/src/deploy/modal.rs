@@ -37,8 +37,11 @@ const APP: &str = include_str!("../../../../../deploy/modal/app.py");
 /// The Modal client release `app.py` is written for.
 const REQUIREMENTS: &str = include_str!("../../../../../deploy/modal/requirements.txt");
 const PROGRAM: &str = "modal";
-/// How long a stopped container of the previous rollout may take to leave Modal's list.
-const RETIRE: Duration = Duration::from_secs(90);
+/// How long a stopped container of the previous rollout may take to leave Modal's list. A first
+/// deploy rolls out twice, and under load Modal has taken over 90 seconds to retire the first.
+const RETIRE: Duration = Duration::from_secs(300);
+/// How often a container that is still listed is asked to stop again.
+const RESTOP: Duration = Duration::from_secs(30);
 
 pub(crate) struct Modal {
     app: String,
@@ -144,7 +147,7 @@ impl Modal {
             return Ok(());
         }
         let deadline = Instant::now() + RETIRE;
-        let mut asked = false;
+        let mut asked: Option<Instant> = None;
         loop {
             let left: Vec<String> = self
                 .running()?
@@ -154,12 +157,19 @@ impl Modal {
             if left.is_empty() {
                 return Ok(());
             }
-            if !asked {
-                asked = true;
+            if asked.is_none_or(|at| at.elapsed() >= RESTOP) {
+                let again = asked.is_some();
+                asked = Some(Instant::now());
                 for container in &left {
-                    errln!(
-                        "Stopping the previous rollout's container {container} so the new one can start."
-                    );
+                    if again {
+                        errln!(
+                            "The previous rollout's container {container} is still running; asking it to stop again."
+                        );
+                    } else {
+                        errln!(
+                            "Stopping the previous rollout's container {container} so the new one can start."
+                        );
+                    }
                     // One that exited since it was listed cannot be stopped; the next listing
                     // says whether it is gone.
                     let _ = self.output(

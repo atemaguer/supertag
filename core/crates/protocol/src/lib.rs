@@ -472,11 +472,11 @@ pub fn validate_workspace_delivery(
         .iter()
         .all(|pin| pin.len() == reference.base_commit.len() && valid_git_commit(pin))
         || reference.committed != (reference.start_commit != reference.head_commit)
-        || reference.committed != (reference.changed_files > 0)
-        || reference
-            .patch
-            .as_ref()
-            .is_none_or(|value| !blob(value) || reference.committed != (value.byte_length > 0))
+        // A merge whose resolution keeps the start's tree is a commit that changes no file.
+        || (reference.changed_files > 0 && !reference.committed)
+        || reference.patch.as_ref().is_none_or(|value| {
+            !blob(value) || (reference.changed_files > 0) != (value.byte_length > 0)
+        })
         || reference
             .bundle
             .as_ref()
@@ -487,6 +487,46 @@ pub fn validate_workspace_delivery(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod workspace_delivery_tests {
+    use super::{v2, validate_workspace_delivery};
+
+    fn reference(
+        committed: bool,
+        changed_files: u64,
+        patch_bytes: u64,
+    ) -> v2::WorkspaceDeliveryReference {
+        let commit = |digit: char| digit.to_string().repeat(40);
+        let blob = |byte_length| v2::BlobReference {
+            sha256: "a".repeat(64),
+            byte_length,
+        };
+        v2::WorkspaceDeliveryReference {
+            workspace_id: "supertag".into(),
+            delivery_id: "b".repeat(64),
+            base_commit: commit('1'),
+            start_commit: commit('2'),
+            head_commit: if committed { commit('3') } else { commit('2') },
+            committed,
+            changed_files,
+            patch: Some(blob(patch_bytes)),
+            bundle: Some(blob(10)),
+        }
+    }
+
+    #[test]
+    fn a_merge_that_keeps_the_start_tree_is_a_commit_with_no_changed_files() {
+        assert!(validate_workspace_delivery(&reference(true, 3, 120)).is_ok());
+        assert!(validate_workspace_delivery(&reference(false, 0, 0)).is_ok());
+        // A merge commit whose tree is the start's: committed, nothing changed, an empty patch.
+        assert!(validate_workspace_delivery(&reference(true, 0, 0)).is_ok());
+        // Changes always come with a commit and a patch, and no change with no patch.
+        assert!(validate_workspace_delivery(&reference(false, 2, 80)).is_err());
+        assert!(validate_workspace_delivery(&reference(true, 2, 0)).is_err());
+        assert!(validate_workspace_delivery(&reference(true, 0, 80)).is_err());
+    }
 }
 
 #[cfg(test)]

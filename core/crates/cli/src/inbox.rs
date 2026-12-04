@@ -15,6 +15,7 @@ pub enum Kind {
     Approval,
     McpLogin,
     WakeLimit,
+    TeamHalt,
 }
 
 impl From<Kind> for InboxItemKind {
@@ -27,6 +28,7 @@ impl From<Kind> for InboxItemKind {
             Kind::Approval => Self::Approval,
             Kind::McpLogin => Self::McpLogin,
             Kind::WakeLimit => Self::WakeLimit,
+            Kind::TeamHalt => Self::TeamHalt,
         }
     }
 }

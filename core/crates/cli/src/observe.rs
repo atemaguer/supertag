@@ -9,10 +9,10 @@ use supertag_control_plane::objective_limits::Timestamp;
 use supertag_protocol::{
     MAX_MESSAGE_BYTES, authenticated_request,
     v2::{
-        GetMetricsRequest, GetSpendRequest, HostPhase, MetricPhase, MetricSnapshot, SpendGrouping,
-        SpendReport, WatchEvent, WatchKind, WatchRequest, metrics_client::MetricsClient,
-        operator_events_client::OperatorEventsClient, spend_client::SpendClient,
-        watch_event::Update,
+        GetMetricsRequest, GetSpendRequest, HostPhase, MetricPhase, MetricSnapshot, SpendGroup,
+        SpendGrouping, SpendReport, WatchEvent, WatchKind, WatchRequest,
+        metrics_client::MetricsClient, operator_events_client::OperatorEventsClient,
+        spend_client::SpendClient, watch_event::Update,
     },
 };
 use tonic::Code;
@@ -31,11 +31,13 @@ pub enum SpendBy {
     Objective,
     Tag,
     Day,
+    Team,
 }
 
 #[derive(Args)]
 pub struct SpendArgs {
-    /// Group Attempts by Objective (default), Tag, or UTC day claimed.
+    /// Group Attempts by Objective (default), Tag, UTC day claimed, or the Tag's home Team as
+    /// membership stands now.
     #[arg(long, value_enum, default_value = "objective")]
     by: SpendBy,
     /// Only Attempts claimed at or after this RFC 3339 time.
@@ -60,6 +62,7 @@ pub async fn spend(connection: Connection, args: SpendArgs) -> Result<()> {
         SpendBy::Objective => SpendGrouping::Objective,
         SpendBy::Tag => SpendGrouping::Tag,
         SpendBy::Day => SpendGrouping::Day,
+        SpendBy::Team => SpendGrouping::Team,
     };
     let (channel, token) = connect_operator(connection).await?;
     let report = SpendClient::new(channel)
@@ -409,107 +412,73 @@ fn spend_json(report: &SpendReport) -> Value {
         "by": match report.by() {
             SpendGrouping::Tag => "tag",
             SpendGrouping::Day => "day",
+            SpendGrouping::Team => "team",
             _ => "objective",
         },
         "since": report.since_ms.and_then(Timestamp::from_millis).map(|at| at.to_string()),
-        "groups": report.groups.iter().map(|group| json!({
-            "key": group.key,
-            "name": (!group.name.is_empty()).then_some(&group.name),
-            "attempts": group.attempts,
-            "reported_cost_by_currency": (!group.reported_cost.is_empty()).then(|| group
-                .reported_cost
-                .iter()
-                .map(|cost| (cost.currency.clone(), json!(cost.amount_minor)))
-                .collect::<serde_json::Map<_, _>>()),
-            "unknown_cost_attempts": group.unknown_cost_attempts,
-            "estimated_cost_attempts": group.estimated_cost_attempts,
-            "unpriced_models": group
-                .unpriced_models
-                .iter()
-                .map(|model| (model.model.clone(), json!(model.attempts)))
-                .collect::<serde_json::Map<_, _>>(),
-            "unpriced_tokens": group.unpriced_tokens,
-            "reported_tokens": group.reported_tokens,
-            "unknown_token_attempts": group.unknown_token_attempts,
-            "budget": group.budget.as_ref().map(|budget| json!({
+        "groups": report.groups.iter().map(|group| {
+            let mut value = spend_totals_json(group);
+            value["key"] = json!(group.key);
+            value["name"] = json!((!group.name.is_empty()).then_some(&group.name));
+            value["budget"] = json!(group.budget.as_ref().map(|budget| json!({
                 "limit_minor": budget.limit_minor,
                 "currency": budget.currency,
-            })),
-        })).collect::<Vec<_>>(),
+            })));
+            // The Team grouping: the Team this one is under, and its totals with every Team
+            // under it.
+            if let Some(rolled_up) = &group.rolled_up {
+                value["parent"] = json!((!group.parent.is_empty()).then_some(&group.parent));
+                value["rolled_up"] = spend_totals_json(rolled_up);
+            }
+            value
+        }).collect::<Vec<_>>(),
     })
 }
 
-/// Matches the TypeScript `formatSpend` line shape (apps/cli/src/spend.ts).
+fn spend_totals_json(group: &SpendGroup) -> Value {
+    json!({
+        "attempts": group.attempts,
+        "reported_cost_by_currency": (!group.reported_cost.is_empty()).then(|| group
+            .reported_cost
+            .iter()
+            .map(|cost| (cost.currency.clone(), json!(cost.amount_minor)))
+            .collect::<serde_json::Map<_, _>>()),
+        "unknown_cost_attempts": group.unknown_cost_attempts,
+        "estimated_cost_attempts": group.estimated_cost_attempts,
+        "unpriced_models": group
+            .unpriced_models
+            .iter()
+            .map(|model| (model.model.clone(), json!(model.attempts)))
+            .collect::<serde_json::Map<_, _>>(),
+        "unpriced_tokens": group.unpriced_tokens,
+        "reported_tokens": group.reported_tokens,
+        "unknown_token_attempts": group.unknown_token_attempts,
+    })
+}
+
+/// Matches the TypeScript `formatSpend` line shape (apps/cli/src/spend.ts). The Team grouping
+/// prints the tree: each Team two columns deeper than the one it is under, with its own totals
+/// and then, when a Team under it has any, the totals of both together.
 fn spend_text(report: &SpendReport) -> String {
     if report.groups.is_empty() {
         return "No Task Attempts.\n".into();
     }
     let objective = report.by() == SpendGrouping::Objective;
+    // In the Team grouping a Team follows the one it is under, so its depth is known by then.
+    let mut depths = std::collections::HashMap::<&str, usize>::new();
     let mut out = String::new();
     for group in &report.groups {
-        let label = if group.name.is_empty() {
-            &group.key
-        } else {
-            &group.name
-        };
-        let cost = if !group.reported_cost.is_empty() {
-            group
-                .reported_cost
-                .iter()
-                .map(|cost| money(cost.amount_minor, &cost.currency))
-                .collect::<Vec<_>>()
-                .join(", ")
-        } else if group.unpriced_models.is_empty() {
-            "unknown".into()
-        } else {
-            "unpriced".into()
-        };
-        let mut line = format!(
-            "{} | {} Attempt(s) | cost {cost}",
-            crate::terminal::text(label),
-            group.attempts
-        );
-        if group.estimated_cost_attempts > 0 {
-            line += &format!(
-                "; {} estimated-cost Attempt(s)",
-                group.estimated_cost_attempts
-            );
+        let depth = depths
+            .get(group.parent.as_str())
+            .map_or(0, |depth| depth + 2);
+        depths.insert(&group.key, depth);
+        let mut line = format!("{:depth$}{}", "", crate::terminal::text(&group.name));
+        if group.name.is_empty() {
+            line += &crate::terminal::text(&group.key);
+        } else if report.by() == SpendGrouping::Team && group.name != group.key {
+            line += &format!(" ({})", crate::terminal::text(&group.key));
         }
-        if group.unknown_cost_attempts > 0 {
-            let mut reasons = group
-                .unpriced_models
-                .iter()
-                .map(|model| {
-                    format!(
-                        "unpriced: no reported or estimated cost for {} in {}; tokens recorded",
-                        crate::terminal::text(&model.model),
-                        model.attempts
-                    )
-                })
-                .collect::<Vec<_>>();
-            let priced: u64 = group.unpriced_models.iter().map(|m| m.attempts).sum();
-            if group.unknown_cost_attempts > priced {
-                reasons.push(format!(
-                    "no cost reported in {}",
-                    group.unknown_cost_attempts - priced
-                ));
-            }
-            line += &format!(
-                "; {} unknown-cost Attempt(s): {}",
-                group.unknown_cost_attempts,
-                reasons.join("; ")
-            );
-        }
-        match group.reported_tokens {
-            Some(tokens) => line += &format!(" | tokens {tokens}"),
-            None => line += " | tokens unknown",
-        }
-        if group.unknown_token_attempts > 0 {
-            line += &format!(
-                "; {} unknown-token Attempt(s)",
-                group.unknown_token_attempts
-            );
-        }
+        line += &format!(" | {}", spend_totals_text(group));
         if objective {
             line += &match &group.budget {
                 Some(budget) => match &budget.currency {
@@ -519,10 +488,77 @@ fn spend_text(report: &SpendReport) -> String {
                 None => " | budget none".into(),
             };
         }
+        if let Some(rolled_up) = &group.rolled_up
+            && rolled_up.attempts != group.attempts
+        {
+            line += &format!(
+                " | with the Teams under it: {}",
+                spend_totals_text(rolled_up)
+            );
+        }
         out += &line;
         out.push('\n');
     }
     out
+}
+
+/// One group's Attempts, cost, and tokens.
+fn spend_totals_text(group: &SpendGroup) -> String {
+    let cost = if !group.reported_cost.is_empty() {
+        group
+            .reported_cost
+            .iter()
+            .map(|cost| money(cost.amount_minor, &cost.currency))
+            .collect::<Vec<_>>()
+            .join(", ")
+    } else if group.unpriced_models.is_empty() {
+        "unknown".into()
+    } else {
+        "unpriced".into()
+    };
+    let mut line = format!("{} Attempt(s) | cost {cost}", group.attempts);
+    if group.estimated_cost_attempts > 0 {
+        line += &format!(
+            "; {} estimated-cost Attempt(s)",
+            group.estimated_cost_attempts
+        );
+    }
+    if group.unknown_cost_attempts > 0 {
+        let mut reasons = group
+            .unpriced_models
+            .iter()
+            .map(|model| {
+                format!(
+                    "unpriced: no reported or estimated cost for {} in {}; tokens recorded",
+                    crate::terminal::text(&model.model),
+                    model.attempts
+                )
+            })
+            .collect::<Vec<_>>();
+        let priced: u64 = group.unpriced_models.iter().map(|m| m.attempts).sum();
+        if group.unknown_cost_attempts > priced {
+            reasons.push(format!(
+                "no cost reported in {}",
+                group.unknown_cost_attempts - priced
+            ));
+        }
+        line += &format!(
+            "; {} unknown-cost Attempt(s): {}",
+            group.unknown_cost_attempts,
+            reasons.join("; ")
+        );
+    }
+    match group.reported_tokens {
+        Some(tokens) => line += &format!(" | tokens {tokens}"),
+        None => line += " | tokens unknown",
+    }
+    if group.unknown_token_attempts > 0 {
+        line += &format!(
+            "; {} unknown-token Attempt(s)",
+            group.unknown_token_attempts
+        );
+    }
+    line
 }
 
 /// Minor units as currency, such as 1234 USD as $12.34.
@@ -1033,7 +1069,7 @@ fn print_event(event: &WatchEvent, output: Output, announced: &mut bool) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use supertag_protocol::v2::{SpendAmount, SpendBudget, SpendGroup, SpendUnpricedModel};
+    use supertag_protocol::v2::{SpendAmount, SpendBudget, SpendUnpricedModel};
 
     #[test]
     fn spend_text_matches_the_operator_format() {
@@ -1077,6 +1113,66 @@ mod tests {
              unassigned | 1 Attempt(s) | cost unknown; 1 unknown-cost Attempt(s): no cost reported in 1 | tokens unknown; 1 unknown-token Attempt(s) | budget none\n"
         );
         assert_eq!(spend_text(&SpendReport::default()), "No Task Attempts.\n");
+    }
+
+    #[test]
+    fn spend_by_team_prints_the_tree_with_rolled_up_totals() {
+        let totals = |attempts: u64, minor: u64| SpendGroup {
+            attempts,
+            reported_cost: vec![SpendAmount {
+                currency: "USD".into(),
+                amount_minor: minor,
+            }],
+            reported_tokens: Some(attempts * 10),
+            ..Default::default()
+        };
+        let team =
+            |key: &str, name: &str, parent: &str, own: SpendGroup, rolled: SpendGroup| SpendGroup {
+                key: key.into(),
+                name: name.into(),
+                parent: parent.into(),
+                rolled_up: Some(Box::new(rolled)),
+                ..own
+            };
+        let report = SpendReport {
+            by: SpendGrouping::Team as i32,
+            since_ms: None,
+            groups: vec![
+                team("eng", "Engineering", "", totals(1, 100), totals(4, 700)),
+                team(
+                    "platform",
+                    "platform",
+                    "eng",
+                    SpendGroup::default(),
+                    totals(3, 600),
+                ),
+                team("infra", "Infra", "platform", totals(3, 600), totals(3, 600)),
+                team("no-home-team", "", "", totals(2, 50), totals(2, 50)),
+            ],
+        };
+        assert_eq!(
+            spend_text(&report),
+            "Engineering (eng) | 1 Attempt(s) | cost $1.00 | tokens 10 | with the Teams under it: 4 Attempt(s) | cost $7.00 | tokens 40\n  \
+             platform | 0 Attempt(s) | cost unknown | tokens unknown | with the Teams under it: 3 Attempt(s) | cost $6.00 | tokens 30\n    \
+             Infra (infra) | 3 Attempt(s) | cost $6.00 | tokens 30\n\
+             no-home-team | 2 Attempt(s) | cost $0.50 | tokens 20\n"
+        );
+        let json = spend_json(&report);
+        assert_eq!(json["by"], "team");
+        assert_eq!(json["groups"][0]["parent"], Value::Null);
+        assert_eq!(json["groups"][1]["parent"], "eng");
+        assert_eq!(json["groups"][1]["attempts"], 0);
+        assert_eq!(
+            json["groups"][1]["rolled_up"],
+            json!({
+                "attempts": 3, "reported_cost_by_currency": {"USD": 600},
+                "unknown_cost_attempts": 0, "estimated_cost_attempts": 0,
+                "unpriced_models": {}, "unpriced_tokens": 0,
+                "reported_tokens": 30, "unknown_token_attempts": 0,
+            })
+        );
+        assert_eq!(json["groups"][3]["key"], "no-home-team");
+        assert_eq!(json["groups"][3]["name"], Value::Null);
     }
 
     #[test]

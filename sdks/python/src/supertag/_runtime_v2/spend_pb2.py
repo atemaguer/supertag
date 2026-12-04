@@ -24,15 +24,15 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1fsupertag/runtime/v2/spend.proto\x12\x13supertag.runtime.v2\"e\n\x0fGetSpendRequest\x12.\n\x02\x62y\x18\x01 \x01(\x0e\x32\".supertag.runtime.v2.SpendGrouping\x12\x15\n\x08since_ms\x18\x02 \x01(\x03H\x00\x88\x01\x01\x42\x0b\n\t_since_ms\"5\n\x0bSpendAmount\x12\x10\n\x08\x63urrency\x18\x01 \x01(\t\x12\x14\n\x0c\x61mount_minor\x18\x02 \x01(\x04\"5\n\x12SpendUnpricedModel\x12\r\n\x05model\x18\x01 \x01(\t\x12\x10\n\x08\x61ttempts\x18\x02 \x01(\x04\"F\n\x0bSpendBudget\x12\x13\n\x0blimit_minor\x18\x01 \x01(\x04\x12\x15\n\x08\x63urrency\x18\x02 \x01(\tH\x00\x88\x01\x01\x42\x0b\n\t_currency\"\xa1\x03\n\nSpendGroup\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\x0c\n\x04name\x18\x02 \x01(\t\x12\x10\n\x08\x61ttempts\x18\x03 \x01(\x04\x12\x37\n\rreported_cost\x18\x04 \x03(\x0b\x32 .supertag.runtime.v2.SpendAmount\x12\x1d\n\x15unknown_cost_attempts\x18\x05 \x01(\x04\x12\x1f\n\x17\x65stimated_cost_attempts\x18\x06 \x01(\x04\x12@\n\x0funpriced_models\x18\x07 \x03(\x0b\x32\'.supertag.runtime.v2.SpendUnpricedModel\x12\x17\n\x0funpriced_tokens\x18\x08 \x01(\x04\x12\x1c\n\x0freported_tokens\x18\t \x01(\x04H\x00\x88\x01\x01\x12\x1e\n\x16unknown_token_attempts\x18\n \x01(\x04\x12\x35\n\x06\x62udget\x18\x0b \x01(\x0b\x32 .supertag.runtime.v2.SpendBudgetH\x01\x88\x01\x01\x42\x12\n\x10_reported_tokensB\t\n\x07_budget\"\x92\x01\n\x0bSpendReport\x12.\n\x02\x62y\x18\x01 \x01(\x0e\x32\".supertag.runtime.v2.SpendGrouping\x12\x15\n\x08since_ms\x18\x02 \x01(\x03H\x00\x88\x01\x01\x12/\n\x06groups\x18\x03 \x03(\x0b\x32\x1f.supertag.runtime.v2.SpendGroupB\x0b\n\t_since_ms*}\n\rSpendGrouping\x12\x1e\n\x1aSPEND_GROUPING_UNSPECIFIED\x10\x00\x12\x1c\n\x18SPEND_GROUPING_OBJECTIVE\x10\x01\x12\x16\n\x12SPEND_GROUPING_TAG\x10\x02\x12\x16\n\x12SPEND_GROUPING_DAY\x10\x03\x32[\n\x05Spend\x12R\n\x08GetSpend\x12$.supertag.runtime.v2.GetSpendRequest\x1a .supertag.runtime.v2.SpendReportb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1fsupertag/runtime/v2/spend.proto\x12\x13supertag.runtime.v2\"e\n\x0fGetSpendRequest\x12.\n\x02\x62y\x18\x01 \x01(\x0e\x32\".supertag.runtime.v2.SpendGrouping\x12\x15\n\x08since_ms\x18\x02 \x01(\x03H\x00\x88\x01\x01\x42\x0b\n\t_since_ms\"5\n\x0bSpendAmount\x12\x10\n\x08\x63urrency\x18\x01 \x01(\t\x12\x14\n\x0c\x61mount_minor\x18\x02 \x01(\x04\"5\n\x12SpendUnpricedModel\x12\r\n\x05model\x18\x01 \x01(\t\x12\x10\n\x08\x61ttempts\x18\x02 \x01(\x04\"F\n\x0bSpendBudget\x12\x13\n\x0blimit_minor\x18\x01 \x01(\x04\x12\x15\n\x08\x63urrency\x18\x02 \x01(\tH\x00\x88\x01\x01\x42\x0b\n\t_currency\"\xe5\x03\n\nSpendGroup\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\x0c\n\x04name\x18\x02 \x01(\t\x12\x10\n\x08\x61ttempts\x18\x03 \x01(\x04\x12\x37\n\rreported_cost\x18\x04 \x03(\x0b\x32 .supertag.runtime.v2.SpendAmount\x12\x1d\n\x15unknown_cost_attempts\x18\x05 \x01(\x04\x12\x1f\n\x17\x65stimated_cost_attempts\x18\x06 \x01(\x04\x12@\n\x0funpriced_models\x18\x07 \x03(\x0b\x32\'.supertag.runtime.v2.SpendUnpricedModel\x12\x17\n\x0funpriced_tokens\x18\x08 \x01(\x04\x12\x1c\n\x0freported_tokens\x18\t \x01(\x04H\x00\x88\x01\x01\x12\x1e\n\x16unknown_token_attempts\x18\n \x01(\x04\x12\x35\n\x06\x62udget\x18\x0b \x01(\x0b\x32 .supertag.runtime.v2.SpendBudgetH\x01\x88\x01\x01\x12\x0e\n\x06parent\x18\x0c \x01(\t\x12\x32\n\trolled_up\x18\r \x01(\x0b\x32\x1f.supertag.runtime.v2.SpendGroupB\x12\n\x10_reported_tokensB\t\n\x07_budget\"\x92\x01\n\x0bSpendReport\x12.\n\x02\x62y\x18\x01 \x01(\x0e\x32\".supertag.runtime.v2.SpendGrouping\x12\x15\n\x08since_ms\x18\x02 \x01(\x03H\x00\x88\x01\x01\x12/\n\x06groups\x18\x03 \x03(\x0b\x32\x1f.supertag.runtime.v2.SpendGroupB\x0b\n\t_since_ms*\x96\x01\n\rSpendGrouping\x12\x1e\n\x1aSPEND_GROUPING_UNSPECIFIED\x10\x00\x12\x1c\n\x18SPEND_GROUPING_OBJECTIVE\x10\x01\x12\x16\n\x12SPEND_GROUPING_TAG\x10\x02\x12\x16\n\x12SPEND_GROUPING_DAY\x10\x03\x12\x17\n\x13SPEND_GROUPING_TEAM\x10\x04\x32[\n\x05Spend\x12R\n\x08GetSpend\x12$.supertag.runtime.v2.GetSpendRequest\x1a .supertag.runtime.v2.SpendReportb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'supertag._runtime_v2.spend_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_SPENDGROUPING']._serialized_start=910
-  _globals['_SPENDGROUPING']._serialized_end=1035
+  _globals['_SPENDGROUPING']._serialized_start=979
+  _globals['_SPENDGROUPING']._serialized_end=1129
   _globals['_GETSPENDREQUEST']._serialized_start=56
   _globals['_GETSPENDREQUEST']._serialized_end=157
   _globals['_SPENDAMOUNT']._serialized_start=159
@@ -42,9 +42,9 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_SPENDBUDGET']._serialized_start=269
   _globals['_SPENDBUDGET']._serialized_end=339
   _globals['_SPENDGROUP']._serialized_start=342
-  _globals['_SPENDGROUP']._serialized_end=759
-  _globals['_SPENDREPORT']._serialized_start=762
-  _globals['_SPENDREPORT']._serialized_end=908
-  _globals['_SPEND']._serialized_start=1037
-  _globals['_SPEND']._serialized_end=1128
+  _globals['_SPENDGROUP']._serialized_end=827
+  _globals['_SPENDREPORT']._serialized_start=830
+  _globals['_SPENDREPORT']._serialized_end=976
+  _globals['_SPEND']._serialized_start=1131
+  _globals['_SPEND']._serialized_end=1222
 # @@protoc_insertion_point(module_scope)

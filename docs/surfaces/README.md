@@ -18,6 +18,7 @@ every resource in the connected account.
 | Lark / Feishu | Outbound long connection; no public URL needed | [Connect Lark](lark.md) |
 | Linear | HTTPS webhook to the Gateway | [Connect Linear](linear.md) |
 | Microsoft Teams | HTTPS webhook to the Gateway | [Connect Teams](teams.md) |
+| Email | The Gateway reads one mailbox over IMAP; no public URL needed | [Give a Tag a mailbox](email.md) |
 
 Webhook listeners bind to loopback. Forward a public HTTPS URL to them with a tunnel on a laptop,
 or a reverse proxy beside a hosted Gateway.
@@ -40,6 +41,9 @@ supertag get surface-location
    Plane and in `supertag.yaml`.
 2. `tag update TAG --add-location PROVIDER` adds a **surface location**, such as a channel or a
    repository, where the Tag admits work.
+
+Email is the exception: a mailbox belongs to one Tag, so `setup surface email` names the Tag and
+its allowed senders, and there is no location to add.
 
 Both default to this machine's local services. Name a shared Control Plane with
 `--gateway`, and the Gateway that serves the account with `--serving-gateway`.

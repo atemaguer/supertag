@@ -162,6 +162,23 @@ describe("Linux /proc inventory", () => {
     },
   );
 
+  it("reads a live process's children past a thread that exited during the scan", async () => {
+    const root = await fakeProc([{ pid: 20, parent: 1, started: 200 }]);
+    const task = join(root, "20", "task");
+    await mkdir(join(task, "20"), { recursive: true });
+    await writeFile(join(task, "20", "children"), "21 ");
+    // A thread that exited is a zombie that keeps its directory and loses its children file.
+    await mkdir(join(task, "22"));
+    await writeFile(join(task, "22", "stat"), stat(22, "node", "Z", 1, 200));
+    const inventory = procInventory({ root, selfPid: 10 });
+    await expect(inventory.children(20, "200")).resolves.toEqual([21]);
+    // A live thread without a children file is unreadable, not an empty list.
+    await writeFile(join(task, "22", "stat"), stat(22, "node", "S", 1, 200));
+    await expect(inventory.children(20, "200")).rejects.toBeInstanceOf(
+      ProcessInventoryUnavailableError,
+    );
+  });
+
   it("lists live processes, skips zombies and vanished entries, and reads markers and cwds", async () => {
     const attempt = await temporary("fake-attempt-");
     const outside = await temporary("fake-outside-");

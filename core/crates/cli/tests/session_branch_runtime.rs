@@ -839,7 +839,15 @@ async fn a_pushed_merge_first_catches_up_with_what_others_pushed(database: Strin
         .await
         .with_context(|| format!("the merge never reached the remote: {}", supervisor.logs()))??;
         let pushed = git(&remote, &["rev-parse", "agents"]).await?;
-        assert_eq!(git(&source, &["rev-parse", "agents"]).await?, pushed);
+        // The remote's branch moves first, and this repository's right after it.
+        timeout(WAIT, async {
+            while git(&source, &["rev-parse", "agents"]).await? != pushed {
+                sleep(Duration::from_millis(50)).await;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        .with_context(|| format!("the local branch never followed: {}", supervisor.logs()))??;
         // The merge's first parent is their commit: nothing of theirs was lost or rewritten.
         assert_eq!(git(&remote, &["rev-parse", "agents^1"]).await?, theirs);
         assert_eq!(git(&remote, &["show", "agents:other.txt"]).await?, "theirs");

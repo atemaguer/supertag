@@ -143,6 +143,23 @@ async fn push(repository: &Path, remote: &str, branch: &str) -> Result<()> {
     Ok(())
 }
 
+/// Pushes `commit` as `remote`'s `branch`, fast-forward only. Returns false when the remote's
+/// branch moved since this machine last saw it: nothing was pushed.
+async fn push_commit(repository: &Path, remote: &str, commit: &str, branch: &str) -> Result<bool> {
+    let mut command = git(repository, false);
+    command
+        .args(["push", "--porcelain", "--", remote])
+        .arg(format!("{commit}:refs/heads/{branch}"));
+    let (code, stdout, stderr) = run(command).await?;
+    if code == Some(0) {
+        return Ok(true);
+    }
+    if stdout.lines().any(|line| line.starts_with('!')) {
+        return Ok(false);
+    }
+    bail!("pushing {branch} to {remote} failed: {stderr}");
+}
+
 /// After a delivered Task's Session branch was imported: push it, or queue its merge.
 pub(crate) async fn imported(
     task: &Task,
@@ -543,6 +560,14 @@ async fn merge_one(
             };
         }
     }
+    // The remote's branch moves first: when someone pushed there meanwhile, nothing moves here
+    // either, and the Session is merged with theirs and checked again, instead of this
+    // machine's branch diverging from the remote's.
+    if let Some(remote) = &landing.push
+        && !push_commit(repository, remote, &candidate, target).await?
+    {
+        return Ok(Merged::Moved(target.into()));
+    }
     // Only the exact commit that passed lands: if the target moved meanwhile, merge again.
     let mut update = git(repository, true);
     update.args(["update-ref", &target_ref, &candidate, &expected]);
@@ -729,8 +754,19 @@ async fn remove_checkout(repository: &Path, scratch: &Path, checkout: &Path) -> 
         remove.args(["worktree", "remove", "--force"]).arg(checkout);
         let _ = run(remove).await?;
     }
-    if scratch.exists() {
-        std::fs::remove_dir_all(scratch)?;
+    // A process the check started may still be writing into the scratch directory as it goes
+    // (os error 66, "Directory not empty"); give it a few seconds before refusing the landing.
+    for attempt in 0.. {
+        match std::fs::remove_dir_all(scratch) {
+            Ok(()) => break,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty && attempt < 10 => {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+            Err(error) => {
+                return Err(error).with_context(|| format!("removing {}", scratch.display()));
+            }
+        }
     }
     let mut prune = git(repository, true);
     prune.args(["worktree", "prune"]);
