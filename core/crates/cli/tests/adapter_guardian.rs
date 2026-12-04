@@ -5,7 +5,7 @@ use std::{
     os::unix::process::CommandExt,
     path::Path,
     process::{Child, ChildStdin, Command, ExitStatus, Stdio},
-    sync::Once,
+    sync::{Mutex, Once},
     thread,
     time::{Duration, Instant},
 };
@@ -24,13 +24,27 @@ fn warm_up() {
     static WARM: Once = Once::new();
     WARM.call_once(|| {
         // Without a bootstrap frame the guardian exits at once; only the exec matters.
-        let _ = Command::new(env!("CARGO_BIN_EXE_supertag"))
-            .args(["__adapter-guardian", "--adapter", "/bin/true"])
-            .process_group(0)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let _ = spawn(
+            Command::new(env!("CARGO_BIN_EXE_supertag"))
+                .args(["__adapter-guardian", "--adapter", "/bin/true"])
+                .process_group(0)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .and_then(|mut child| child.wait());
     });
+}
+
+/// Held while this test binary spawns a process. macOS has no `pipe2`, so std creates a child's
+/// stdin pipe with `pipe` and sets close-on-exec only afterwards; a parallel test forking in that
+/// window hands the write end to its own child, and the guardian then never sees the pipe close.
+static SPAWN: Mutex<()> = Mutex::new(());
+
+fn spawn(command: &mut Command) -> std::io::Result<Child> {
+    let _spawning = SPAWN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    command.spawn()
 }
 
 struct Guardian(Child);
@@ -38,7 +52,7 @@ struct Guardian(Child);
 impl Guardian {
     fn launch(script: &str, marker: &Path) -> Result<(Self, ChildStdin)> {
         warm_up();
-        let mut guardian = Self(
+        let mut guardian = Self(spawn(
             Command::new(env!("CARGO_BIN_EXE_supertag"))
                 .args([
                     "__adapter-guardian",
@@ -52,9 +66,8 @@ impl Guardian {
                 .arg(marker)
                 .process_group(0)
                 .stdin(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()?,
-        );
+                .stderr(Stdio::null()),
+        )?);
         let pipe = guardian.0.stdin.take().context("guardian bootstrap pipe")?;
         Ok((guardian, pipe))
     }

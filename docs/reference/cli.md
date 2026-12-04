@@ -2368,6 +2368,8 @@ Options:
           Address this service listens on. Port 0 picks a free port [default: 127.0.0.1:0]
       --websocket-listen <WEBSOCKET_LISTEN>
           Also accept gRPC carried in a WebSocket on this address, for hosts that only forward HTTP/1.1. This service's TLS runs inside the tunnel. Its bound address is reported after the gRPC address
+      --websocket-forward <PATH=ADDRESS>
+          Splice tunnel-listener connections whose request path is exactly PATH, byte for byte, to ADDRESS, such as `/gateway=127.0.0.1:3437` for a Gateway's --websocket-listen. TLS inside them ends at ADDRESS. Repeatable
       --git-delivery-directory <GIT_DELIVERY_DIRECTORY>
           Private directory of git delivery, which reads remote Workspaces and opens review pull requests: scratch for each operation and remembered SSH host keys. Default: git-delivery in SUPERTAG_STATE_DIR or ~/.supertag. Workspace Credentials come from the credential vault there (SUPERTAG_CREDENTIAL_VAULT)
       --audit-log <stderr|PATH>

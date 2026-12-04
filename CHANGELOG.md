@@ -18,6 +18,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Added
 
+- A Gateway deployed beside the Control Plane on Modal or Cloudflare is reachable at the deployment's URL plus `/gateway`: `supertag control-plane --websocket-forward PATH=ADDRESS` passes that path's tunnel connections, unopened, to the Gateway, which serves with the Control Plane's certificate and, when a client CA is set, requires client certificates. `supertag deploy` prints the Gateway's URL.
 - Email is a collaboration surface: a Tag gets its own mailbox, read over IMAP and answered over SMTP, so it needs no public endpoint. Only senders on `allowed-senders` whose mail the mailbox provider authenticated (DMARC pass) reach the Tag; replies are plain text in the same thread, go only to that sender, and say an AI agent wrote them. Set it up with `supertag setup surface email`. See `docs/surfaces/email.md` for what this first version leaves out.
 - Halting a Team now stops the Tags of every Team under it too: a Tag starts no Task Attempt while a Team it is in, or a Team above one of those, is halted. `supertag get org` marks a halted Team and the Teams stopped by it, a missing Team's error names the Team, and removing a User lists the Teams whose lead changed (`led_team_ids`).
 - `supertag spend --by team` reports recorded spend by Team: each Tag's spend counts toward its home Team as membership stands now, each Team shows its own total and the total with the Teams under it, and Tags with no home Team share one `no-home-team` group.

@@ -31,9 +31,11 @@ Install the `supertag` CLI first; see [installation](../../docs/operations/insta
 | Modal | `wss://` WebSocket tunnel | [Modal](../../docs/guides/deploy-modal.md), with `supertag deploy` |
 
 Cloudflare and Modal forward only HTTP/1.1, so the Control Plane carries gRPC in a
-WebSocket and runs its own TLS inside it. Their Gateway receives no inbound traffic, so it serves
-only Lark, Slack Socket Mode, and webhook notifications; webhook surfaces need a Gateway on
-another host. Every
+WebSocket and runs its own TLS inside it. Their Gateway runs in the same container: clients reach
+it at the deployment's URL plus `/gateway`, which the Control Plane passes on unopened, so the
+Gateway's TLS (the Control Plane's certificate, and client certificates when a client CA is set)
+ends at the Gateway. It receives no webhooks, so it serves only Lark, Slack Socket Mode, and
+webhook notifications; webhook surfaces need a Gateway on another host. Every
 platform except Compose uses the `hosted` container image. Each release publishes it for
 `linux/amd64` as `ghcr.io/atemaguer/supertag-hosted`; build it for another architecture, or from
 your own binary, as
