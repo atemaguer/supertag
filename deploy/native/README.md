@@ -266,8 +266,8 @@ from Modal secrets, or from Vault. PostgreSQL is external. See the
 With the Gateway turned on (`SUPERTAG_GATEWAY=on` in Wrangler's `vars`, or
 `SUPERTAG_MODAL_GATEWAY=on` at deploy), the command is
 `supertag-hosted-entrypoint pair 0.0.0.0:8080 GATEWAY_FLAG...`, with the Gateway's connector flags
-from `SUPERTAG_GATEWAY_FLAGS` or `SUPERTAG_MODAL_GATEWAY_FLAGS`; both platforms refuse the Gateway
-without one. [`rust-hosted-pair.sh`](../docker/rust-hosted-pair.sh) starts the Control Plane,
+from `SUPERTAG_GATEWAY_FLAGS` or `SUPERTAG_MODAL_GATEWAY_FLAGS`. Without any, the Gateway runs no
+connector and serves only clients, at `/gateway`. [`rust-hosted-pair.sh`](../docker/rust-hosted-pair.sh) starts the Control Plane,
 waits until it answers health checks, then starts the Gateway against `https://127.0.0.1:3434`
 as `gateway:local` with those flags. The Control Plane runs with
 `--websocket-forward /gateway=127.0.0.1:3437` and the Gateway with

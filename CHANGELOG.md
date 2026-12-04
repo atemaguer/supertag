@@ -11,6 +11,10 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- A deployment whose `gateway.flags` set `--websocket-listen`, as the 0.3.24 docs had it, no longer
+  crash-loops on 0.3.25: deploy refuses `--listen`, `--websocket-listen`, and `--control-plane` there
+  with a message, since the deployment sets them. `gateway: {}`, with no connector flags, now runs
+  the Gateway for clients at `/gateway`; before, a Gateway needed a connector.
 - A Work Session that followed its branch to a later commit before its first commit continues on
   the base that commit was made on. Before, its next Task went back to the Session's first base and
   failed with "approved continuation belongs to another workspace".

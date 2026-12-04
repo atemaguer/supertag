@@ -122,7 +122,8 @@ describe("Cloudflare tunnel Worker", () => {
       "--notify",
       "webhook:https://h.example/x#ops",
     ]);
-    expect(() => containerCommand({ SUPERTAG_GATEWAY: "on" })).toThrow(/enable a connector/u);
+    // A Gateway with no connector serves clients at /gateway.
+    expect(containerCommand({ SUPERTAG_GATEWAY: "on" })).toEqual(PAIR_COMMAND);
     expect(() =>
       containerCommand({ SUPERTAG_GATEWAY: "off", SUPERTAG_GATEWAY_FLAGS: "--notify desktop" }),
     ).toThrow(/needs SUPERTAG_GATEWAY/u);

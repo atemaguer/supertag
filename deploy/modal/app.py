@@ -18,7 +18,7 @@ Settings read at deploy time:
 
     SUPERTAG_MODAL_IMAGE           required; an image reference pinned by digest
     SUPERTAG_MODAL_GATEWAY         "on" to also run a Gateway in the same container (default off)
-    SUPERTAG_MODAL_GATEWAY_FLAGS   with the Gateway on, its connector flags (required), such as
+    SUPERTAG_MODAL_GATEWAY_FLAGS   with the Gateway on, its connector flags (none for clients only), such as
                                    "--lark-state-directory /var/lib/supertag/lark"
     SUPERTAG_MODAL_APP             app name (default supertag)
     SUPERTAG_MODAL_LABEL           web endpoint label, the URL's last part (default supertag)
@@ -75,8 +75,7 @@ def service_command(gateway: str, gateway_flags: str) -> list[str]:
     """The container's service: the Control Plane alone, or with a Gateway given its flags."""
     flags = shlex.split(gateway_flags)
     if gateway == "on":
-        if not flags:
-            raise ValueError("Set SUPERTAG_MODAL_GATEWAY_FLAGS to the Gateway's connector flags")
+        # No flags is a Gateway with no connector, which serves clients at /gateway.
         return PAIR_COMMAND + flags
     if gateway == "off":
         if flags:

@@ -55,7 +55,7 @@ These mean the same wherever the deployment runs.
 | `image` | None | An image reference pinned by digest (`NAME@sha256:DIGEST`), instead of `version`. Use it for your own build of the hosted image |
 | `credential-vault` | What the target supports best: `env` on Modal | Where the services read the credentials of collaboration surfaces, remote Workspaces, and S3 Volumes: `env`, `vault`, or `file`. See [Credential vault backends](credential-storage.md#credential-vault-backends) |
 | `gateway` | Off | The Gateway beside the Control Plane |
-| `gateway.flags` | Required with `gateway` | The Gateway's connector flags, one argument per item |
+| `gateway.flags` | None | The Gateway's connector flags, one argument per item. With none, the Gateway serves only clients, at the deployment's URL plus `/gateway`. The deployment sets `--listen`, `--websocket-listen`, and `--control-plane` itself and refuses them here |
 | `gateway.enabled` | `true` | `false` turns the Gateway off and keeps its flags in the file |
 | `env` | None | Settings the services read from their environment that are not secret, such as a connector's account IDs, `SUPERTAG_OPERATOR_PRINCIPAL`, or `VAULT_ADDR` |
 | `tls` | `mode: generated` | Where the Control Plane's certificate comes from; see [TLS](#tls) |

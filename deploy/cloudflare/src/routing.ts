@@ -28,7 +28,7 @@ export const CONTROL_PLANE_COMMAND = [
 /**
  * The Control Plane and a Gateway in this one container (Cloudflare gives containers no network
  * between them). The Gateway dials the Control Plane on loopback. `SUPERTAG_GATEWAY_FLAGS` is
- * appended: the Gateway runs no connector without one.
+ * appended; without any, the Gateway runs no connector and serves clients at /gateway.
  */
 export const PAIR_COMMAND = [ENTRYPOINT, "pair", "0.0.0.0:8080"];
 
@@ -105,8 +105,7 @@ export function containerCommand(env: Record<string, unknown>): string[] {
   if (typeof flags !== "string") throw new Error("SUPERTAG_GATEWAY_FLAGS must be a string");
   const words = flags.split(/\s+/u).filter((word) => word !== "");
   if (gateway === "on") {
-    if (words.length === 0)
-      throw new Error("SUPERTAG_GATEWAY_FLAGS must enable a connector when SUPERTAG_GATEWAY is on");
+    // No flags is a Gateway with no connector, which serves clients at /gateway.
     return [...PAIR_COMMAND, ...words];
   }
   if (gateway === undefined || gateway === "off") {

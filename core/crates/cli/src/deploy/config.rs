@@ -50,7 +50,8 @@ pub(crate) struct Gateway {
     /// `false` keeps the connector flags in the file while the Gateway is off.
     #[serde(default = "enabled")]
     pub enabled: bool,
-    /// The Gateway's connector flags, one argument per item.
+    /// The Gateway's connector flags, one argument per item. None is fine: the Gateway then
+    /// serves clients at the deployment's `/gateway`, with no connector.
     #[serde(default)]
     pub flags: Vec<String>,
 }
@@ -142,10 +143,18 @@ impl Config {
                     "gateway.flags holds an empty item or a line break"
                 );
             }
-            ensure!(
-                !gateway.enabled || !gateway.flags.is_empty(),
-                "gateway.flags must name the Gateway's connectors, such as --slack-socket-mode; a Gateway without one serves nothing"
-            );
+            // The hosted pair runs the Gateway's listeners and names its Control Plane itself; a
+            // second --websocket-listen made the Gateway exit, so the deployment never started.
+            for set_by_pair in ["--listen", "--websocket-listen", "--control-plane"] {
+                ensure!(
+                    !gateway
+                        .flags
+                        .iter()
+                        .any(|flag| flag == set_by_pair
+                            || flag.starts_with(&format!("{set_by_pair}="))),
+                    "gateway.flags must not set {set_by_pair}: the deployment sets it; remove it from gateway.flags"
+                );
+            }
         }
         for (key, value) in &self.env {
             ensure!(
@@ -304,7 +313,6 @@ mod tests {
                 "target: modal\nimage: registry/x:latest\n",
                 "pinned by digest",
             ),
-            ("target: modal\ngateway: {}\n", "connectors"),
             ("target: modal\nenv: {lower: x}\n", "uppercase"),
             (
                 "target: modal\nenv: {SUPERTAG_DATABASE_URL: x}\n",
@@ -357,6 +365,32 @@ mod tests {
                 .as_slice()
             )
         );
+        Ok(())
+    }
+
+    /// A Gateway with no connector serves clients at `/gateway`; the listeners and the Control
+    /// Plane are the deployment's to set, and setting them again stopped the Gateway.
+    #[test]
+    fn a_gateway_may_run_without_connectors_and_never_sets_its_own_listeners() -> Result<()> {
+        let config = Config::parse(
+            b"target: modal
+gateway: {}
+",
+        )?;
+        assert_eq!(config.gateway_flags(), Some([].as_slice()));
+        for flags in [
+            "[--websocket-listen, '127.0.0.1:3437']",
+            "['--websocket-listen=127.0.0.1:3437']",
+            "[--listen, '0.0.0.0:3436']",
+            "[--control-plane, 'https://x']",
+        ] {
+            let error = format!(
+                "{:#}",
+                Config::parse(format!("target: modal\ngateway: {{flags: {flags}}}\n").as_bytes())
+                    .unwrap_err()
+            );
+            assert!(error.contains("the deployment sets it"), "{flags}: {error}");
+        }
         Ok(())
     }
 }

@@ -210,6 +210,7 @@ pub(super) async fn run(
         preflight.line(
             "rollout",
             match config.gateway_flags() {
+                Some([]) => "the Control Plane and the Gateway, for clients".to_owned(),
                 Some(flags) => format!("the Control Plane and the Gateway ({})", flags.join(" ")),
                 None => "the Control Plane".to_owned(),
             },

@@ -256,8 +256,9 @@ secrets can change these secrets and deploy.
 
 ## Collaboration surfaces
 
-Turn the Gateway on by naming its connectors in `supertag-deploy.yaml`. Their settings that are
-not secret go in `env`:
+Turn the Gateway on with a `gateway` block in `supertag-deploy.yaml`. `gateway: {}` runs it for
+clients only, at the deployment's URL plus `/gateway`; name its connectors in `flags` to serve
+collaboration surfaces too. Their settings that are not secret go in `env`:
 
 ```yaml
 gateway:
