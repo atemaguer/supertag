@@ -207,24 +207,7 @@ const CURSOR_ACTIONS: &[&str] = &[
 pub(crate) fn unsupported_runtime_actions(
     harness: HarnessKind,
     actions: &[String],
-    gates: &[ApprovalRule],
 ) -> Option<String> {
-    // A native action that requires approval runs only where each call is checked.
-    let gated: Vec<&str> = gates
-        .iter()
-        .map(|rule| rule.action.as_str())
-        .filter(|action| supertag_protocol::native_tools::is_action(action))
-        .collect();
-    if !gated.is_empty()
-        && harness != HarnessKind::Unspecified
-        && !supertag_protocol::native_tools::checks_calls(harness)
-    {
-        return Some(format!(
-            "{} cannot check each call of actions that require approval: {}",
-            harness_name(harness),
-            gated.join(", ")
-        ));
-    }
     if harness != HarnessKind::Cursor {
         return None;
     }
@@ -379,9 +362,7 @@ pub(crate) fn unsupported_by_harness(task: &Task) -> Option<(String, String)> {
     {
         return Some(("execution-limits".into(), reason));
     }
-    if let Some(reason) =
-        unsupported_runtime_actions(harness, &task.allowed_actions, &task.approval_rules)
-    {
+    if let Some(reason) = unsupported_runtime_actions(harness, &task.allowed_actions) {
         return Some(("runtime-actions".into(), reason));
     }
     if let Some(reason) = supertag_protocol::file_scope::harness_reason(task, harness) {

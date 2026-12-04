@@ -337,7 +337,6 @@ const eventKind: Record<number, string> = {
   [TaskEventKind.MESSAGE]: "message",
   [TaskEventKind.ACTIVITY]: "activity",
   [TaskEventKind.PROGRESS]: "progress",
-  [TaskEventKind.TOOL_DECISION]: "tool_decision",
 };
 
 const at = (ms: bigint | undefined) =>

@@ -89,13 +89,7 @@ spec:
       approvalRequired: true
     - target: runtime
       action: commands:execute
-      approvalRequired: true
 ```
-
-Here every shell command the Tag runs, like every merge in `acme/api`, waits for a decision by
-`release-oncall`. A runtime action marked this way is checked on each call,
-on harnesses that check native tool calls; see
-[Where SuperTag checks approval](#where-supertag-checks-approval).
 
 ### Precedence
 
@@ -149,8 +143,7 @@ approvers, and a gated runtime action whose approvers name none is not admitted.
 | --- | --- |
 | MCP server tool (`target: mcp`), including collaboration surface tools | The Worker's policy proxy asks the Control Plane before forwarding each call; see [MCP server tools](#mcp-server-tools) |
 | Posting to a Workstream or sending a Mailbox message (`workstream:post`, `mailbox:send`) | The harness's coordination tool asks the Control Plane before each post or message |
-| A harness's own tools (`commands:execute`, `files:read`, `files:write`, `web:fetch`, `web:search`) | Claude Code asks its Worker before every call; see [Native tool calls](#native-tool-calls). An action that requires approval also asks the Control Plane. Codex, OpenCode, and Cursor don't check each call yet, so a Task with such an action waits for a Claude Code host |
-| Other runtime actions, such as `schedule:create` | Only through Task admission. One that requires approval is left out of the Task |
+| Other runtime actions, such as shell commands and file writes | Not checked per call; only through Task admission. A Task never receives one of these that requires approval |
 
 The Worklet fails closed. A gated call without a reachable Control Plane is not forwarded. The
 call returns "approval pending" with the request ID. Every turn except a conversation's own ends
@@ -170,34 +163,6 @@ A decision chooses its scope:
 
 An Objective-scope approval also covers later Tasks in that Objective. See [Approval requests](coordination.md#approval-requests) for the
 lifecycle.
-
-### Native tool calls
-
-A harness's own tools are the ones it ships, such as Claude Code's `Bash`, `Read`, and `Write`,
-as opposed to MCP server tools. Before Claude Code runs one, for its main agent or a subagent, its
-adapter asks the Worker, the process that runs the Task on the Worker Host. The Worker decides
-from the Task's [authorization snapshot](#authorization-snapshot) and whether its Task Attempt
-is still running, without a network round trip:
-
-| Call | Decision |
-| --- | --- |
-| Its action is not in the snapshot | Refused |
-| After a Tag or Team halt, a revocation, or a lost lease ends the Task Attempt | Refused, whatever its action |
-| Its action requires approval | Asks the Control Plane, as an MCP tool call does. Refused when the Control Plane can't be reached |
-| Otherwise | Allowed |
-
-A Permission Set change applies to Tasks accepted after it; a running Task keeps its snapshot.
-
-A refused call reaches the model as the tool's error, `denied by SuperTag policy: REASON`, and
-the turn goes on. A call that needs approval is refused with `approval pending` and the request
-ID, and the turn ends waiting on that request, as above. A `once` decision covers a retry of the
-same tool with the same arguments; an `objective` decision covers the Tag's later calls of that
-tool for that action in the Objective.
-
-Each decision is recorded as one of the Task's events, of kind `tool_decision`: JSON with the
-`decision` (`allow`, `deny`, or `pending`), the `tool`, its `action`, the `reason`, the
-`subject` (the command line, path, or URL, with known secrets masked), and any `approval_id`.
-`supertag task events TASK` lists them; conversations don't show them.
 
 ## Current action vocabulary
 

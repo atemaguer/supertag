@@ -27,13 +27,6 @@ impl Bridge {
 
 #[tonic::async_trait]
 impl HarnessMcp for Bridge {
-    async fn check_tool(
-        &self,
-        request: Request<supertag_protocol::v2::CheckHarnessToolRequest>,
-    ) -> Result<Response<supertag_protocol::v2::CheckHarnessToolResponse>, Status> {
-        Bridge::check_tool(self, request).await
-    }
-
     async fn list(
         &self,
         request: Request<ListHarnessMcpToolsRequest>,

@@ -998,11 +998,9 @@ async fn message_events_in(
         let sql = format!(
             "SELECT e.task_id,e.sequence,e.text,e.kind FROM supertag_v2_task_events e
              WHERE e.task_id IN ({}) AND (e.kind=$1 OR e.sequence=(
-                 SELECT MAX(l.sequence) FROM supertag_v2_task_events l WHERE l.task_id=e.task_id AND l.kind<>$1 AND l.kind<>{}))
+                 SELECT MAX(l.sequence) FROM supertag_v2_task_events l WHERE l.task_id=e.task_id AND l.kind<>$1))
              ORDER BY e.task_id,e.sequence",
-            placeholders(2, chunk.len()),
-            // A tool decision is an audit record, not the Task's status.
-            TaskEventKind::ToolDecision as i64
+            placeholders(2, chunk.len())
         );
         let mut query = sqlx::query(&sql).bind(TaskEventKind::Message as i64);
         for id in chunk {

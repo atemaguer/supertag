@@ -199,8 +199,6 @@ pub(crate) struct Assign {
     pub(crate) registration: Proto<HostRecord>,
     /// The protocol version the Worklet negotiated with its Control Plane.
     pub(crate) protocol: u32,
-    /// The protocol minor the Worklet and its Control Plane both speak.
-    pub(crate) protocol_minor: u32,
     /// Where the Worker sends every call its Attempt credential authorizes: the data endpoint
     /// the Worklet's registration named, or the Control Plane's URL when it named none.
     pub(crate) data_endpoint: String,

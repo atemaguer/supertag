@@ -17,23 +17,13 @@ fn source_url(path: &Path) -> String {
     format!("file://{}", path.display())
 }
 
-/// A scratch directory outside the home configuration paths a mapping may not overlap, such as
-/// `~/.supertag`, wherever `TMPDIR` points: a Workspace check runs with its temporary directory
-/// inside the SuperTag state directory.
-fn scratch() -> tempfile::TempDir {
-    tempfile::Builder::new()
-        .prefix("supertag-mounts-")
-        .tempdir_in("/tmp")
-        .unwrap()
-}
-
 fn private_dir(path: &Path) {
     fs::create_dir_all(path).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 fn fixture() -> Fixture {
-    let scratch = scratch();
+    let scratch = tempfile::tempdir().unwrap();
     let base = scratch.path().canonicalize().unwrap();
     let source = base.join("source");
     let root = base.join("root");
@@ -1168,7 +1158,7 @@ mod object_store {
     }
 
     async fn s3_fixture() -> S3Fixture {
-        let scratch = scratch();
+        let scratch = tempfile::tempdir().unwrap();
         let base = scratch.path().canonicalize().unwrap();
         let root = base.join("root");
         let state = base.join("state");
@@ -1367,7 +1357,7 @@ mod object_store {
 
     #[test]
     fn s3_mappings_need_their_connection_and_file_mappings_take_none() {
-        let scratch = scratch();
+        let scratch = tempfile::tempdir().unwrap();
         let base = scratch.path().canonicalize().unwrap();
         let root = base.join("root");
         private_dir(&root);

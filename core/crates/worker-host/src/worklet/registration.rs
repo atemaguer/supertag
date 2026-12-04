@@ -45,7 +45,7 @@ pub(crate) async fn register(
     incarnation_id: &str,
     token: &str,
     shutdown: &CancellationToken,
-) -> Result<Option<(HostRecord, supertag_protocol::negotiation::Version)>> {
+) -> Result<Option<(HostRecord, u32)>> {
     let mut logged_failures = HashSet::new();
     loop {
         if shutdown.is_cancelled() {
@@ -59,7 +59,7 @@ pub(crate) async fn register(
         )
         .await
         {
-            Ok(negotiated) => negotiated.version(),
+            Ok(negotiated) => negotiated.version().major,
             Err(NegotiationError::Unavailable(status)) => {
                 log_failure(
                     &mut logged_failures,
@@ -71,7 +71,7 @@ pub(crate) async fn register(
             }
             Err(error) => return Err(error.at(control_plane.url()).into()),
         };
-        let response = WorkerHostClient::new(negotiation::bind(channel.clone(), protocol.major))
+        let response = WorkerHostClient::new(negotiation::bind(channel.clone(), protocol))
             .max_decoding_message_size(MAX_MESSAGE_BYTES)
             .max_encoding_message_size(MAX_MESSAGE_BYTES)
             .register_host(request(

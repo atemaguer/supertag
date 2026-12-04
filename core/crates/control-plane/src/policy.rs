@@ -1670,8 +1670,8 @@ pub(crate) async fn admission_in(
                 paths: &p.paths,
                 exclude: &p.exclude,
                 additional_directories: &p.additional_directories,
-                // A gated file grant adds access only where each call is checked.
-                admitted: !p.approval_required || supported_runtime_gate(&p.action, harness_kind),
+                // A gated file grant is not admitted, so it adds no access of its own.
+                admitted: !p.approval_required,
             }),
         base.allowed_actions
             .iter()
@@ -1694,8 +1694,8 @@ pub(crate) async fn admission_in(
                 } else {
                     &[]
                 },
-                // A gated grant adds access only where each call is checked.
-                admitted: !p.approval_required || supported_runtime_gate(&p.action, harness_kind),
+                // A gated grant is not admitted, so it adds no access of its own.
+                admitted: !p.approval_required,
             }),
         base.allowed_actions
             .iter()
@@ -1758,17 +1758,8 @@ fn merge_runtime_requirement(
     current.approvers.dedup();
 }
 
-/// Whether SuperTag checks `action` per call for a Task on `harness`, so its approval
-/// requirement admits the action instead of dropping it. Coordination tools ask the Control
-/// Plane themselves; a native tool action needs a harness that checks each call, which placement
-/// then requires (see `placement::unsupported_runtime_actions`).
-fn supported_runtime_gate(action: &str, harness: i32) -> bool {
+fn supported_runtime_gate(action: &str) -> bool {
     matches!(action, WORKSTREAM_POST_ACTION | MAILBOX_SEND_ACTION)
-        || (supertag_protocol::native_tools::is_action(action)
-            && (harness == HarnessKind::Unspecified as i32
-                || supertag_protocol::native_tools::checks_calls(
-                    HarnessKind::try_from(harness).unwrap_or_default(),
-                )))
 }
 
 fn project_runtime(
@@ -1787,7 +1778,7 @@ fn project_runtime(
         .iter()
         .filter(|action| {
             requirements.get(action.as_str()).is_none_or(|requirement| {
-                supported_runtime_gate(action, policy.harness_kind)
+                supported_runtime_gate(action)
                     && (requirement.approvers.is_empty()
                         || requirement
                             .approvers
@@ -1802,7 +1793,7 @@ fn project_runtime(
     policy.approval_rules = authority
         .approvals
         .iter()
-        .filter(|requirement| supported_runtime_gate(&requirement.action, policy.harness_kind))
+        .filter(|requirement| supported_runtime_gate(&requirement.action))
         .map(|requirement| ApprovalRule {
             action: requirement.action.clone(),
             // Operators by operator ID; clients by their full `client:NAME` principal.

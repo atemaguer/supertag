@@ -317,7 +317,6 @@ fn event_kind(kind: TaskEventKind) -> &'static str {
     match kind {
         TaskEventKind::Activity => "activity",
         TaskEventKind::Progress => "progress",
-        TaskEventKind::ToolDecision => "tool_decision",
         TaskEventKind::Message | TaskEventKind::Unspecified => "message",
     }
 }

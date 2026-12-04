@@ -6,9 +6,6 @@ package supertag.runtime.v2;
 service HarnessMcp {
   rpc List(ListHarnessMcpToolsRequest) returns (ListHarnessMcpToolsResponse);
   rpc Call(CallHarnessMcpToolRequest) returns (CallHarnessMcpToolResponse);
-  // Decides one native tool call, such as a shell command or a file write, before the harness
-  // runs it, and records the decision as the Task's `TOOL_DECISION` event.
-  rpc CheckTool(CheckHarnessToolRequest) returns (CheckHarnessToolResponse);
 }
 
 message McpServerCapability {
@@ -54,32 +51,4 @@ message CallHarnessMcpToolResponse {
   string result_json = 1;
   optional string approval_id = 2;
   HarnessMcpApprovalState approval_state = 3;
-}
-
-message CheckHarnessToolRequest {
-  // The harness's own tool name, such as `Bash` or `Write`.
-  string tool = 1;
-  // The runtime action the call uses, such as `commands:execute`.
-  string action = 2;
-  // The hex SHA-256 of the call's arguments as the harness received them.
-  string arguments_sha256 = 3;
-  // The command line, path, or URL the call names, for the audit record. Redacted again.
-  string subject = 4;
-  // The event sequence the harness reserved for the decision's `TOOL_DECISION` event.
-  uint64 event_sequence = 5;
-  // Set when the harness already refused the call itself, such as a path outside the Task's
-  // scope: the reason is recorded and the decision is a denial.
-  string refusal = 6;
-}
-enum HarnessToolDecision {
-  HARNESS_TOOL_DECISION_UNSPECIFIED = 0;
-  HARNESS_TOOL_DECISION_ALLOW = 1;
-  HARNESS_TOOL_DECISION_DENY = 2;
-  // The call needs a person's approval; `approval_id` names the request.
-  HARNESS_TOOL_DECISION_PENDING = 3;
-}
-message CheckHarnessToolResponse {
-  HarnessToolDecision decision = 1;
-  string reason = 2;
-  optional string approval_id = 3;
 }

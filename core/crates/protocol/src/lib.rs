@@ -20,7 +20,6 @@ pub mod terminal_text;
 mod workspace_tools;
 pub use workspace_tools::{MAX_WORKSPACE_TOOL_OUTPUT_BYTES, validate_workspace_operation};
 pub mod mcp;
-pub mod native_tools;
 pub mod negotiation;
 pub mod network_scope;
 pub mod redaction;

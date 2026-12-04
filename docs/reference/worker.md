@@ -116,8 +116,6 @@ can start now. `supertag ps` shows the pool's use, such as `1/3 Task Attempts`, 
   host in the same `supertag.yaml` as its local Control Plane;
 - carries every label in the Tag's `runsOn`;
 - serves the Task's harness and model, and the limits the Task requires;
-- checks each call of the harness's own tools, when the Task has a runtime action such as
-  `commands:execute` that requires approval: only Claude Code does today;
 - maps the Tag's Workspace, and any Workspace Volume the Task copies;
 - is ready and not draining, with a free slot its harness's limit leaves room for.
 
@@ -303,16 +301,6 @@ turns. Reported tokens are not a billing cap. See [Budgets and allocation](coord
 
 `supertag sign-in HARNESS` checks a harness's credentials the way a host uses them, and
 `supertag init` runs the same check.
-
-### Tool call checks
-
-Before Claude Code runs one of its own tools, such as `Bash` or `Write`, its adapter asks the
-Worker. The Worker answers from the Task's authorization snapshot, and refuses every call once a
-halt, a revocation, or a lost lease ends the Task Attempt. Only a call whose action requires
-approval goes to the Control Plane, and it is refused when the Control Plane can't be reached.
-The Worker records each decision as a `tool_decision` event of the Task, with the command line or
-path redacted. Codex, OpenCode, and Cursor don't send these checks yet. See
-[Native tool calls](iam.md#native-tool-calls).
 
 ## Workspaces
 
