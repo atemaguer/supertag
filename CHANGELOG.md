@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Fixed
+
+- A closed Work Session of a `merge` Workspace now lands even when `supertag up` missed its Task's change: the supervisor reconciles closed, unmerged Work Sessions at start and about once a minute.
+
 ### Changed
 
 - A Worklet that misses its readiness no longer stops `supertag up`'s other Worker Hosts: it retries with a doubling delay, `supertag ps` shows it as `failing` with the reason, and `supertag up` reports it instead of failing.

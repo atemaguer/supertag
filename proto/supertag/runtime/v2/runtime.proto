@@ -711,6 +711,11 @@ message ListWorkSessionsRequest {
   optional string starter_task_id = 3;
   uint32 limit = 4;
   string cursor = 5;
+  // Operators only, with no parent: closed Work Sessions whose Session's committed delivery a
+  // local Workspace's `merge` has neither merged nor stopped on (RecordLocal), so `supertag up`
+  // can land those whose Task change it missed. Each one's `latest_task_id` and
+  // `workspace_delivery` are its delivering Task's.
+  bool unlanded = 6;
 }
 
 message ListWorkSessionsResponse {

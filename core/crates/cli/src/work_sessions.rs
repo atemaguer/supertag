@@ -116,6 +116,7 @@ pub(crate) async fn list(connection: Connection, args: ListArgs) -> Result<Value
                 starter_task_id: args.starter_task,
                 limit: args.limit,
                 cursor: args.cursor,
+                ..Default::default()
             },
             &token,
         )?)

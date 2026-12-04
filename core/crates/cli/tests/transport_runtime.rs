@@ -2330,6 +2330,7 @@ async fn exercise_work_session_calls_through_partition(database: String) -> Resu
             starter_task_id: None,
             limit: 4,
             cursor: String::new(),
+            unlanded: false,
         })?)
         .await?
         .into_inner();

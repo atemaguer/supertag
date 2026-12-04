@@ -54,6 +54,10 @@ database_tests! {
     a_merge_whose_follow_up_fails_is_tried_again_then_waits;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     a_pushed_merge_branch_follows_its_remote_with_nothing_to_merge;
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    a_closed_session_whose_change_was_missed_lands_by_reconciling;
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    a_session_its_change_merged_is_not_merged_again_by_reconciling;
 }
 
 struct Credentials {
@@ -570,11 +574,13 @@ async fn checked_session_with(
         prepare,
         before_close,
         false,
+        &[],
     )
     .await
 }
 
-/// [`checked_session_with`], closing the Session with `--discard` when `discard` is set.
+/// [`checked_session_with`], closing the Session with `--discard` when `discard` is set, with
+/// `environment` set for the supervisor.
 #[allow(clippy::too_many_arguments)]
 async fn checked_session_closed(
     root: &Path,
@@ -585,6 +591,7 @@ async fn checked_session_closed(
     prepare: impl AsyncFnOnce(&Path) -> Result<()>,
     before_close: impl AsyncFnOnce(&Path) -> Result<()>,
     discard: bool,
+    environment: &[(&str, &str)],
 ) -> Result<(Supervisor, String, String, String)> {
     let source = root.join("source");
     fs::create_dir(&source)?;
@@ -595,7 +602,7 @@ async fn checked_session_closed(
     git(&source, &["branch", "agents"]).await?;
     let base = git(&source, &["rev-parse", "HEAD"]).await?;
     prepare(&source).await?;
-    let supervisor = Supervisor::start(
+    let supervisor = Supervisor::start_with(
         root,
         database,
         &["--journey"],
@@ -604,6 +611,7 @@ async fn checked_session_closed(
             "land": land,
             "check": {"command": check, "timeout-seconds": 60},
         }),
+        environment,
     )?;
     let started = async {
         let cli = |args: &[&str]| supervisor.cli(args);
@@ -880,6 +888,7 @@ async fn a_discarded_work_session_never_lands(database: String) -> Result<()> {
         async |_: &Path| Ok(()),
         async |_: &Path| Ok(()),
         true,
+        &[],
     )
     .await?;
     let source = root.join("source");
@@ -1001,6 +1010,112 @@ async fn a_pushed_merge_branch_follows_its_remote_with_nothing_to_merge(
     result
 }
 
+/// A closed Work Session whose Task changes the supervisor never saw still lands: the next
+/// supervisor reconciles closed Work Sessions when it starts.
+async fn a_closed_session_whose_change_was_missed_lands_by_reconciling(
+    database: String,
+) -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    let drop_changes = [("SUPERTAG_TEST_DROP_LANDING_EVENTS", "1")];
+    let (supervisor, _, _, base) = checked_session_closed(
+        root,
+        &database,
+        serde_json::json!({"merge": "agents"}),
+        "true",
+        "missed",
+        async |_: &Path| Ok(()),
+        async |_: &Path| Ok(()),
+        false,
+        &drop_changes,
+    )
+    .await?;
+    let source = root.join("source");
+    // Without its change, nothing queued the Session; the next reconcile is a minute away.
+    sleep(Duration::from_secs(8)).await;
+    let missed = git(&source, &["rev-parse", "agents"]).await;
+    supervisor.stop().await;
+    assert_eq!(missed?, base);
+    let supervisor = Supervisor::start_with(
+        root,
+        &database,
+        &["--journey"],
+        serde_json::json!({
+            "path": "./source",
+            "land": {"merge": "agents"},
+            "check": {"command": "true", "timeout-seconds": 60},
+        }),
+        &drop_changes,
+    )?;
+    let result = async {
+        timeout(WAIT, async {
+            while git(&source, &["rev-parse", "agents"]).await? == base {
+                sleep(Duration::from_millis(100)).await;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        .with_context(|| format!("reconciling never merged it: {}", supervisor.logs()))??;
+        let text = git(&source, &["show", "agents:workspace.txt"]).await?;
+        ensure!(text.contains("missed"), "{text}");
+        Ok(())
+    }
+    .await;
+    supervisor.stop().await;
+    result
+}
+
+/// A Session its change event merged is merged once: reconciling at the next start finds it
+/// landed and leaves the target where it is.
+async fn a_session_its_change_merged_is_not_merged_again_by_reconciling(
+    database: String,
+) -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    let (supervisor, _, _, base) = checked_session(root, &database, "true", "once").await?;
+    let source = root.join("source");
+    let merged = timeout(WAIT, async {
+        loop {
+            let agents = git(&source, &["rev-parse", "agents"]).await?;
+            if agents != base {
+                return Ok::<_, anyhow::Error>(agents);
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .with_context(|| format!("the Session was not merged: {}", supervisor.logs()));
+    // The supervisor's own output starts over; its log files under the state directory don't.
+    let landings = |logs: String| logs.matches("merged into agents").count();
+    let first = landings(supervisor.logs());
+    supervisor.stop().await;
+    let merged = merged??;
+    let supervisor = Supervisor::start(
+        root,
+        &database,
+        &["--journey"],
+        serde_json::json!({
+            "path": "./source",
+            "land": {"merge": "agents"},
+            "check": {"command": "true", "timeout-seconds": 60},
+        }),
+    )?;
+    let result = async {
+        // The start's reconcile and a few merge rounds run.
+        sleep(Duration::from_secs(8)).await;
+        assert_eq!(git(&source, &["rev-parse", "agents"]).await?, merged);
+        ensure!(
+            first == 1 && landings(supervisor.logs()) <= first,
+            "{}",
+            supervisor.logs()
+        );
+        Ok(())
+    }
+    .await;
+    supervisor.stop().await;
+    result
+}
+
 /// `supertag up --foreground` in `root/state`, with one Worker Host that runs the fixture adapter
 /// and maps `root/source` as the Workspace `project`.
 struct Supervisor {
@@ -1011,6 +1126,17 @@ struct Supervisor {
 
 impl Supervisor {
     fn start(root: &Path, database: &str, adapter_args: &[&str], workspace: Value) -> Result<Self> {
+        Self::start_with(root, database, adapter_args, workspace, &[])
+    }
+
+    /// [`Self::start`], with `environment` set for the supervisor.
+    fn start_with(
+        root: &Path,
+        database: &str,
+        adapter_args: &[&str],
+        workspace: Value,
+        environment: &[(&str, &str)],
+    ) -> Result<Self> {
         let state = root.join("state");
         let file = root.join("supertag.yaml");
         let (control_plane, secrets) = if database.starts_with("postgres") {
@@ -1046,6 +1172,7 @@ impl Supervisor {
             .arg("--file")
             .arg(&file)
             .env_clear()
+            .envs(environment.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(fs::File::create(&log)?)

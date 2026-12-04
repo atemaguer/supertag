@@ -1204,18 +1204,20 @@ class AskWorkSessionQuestionRequest(_message.Message):
     def __init__(self, operation_id: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
 
 class ListWorkSessionsRequest(_message.Message):
-    __slots__ = ("parent_tag_id", "parent_session_id", "starter_task_id", "limit", "cursor")
+    __slots__ = ("parent_tag_id", "parent_session_id", "starter_task_id", "limit", "cursor", "unlanded")
     PARENT_TAG_ID_FIELD_NUMBER: _ClassVar[int]
     PARENT_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     STARTER_TASK_ID_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
     CURSOR_FIELD_NUMBER: _ClassVar[int]
+    UNLANDED_FIELD_NUMBER: _ClassVar[int]
     parent_tag_id: str
     parent_session_id: str
     starter_task_id: str
     limit: int
     cursor: str
-    def __init__(self, parent_tag_id: _Optional[str] = ..., parent_session_id: _Optional[str] = ..., starter_task_id: _Optional[str] = ..., limit: _Optional[int] = ..., cursor: _Optional[str] = ...) -> None: ...
+    unlanded: bool
+    def __init__(self, parent_tag_id: _Optional[str] = ..., parent_session_id: _Optional[str] = ..., starter_task_id: _Optional[str] = ..., limit: _Optional[int] = ..., cursor: _Optional[str] = ..., unlanded: _Optional[bool] = ...) -> None: ...
 
 class ListWorkSessionsResponse(_message.Message):
     __slots__ = ("work_sessions", "next_cursor", "open_work_sessions", "max_work_sessions")

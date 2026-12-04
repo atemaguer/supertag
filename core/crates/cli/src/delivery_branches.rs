@@ -17,8 +17,9 @@ use supertag_protocol::negotiation::ProtocolChannel;
 use supertag_protocol::{
     MAX_MESSAGE_BYTES,
     v2::{
-        GetTaskRequest, TaskState, WatchKind, WatchRequest, operator_client::OperatorClient,
-        operator_events_client::OperatorEventsClient, watch_event::Update,
+        GetTaskRequest, ListWorkSessionsRequest, TaskState, WatchKind, WatchRequest,
+        operator_client::OperatorClient, operator_events_client::OperatorEventsClient,
+        watch_event::Update, work_sessions_client::WorkSessionsClient,
     },
 };
 use tonic::Code;
@@ -60,6 +61,13 @@ pub use crate::local_landing::LocalLanding;
 pub type Repositories = BTreeMap<String, LocalLanding>;
 
 const STATE: &str = "session-branches.json";
+
+/// How often the supervisor reconciles closed Work Sessions with what it merged, so a Session
+/// whose Task change it missed (a stream reconnect, a restart) still lands. It also runs at start.
+const RECONCILE_INTERVAL: Duration = Duration::from_secs(60);
+
+/// How often [`merge_loop`] looks for Sessions to merge.
+const MERGE_INTERVAL: Duration = Duration::from_secs(3);
 
 /// Follow Task changes on the local Control Plane and import each succeeded Task's delivery
 /// into the repository mapped for its Workspace. The resume token survives restarts, so a
@@ -119,6 +127,7 @@ pub async fn follow(
             while let Some(event) = stream.message().await? {
                 delay = Duration::from_millis(250);
                 match event.update {
+                    Some(Update::Change(_)) if drops_changes() => {}
                     Some(Update::Change(change)) => {
                         if let Err(error) = import_task(
                             &channel,
@@ -126,6 +135,7 @@ pub async fn follow(
                             &change.id,
                             (&repositories, &pending),
                             &mut imported,
+                            true,
                             &*log,
                         )
                         .await
@@ -137,7 +147,7 @@ pub async fn follow(
                         }
                     }
                     Some(Update::Resync(_)) => log(
-                        "Session landing missed Task changes; a Session's next delivery lands it",
+                        "Session landing missed Task changes; reconciling closed Work Sessions lands them",
                     ),
                     _ => {}
                 }
@@ -166,12 +176,89 @@ pub async fn follow(
     }
 }
 
+/// Test builds drop every Task change when `SUPERTAG_TEST_DROP_LANDING_EVENTS` is set, so only
+/// reconciling lands a Session.
+fn drops_changes() -> bool {
+    #[cfg(feature = "test-fixtures")]
+    if std::env::var_os("SUPERTAG_TEST_DROP_LANDING_EVENTS").is_some() {
+        return true;
+    }
+    false
+}
+
+/// Queues each closed Work Session of a `merge` Workspace whose committed delivery was neither
+/// merged nor stopped on, through the same path as its Task's change. A Session already queued
+/// stays as it is, and one already merged is found merged again, so racing the change event
+/// merges it once.
+async fn reconcile(
+    channel: &ProtocolChannel,
+    token: &str,
+    repositories: &Repositories,
+    pending: &crate::local_landing::Pending,
+    log: &(impl Fn(&str) + Send + Sync),
+) -> Result<()> {
+    let mut sessions =
+        WorkSessionsClient::new(channel.clone()).max_decoding_message_size(MAX_MESSAGE_BYTES);
+    let mut cursor = String::new();
+    loop {
+        let page = sessions
+            .list(request(
+                ListWorkSessionsRequest {
+                    unlanded: true,
+                    limit: 100,
+                    cursor: cursor.clone(),
+                    ..Default::default()
+                },
+                token,
+            )?)
+            .await?
+            .into_inner();
+        for work in page.work_sessions {
+            let Some(delivery) = &work.workspace_delivery else {
+                continue;
+            };
+            let merges = repositories
+                .get(&delivery.workspace_id)
+                .is_some_and(|landing| landing.merge.is_some());
+            if !merges
+                || pending
+                    .lock()
+                    .await
+                    .contains_key(&format!("{} {}", work.tag_id, work.work_session_id))
+            {
+                continue;
+            }
+            if let Err(error) = import_task(
+                channel,
+                token,
+                &work.latest_task_id,
+                (repositories, pending),
+                &mut HashSet::new(),
+                false,
+                log,
+            )
+            .await
+            {
+                log(&format!(
+                    "Work Session {} was not reconciled: {error:#}",
+                    work.work_session_id
+                ));
+            }
+        }
+        if page.next_cursor.is_empty() {
+            return Ok(());
+        }
+        cursor = page.next_cursor;
+    }
+}
+
 async fn import_task(
     channel: &ProtocolChannel,
     token: &str,
     task_id: &str,
     (repositories, pending): (&Repositories, &crate::local_landing::Pending),
     imported: &mut HashSet<String>,
+    replace: bool,
     log: &(impl Fn(&str) + Send + Sync),
 ) -> Result<()> {
     let mut operator = OperatorClient::new(channel.clone())
@@ -216,7 +303,7 @@ async fn import_task(
         repository.display()
     );
     imported.insert(delivery.delivery_id.clone());
-    crate::local_landing::imported(&task, &branch, landing, pending, log).await
+    crate::local_landing::imported(&task, &branch, landing, pending, replace, log).await
 }
 
 struct AbortOnDrop(tokio::task::JoinHandle<()>);
@@ -226,7 +313,8 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// Merges each pending Session once its work is done, every few seconds.
+/// Merges each pending Session once its work is done, every few seconds, and reconciles closed
+/// Work Sessions at start and every [`RECONCILE_INTERVAL`].
 async fn merge_loop(
     endpoint: String,
     token: String,
@@ -235,7 +323,7 @@ async fn merge_loop(
     pending: crate::local_landing::Pending,
     log: std::sync::Arc<impl Fn(&str) + Send + Sync + 'static>,
 ) {
-    let mut interval = tokio::time::interval(Duration::from_secs(3));
+    let mut interval = tokio::time::interval(MERGE_INTERVAL);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut ticks: u64 = 0;
     let mut caught_up_error: BTreeMap<String, String> = BTreeMap::new();
@@ -272,8 +360,10 @@ async fn merge_loop(
                 }
             }
         }
+        let reconciling =
+            ticks.is_multiple_of((RECONCILE_INTERVAL.as_secs() / MERGE_INTERVAL.as_secs()).max(1));
         ticks += 1;
-        if pending.lock().await.is_empty() {
+        if !reconciling && pending.lock().await.is_empty() {
             continue;
         }
         let result: Result<bool> = async {
@@ -282,6 +372,14 @@ async fn merge_loop(
                     .await?,
             )
             .await?;
+            if reconciling
+                && let Err(error) =
+                    reconcile(&channel, &token, &repositories, &pending, &*log).await
+            {
+                log(&format!(
+                    "Closed Work Sessions were not reconciled: {error:#}"
+                ));
+            }
             crate::local_landing::merge_pending(
                 &channel,
                 &token,

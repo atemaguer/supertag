@@ -160,12 +160,14 @@ async fn push_commit(repository: &Path, remote: &str, commit: &str, branch: &str
     bail!("pushing {branch} to {remote} failed: {stderr}");
 }
 
-/// After a delivered Task's Session branch was imported: push it, or queue its merge.
+/// After a delivered Task's Session branch was imported: push it, or queue its merge. A
+/// reconciled Task (`replace` unset) leaves a Session already queued as it is.
 pub(crate) async fn imported(
     task: &Task,
     branch: &str,
     landing: &LocalLanding,
     pending: &Pending,
+    replace: bool,
     log: &(impl Fn(&str) + Send + Sync),
 ) -> Result<()> {
     let delivery = task
@@ -185,8 +187,13 @@ pub(crate) async fn imported(
             .workspace
             .as_ref()
             .is_some_and(|workspace| !workspace.merge_commit.is_empty());
-        pending.lock().await.insert(
-            format!("{} {}", task.tag_id, task.session_id),
+        let key = format!("{} {}", task.tag_id, task.session_id);
+        let mut pending = pending.lock().await;
+        if !replace && pending.contains_key(&key) {
+            return Ok(());
+        }
+        pending.insert(
+            key,
             PendingMerge {
                 workspace_id: delivery.workspace_id.clone(),
                 task_id: task.task_id.clone(),
