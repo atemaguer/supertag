@@ -68,6 +68,9 @@ pub(super) async fn open(
             .await
             .context("read the IMAP greeting")?
             .context("the IMAP server closed the connection")?;
+        // async-imap writes each command, this one with the password, to the `log` crate at
+        // trace level. No log backend is installed in this workspace. If one ever is, it must
+        // keep `async_imap` below trace.
         client
             .login(address, password)
             .await

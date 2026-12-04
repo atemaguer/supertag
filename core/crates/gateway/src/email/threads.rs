@@ -22,6 +22,10 @@ pub(super) struct Thread {
     pub(super) subject: String,
     pub(super) message_id: Option<String>,
     pub(super) references: Vec<String>,
+    /// The mailbox position of the message this record describes. A message at or before it
+    /// never replaces the record, so reading an old message again cannot roll it back.
+    pub(super) uid_validity: u32,
+    pub(super) uid: u32,
 }
 
 pub(super) struct Threads(PathBuf);
@@ -43,9 +47,17 @@ impl Threads {
         Ok(self.0.join(format!("{key}.json")))
     }
 
-    /// Replaces the thread's record. It is on disk, with its directory entry, on return.
+    /// Records the thread's latest message, unless the record already describes this message
+    /// or a later one in the same mailbox generation. Either way a record is on disk, with its
+    /// directory entry, on return.
     pub(super) fn save(&self, key: &str, thread: &Thread) -> Result<()> {
         let path = self.path(key)?;
+        if let Ok(Some(current)) = self.load(key)
+            && current.uid_validity == thread.uid_validity
+            && current.uid >= thread.uid
+        {
+            return Ok(());
+        }
         let mut staged = NamedTempFile::new_in(&self.0)?;
         serde_json::to_writer(staged.as_file_mut(), thread)?;
         staged.flush()?;

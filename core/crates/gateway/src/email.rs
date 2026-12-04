@@ -5,6 +5,7 @@
 //! by the mailbox's `UIDVALIDITY` and the message's `UID`, and one turn of the Tag.
 mod auth;
 mod delivery;
+mod limits;
 mod mailbox;
 mod message;
 #[cfg(test)]
@@ -83,6 +84,9 @@ struct Connector {
     gateway_token: String,
     journal: Journal,
     threads: Threads,
+    limits: limits::Limits,
+    /// A reply the SMTP server refused for now, and when to offer it again.
+    retry: Mutex<Option<delivery::Retry>>,
     /// The open IMAP session, kept between visits and dropped on any failure.
     session: tokio::sync::Mutex<Option<mailbox::Session>>,
     next_poll: Mutex<Instant>,
@@ -227,6 +231,7 @@ impl Email {
             .context("invalid email connector credential")?;
         let journal = Journal::open(&config.state_directory, &account, "email")?;
         let threads = Threads::open(&config.state_directory)?;
+        let limits = limits::Limits::open(&config.state_directory);
         Ok(Self(Arc::new(Connector {
             account,
             tag_id: config.tag_id,
@@ -242,6 +247,8 @@ impl Email {
             gateway_token,
             journal,
             threads,
+            limits,
+            retry: Mutex::new(None),
             session: tokio::sync::Mutex::new(None),
             next_poll: Mutex::new(Instant::now()),
         })))
@@ -358,9 +365,24 @@ impl Connector {
                 let raw = mailbox::fetch(session, uid).await?;
                 message::decide(&self.policy, &raw, &event_id)
             };
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
             match decision {
+                // A sender that answers every answer is stopped here, whatever it calls itself.
+                Decision::Admit(inbound)
+                    if !self
+                        .limits
+                        .admit(now, &event_id, &inbound.sender, &inbound.thread)? =>
+                {
+                    self.log(&format!(
+                        "ignored message {event_id}: its sender or conversation reached the hourly limit"
+                    ));
+                }
                 Decision::Admit(inbound) => {
-                    // The reply reads this record, so it must exist before the event can.
+                    // The reply reads this record, so it must exist before a new event can.
+                    // A message read again never replaces a later message's record.
                     self.threads.save(
                         &inbound.thread,
                         &Thread {
@@ -368,6 +390,8 @@ impl Connector {
                             subject: inbound.subject.clone(),
                             message_id: inbound.message_id.clone(),
                             references: inbound.references.clone(),
+                            uid_validity,
+                            uid,
                         },
                     )?;
                     supertag_protocol::crash_point("gateway.email-event", "thread-saved");

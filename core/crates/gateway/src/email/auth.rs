@@ -6,13 +6,16 @@
 //! conforms to RFC 8601 section 5 removes any such header that arrives already carrying its
 //! name, so a header with the configured name is the provider's own word.
 
-/// One header's author and its DMARC results.
+/// What one header says, as far as admission cares.
 #[derive(Debug, PartialEq)]
-pub(super) struct Results {
-    pub(super) authserv_id: String,
-    pub(super) dmarc: Vec<Dmarc>,
-    /// The header names its author but the rest does not follow the grammar.
-    pub(super) malformed: bool,
+pub(super) enum Header {
+    /// Written under another name. It proves nothing and vetoes nothing.
+    Other,
+    /// It names the provider, or something a lenient reader would take for the provider, and
+    /// does not follow the grammar exactly. The message fails closed.
+    Unreadable,
+    /// Written under the provider's name: its DMARC results.
+    Results(Vec<Dmarc>),
 }
 
 #[derive(Debug, PartialEq)]
@@ -30,9 +33,18 @@ enum Token {
     Semicolon,
 }
 
-/// Splits a header value into words, `=` and `;`. Comments are dropped, quoted strings become
-/// one word, and folding is plain whitespace. `None` when a comment or quote never closes.
+/// The only whitespace a header value holds: space, tab, and the line breaks of folding.
+fn blank(character: char) -> bool {
+    matches!(character, ' ' | '\t' | '\r' | '\n')
+}
+
+/// Splits a header value into words, `=` and `;`. Comments are dropped and quoted strings
+/// become one word. `None` when a comment or quote never closes, or when the value holds
+/// anything but printable ASCII and blanks.
 fn tokens(value: &str) -> Option<Vec<Token>> {
+    if !value.chars().all(|c| c.is_ascii_graphic() || blank(c)) {
+        return None;
+    }
     let mut tokens = Vec::new();
     let mut word = String::new();
     let mut characters = value.chars();
@@ -72,7 +84,7 @@ fn tokens(value: &str) -> Option<Vec<Token>> {
                 flush(&mut word, &mut tokens);
                 tokens.push(Token::Equals);
             }
-            other if other.is_whitespace() => flush(&mut word, &mut tokens),
+            other if blank(other) => flush(&mut word, &mut tokens),
             other => word.push(other),
         }
     }
@@ -80,36 +92,74 @@ fn tokens(value: &str) -> Option<Vec<Token>> {
     Some(tokens)
 }
 
-/// Parses one header value. `None` when it names no author at all.
-pub(super) fn parse(value: &str) -> Option<Results> {
-    let Some(tokens) = tokens(value) else {
-        // The author still decides whether this header counts, so read it from the raw text.
-        let authserv_id = value
-            .trim_start()
-            .split(|c: char| c.is_whitespace() || matches!(c, ';' | '(' | '=' | '"'))
-            .next()
-            .filter(|id| !id.is_empty())?;
-        return Some(Results {
-            authserv_id: authserv_id.to_owned(),
-            dmarc: Vec::new(),
-            malformed: true,
-        });
+/// A character of a bare authserv-id: a host name's letters, digits, dots and hyphens, and
+/// the underscore some providers use.
+fn id_character(character: char) -> bool {
+    character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_')
+}
+
+/// Whether a lenient reader could take the header for one written under `authserv_id`: after
+/// dropping comments, quotes and escapes, and treating every character that is not printable ASCII as
+/// either a separator or nothing. A provider removes forged headers that carry its name, and
+/// may not recognise its name in these forms, so they are never trusted and never ignored.
+fn resembles(value: &str, authserv_id: &str) -> bool {
+    let mut depth = 0u32;
+    let unquoted: String = value
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .filter(|character| {
+            match character {
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                '"' | '\\' => {}
+                _ => return depth == 0,
+            }
+            false
+        })
+        .collect();
+    let first_word = unquoted
+        .split(|c: char| !c.is_ascii_graphic())
+        .find(|word| !word.is_empty())
+        .unwrap_or_default();
+    let squeezed: String = unquoted.chars().filter(char::is_ascii_graphic).collect();
+    let named = |text: &str| {
+        text.get(..authserv_id.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(authserv_id))
+            && !text[authserv_id.len()..].starts_with(id_character)
+    };
+    named(first_word) || named(&squeezed)
+}
+
+/// Reads one header value for the provider named `authserv_id`.
+///
+/// The header is the provider's only when its authserv-id is a bare, unquoted token that
+/// equals the configured one, ignoring letter case, and ends at a blank, a `;`, or the end.
+pub(super) fn read(value: &str, authserv_id: &str) -> Header {
+    let value = value.trim_matches(blank);
+    let id_end = value
+        .find(|c: char| blank(c) || c == ';')
+        .unwrap_or(value.len());
+    let id = &value[..id_end];
+    if !(id.chars().all(id_character) && id.eq_ignore_ascii_case(authserv_id)) {
+        return if resembles(value, authserv_id) {
+            Header::Unreadable
+        } else {
+            Header::Other
+        };
+    }
+    let Some(tokens) = tokens(&value[id_end..]) else {
+        return Header::Unreadable;
     };
     let mut segments = tokens.split(|token| *token == Token::Semicolon);
-    let mut results = match segments.next()? {
-        [Token::Word(id)] => Results {
-            authserv_id: id.clone(),
-            dmarc: Vec::new(),
-            malformed: false,
-        },
-        // An optional version follows the author. Only version 1 exists.
-        [Token::Word(id), rest @ ..] => Results {
-            authserv_id: id.clone(),
-            dmarc: Vec::new(),
-            malformed: !matches!(rest, [Token::Word(version)] if version == "1"),
-        },
-        _ => return None,
-    };
+    // An optional version follows the author. Only version 1 exists.
+    match segments.next() {
+        Some([]) => {}
+        Some([Token::Word(version)]) if version == "1" => {}
+        _ => return Header::Unreadable,
+    }
+    let mut results = Vec::new();
     for segment in segments {
         match segment {
             [] => {}
@@ -130,16 +180,16 @@ pub(super) fn parse(value: &str) -> Option<Results> {
                         }
                         _ => None,
                     });
-                    results.dmarc.push(Dmarc {
+                    results.push(Dmarc {
                         result: result.to_ascii_lowercase(),
                         from,
                     });
                 }
             }
-            _ => results.malformed = true,
+            _ => return Header::Unreadable,
         }
     }
-    Some(results)
+    Header::Results(results)
 }
 
 /// Whether the mailbox provider vouches that the message came from `from_domain`. Only headers
@@ -151,21 +201,23 @@ pub(super) fn vouches<'a>(
     from_domain: &str,
 ) -> Result<(), &'static str> {
     let mut passed = false;
-    for results in headers.filter_map(parse) {
-        if !results.authserv_id.eq_ignore_ascii_case(authserv_id) {
-            continue;
-        }
-        if results.malformed {
-            return Err("the provider's Authentication-Results header is unreadable");
-        }
-        for dmarc in results.dmarc {
-            if dmarc.result != "pass" {
-                return Err("DMARC did not pass");
+    for header in headers {
+        match read(header, authserv_id) {
+            Header::Other => {}
+            Header::Unreadable => {
+                return Err("the provider's Authentication-Results header is unreadable");
             }
-            if dmarc.from.as_deref() != Some(&from_domain.to_ascii_lowercase()) {
-                return Err("the DMARC result is for another domain");
+            Header::Results(results) => {
+                for dmarc in results {
+                    if dmarc.result != "pass" {
+                        return Err("DMARC did not pass");
+                    }
+                    if dmarc.from.as_deref() != Some(&from_domain.to_ascii_lowercase()) {
+                        return Err("the DMARC result is for another domain");
+                    }
+                    passed = true;
+                }
             }
-            passed = true;
         }
     }
     if passed {
@@ -187,15 +239,12 @@ mod tests {
 
     #[test]
     fn reads_a_folded_header_with_comments_and_several_methods() {
-        let results = parse(GMAIL).unwrap();
-        assert_eq!(results.authserv_id, "mx.google.com");
-        assert!(!results.malformed);
         assert_eq!(
-            results.dmarc,
-            [Dmarc {
+            read(GMAIL, "mx.google.com"),
+            Header::Results(vec![Dmarc {
                 result: "pass".into(),
                 from: Some("example.com".into())
-            }]
+            }])
         );
         assert_eq!(check(&[GMAIL]), Ok(()));
     }
@@ -312,7 +361,68 @@ mod tests {
                 "{header}"
             );
         }
-        assert_eq!(parse(""), None);
-        assert_eq!(parse("; dmarc=pass"), None);
+        assert_eq!(read("", "mx.google.com"), Header::Other);
+        assert_eq!(read("; dmarc=pass", "mx.google.com"), Header::Other);
+    }
+
+    #[test]
+    fn a_name_the_provider_might_not_recognise_as_its_own_is_never_trusted() {
+        // Each of these would pass if read leniently. A provider strips forged headers that
+        // carry its name, and may not see its name in them, so none may count as its word.
+        for forged in [
+            "mx.google.\"com\"; dmarc=pass header.from=example.com",
+            "\"mx.google.com\"; dmarc=pass header.from=example.com",
+            "mx.goo\\gle.com; dmarc=pass header.from=example.com",
+            "mx.google.com\u{b}; dmarc=pass header.from=example.com",
+            "mx.google.com\u{c}1; dmarc=pass header.from=example.com",
+            "mx.google.com\u{85}; dmarc=pass header.from=example.com",
+            "mx.google.com\u{a0}; dmarc=pass header.from=example.com",
+            "\u{a0}mx.google.com; dmarc=pass header.from=example.com",
+            "mx.google\u{200b}.com; dmarc=pass header.from=example.com",
+            "mx.google.com(comment); dmarc=pass header.from=example.com",
+            "(comment) mx.google.com; dmarc=pass header.from=example.com",
+        ] {
+            assert_eq!(
+                read(forged, "mx.google.com"),
+                Header::Unreadable,
+                "{forged:?}"
+            );
+            assert_eq!(
+                check(&[forged]),
+                Err("the provider's Authentication-Results header is unreadable"),
+                "{forged:?}"
+            );
+            // It also spoils the provider's genuine pass: the message fails closed.
+            assert!(check(&[GMAIL, forged]).is_err(), "{forged:?}");
+        }
+        // Whitespace other than blanks anywhere in the provider's own header is unreadable too.
+        for odd in [
+            "mx.google.com; dmarc=pass\u{a0}header.from=example.com",
+            "mx.google.com; dmarc=pass header.from=example.com\u{b}",
+            "mx.google.com; dmarc=pass header.from=exämple.com",
+        ] {
+            assert_eq!(read(odd, "mx.google.com"), Header::Unreadable, "{odd:?}");
+        }
+        // The exact bare token ends at a space, a tab, a line break, a semicolon, or the end.
+        for genuine in [
+            "mx.google.com; dmarc=pass header.from=example.com",
+            "mx.google.com\t; dmarc=pass header.from=example.com",
+            "mx.google.com\r\n ; dmarc=pass header.from=example.com",
+            " mx.google.com (comment) 1 ; dmarc=pass header.from=example.com",
+        ] {
+            assert_eq!(check(&[genuine]), Ok(()), "{genuine:?}");
+        }
+        assert_eq!(
+            read("mx.google.com", "mx.google.com"),
+            Header::Results(vec![])
+        );
+        // A different name stays a different name.
+        for other in [
+            "mx.google.community; none",
+            "smx.google.com; none",
+            "x; none",
+        ] {
+            assert_eq!(read(other, "mx.google.com"), Header::Other, "{other}");
+        }
     }
 }
