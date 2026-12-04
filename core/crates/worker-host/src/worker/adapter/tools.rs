@@ -2,11 +2,12 @@
 //!
 //! A harness adapter asks before each native tool call (`HarnessMcp.CheckTool`). Most calls are
 //! decided here, from the Task's authorization snapshot and whether a halt, a revocation, or a
-//! lost lease has ended the Attempt since. Only an action whose Permission Set requires approval asks the Control Plane, on
+//! lost lease has ended the Attempt since, and which actions a Permission Set change has
+//! removed. Only an action whose Permission Set requires approval asks the Control Plane, on
 //! the approval path MCP tool calls use, and fails closed when it can't be reached. Every
 //! decision is recorded as the Task's `TOOL_DECISION` event, with its subject redacted.
 
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
 use supertag_protocol::{
     authenticated_request,
@@ -25,10 +26,12 @@ const GATE_TIMEOUT: Duration = Duration::from_secs(5);
 const SUBJECT_CHARACTERS: usize = 2_000;
 
 /// What this Worker learned mid-Task that narrows its native tool calls: why the Attempt's
-/// authority ended, once it has.
+/// authority ended, once it has, and the actions a Permission Set change removed since the Task
+/// was accepted. Both only grow: a later grant never restores a revoked action.
 #[derive(Default)]
 pub(super) struct ToolAuthority {
     ended: Option<String>,
+    revoked: BTreeSet<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -64,6 +67,11 @@ pub(super) fn decide(task: &Task, authority: &ToolAuthority, action: &str) -> Lo
     if !task.allowed_actions.iter().any(|a| a == action) {
         return Local::Decided(Decision::Deny(format!(
             "the Task's permissions do not allow {action}"
+        )));
+    }
+    if authority.revoked.contains(action) {
+        return Local::Decided(Decision::Deny(format!(
+            "Permission Set changed; {action} is no longer granted"
         )));
     }
     if task.approval_rules.iter().any(|rule| rule.action == action) {
@@ -141,6 +149,12 @@ impl Bridge {
     pub(super) fn end_tools(&self, reason: &str) {
         let mut authority = self.tool_authority.lock().unwrap();
         authority.ended.get_or_insert_with(|| reason.to_owned());
+    }
+
+    /// Refuses `actions` for the rest of the Attempt, as a renewal reported them removed.
+    pub(super) fn revoke_tools(&self, actions: &[String]) {
+        let mut authority = self.tool_authority.lock().unwrap();
+        authority.revoked.extend(actions.iter().cloned());
     }
 
     pub(super) async fn check_tool(
@@ -322,6 +336,7 @@ mod tests {
         );
         let ended = ToolAuthority {
             ended: Some("Control Plane ended the Task Attempt".into()),
+            ..Default::default()
         };
         assert!(matches!(
             decide(&task, &ended, supertag_protocol::native_tools::MEMORY),
@@ -334,6 +349,7 @@ mod tests {
         let task = task(&["commands:execute"], &[]);
         let authority = ToolAuthority {
             ended: Some("Control Plane ended the Task Attempt".into()),
+            ..Default::default()
         };
         assert_eq!(
             decide(&task, &authority, "commands:execute"),
@@ -341,6 +357,30 @@ mod tests {
                 "the Attempt's authority ended (Control Plane ended the Task Attempt)".into()
             ))
         );
+    }
+
+    #[test]
+    fn a_permission_set_change_denies_the_actions_it_removed() {
+        let task = task(&["commands:execute", "files:read"], &["commands:execute"]);
+        let authority = ToolAuthority {
+            revoked: ["commands:execute".to_owned(), "web:fetch".to_owned()].into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            decide(&task, &authority, "commands:execute"),
+            Local::Decided(Decision::Deny(
+                "Permission Set changed; commands:execute is no longer granted".into()
+            ))
+        );
+        assert_eq!(
+            decide(&task, &authority, "files:read"),
+            Local::Decided(Decision::Allow)
+        );
+        // A revoked set lists what was removed; it never grants what the snapshot lacks.
+        assert!(matches!(
+            decide(&task, &authority, "web:fetch"),
+            Local::Decided(Decision::Deny(reason)) if reason.contains("do not allow")
+        ));
     }
 
     #[test]

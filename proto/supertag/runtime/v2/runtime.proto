@@ -2322,6 +2322,10 @@ message Task {
   // before its harness starts: that host is not connected. Cleared when the Attempt goes on or
   // a new Attempt claims the Task.
   optional string waiting_for_holder = 5400;
+  // The accepted allowed_actions that the Tag's current Permission Sets no longer grant. Set
+  // only by RenewAttempt: the Worker refuses these actions' native tool calls for the rest of
+  // the Attempt. Actions granted since acceptance never appear and never widen the Task.
+  repeated string revoked_actions = 5500;
 }
 
 message ReportWaitingForHolderRequest {

@@ -115,6 +115,11 @@ impl Store {
         let mut task = task_in(&mut transaction, &input.task_id).await?;
         // The Worker Host commits the Task's work as the Tag, with the requester as co-author.
         crate::workspace_landings::with_author_in(&mut transaction, &mut task).await?;
+        if task.state() == TaskState::Running {
+            // A Permission Set change mid-Task: the Worker refuses the actions it removed.
+            task.revoked_actions =
+                crate::policy::revoked_actions_in(&mut transaction, &task).await?;
+        }
         transaction.commit().await?;
         Ok(AttemptAuthority {
             task: Some(task),

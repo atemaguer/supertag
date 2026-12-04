@@ -76,7 +76,7 @@ assert.throws(
 );
 assert.deepEqual([...PROTOCOL_VERSIONS], [8]);
 assert.ok(Object.isFrozen(PROTOCOL_VERSIONS));
-assert.equal(PROTOCOL_MINOR, 6);
+assert.equal(PROTOCOL_MINOR, 7);
 
 /** A loopback server that accepts connections and never answers them. */
 async function silentServer() {
@@ -208,7 +208,7 @@ for (const [answer, expected] of [
     assert.equal(error.endpoint, fake.url);
     assert.ok(
       error.rawMessage.startsWith(
-        `This client speaks SuperTag protocol 8.6, but the Gateway at ${fake.url} `,
+        `This client speaks SuperTag protocol 8.7, but the Gateway at ${fake.url} `,
       ),
       error.rawMessage,
     );
@@ -229,18 +229,18 @@ for (const [answer, expected] of [
       agreed: 0,
       gateway: 0,
       text: (url) =>
-        `This client (SuperTag 0.4.0) speaks SuperTag protocol 8.6, but the Gateway at ${url} runs SuperTag 0.3.17 (protocol 8.0), and this command needs protocol 8.1. Upgrade the Gateway.`,
+        `This client (SuperTag 0.4.0) speaks SuperTag protocol 8.7, but the Gateway at ${url} runs SuperTag 0.3.17 (protocol 8.0), and this command needs protocol 8.1. Upgrade the Gateway.`,
       required: 1,
     },
   ],
   [
-    { version: 8, versions: [8], build: "0.4.2", minor: 7 },
+    { version: 8, versions: [8], build: "0.4.2", minor: 8 },
     {
-      agreed: 6,
-      gateway: 7,
+      agreed: 7,
+      gateway: 8,
       text: (url) =>
-        `This client (SuperTag 0.4.0) speaks SuperTag protocol 8.6, but the Gateway at ${url} runs SuperTag 0.4.2 (protocol 8.7), and this command needs protocol 8.7. Upgrade this client.`,
-      required: 7,
+        `This client (SuperTag 0.4.0) speaks SuperTag protocol 8.7, but the Gateway at ${url} runs SuperTag 0.4.2 (protocol 8.8), and this command needs protocol 8.8. Upgrade this client.`,
+      required: 8,
     },
   ],
 ]) {

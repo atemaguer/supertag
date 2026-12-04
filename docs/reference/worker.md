@@ -308,7 +308,9 @@ turns. Reported tokens are not a billing cap. See [Budgets and allocation](coord
 
 Before Claude Code runs one of its own tools, such as `Bash` or `Write`, its adapter asks the
 Worker. The Worker answers from the Task's authorization snapshot, and refuses every call once a
-halt, a revocation, or a lost lease ends the Task Attempt. Only a call whose action requires
+halt, a revocation, or a lost lease ends the Task Attempt. Each lease renewal also names the
+actions a Permission Set change removed since the Task was accepted, and the Worker refuses
+those for the rest of the Task Attempt; an added action never widens it. Only a call whose action requires
 approval goes to the Control Plane, and it is refused when the Control Plane can't be reached.
 The Worker records each decision as a `tool_decision` event of the Task, with the command line or
 path redacted. Codex, OpenCode, and Cursor don't send these checks yet. See
