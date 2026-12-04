@@ -200,6 +200,20 @@ pub(crate) async fn close_in(
     let closed = sqlx::query("UPDATE supertag_v2_work_sessions SET closed_at_ms=$1, close_reason=$2 WHERE work_session_id=$3 AND closed_at_ms IS NULL")
         .bind(now).bind(reason as i64).bind(work_session_id).execute(&mut **tx).await?
         .rows_affected();
+    // Discarding a Work Session already closed for landing takes the landing back: what it
+    // delivered no longer lands, and no merge or check follow-up runs for it.
+    if reason == WorkSessionCloseReason::Discarded {
+        if closed == 0 {
+            sqlx::query(
+                "UPDATE supertag_v2_work_sessions SET close_reason=$1 WHERE work_session_id=$2",
+            )
+            .bind(reason as i64)
+            .bind(work_session_id)
+            .execute(&mut **tx)
+            .await?;
+        }
+        crate::workspace_landings::session_discarded_in(tx, work_session_id).await?;
+    }
     // Its Tag or an operator reporting the work done lands it in a `merge` Workspace.
     if closed > 0
         && matches!(
