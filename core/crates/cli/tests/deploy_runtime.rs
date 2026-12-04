@@ -665,6 +665,8 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
         report.contains(&format!("The Control Plane is at {url}")),
         "{report}"
     );
+    // No Gateway runs yet, so the report names none.
+    assert!(!report.contains("The Gateway is at"), "{report}");
     assert!(
         report.contains("operator authentication passed")
             && report.contains("Readiness: not ready"),
@@ -1080,6 +1082,14 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
     let (report, _) = modal.succeed(deploy(&modal, &home, &[], &[])).await?;
     assert!(
         report.contains("operator authentication passed"),
+        "{report}"
+    );
+    // The Gateway is reached through the Control Plane's /gateway path.
+    let url = modal.url();
+    assert!(
+        report.contains(&format!(
+            "The Control Plane is at {url}\nThe Gateway is at {url}/gateway\n"
+        )),
         "{report}"
     );
     let rollout = modal.rollout(modal.served)?;

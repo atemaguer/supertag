@@ -11,6 +11,9 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- Discarding a Work Session that was already closed for landing takes the landing back: what it
+  delivered no longer lands, and no merge or check follow-up runs for it. Before, the discard
+  answered "closed" while the landing kept going.
 - A Control Plane started with a new local Gateway credential replaces the one it recorded, so a
   database imported from another deployment starts; before, it stopped with "gateway:local is
   enrolled with a different credential". A Gateway an Auth Key enrolled is still never replaced.
@@ -54,6 +57,7 @@ within the pre-1.0 compatibility policy described in
   `once` and `objective` scopes, instead of being left out of the Task; such a Task runs only on
   Claude Code for now. A refused call returns `denied by SuperTag policy: REASON`. The protocol
   is 8.5.
+- A Gateway deployed beside the Control Plane on Modal or Cloudflare is reachable at the deployment's URL plus `/gateway`: `supertag control-plane --websocket-forward PATH=ADDRESS` passes that path's tunnel connections, unopened, to the Gateway, which serves with the Control Plane's certificate and, when a client CA is set, requires client certificates. `supertag deploy` prints the Gateway's URL.
 - The operator Inbox shows a `team-halt` item for each halted Team, with when it was halted, until
   `supertag team resume NAME` resumes it.
 - `supertag-ai/gateway-client` has `spend` and `metrics`, so an operator program reads recorded spend

@@ -29,6 +29,18 @@ describe("Cloudflare tunnel Worker", () => {
     expect(out.headers.get("Sec-WebSocket-Key")).toBe("dGhlIHNhbXBsZSBub25jZQ==");
   });
 
+  it("forwards the Gateway's /gateway tunnel to the container's one listener", () => {
+    const request = new Request("https://supertag.example.workers.dev/gateway", {
+      headers: { Upgrade: "websocket", Connection: "Upgrade", "cf-container-target-port": "3437" },
+    });
+    const forwarded = forwardable(request);
+    expect(forwarded).toBeInstanceOf(Request);
+    const out = forwarded as Request;
+    // The path survives, so the Control Plane splices it to the Gateway inside the container.
+    expect(new URL(out.url).pathname).toBe("/gateway");
+    expect(out.headers.has("cf-container-target-port")).toBe(false);
+  });
+
   it("removes a client's container port selection", () => {
     const forwarded = forwardable(
       new Request("https://supertag.example.workers.dev/", {

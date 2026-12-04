@@ -409,6 +409,11 @@ enum Command {
         /// is reported after the gRPC address.
         #[arg(long)]
         websocket_listen: Option<SocketAddr>,
+        /// Splice tunnel-listener connections whose request path is exactly PATH, byte for
+        /// byte, to ADDRESS, such as `/gateway=127.0.0.1:3437` for a Gateway's
+        /// --websocket-listen. TLS inside them ends at ADDRESS. Repeatable.
+        #[arg(long, value_name = "PATH=ADDRESS", requires = "websocket_listen")]
+        websocket_forward: Vec<supertag_transport::Forward>,
         /// Private directory of git delivery, which reads remote Workspaces and opens review
         /// pull requests: scratch for each operation and remembered SSH host keys. Default:
         /// git-delivery in SUPERTAG_STATE_DIR or ~/.supertag. Workspace Credentials come from the
@@ -977,12 +982,14 @@ async fn run(command: Command) -> Result<()> {
         Command::ControlPlane {
             listen,
             websocket_listen,
+            websocket_forward,
             git_delivery_directory,
             audit_log,
         } => {
             control_plane(
                 listen,
                 websocket_listen,
+                websocket_forward,
                 ControlPlaneOptions {
                     git_delivery: git_delivery_directory,
                     audit_log,
@@ -1153,6 +1160,7 @@ struct ControlPlaneOptions {
 async fn control_plane(
     listen: SocketAddr,
     websocket: Option<SocketAddr>,
+    forwards: Vec<supertag_transport::Forward>,
     options: ControlPlaneOptions,
 ) -> Result<()> {
     let builder = network::server(listen, websocket).await?;
@@ -1288,7 +1296,7 @@ async fn control_plane(
             .layer(api.authorize())
             .add_routes(routes)
             .serve_with_incoming_shutdown(
-                supertag_transport::incoming(listener, tunnel),
+                supertag_transport::incoming(listener, tunnel, forwards),
                 shutdown.clone().cancelled_owned(),
             )
             .await
@@ -1848,7 +1856,7 @@ async fn gateway(
     let grpc = async {
         let result = router
             .serve_with_incoming_shutdown(
-                supertag_transport::incoming(listener, tunnel),
+                supertag_transport::incoming(listener, tunnel, Vec::new()),
                 shutdown.clone().cancelled_owned(),
             )
             .await;
