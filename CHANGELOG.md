@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.26] - 2026-12-04
+
 ### Fixed
 
 - A deployment whose `gateway.flags` set `--websocket-listen`, as the 0.3.24 docs had it, no longer
@@ -2237,7 +2239,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.25...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.26...HEAD
+[0.3.26]: https://github.com/atemaguer/supertag/compare/v0.3.25...v0.3.26
 [0.3.25]: https://github.com/atemaguer/supertag/compare/v0.3.24...v0.3.25
 [0.3.24]: https://github.com/atemaguer/supertag/compare/v0.3.23...v0.3.24
 [0.3.23]: https://github.com/atemaguer/supertag/compare/v0.3.22...v0.3.23
