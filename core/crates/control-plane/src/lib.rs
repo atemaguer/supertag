@@ -1320,6 +1320,85 @@ mod tests {
         );
     }
 
+    /// A new startup credential for `gateway:local` replaces the recorded one, as on a database
+    /// imported from another deployment, and the replaced credential no longer authenticates.
+    /// A name an Auth Key enrolled is never replaced by startup configuration.
+    #[tokio::test]
+    async fn a_changed_startup_credential_replaces_the_seeded_one() {
+        use sha2::{Digest, Sha256};
+        let cp = ControlPlane::open(
+            "sqlite::memory:",
+            "private-key".into(),
+            "operator:local".into(),
+        )
+        .await
+        .unwrap();
+        let before = Sha256::digest(b"the other deployment's gateway");
+        let after = Sha256::digest(b"this deployment's gateway");
+        cp.seed_enrollment(Role::Gateway, "local", &before)
+            .await
+            .unwrap();
+        cp.seed_enrollment(Role::Gateway, "local", &before)
+            .await
+            .unwrap();
+        cp.seed_enrollment(Role::Gateway, "local", &after)
+            .await
+            .unwrap();
+        assert!(
+            cp.store
+                .resolve_credential(&before)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(cp.store.resolve_credential(&after).await.unwrap().is_some());
+
+        let key = Sha256::digest(b"edge gateway key").to_vec();
+        cp.store
+            .create_auth_key(
+                "operator:local",
+                &CreateAuthKeyRequest {
+                    name: "edge".into(),
+                    role: PrincipalRole::Gateway.into(),
+                    operation_id: "edge-key".into(),
+                    key_digest: key.clone(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let enrolled = Sha256::digest(b"edge credential");
+        cp.store
+            .enroll(
+                &key,
+                &EnrollRequest {
+                    role: PrincipalRole::Gateway.into(),
+                    name: "edge".into(),
+                    operation_id: "edge-enroll".into(),
+                    token_digest: enrolled.to_vec(),
+                },
+            )
+            .await
+            .unwrap();
+        let error = cp
+            .seed_enrollment(Role::Gateway, "edge", &Sha256::digest(b"a startup setting"))
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("enrolled with a different credential"),
+            "{error}"
+        );
+        assert!(
+            cp.store
+                .resolve_credential(&enrolled)
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
+
     /// Accounts no Surface Account names admit work on any Tag, and the admin operator's
     /// notifications span every Tag, so only a Gateway whose Auth Key trusts it with every Tag
     /// serves them. A Gateway enrolled without it is refused both.
