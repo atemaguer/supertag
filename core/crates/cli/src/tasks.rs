@@ -195,6 +195,7 @@ pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
                     TaskEventKind::Message => "message",
                     TaskEventKind::Activity => "activity",
                     TaskEventKind::Progress => "progress",
+                    TaskEventKind::ToolDecision => "tool_decision",
                     TaskEventKind::Unspecified => "unspecified",
                 };
                 crate::terminal::print_json(

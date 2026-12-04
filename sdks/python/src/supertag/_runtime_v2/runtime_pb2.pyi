@@ -262,6 +262,7 @@ class TaskEventKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     TASK_EVENT_KIND_MESSAGE: _ClassVar[TaskEventKind]
     TASK_EVENT_KIND_ACTIVITY: _ClassVar[TaskEventKind]
     TASK_EVENT_KIND_PROGRESS: _ClassVar[TaskEventKind]
+    TASK_EVENT_KIND_TOOL_DECISION: _ClassVar[TaskEventKind]
 
 class ExecutionLimitEnforcement(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -508,6 +509,7 @@ TASK_EVENT_KIND_UNSPECIFIED: TaskEventKind
 TASK_EVENT_KIND_MESSAGE: TaskEventKind
 TASK_EVENT_KIND_ACTIVITY: TaskEventKind
 TASK_EVENT_KIND_PROGRESS: TaskEventKind
+TASK_EVENT_KIND_TOOL_DECISION: TaskEventKind
 EXECUTION_LIMIT_ENFORCEMENT_UNSPECIFIED: ExecutionLimitEnforcement
 EXECUTION_LIMIT_ENFORCEMENT_HARNESS_GUARD: ExecutionLimitEnforcement
 EXECUTION_LIMIT_ENFORCEMENT_INTERRUPT_ON_REPORT: ExecutionLimitEnforcement
@@ -3115,6 +3117,20 @@ class AttemptExecutionSelection(_message.Message):
     mcp_servers: _containers.RepeatedCompositeFieldContainer[_mcp_pb2.McpServerCapability]
     task_artifact_inputs: bool
     def __init__(self, selection: _Optional[_Union[ExecutionSelection, _Mapping]] = ..., model_source: _Optional[_Union[ModelSource, str]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., effort_applied: _Optional[bool] = ..., remote_file_workspace: _Optional[bool] = ..., mcp_servers: _Optional[_Iterable[_Union[_mcp_pb2.McpServerCapability, _Mapping]]] = ..., task_artifact_inputs: _Optional[bool] = ...) -> None: ...
+
+class GateAttemptToolRequest(_message.Message):
+    __slots__ = ("operation_id", "action", "tool", "arguments_sha256", "subject")
+    OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    ACTION_FIELD_NUMBER: _ClassVar[int]
+    TOOL_FIELD_NUMBER: _ClassVar[int]
+    ARGUMENTS_SHA256_FIELD_NUMBER: _ClassVar[int]
+    SUBJECT_FIELD_NUMBER: _ClassVar[int]
+    operation_id: str
+    action: str
+    tool: str
+    arguments_sha256: str
+    subject: str
+    def __init__(self, operation_id: _Optional[str] = ..., action: _Optional[str] = ..., tool: _Optional[str] = ..., arguments_sha256: _Optional[str] = ..., subject: _Optional[str] = ...) -> None: ...
 
 class WorkspaceMcpRecord(_message.Message):
     __slots__ = ("digest", "servers")

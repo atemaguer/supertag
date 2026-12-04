@@ -51,6 +51,12 @@ within the pre-1.0 compatibility policy described in
 
 ### Added
 
+- Claude Code asks its Worker before every call of its own tools, root or subagent, and the
+  Worker records each decision as a `tool_decision` event of the Task. A runtime action marked
+  `approvalRequired: true`, such as `commands:execute`, now asks approval on each call, with
+  `once` and `objective` scopes, instead of being left out of the Task; such a Task runs only on
+  Claude Code for now. A refused call returns `denied by SuperTag policy: REASON`. The protocol
+  is 8.5.
 - A Gateway deployed beside the Control Plane on Modal or Cloudflare is reachable at the deployment's URL plus `/gateway`: `supertag control-plane --websocket-forward PATH=ADDRESS` passes that path's tunnel connections, unopened, to the Gateway, which serves with the Control Plane's certificate and, when a client CA is set, requires client certificates. `supertag deploy` prints the Gateway's URL.
 - The operator Inbox shows a `team-halt` item for each halted Team, with when it was halted, until
   `supertag team resume NAME` resumes it.

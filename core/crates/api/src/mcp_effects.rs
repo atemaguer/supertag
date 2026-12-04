@@ -43,6 +43,20 @@ impl attempt_mcp_effects_server::AttemptMcpEffects for Api {
         .await
     }
 
+    async fn gate_tool(
+        &self,
+        request: Request<GateAttemptToolRequest>,
+    ) -> Result<Response<RequestApprovalResponse>, Status> {
+        self.forward_attempt(request, |channel, request| async {
+            attempt_mcp_effects_client::AttemptMcpEffectsClient::new(channel)
+                .max_decoding_message_size(MAX_MESSAGE_BYTES)
+                .max_encoding_message_size(MAX_MESSAGE_BYTES)
+                .gate_tool(request)
+                .await
+        })
+        .await
+    }
+
     async fn record_workspace_mcp(
         &self,
         request: Request<RecordWorkspaceMcpRequest>,

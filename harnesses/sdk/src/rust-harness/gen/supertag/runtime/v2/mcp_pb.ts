@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file supertag/runtime/v2/mcp.proto.
  */
 export const file_supertag_runtime_v2_mcp: GenFile = /*@__PURE__*/
-  fileDesc("Ch1zdXBlcnRhZy9ydW50aW1lL3YyL21jcC5wcm90bxITc3VwZXJ0YWcucnVudGltZS52MiKxAQoTTWNwU2VydmVyQ2FwYWJpbGl0eRIMCgRuYW1lGAEgASgJEhQKDG1hcHBlZF90b29scxgCIAMoCRIdChBwcm92aWRlcl9iaW5kaW5nGAMgASgJSACIAQESQgoRcmVzb3VyY2VfYmluZGluZ3MYBCADKAsyJy5zdXBlcnRhZy5ydW50aW1lLnYyLk1jcFJlc291cmNlQmluZGluZ0ITChFfcHJvdmlkZXJfYmluZGluZyJXChJNY3BSZXNvdXJjZUJpbmRpbmcSDAoEdG9vbBgBIAEoCRIzCgVydWxlcxgCIAMoCzIkLnN1cGVydGFnLnJ1bnRpbWUudjIuTWNwUmVzb3VyY2VSdWxlIqwBCg9NY3BSZXNvdXJjZVJ1bGUSDgoGcHJlZml4GAEgASgJEhEKCXNlcGFyYXRvchgCIAEoCRI9Cgpjb21wb25lbnRzGAMgAygLMikuc3VwZXJ0YWcucnVudGltZS52Mi5NY3BSZXNvdXJjZUNvbXBvbmVudBI3CgR3aGVuGAQgASgLMikuc3VwZXJ0YWcucnVudGltZS52Mi5NY3BSZXNvdXJjZUNvbmRpdGlvbiIpChRNY3BSZXNvdXJjZUNvbXBvbmVudBIRCglhcmd1bWVudHMYASADKAkiOAoUTWNwUmVzb3VyY2VDb25kaXRpb24SEAoIYXJndW1lbnQYASABKAkSDgoGZXF1YWxzGAIgASgJIl4KDkhhcm5lc3NNY3BUb29sEg4KBnNlcnZlchgBIAEoCRIMCgRuYW1lGAIgASgJEhMKC2Rlc2NyaXB0aW9uGAMgASgJEhkKEWlucHV0X3NjaGVtYV9qc29uGAQgASgJIhwKGkxpc3RIYXJuZXNzTWNwVG9vbHNSZXF1ZXN0IlEKG0xpc3RIYXJuZXNzTWNwVG9vbHNSZXNwb25zZRIyCgV0b29scxgBIAMoCzIjLnN1cGVydGFnLnJ1bnRpbWUudjIuSGFybmVzc01jcFRvb2wiZwoZQ2FsbEhhcm5lc3NNY3BUb29sUmVxdWVzdBIOCgZzZXJ2ZXIYASABKAkSDAoEdG9vbBgCIAEoCRIWCg5hcmd1bWVudHNfanNvbhgDIAEoCRIUCgxvcGVyYXRpb25faWQYBCABKAkioQEKGkNhbGxIYXJuZXNzTWNwVG9vbFJlc3BvbnNlEhMKC3Jlc3VsdF9qc29uGAEgASgJEhgKC2FwcHJvdmFsX2lkGAIgASgJSACIAQESRAoOYXBwcm92YWxfc3RhdGUYAyABKA4yLC5zdXBlcnRhZy5ydW50aW1lLnYyLkhhcm5lc3NNY3BBcHByb3ZhbFN0YXRlQg4KDF9hcHByb3ZhbF9pZCq8AQoXSGFybmVzc01jcEFwcHJvdmFsU3RhdGUSKgomSEFSTkVTU19NQ1BfQVBQUk9WQUxfU1RBVEVfVU5TUEVDSUZJRUQQABImCiJIQVJORVNTX01DUF9BUFBST1ZBTF9TVEFURV9QRU5ESU5HEAESJQohSEFSTkVTU19NQ1BfQVBQUk9WQUxfU1RBVEVfREVOSUVEEAISJgoiSEFSTkVTU19NQ1BfQVBQUk9WQUxfU1RBVEVfR1JBTlRFRBADMuABCgpIYXJuZXNzTWNwEmkKBExpc3QSLy5zdXBlcnRhZy5ydW50aW1lLnYyLkxpc3RIYXJuZXNzTWNwVG9vbHNSZXF1ZXN0GjAuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0SGFybmVzc01jcFRvb2xzUmVzcG9uc2USZwoEQ2FsbBIuLnN1cGVydGFnLnJ1bnRpbWUudjIuQ2FsbEhhcm5lc3NNY3BUb29sUmVxdWVzdBovLnN1cGVydGFnLnJ1bnRpbWUudjIuQ2FsbEhhcm5lc3NNY3BUb29sUmVzcG9uc2ViBnByb3RvMw");
+  fileDesc("Ch1zdXBlcnRhZy9ydW50aW1lL3YyL21jcC5wcm90bxITc3VwZXJ0YWcucnVudGltZS52MiKxAQoTTWNwU2VydmVyQ2FwYWJpbGl0eRIMCgRuYW1lGAEgASgJEhQKDG1hcHBlZF90b29scxgCIAMoCRIdChBwcm92aWRlcl9iaW5kaW5nGAMgASgJSACIAQESQgoRcmVzb3VyY2VfYmluZGluZ3MYBCADKAsyJy5zdXBlcnRhZy5ydW50aW1lLnYyLk1jcFJlc291cmNlQmluZGluZ0ITChFfcHJvdmlkZXJfYmluZGluZyJXChJNY3BSZXNvdXJjZUJpbmRpbmcSDAoEdG9vbBgBIAEoCRIzCgVydWxlcxgCIAMoCzIkLnN1cGVydGFnLnJ1bnRpbWUudjIuTWNwUmVzb3VyY2VSdWxlIqwBCg9NY3BSZXNvdXJjZVJ1bGUSDgoGcHJlZml4GAEgASgJEhEKCXNlcGFyYXRvchgCIAEoCRI9Cgpjb21wb25lbnRzGAMgAygLMikuc3VwZXJ0YWcucnVudGltZS52Mi5NY3BSZXNvdXJjZUNvbXBvbmVudBI3CgR3aGVuGAQgASgLMikuc3VwZXJ0YWcucnVudGltZS52Mi5NY3BSZXNvdXJjZUNvbmRpdGlvbiIpChRNY3BSZXNvdXJjZUNvbXBvbmVudBIRCglhcmd1bWVudHMYASADKAkiOAoUTWNwUmVzb3VyY2VDb25kaXRpb24SEAoIYXJndW1lbnQYASABKAkSDgoGZXF1YWxzGAIgASgJIl4KDkhhcm5lc3NNY3BUb29sEg4KBnNlcnZlchgBIAEoCRIMCgRuYW1lGAIgASgJEhMKC2Rlc2NyaXB0aW9uGAMgASgJEhkKEWlucHV0X3NjaGVtYV9qc29uGAQgASgJIhwKGkxpc3RIYXJuZXNzTWNwVG9vbHNSZXF1ZXN0IlEKG0xpc3RIYXJuZXNzTWNwVG9vbHNSZXNwb25zZRIyCgV0b29scxgBIAMoCzIjLnN1cGVydGFnLnJ1bnRpbWUudjIuSGFybmVzc01jcFRvb2wiZwoZQ2FsbEhhcm5lc3NNY3BUb29sUmVxdWVzdBIOCgZzZXJ2ZXIYASABKAkSDAoEdG9vbBgCIAEoCRIWCg5hcmd1bWVudHNfanNvbhgDIAEoCRIUCgxvcGVyYXRpb25faWQYBCABKAkioQEKGkNhbGxIYXJuZXNzTWNwVG9vbFJlc3BvbnNlEhMKC3Jlc3VsdF9qc29uGAEgASgJEhgKC2FwcHJvdmFsX2lkGAIgASgJSACIAQESRAoOYXBwcm92YWxfc3RhdGUYAyABKA4yLC5zdXBlcnRhZy5ydW50aW1lLnYyLkhhcm5lc3NNY3BBcHByb3ZhbFN0YXRlQg4KDF9hcHByb3ZhbF9pZCKLAQoXQ2hlY2tIYXJuZXNzVG9vbFJlcXVlc3QSDAoEdG9vbBgBIAEoCRIOCgZhY3Rpb24YAiABKAkSGAoQYXJndW1lbnRzX3NoYTI1NhgDIAEoCRIPCgdzdWJqZWN0GAQgASgJEhYKDmV2ZW50X3NlcXVlbmNlGAUgASgEEg8KB3JlZnVzYWwYBiABKAkikAEKGENoZWNrSGFybmVzc1Rvb2xSZXNwb25zZRI6CghkZWNpc2lvbhgBIAEoDjIoLnN1cGVydGFnLnJ1bnRpbWUudjIuSGFybmVzc1Rvb2xEZWNpc2lvbhIOCgZyZWFzb24YAiABKAkSGAoLYXBwcm92YWxfaWQYAyABKAlIAIgBAUIOCgxfYXBwcm92YWxfaWQqvAEKF0hhcm5lc3NNY3BBcHByb3ZhbFN0YXRlEioKJkhBUk5FU1NfTUNQX0FQUFJPVkFMX1NUQVRFX1VOU1BFQ0lGSUVEEAASJgoiSEFSTkVTU19NQ1BfQVBQUk9WQUxfU1RBVEVfUEVORElORxABEiUKIUhBUk5FU1NfTUNQX0FQUFJPVkFMX1NUQVRFX0RFTklFRBACEiYKIkhBUk5FU1NfTUNQX0FQUFJPVkFMX1NUQVRFX0dSQU5URUQQAyqgAQoTSGFybmVzc1Rvb2xEZWNpc2lvbhIlCiFIQVJORVNTX1RPT0xfREVDSVNJT05fVU5TUEVDSUZJRUQQABIfChtIQVJORVNTX1RPT0xfREVDSVNJT05fQUxMT1cQARIeChpIQVJORVNTX1RPT0xfREVDSVNJT05fREVOWRACEiEKHUhBUk5FU1NfVE9PTF9ERUNJU0lPTl9QRU5ESU5HEAMyygIKCkhhcm5lc3NNY3ASaQoETGlzdBIvLnN1cGVydGFnLnJ1bnRpbWUudjIuTGlzdEhhcm5lc3NNY3BUb29sc1JlcXVlc3QaMC5zdXBlcnRhZy5ydW50aW1lLnYyLkxpc3RIYXJuZXNzTWNwVG9vbHNSZXNwb25zZRJnCgRDYWxsEi4uc3VwZXJ0YWcucnVudGltZS52Mi5DYWxsSGFybmVzc01jcFRvb2xSZXF1ZXN0Gi8uc3VwZXJ0YWcucnVudGltZS52Mi5DYWxsSGFybmVzc01jcFRvb2xSZXNwb25zZRJoCglDaGVja1Rvb2wSLC5zdXBlcnRhZy5ydW50aW1lLnYyLkNoZWNrSGFybmVzc1Rvb2xSZXF1ZXN0Gi0uc3VwZXJ0YWcucnVudGltZS52Mi5DaGVja0hhcm5lc3NUb29sUmVzcG9uc2ViBnByb3RvMw");
 
 /**
  * @generated from message supertag.runtime.v2.McpServerCapability
@@ -259,6 +259,88 @@ export const CallHarnessMcpToolResponseSchema: GenMessage<CallHarnessMcpToolResp
   messageDesc(file_supertag_runtime_v2_mcp, 9);
 
 /**
+ * @generated from message supertag.runtime.v2.CheckHarnessToolRequest
+ */
+export type CheckHarnessToolRequest = Message<"supertag.runtime.v2.CheckHarnessToolRequest"> & {
+  /**
+   * The harness's own tool name, such as `Bash` or `Write`.
+   *
+   * @generated from field: string tool = 1;
+   */
+  tool: string;
+
+  /**
+   * The runtime action the call uses, such as `commands:execute`.
+   *
+   * @generated from field: string action = 2;
+   */
+  action: string;
+
+  /**
+   * The hex SHA-256 of the call's arguments as the harness received them.
+   *
+   * @generated from field: string arguments_sha256 = 3;
+   */
+  argumentsSha256: string;
+
+  /**
+   * The command line, path, or URL the call names, for the audit record. Redacted again.
+   *
+   * @generated from field: string subject = 4;
+   */
+  subject: string;
+
+  /**
+   * The event sequence the harness reserved for the decision's `TOOL_DECISION` event.
+   *
+   * @generated from field: uint64 event_sequence = 5;
+   */
+  eventSequence: bigint;
+
+  /**
+   * Set when the harness already refused the call itself, such as a path outside the Task's
+   * scope: the reason is recorded and the decision is a denial.
+   *
+   * @generated from field: string refusal = 6;
+   */
+  refusal: string;
+};
+
+/**
+ * Describes the message supertag.runtime.v2.CheckHarnessToolRequest.
+ * Use `create(CheckHarnessToolRequestSchema)` to create a new message.
+ */
+export const CheckHarnessToolRequestSchema: GenMessage<CheckHarnessToolRequest> = /*@__PURE__*/
+  messageDesc(file_supertag_runtime_v2_mcp, 10);
+
+/**
+ * @generated from message supertag.runtime.v2.CheckHarnessToolResponse
+ */
+export type CheckHarnessToolResponse = Message<"supertag.runtime.v2.CheckHarnessToolResponse"> & {
+  /**
+   * @generated from field: supertag.runtime.v2.HarnessToolDecision decision = 1;
+   */
+  decision: HarnessToolDecision;
+
+  /**
+   * @generated from field: string reason = 2;
+   */
+  reason: string;
+
+  /**
+   * @generated from field: optional string approval_id = 3;
+   */
+  approvalId?: string | undefined;
+};
+
+/**
+ * Describes the message supertag.runtime.v2.CheckHarnessToolResponse.
+ * Use `create(CheckHarnessToolResponseSchema)` to create a new message.
+ */
+export const CheckHarnessToolResponseSchema: GenMessage<CheckHarnessToolResponse> = /*@__PURE__*/
+  messageDesc(file_supertag_runtime_v2_mcp, 11);
+
+/**
  * @generated from enum supertag.runtime.v2.HarnessMcpApprovalState
  */
 export enum HarnessMcpApprovalState {
@@ -290,6 +372,39 @@ export const HarnessMcpApprovalStateSchema: GenEnum<HarnessMcpApprovalState> = /
   enumDesc(file_supertag_runtime_v2_mcp, 0);
 
 /**
+ * @generated from enum supertag.runtime.v2.HarnessToolDecision
+ */
+export enum HarnessToolDecision {
+  /**
+   * @generated from enum value: HARNESS_TOOL_DECISION_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: HARNESS_TOOL_DECISION_ALLOW = 1;
+   */
+  ALLOW = 1,
+
+  /**
+   * @generated from enum value: HARNESS_TOOL_DECISION_DENY = 2;
+   */
+  DENY = 2,
+
+  /**
+   * The call needs a person's approval; `approval_id` names the request.
+   *
+   * @generated from enum value: HARNESS_TOOL_DECISION_PENDING = 3;
+   */
+  PENDING = 3,
+}
+
+/**
+ * Describes the enum supertag.runtime.v2.HarnessToolDecision.
+ */
+export const HarnessToolDecisionSchema: GenEnum<HarnessToolDecision> = /*@__PURE__*/
+  enumDesc(file_supertag_runtime_v2_mcp, 1);
+
+/**
  * Execution-local interface. The Worker Host owns the provider session and credentials.
  *
  * @generated from service supertag.runtime.v2.HarnessMcp
@@ -310,6 +425,17 @@ export const HarnessMcp: GenService<{
     methodKind: "unary";
     input: typeof CallHarnessMcpToolRequestSchema;
     output: typeof CallHarnessMcpToolResponseSchema;
+  },
+  /**
+   * Decides one native tool call, such as a shell command or a file write, before the harness
+   * runs it, and records the decision as the Task's `TOOL_DECISION` event.
+   *
+   * @generated from rpc supertag.runtime.v2.HarnessMcp.CheckTool
+   */
+  checkTool: {
+    methodKind: "unary";
+    input: typeof CheckHarnessToolRequestSchema;
+    output: typeof CheckHarnessToolResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_supertag_runtime_v2_mcp, 0);

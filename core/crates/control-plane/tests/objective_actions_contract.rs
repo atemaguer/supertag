@@ -145,8 +145,16 @@ async fn contract(url: String) {
     let original_task = store.get_task(&default.starting_task_id).await.unwrap();
     assert_eq!(
         original_task.allowed_actions,
-        ["files:read", "files:write"],
-        "a semantic approval-gated grant is not unrestricted native authority"
+        ["commands:execute", "files:read", "files:write"],
+        "a native action that requires approval is admitted and checked per call"
+    );
+    assert_eq!(
+        original_task.approval_rules,
+        [ApprovalRule {
+            action: "commands:execute".into(),
+            operator_ids: vec!["alice".into()],
+        }],
+        "each call of the gated action asks its approvers"
     );
     let authority = original_task
         .policy_snapshot
@@ -246,7 +254,10 @@ async fn contract(url: String) {
         default
     );
     let frozen = turn(&store, &default, "after-expansion").await;
-    assert_eq!(frozen.allowed_actions, ["files:read", "files:write"]);
+    assert_eq!(
+        frozen.allowed_actions,
+        ["commands:execute", "files:read", "files:write"]
+    );
     assert!(
         turn(&store, &empty, "empty-after-expansion")
             .await

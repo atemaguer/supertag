@@ -775,7 +775,7 @@ fn scoped_entries(
 /// The Git directories a `gitdir:` pointer at `<workspace>/.git` names: its own Git directory
 /// and, for a linked worktree, the common Git directory. A `.git` directory, or no `.git`,
 /// names none.
-fn pointed_git_directories(workspace: &Path) -> Result<Vec<PathBuf>> {
+pub(crate) fn pointed_git_directories(workspace: &Path) -> Result<Vec<PathBuf>> {
     let marker = match std::fs::read_to_string(workspace.join(".git")) {
         Ok(value) => value,
         Err(error)

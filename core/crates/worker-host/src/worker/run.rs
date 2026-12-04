@@ -759,6 +759,7 @@ impl Worker<'_> {
                     mcp: mcp.clone(),
                     processes: processes.clone(),
                     sandbox_execution_ends,
+                    protocol_minor: assign.protocol_minor,
                     egress_environment: egress
                         .as_ref()
                         .map(|egress| egress.environment.clone())

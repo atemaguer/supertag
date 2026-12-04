@@ -85,6 +85,8 @@ struct Worklet {
     credential: HostToken,
     registration: HostRecord,
     protocol: u32,
+    /// The protocol minor both sides speak: the lower of this host's and the Control Plane's.
+    protocol_minor: u32,
     host: RegisteredHost,
     transfers: checkpoints::Transfers,
     storage: HostStorage,
@@ -379,7 +381,7 @@ pub(crate) async fn run(
     else {
         return Ok(());
     };
-    let headers = HostHeaders::new(registration.generation, protocol);
+    let headers = HostHeaders::new(registration.generation, protocol.major);
     let credential = HostToken::new(token.clone());
     // This host holds every artifact and Workspace delivery it produces; the Control Plane relays
     // none of them.
@@ -526,7 +528,8 @@ pub(crate) async fn run(
         token,
         credential,
         registration,
-        protocol,
+        protocol: protocol.major,
+        protocol_minor: protocol.minor,
         host,
         transfers,
         storage,
@@ -1774,6 +1777,7 @@ async fn run_worker(
         .unwrap_or(u64::MAX),
         registration: Proto(worklet.registration.clone()),
         protocol: worklet.protocol,
+        protocol_minor: worklet.protocol_minor,
         // This incarnation's registration names it; a new incarnation's applies to the Workers
         // started after it registered.
         data_endpoint: registration::data_endpoint(
