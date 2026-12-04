@@ -9,6 +9,12 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Fixed
+
+- A Work Session that followed its branch to a later commit before its first commit continues on
+  the base that commit was made on. Before, its next Task went back to the Session's first base and
+  failed with "approved continuation belongs to another workspace".
+
 ## [0.3.25] - 2026-12-03
 
 ### Added

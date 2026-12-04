@@ -436,8 +436,8 @@ pub(crate) fn encode_base_ref(workspace: Option<&WorkspaceSpec>) -> Option<&str>
         .map(|spec| spec.base_ref.as_str())
 }
 
-/// A Task of a Tag that follows a branch keeps the commit an earlier Task of its Session resolved
-/// for the same Workspace and branch, so a Session never moves to a newer commit.
+/// A Task of a Tag that follows a branch, in a Session that delivered a commit, works on the base
+/// that delivery was made on, so the Session continues its own work and never moves under it.
 pub(crate) async fn bind_session_ref_in(
     tx: &mut Transaction<'_, Any>,
     (tag_id, session_id): (&str, &str),
@@ -461,31 +461,16 @@ pub(crate) async fn bind_session_ref_in(
     .bind(session_id)
     .fetch_optional(&mut **tx)
     .await?;
-    let delivered = match head {
-        Some(bytes) => {
-            let head = decode_delivery(bytes)?;
-            head.head_commit != head.base_commit
-        }
-        None => false,
+    // A Session that delivered a commit continues from that delivery, so its next Task works on
+    // the base that delivery was made on. That is not always the Session's first base: before its
+    // first commit the Session followed the branch, so the delivery may sit on a later commit.
+    let Some(head) = head.map(decode_delivery).transpose()? else {
+        return Ok(());
     };
-    if !delivered {
+    if head.head_commit == head.base_commit || head.workspace_id != spec.workspace_id {
         return Ok(());
     }
-    let resolved: Option<String> = sqlx::query_scalar(
-        "SELECT workspace_base_commit FROM supertag_v2_tasks
-         WHERE tag_id=$1 AND session_id=$2 AND workspace_id=$3 AND workspace_base_ref=$4
-           AND workspace_base_commit<>''
-         ORDER BY accepted_order LIMIT 1",
-    )
-    .bind(tag_id)
-    .bind(session_id)
-    .bind(&spec.workspace_id)
-    .bind(&spec.base_ref)
-    .fetch_optional(&mut **tx)
-    .await?;
-    if let Some(resolved) = resolved {
-        spec.base_commit = resolved;
-    }
+    spec.base_commit = head.base_commit;
     Ok(())
 }
 

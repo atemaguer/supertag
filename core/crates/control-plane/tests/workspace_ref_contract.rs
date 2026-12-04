@@ -308,10 +308,107 @@ async fn empty_delivery_follows_the_branch(url: &str) {
     store.close().await;
 }
 
+/// Finishes `attempt` with a delivery from `base` to `head`; `head == base` changes nothing.
+async fn deliver(
+    store: &Store,
+    host: &HostAuthority,
+    attempt: &InspectAttemptRequest,
+    base: &str,
+    head: &str,
+) {
+    let blob = |bytes: &[u8]| BlobReference {
+        sha256: format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(bytes)),
+        byte_length: bytes.len() as u64,
+    };
+    let committed = head != base;
+    let reference = WorkspaceDeliveryReference {
+        workspace_id: REPOSITORY.into(),
+        delivery_id: format!(
+            "{:x}",
+            <sha2::Sha256 as sha2::Digest>::digest(
+                serde_json::to_vec(&(&attempt.task_id, &attempt.attempt_id)).unwrap()
+            )
+        ),
+        base_commit: base.into(),
+        start_commit: base.into(),
+        head_commit: head.into(),
+        committed,
+        changed_files: u64::from(committed),
+        patch: Some(blob(if committed { b"patch" } else { b"" })),
+        bundle: Some(blob(b"fixture bundle")),
+    };
+    let request = WorkspaceDeliveryRequest {
+        attempt: Some(attempt.clone()),
+        delivery: Some(reference.clone()),
+    };
+    store
+        .reserve_workspace_delivery(host, &request)
+        .await
+        .unwrap();
+    store
+        .commit_workspace_delivery(host, &request)
+        .await
+        .unwrap();
+    store
+        .finish_task(
+            host,
+            &FinishTaskRequest {
+                task_id: attempt.task_id.clone(),
+                attempt_id: attempt.attempt_id.clone(),
+                lease_token: attempt.lease_token.clone(),
+                result: "Done".into(),
+                succeeded: true,
+                workspace_delivery: Some(reference),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+}
+
+/// A Session that followed the branch to a later commit before its first commit continues from
+/// that commit on the base it was made on, not on the commit the Session first resolved. Pinning
+/// it to its first base left every later Task unable to continue ("approved continuation belongs
+/// to another workspace"), as the dogfood's lead Session found.
+async fn delivered_session_keeps_its_delivery_base(url: &str) {
+    let store = Store::open(url).await.unwrap();
+    let host = support::register_host(&store, "primary").await;
+    put(&store, following("main")).await.unwrap();
+    let first = submit(&store, "delta").await.unwrap();
+    let attempt = start(&store, &host, &first.task_id).await;
+    store
+        .resolve_workspace_ref(&host, &resolve(&attempt, FIRST))
+        .await
+        .unwrap();
+    deliver(&store, &host, &attempt, FIRST, FIRST).await;
+    // Nothing delivered yet: the next Task follows the branch to where it moved, and commits there.
+    let second = submit(&store, "delta").await.unwrap();
+    let attempt = start(&store, &host, &second.task_id).await;
+    store
+        .resolve_workspace_ref(&host, &resolve(&attempt, MOVED))
+        .await
+        .unwrap();
+    let commit = "3333333333333333333333333333333333333333";
+    deliver(&store, &host, &attempt, MOVED, commit).await;
+    // The third continues that commit, on its base.
+    let third = submit(&store, "delta").await.unwrap();
+    assert_eq!(base(&third), MOVED);
+    let attempt = start(&store, &host, &third.task_id).await;
+    let continuation = store
+        .get_workspace_continuation(&host, &attempt)
+        .await
+        .unwrap()
+        .expect("a continuation");
+    assert_eq!(continuation.base_commit, MOVED);
+    assert_eq!(continuation.head_commit, commit);
+    store.close().await;
+}
+
 #[tokio::test]
 async fn sqlite_workspace_ref_contract() {
     exercise("sqlite::memory:").await;
     empty_delivery_follows_the_branch("sqlite::memory:").await;
+    delivered_session_keeps_its_delivery_base("sqlite::memory:").await;
 }
 
 #[tokio::test]
@@ -331,7 +428,11 @@ async fn postgres_workspace_ref_contract() {
     let local = tokio::task::LocalSet::new();
     let result = local
         .run_until(async move {
-            tokio::task::spawn_local(async move { exercise(url.as_str()).await }).await
+            tokio::task::spawn_local(async move {
+                exercise(url.as_str()).await;
+                delivered_session_keeps_its_delivery_base(url.as_str()).await;
+            })
+            .await
         })
         .await;
     admin
