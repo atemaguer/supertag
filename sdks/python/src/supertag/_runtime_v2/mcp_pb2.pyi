@@ -13,10 +13,21 @@ class HarnessMcpApprovalState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper)
     HARNESS_MCP_APPROVAL_STATE_PENDING: _ClassVar[HarnessMcpApprovalState]
     HARNESS_MCP_APPROVAL_STATE_DENIED: _ClassVar[HarnessMcpApprovalState]
     HARNESS_MCP_APPROVAL_STATE_GRANTED: _ClassVar[HarnessMcpApprovalState]
+
+class HarnessToolDecision(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    HARNESS_TOOL_DECISION_UNSPECIFIED: _ClassVar[HarnessToolDecision]
+    HARNESS_TOOL_DECISION_ALLOW: _ClassVar[HarnessToolDecision]
+    HARNESS_TOOL_DECISION_DENY: _ClassVar[HarnessToolDecision]
+    HARNESS_TOOL_DECISION_PENDING: _ClassVar[HarnessToolDecision]
 HARNESS_MCP_APPROVAL_STATE_UNSPECIFIED: HarnessMcpApprovalState
 HARNESS_MCP_APPROVAL_STATE_PENDING: HarnessMcpApprovalState
 HARNESS_MCP_APPROVAL_STATE_DENIED: HarnessMcpApprovalState
 HARNESS_MCP_APPROVAL_STATE_GRANTED: HarnessMcpApprovalState
+HARNESS_TOOL_DECISION_UNSPECIFIED: HarnessToolDecision
+HARNESS_TOOL_DECISION_ALLOW: HarnessToolDecision
+HARNESS_TOOL_DECISION_DENY: HarnessToolDecision
+HARNESS_TOOL_DECISION_PENDING: HarnessToolDecision
 
 class McpServerCapability(_message.Message):
     __slots__ = ("name", "mapped_tools", "provider_binding", "resource_bindings")
@@ -107,3 +118,29 @@ class CallHarnessMcpToolResponse(_message.Message):
     approval_id: str
     approval_state: HarnessMcpApprovalState
     def __init__(self, result_json: _Optional[str] = ..., approval_id: _Optional[str] = ..., approval_state: _Optional[_Union[HarnessMcpApprovalState, str]] = ...) -> None: ...
+
+class CheckHarnessToolRequest(_message.Message):
+    __slots__ = ("tool", "action", "arguments_sha256", "subject", "event_sequence", "refusal")
+    TOOL_FIELD_NUMBER: _ClassVar[int]
+    ACTION_FIELD_NUMBER: _ClassVar[int]
+    ARGUMENTS_SHA256_FIELD_NUMBER: _ClassVar[int]
+    SUBJECT_FIELD_NUMBER: _ClassVar[int]
+    EVENT_SEQUENCE_FIELD_NUMBER: _ClassVar[int]
+    REFUSAL_FIELD_NUMBER: _ClassVar[int]
+    tool: str
+    action: str
+    arguments_sha256: str
+    subject: str
+    event_sequence: int
+    refusal: str
+    def __init__(self, tool: _Optional[str] = ..., action: _Optional[str] = ..., arguments_sha256: _Optional[str] = ..., subject: _Optional[str] = ..., event_sequence: _Optional[int] = ..., refusal: _Optional[str] = ...) -> None: ...
+
+class CheckHarnessToolResponse(_message.Message):
+    __slots__ = ("decision", "reason", "approval_id")
+    DECISION_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    APPROVAL_ID_FIELD_NUMBER: _ClassVar[int]
+    decision: HarnessToolDecision
+    reason: str
+    approval_id: str
+    def __init__(self, decision: _Optional[_Union[HarnessToolDecision, str]] = ..., reason: _Optional[str] = ..., approval_id: _Optional[str] = ...) -> None: ...

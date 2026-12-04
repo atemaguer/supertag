@@ -39,6 +39,7 @@ import {
   type HarnessCompleteRequest,
   type HarnessContinueWorkSessionRequest,
   HarnessMailbox,
+  HarnessMcp,
   type HarnessPostWorkstreamRequest,
   HarnessQuestions,
   type HarnessReadMailboxRequest,
@@ -46,6 +47,7 @@ import {
   type HarnessReadWorkstreamRequest,
   type HarnessSendTagMessageRequest,
   type HarnessStartWorkSessionRequest,
+  HarnessToolDecision,
   type HarnessUsageRequest,
   HarnessWorkSessions,
   HarnessWorkspace,
@@ -273,6 +275,16 @@ async function invoke({
             if (lostComplete && completions.length === 1)
               throw new ConnectError("reply lost", Code.Unavailable);
             return {};
+          },
+        });
+        // The Worker's per-call check: it allows what the hook allowed, as an unrestricted
+        // snapshot would, and records the hook's refusals.
+        router.service(HarnessMcp, {
+          checkTool(request, context) {
+            expect(context.requestHeader.get("authorization")).toBe(`Bearer ${token}`);
+            return request.refusal
+              ? { decision: HarnessToolDecision.DENY, reason: request.refusal }
+              : { decision: HarnessToolDecision.ALLOW };
           },
         });
         router.service(HarnessWorkspace, {

@@ -348,10 +348,13 @@ async fn execute(
         let extra: Vec<&std::path::Path> = std::iter::once(sign_in.as_path())
             .chain(host_state.as_deref())
             .collect();
-        // The checkout, its read-write copies, and the Codex home stay readable; the sign-in
-        // inside that home does not.
+        // The checkout, the Git directories a linked worktree points to, its read-write copies,
+        // and the Codex home stay readable; the sign-in inside that home does not. A worktree's
+        // common Git directory often sits in the host's state directory too.
+        let git_directories = config::pointed_git_directories(&workspace)?;
         let kept: Vec<&std::path::Path> = [workspace.as_path(), authentication.home()]
             .into_iter()
+            .chain(git_directories.iter().map(PathBuf::as_path))
             .chain(policy.writable_roots.iter().map(PathBuf::as_path))
             .collect();
         policy.denied = config::denied_paths(&config::user_home()?, &extra, &kept);

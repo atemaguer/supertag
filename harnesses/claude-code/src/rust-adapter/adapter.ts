@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { lstat, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
@@ -19,6 +20,7 @@ import {
   FileScopeRules,
   fileScopeOf,
   fileScopeRefusal,
+  HarnessToolDecision,
   harnessClient,
   LiveInputReceipt,
   memoryContext,
@@ -79,6 +81,81 @@ const ACTIONS: Readonly<Record<string, readonly string[]>> = {
   // Offers the `schedule` coordination tools, not a native tool.
   "schedule:create": [],
 };
+
+/** The runtime action each native tool uses. SuperTag checks every call of these tools. */
+const NATIVE_TOOL_ACTIONS: Readonly<Record<string, string>> = {
+  Bash: "commands:execute",
+  Read: "files:read",
+  Glob: "files:read",
+  Grep: "files:read",
+  Write: "files:write",
+  Edit: "files:write",
+  WebFetch: "web:fetch",
+  WebSearch: "web:search",
+};
+
+/** One native tool call, as the PreToolUse hook saw it. */
+export interface NativeToolCall {
+  readonly tool: string;
+  readonly action: string;
+  readonly input: unknown;
+  /** Why the hook already refused the call, which the Worker records as its decision. */
+  readonly refusal?: string;
+}
+
+/** Asks the Worker about one native tool call: `undefined` allows it, a string is the refusal. */
+export type ToolCheck = (call: NativeToolCall) => Promise<string | undefined>;
+
+/** The command line, path, or URL a native call names, for its audit record. */
+function toolSubject(tool: string, input: unknown): string {
+  const record =
+    input !== null && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  const value =
+    tool === "Bash"
+      ? record["command"]
+      : tool === "WebFetch"
+        ? record["url"]
+        : tool === "WebSearch"
+          ? record["query"]
+          : (record["file_path"] ?? record["path"] ?? record["pattern"]);
+  return typeof value === "string" ? value : "";
+}
+
+/**
+ * The Worker's per-call check (`HarnessMcp.CheckTool`). `sequenced` reserves the next event
+ * sequence in publishing order, since the Worker records each decision as the Task's event at
+ * it. A check that can't complete leaves that sequence unknown, so `failed` stops the Attempt.
+ */
+export function nativeToolCheck(
+  mcp: Pick<ReturnType<typeof harnessClient>["mcp"], "checkTool">,
+  sequenced: <T>(work: (sequence: bigint) => Promise<T>) => Promise<T>,
+  secrets: readonly string[],
+  failed: (error: unknown) => void = () => {},
+): ToolCheck {
+  return async ({ tool, action, input, refusal }) => {
+    const subject = redact(toolSubject(tool, input), secrets).replaceAll("\0", "");
+    const argumentsSha256 = createHash("sha256")
+      .update(JSON.stringify(input ?? {}))
+      .digest("hex");
+    try {
+      const response = await sequenced((eventSequence) =>
+        receipt(() =>
+          mcp.checkTool(
+            { tool, action, argumentsSha256, subject, eventSequence, refusal: refusal ?? "" },
+            { timeoutMs: 10_000 },
+          ),
+        ),
+      );
+      if (response.decision === HarnessToolDecision.ALLOW) return undefined;
+      if (response.decision === HarnessToolDecision.PENDING)
+        return `denied by SuperTag policy: ${response.reason}. The call was not made. Finish this turn with a brief reply and wait for the decision.`;
+      return `denied by SuperTag policy: ${response.reason || "the call is not allowed"}`;
+    } catch (error) {
+      failed(error);
+      return "denied by SuperTag policy: the Worker could not check the call";
+    }
+  };
+}
 
 export class UnsupportedPermissionError extends Error {}
 class SafeAdapterFailure extends Error {}
@@ -490,6 +567,7 @@ export function permissionHook(
   mcpToolServers: ReadonlyMap<string, string> = new Map(),
   mounts: MountRoots = { read: [], write: [] },
   scope: HookScope = NO_SCOPE,
+  check?: ToolCheck,
 ): HookCallback {
   return async (hook) => {
     if (hook.hook_event_name !== "PreToolUse") return {};
@@ -571,17 +649,30 @@ export function permissionHook(
           allowed = false;
       }
     }
+    let refusal = allowed
+      ? undefined
+      : reason
+        ? hook.tool_name === "WebFetch"
+          ? `The URL is ${reason}`
+          : `The path is ${reason}`
+        : "Outside the accepted Task permissions or allowed paths";
+    // Every native call, root or subagent, goes to the Worker's check, which records its
+    // decision; one the hook refused is recorded with the hook's reason.
+    const action = NATIVE_TOOL_ACTIONS[hook.tool_name];
+    if (check && action) {
+      const denied = await check({
+        tool: hook.tool_name,
+        action,
+        input: hook.tool_input,
+        ...(refusal ? { refusal } : {}),
+      });
+      if (allowed && denied) refusal = denied;
+    }
     return {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
-        permissionDecision: allowed ? "allow" : "deny",
-        permissionDecisionReason: allowed
-          ? "Accepted Task permission"
-          : reason
-            ? hook.tool_name === "WebFetch"
-              ? `The URL is ${reason}`
-              : `The path is ${reason}`
-            : "Outside the accepted Task permissions or allowed paths",
+        permissionDecision: refusal ? "deny" : "allow",
+        permissionDecisionReason: refusal ?? "Accepted Task permission",
       },
     };
   };
@@ -668,6 +759,14 @@ export async function runAdapter(
   let nativeSessionId: string | undefined;
   let mirrorFailed = false;
   let eventSequence = 0n;
+  // Events, and the tool checks whose decisions the Worker records as events, take their
+  // sequences in this one order: the Control Plane refuses a gap.
+  let eventOrder: Promise<unknown> = Promise.resolve();
+  const sequenced = <T>(work: (sequence: bigint) => Promise<T>): Promise<T> => {
+    const next = eventOrder.then(() => work(++eventSequence));
+    eventOrder = next.catch(() => {});
+    return next;
+  };
   // How many text blocks of the message Claude is writing have streamed.
   const streamed = { blocks: 0 };
   const progressItems = new Map<string, ClaudeProgressItem>();
@@ -942,6 +1041,10 @@ export async function runAdapter(
                 toolServers,
                 mounts,
                 scope,
+                nativeToolCheck(harness.mcp, sequenced, secrets, (error) => {
+                  backgroundError ??= error;
+                  controller.abort(error);
+                }),
               ),
             ],
           },
@@ -1126,9 +1229,10 @@ export async function runAdapter(
           },
         });
         if (Buffer.byteLength(event) > 16000) continue;
-        const sequence = ++eventSequence;
-        await receipt(() =>
-          client.publish({ sequence, text: event, kind: TaskEventKind.PROGRESS }, options()),
+        await sequenced((sequence) =>
+          receipt(() =>
+            client.publish({ sequence, text: event, kind: TaskEventKind.PROGRESS }, options()),
+          ),
         );
       }
       if (message.type === "stream_event") {
@@ -1152,9 +1256,10 @@ export async function runAdapter(
         const safe = redact(text, secrets).replaceAll("\0", "");
         if (safe.trim())
           for (const chunk of utf8Chunks(safe, 16000)) {
-            const sequence = ++eventSequence;
-            await receipt(() =>
-              client.publish({ sequence, text: chunk, kind: TaskEventKind.MESSAGE }, options()),
+            await sequenced((sequence) =>
+              receipt(() =>
+                client.publish({ sequence, text: chunk, kind: TaskEventKind.MESSAGE }, options()),
+              ),
             );
           }
         // Then one activity line per tool call it starts, from the call's input only.
@@ -1164,9 +1269,10 @@ export async function runAdapter(
             redact(text, secrets).replaceAll("\0", ""),
           );
           if (!line) continue;
-          const sequence = ++eventSequence;
-          await receipt(() =>
-            client.publish({ sequence, text: line, kind: TaskEventKind.ACTIVITY }, options()),
+          await sequenced((sequence) =>
+            receipt(() =>
+              client.publish({ sequence, text: line, kind: TaskEventKind.ACTIVITY }, options()),
+            ),
           );
         }
       }

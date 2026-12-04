@@ -265,6 +265,8 @@ mod tests {
             secrets: std::sync::Arc::default(),
             text: Default::default(),
             memory_watch: None,
+            protocol_minor: 0,
+            tool_authority: Default::default(),
         }
     }
 
