@@ -8,6 +8,7 @@ import {
   ArtifactVolumes,
 } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/artifact_pb.js";
 import { Memories } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/memories_pb.js";
+import { Metrics } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/metrics_pb.js";
 import {
   ProtocolNegotiation,
   ServiceRole,
@@ -32,6 +33,7 @@ import {
   WorkSessions,
 } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/runtime_pb.js";
 import { Schedules } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/schedules_pb.js";
+import { Spend } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/spend_pb.js";
 import { WorkspaceLandings } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/workspace_landings_pb.js";
 import {
   WorkspaceCredentials,
@@ -589,6 +591,8 @@ export function createGatewayClient(options: GatewayClientOptions) {
     networkLogs: createClient(NetworkLogs, transport),
     schedules: createClient(Schedules, transport),
     taskFiles: createClient(TaskFiles, transport),
+    spend: createClient(Spend, transport),
+    metrics: createClient(Metrics, transport),
     /**
      * Negotiates the protocol version now, without credentials, and returns it. Calls negotiate
      * on their own; this tells whether the Gateway is reachable and compatible before any is
