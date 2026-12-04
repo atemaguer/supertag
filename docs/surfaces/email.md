@@ -56,7 +56,8 @@ lets one of its users send as another, SuperTag cannot tell.
 Automatic mail that does not mark itself in one of the ways above is not detected. The hourly
 limits bound it. An autoresponder that answers inside the thread gets 10 answers an hour. One
 that starts a new thread with each answer gets 30 an hour, the limit for one sender. All senders
-together get 300 an hour.
+together get 300 an hour. Mail over a limit is ignored, not kept for later, so with a whole-domain
+entry one sender writing from many addresses can use up the mailbox's hour for everyone.
 
 ## What the Tag reads and sends
 
