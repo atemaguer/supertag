@@ -137,20 +137,33 @@ Worker Host connects.
 
 ## 5. Connect a Worker Host
 
-Create an **Auth Key** (a one-time enrollment secret) for the host, then enroll and run it on the
-machine that owns the **harness** (the coding agent that does the work, such as Codex):
+Create an **Auth Key** (a one-time enrollment secret) for the host:
 
 ```sh
 supertag auth-key create build-1 --role host --tag engineering \
   --gateway wss://supertag.YOUR-SUBDOMAIN.workers.dev
-# Save the printed key as build-1.key (mode 0600) on the Worker Host, then, with the same
-# SUPERTAG_SERVER_CA_FILE (and, if the Control Plane requires client certificates, the host's own
-# SUPERTAG_CLIENT_CERT_FILE and SUPERTAG_CLIENT_KEY_FILE):
-supertag host enroll build-1 --control-plane wss://supertag.YOUR-SUBDOMAIN.workers.dev \
-  --state-directory ~/.supertag-host --auth-key file:build-1.key
-supertag worklet --control-plane wss://supertag.YOUR-SUBDOMAIN.workers.dev \
-  --state-directory ~/.supertag-host --harness codex
 ```
+
+On the machine that owns the **harness** (the coding agent that does the work, such as Codex),
+save the printed key as `build-1.key` (mode 0600), copy `ca.pem` beside it, and describe the host
+in a `supertag.yaml` there. `control-plane-ca` names the CA the host trusts, so a restarted
+service unit trusts it too:
+
+```yaml
+services:
+  build-1:
+    type: host
+    control-plane: wss://supertag.YOUR-SUBDOMAIN.workers.dev
+    auth-key: build-1-key
+    control-plane-ca: ./ca.pem
+    harnesses: [codex]
+    restart: unless-stopped
+secrets:
+  build-1-key: { file: ./build-1.key }
+```
+
+Then run `supertag up` there. If the Control Plane requires client certificates, export the
+host's own `SUPERTAG_CLIENT_CERT_FILE` and `SUPERTAG_CLIENT_KEY_FILE` first.
 
 Operator commands read the operator token from `SUPERTAG_OPERATOR_TOKEN`. The Worker Host
 connects outbound and needs no inbound port.

@@ -189,23 +189,33 @@ Plane itself reports. `status` fails only when Modal cannot be asked.
 
 ## 3. Connect a Worker Host
 
-Create an **Auth Key** (a one-time enrollment secret) for the host, then enroll and run it on the
-machine that owns the **harness** (the coding agent that does the work, such as Codex):
+Create an **Auth Key** (a one-time enrollment secret) for the host:
 
 ```sh
 supertag auth-key create build-1 --role host --all-tags --gateway supertag
-# Save the printed key as build-1.key (mode 0600) on the Worker Host, copy
-# supertag-deploy-ca.pem there, then:
-export SUPERTAG_SERVER_CA_FILE=$PWD/supertag-deploy-ca.pem
-supertag host enroll build-1 --control-plane wss://WORKSPACE--supertag.modal.run \
-  --state-directory ~/.supertag-build-1 --auth-key file:build-1.key
-supertag worklet --control-plane wss://WORKSPACE--supertag.modal.run \
-  --state-directory ~/.supertag-build-1 --harness codex
 ```
 
-`--all-tags` lets the host run every Tag; name them with `--tag` instead to allow only some. The
-Worker Host connects outbound and needs no inbound port. A state directory of its own keeps this
-host apart from a local setup in `~/.supertag` on the same machine.
+`--all-tags` lets the host run every Tag; name them with `--tag` instead to allow only some.
+
+On the machine that owns the **harness** (the coding agent that does the work, such as Codex),
+save the printed key as `build-1.key` (mode 0600), copy `supertag-deploy-ca.pem` beside it, and
+describe the host in a `supertag.yaml` there. `control-plane-ca` names the CA the host trusts, so
+a restarted service unit trusts it too:
+
+```yaml
+services:
+  build-1:
+    type: host
+    control-plane: wss://WORKSPACE--supertag.modal.run
+    auth-key: build-1-key
+    control-plane-ca: ./supertag-deploy-ca.pem
+    harnesses: [codex]
+    restart: unless-stopped
+secrets:
+  build-1-key: { file: ./build-1.key }
+```
+
+Then run `supertag up` there. The Worker Host connects outbound and needs no inbound port.
 
 ## Check that it worked
 

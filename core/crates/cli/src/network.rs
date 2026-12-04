@@ -70,6 +70,21 @@ pub async fn endpoint(uri: String) -> Result<Target> {
     endpoint_with_timeout(uri, Duration::from_secs(15)).await
 }
 
+/// An endpoint for a configured Worker Host: it trusts `server_ca`, its `control-plane-ca`, when
+/// set, and otherwise `SUPERTAG_SERVER_CA_FILE`, like [`endpoint`]. Client certificates still come
+/// from the environment.
+pub async fn host_endpoint(uri: String, server_ca: Option<PathBuf>) -> Result<Target> {
+    let Some(server_ca) = server_ca else {
+        return endpoint(uri).await;
+    };
+    let files = TlsFiles {
+        server_ca: Some(server_ca),
+        client_cert: std::env::var_os("SUPERTAG_CLIENT_CERT_FILE").map(PathBuf::from),
+        client_key: std::env::var_os("SUPERTAG_CLIENT_KEY_FILE").map(PathBuf::from),
+    };
+    operator_endpoint(uri, Duration::from_secs(15), Some(&files)).await
+}
+
 /// TLS files saved with a Control Plane profile. They replace the TLS environment
 /// variables for that connection.
 #[derive(Clone, Debug, Default)]

@@ -91,6 +91,9 @@ enum Service {
         control_plane: Option<String>,
         #[serde(default, rename = "auth-key")]
         auth_key: Option<String>,
+        /// A PEM file of the CA the Worklet trusts for the Control Plane's certificate.
+        #[serde(default, rename = "control-plane-ca")]
+        control_plane_ca: Option<PathBuf>,
         /// The secret holding an Operator Token for the remote Control Plane: with it, this
         /// machine merges and checks the host's Sessions into its Workspaces' `land` branches.
         #[serde(default, rename = "operator-token")]
@@ -353,6 +356,8 @@ pub struct Host {
     pub name: String,
     pub control_plane: Option<String>,
     pub key: Option<Secret>,
+    /// The CA file the Worklet trusts for the Control Plane, in place of `SUPERTAG_SERVER_CA_FILE`.
+    pub control_plane_ca: Option<PathBuf>,
     /// A remote host's Operator Token, with which this machine lands its Sessions.
     pub operator_token: Option<Secret>,
     /// One entry per configured harness, or the single protocol adapter.
@@ -690,6 +695,7 @@ pub(crate) fn parse(
         let Service::Host {
             control_plane,
             auth_key,
+            control_plane_ca,
             operator_token,
             harnesses,
             adapter,
@@ -1061,7 +1067,11 @@ pub(crate) fn parse(
             selected.push(adapter);
         }
         let skills = skills.map(|p| resolve_path(base, &p)).transpose()?;
+        let control_plane_ca = control_plane_ca
+            .map(|p| resolve_path(base, &p))
+            .transpose()?;
         hosts.push(Host {
+            control_plane_ca,
             // A protocol adapter is the host's one harness, without a limit of its own.
             harness_limits: (0..selected.len())
                 .map(|index| {
@@ -1539,6 +1549,28 @@ impl Secret {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_host_control_plane_ca_resolves_against_the_file() {
+        let ca = |yaml: &str| {
+            let config = parse(
+                format!("services: {{h: {{type: host, adapter: ./a, control-plane: \"https://p.example\"{yaml}}}}}").as_bytes(),
+                Path::new("/trusted"),
+                |_| None,
+            )
+            .unwrap();
+            config.hosts[0].control_plane_ca.clone()
+        };
+        assert_eq!(ca(""), None);
+        assert_eq!(
+            ca(", control-plane-ca: ./tls/ca.pem"),
+            Some(PathBuf::from("/trusted/./tls/ca.pem"))
+        );
+        assert_eq!(
+            ca(", control-plane-ca: /etc/ca.pem"),
+            Some(PathBuf::from("/etc/ca.pem"))
+        );
+    }
 
     #[test]
     fn local_and_remote_named_services_preserve_selection() {

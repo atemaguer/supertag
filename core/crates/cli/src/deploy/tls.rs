@@ -71,7 +71,7 @@ pub(crate) fn issue(names: &[String]) -> Result<Issued> {
         // deploy, which hosts the certificate names and when it ends.
         ca: format!(
             "SuperTag deployment certificate authority. Public: commit it, and give it to every\n\
-             client and Worker Host as SUPERTAG_SERVER_CA_FILE.\n\
+             client as SUPERTAG_SERVER_CA_FILE and every Worker Host as control-plane-ca.\n\
              {HOSTS}{}\n\
              {EXPIRES}{expires}\n\
              {}",

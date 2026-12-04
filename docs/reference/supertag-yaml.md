@@ -105,6 +105,7 @@ services:
     type: host
     control-plane: https://supertag.acme.dev
     auth-key: laptop-key
+    control-plane-ca: ~/acme-ca.pem
     harnesses: [codex]
     workspaces: { app: ~/code/app }
 secrets:
@@ -112,7 +113,8 @@ secrets:
 ```
 
 The first `supertag up` joins with the key and stores the host's own credential. Later runs use
-that credential and ignore the key, so the key file can be deleted.
+that credential and ignore the key, so the key file can be deleted. `control-plane-ca` is needed
+only when the shared Control Plane's certificate comes from a private CA.
 
 ## Commands
 
@@ -166,6 +168,7 @@ echoing secret values.
 | `type` | required | `host` |
 | `control-plane` | the file's `control-plane` service | A shared Control Plane's `https://` or `wss://` URL |
 | `auth-key` | none | A secret name holding a host [Auth Key](resource-model.md#auth-keys). Only with a URL `control-plane`. Without it, `SUPERTAG_AUTH_KEY` |
+| `control-plane-ca` | `SUPERTAG_SERVER_CA_FILE` | A PEM file of the certificate authority that signed the URL `control-plane`'s TLS certificate, for a private CA. When set, it replaces `SUPERTAG_SERVER_CA_FILE` for this host, so a restarted service unit trusts it too. Relative paths resolve from this file |
 | `operator-token` | none | A secret name holding an [Operator Token](resource-model.md#operator-tokens) for the URL `control-plane`. With it, `supertag up` merges, checks, and pushes the host's Sessions as its Workspaces' `land` says, as it does for a host of the file's own Control Plane. A remote host's `land` that merges or pushes needs it |
 | `harnesses` | required, unless `adapter` | Up to five of `codex`, `claude-code`, `cursor`, `opencode`, and `openai-agents` |
 | `adapter`, `adapter-args` | none | An executable that speaks the harness protocol, in place of `harnesses`. See [Write a harness adapter](../guides/harness-adapters.md) |

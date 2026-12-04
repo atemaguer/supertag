@@ -1113,12 +1113,14 @@ fn summary(
             name.clone()
         }
     };
-    let trust = ca
-        .as_ref()
-        .map(|ca| format!("  export SUPERTAG_SERVER_CA_FILE={ca}\n"))
+    // The Worker Host trusts its own copy of the CA, beside its supertag.yaml.
+    let trust = ca_file
+        .and_then(Path::file_name)
+        .map(|file| format!(", control-plane-ca: ./{}", file.display()))
         .unwrap_or_default();
     text.push_str(&format!(
-        "  # Create a one-time Auth Key for a Worker Host that may run every Tag (or name them\n  # with --tag TAG), and save the printed key in a private file (mode 0600):\n  supertag auth-key create HOST --role host --all-tags --gateway {gateway}\n  # On the Worker Host, with the CA certificate copied there:\n{trust}  supertag host enroll HOST --control-plane {url} --state-directory ~/.supertag-HOST --auth-key file:HOST.key\n  supertag worklet --control-plane {url} --state-directory ~/.supertag-HOST --harness codex\n"
+        "  # Create a one-time Auth Key for a Worker Host that may run every Tag (or name them\n  # with --tag TAG), and save the printed key in a private file (mode 0600):\n  supertag auth-key create HOST --role host --all-tags --gateway {gateway}\n  # On the Worker Host{}, add to its supertag.yaml and run supertag up:\n  #   services:\n  #     HOST: {{type: host, control-plane: {url}, auth-key: HOST-key{trust}, harnesses: [codex], restart: unless-stopped}}\n  #   secrets:\n  #     HOST-key: {{file: ./HOST.key}}\n",
+        if ca.is_some() { ", with the CA certificate copied beside its supertag.yaml" } else { "" }
     ));
     text.push_str(&format!(
         "  # Store a collaboration surface, Workspace, or Volume credential, then upload it:\n  export SUPERTAG_CREDENTIAL_FILE={}\n  supertag deploy secret push && supertag deploy\n",

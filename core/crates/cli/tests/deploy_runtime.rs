@@ -809,9 +809,8 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
     );
     assert!(
         report.contains(&format!(
-            "supertag host enroll HOST --control-plane {url} --state-directory ~/.supertag-HOST --auth-key file:HOST.key"
-        )) && report.contains("export SUPERTAG_SERVER_CA_FILE=/")
-            && report.contains("/repository/supertag-deploy-ca.pem\n"),
+            "HOST: {{type: host, control-plane: {url}, auth-key: HOST-key, control-plane-ca: ./supertag-deploy-ca.pem, harnesses: [codex]"
+        )) && report.contains("HOST-key: {file: ./HOST.key}"),
         "{report}"
     );
     // A path with a space, as macOS's configuration directory has, is quoted.

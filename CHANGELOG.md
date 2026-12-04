@@ -9,6 +9,13 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- `control-plane-ca` on a host service in `supertag.yaml` names the CA file the Worker Host trusts
+  for a shared Control Plane, in place of `SUPERTAG_SERVER_CA_FILE`, so a host restarted by its
+  service unit no longer depends on the shell having exported it. `supertag deploy` now prints a
+  host service with it for the next Worker Host.
+
 ## [0.3.28] - 2026-12-04
 
 ### Added

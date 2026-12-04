@@ -72,6 +72,20 @@ const HOST_TLS_ENVIRONMENT: [&str; 3] = [
     "SUPERTAG_CLIENT_CERT_FILE",
     "SUPERTAG_CLIENT_KEY_FILE",
 ];
+/// The TLS variables a host's Worklet starts with: the supervisor's own, except that the host's
+/// `control-plane-ca`, when set, replaces `SUPERTAG_SERVER_CA_FILE`.
+fn host_tls_environment(
+    control_plane_ca: Option<&Path>,
+    variable: impl Fn(&str) -> Option<OsString>,
+) -> Vec<(&'static str, OsString)> {
+    HOST_TLS_ENVIRONMENT
+        .into_iter()
+        .filter_map(|name| match control_plane_ca {
+            Some(ca) if name == "SUPERTAG_SERVER_CA_FILE" => Some((name, ca.into())),
+            _ => variable(name).map(|value| (name, value)),
+        })
+        .collect()
+}
 pub const LOCAL_SERVICE_LIFELINE: &str = "SUPERTAG_LOCAL_SERVICE_LIFELINE";
 
 /// Where each managed process writes its timestamped log, and whether its lines also reach this
@@ -943,11 +957,10 @@ impl ManagedHost {
         for label in &self.definition.labels {
             host.arg("--label").arg(label);
         }
-        host.envs(
-            HOST_TLS_ENVIRONMENT
-                .into_iter()
-                .filter_map(|name| std::env::var_os(name).map(|value| (name, value))),
-        );
+        host.envs(host_tls_environment(
+            self.definition.control_plane_ca.as_deref(),
+            |name| std::env::var_os(name),
+        ));
         // The Worklet presents the host credential, which it reads from the host's enrollment;
         // its Workers never receive it.
         let name = format!("Worklet {}", self.definition.name);
@@ -1406,7 +1419,8 @@ async fn enroll_configured(
     state: &Path,
     local: Option<&Credentials>,
 ) -> Result<()> {
-    let control_plane = crate::network::endpoint(endpoint.into()).await?;
+    let control_plane =
+        crate::network::host_endpoint(endpoint.into(), definition.control_plane_ca.clone()).await?;
     match supertag_worker_host::enroll(
         control_plane.clone(),
         state,
@@ -1697,6 +1711,23 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn a_host_control_plane_ca_replaces_the_server_ca_variable() {
+        let shell = |name: &str| Some(OsString::from(format!("/shell/{name}")));
+        let configured = host_tls_environment(Some(Path::new("/config/ca.pem")), shell);
+        assert!(configured.contains(&("SUPERTAG_SERVER_CA_FILE", "/config/ca.pem".into())));
+        assert!(configured.contains(&(
+            "SUPERTAG_CLIENT_CERT_FILE",
+            "/shell/SUPERTAG_CLIENT_CERT_FILE".into()
+        )));
+        let inherited = host_tls_environment(None, shell);
+        assert!(inherited.contains(&(
+            "SUPERTAG_SERVER_CA_FILE",
+            "/shell/SUPERTAG_SERVER_CA_FILE".into()
+        )));
+        assert!(host_tls_environment(None, |_| None).is_empty());
     }
 
     #[tokio::test]
