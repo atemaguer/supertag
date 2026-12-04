@@ -52,6 +52,8 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- A merge follow-up whose Session already holds the target, or whose merge changes no file, now
+  finishes; before, it failed with "Workspace output no longer matches its receipt".
 - A Worker Host keeps at most eight parked checkouts per slot across all base commits. Each new base
   commit started a workspace state of its own, and the old states' parked checkouts, gigabytes of
   build output each, were never removed.
