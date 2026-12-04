@@ -9,6 +9,15 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- Claude Code asks its Worker before every call of its own tools, root or subagent, and the Worker
+  records each decision as a `tool_decision` event of the Task (`supertag task events TASK`). A
+  call outside the Task's permissions is refused with `denied by SuperTag policy: REASON`; the Tag's
+  own memory stays readable and writable. With `SUPERTAG_NATIVE_TOOL_APPROVALS=on`, a runtime
+  action marked `approvalRequired: true` asks approval on each call instead of being left out of
+  the Task. The protocol is 8.6.
+
 ### Fixed
 
 - An Objective whose owner turn failed gets one more turn that says what failed, to retry or report

@@ -792,21 +792,13 @@ async fn composition(store: &Store) {
         input_artifacts: vec![],
     };
     let task = store.submit_task(OP, &request).await.unwrap();
-    // Claude Code checks each native call, so the gated files:write is admitted and asks.
-    assert_eq!(task.allowed_actions, ["files:write", "workstream:post"]);
+    assert_eq!(task.allowed_actions, ["workstream:post"]);
     assert_eq!(
         task.approval_rules,
-        [
-            // Its Permission Set names no approvers, so any operator decides.
-            ApprovalRule {
-                action: "files:write".into(),
-                operator_ids: vec![]
-            },
-            ApprovalRule {
-                action: "workstream:post".into(),
-                operator_ids: vec!["bob".into()]
-            }
-        ]
+        [ApprovalRule {
+            action: "workstream:post".into(),
+            operator_ids: vec!["bob".into()]
+        }]
     );
     assert_eq!(task.harness_kind, HarnessKind::ClaudeCode as i32);
     let snapshot = task.policy_snapshot.unwrap();

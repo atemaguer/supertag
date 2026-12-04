@@ -43,7 +43,7 @@ use crate::v2::{
 /// The protocol majors this build speaks, oldest first.
 pub const PROTOCOL_VERSIONS: &[u32] = &[8];
 /// This build's minor of its newest major: the additions to `proto/` since that major began.
-pub const PROTOCOL_MINOR: u32 = 5;
+pub const PROTOCOL_MINOR: u32 = 6;
 const NEGOTIATION_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_OFFERED_VERSIONS: usize = 32;
 const MAX_BUILD_VERSION_BYTES: usize = 64;
@@ -963,7 +963,7 @@ mod tests {
 
     #[test]
     fn this_build_names_its_minor_and_a_peer_on_another_major_by_its_major() {
-        assert_eq!(Version::current().to_string(), "8.5");
+        assert_eq!(Version::current().to_string(), "8.6");
         let mismatch = NegotiationError::Mismatch(VersionMismatch::from_refusal(
             ServiceRole::Client,
             ServiceRole::ControlPlane,
@@ -975,7 +975,7 @@ mod tests {
                 .speaking_as("This CLI")
                 .at("http://127.0.0.1:3434/")
                 .to_string(),
-            "This CLI speaks SuperTag protocol 8.5, but the Control Plane at http://127.0.0.1:3434 runs SuperTag 0.9.0 (protocol 9). Upgrade this CLI."
+            "This CLI speaks SuperTag protocol 8.6, but the Control Plane at http://127.0.0.1:3434 runs SuperTag 0.9.0 (protocol 9). Upgrade this CLI."
         );
     }
 

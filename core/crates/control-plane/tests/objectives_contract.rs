@@ -899,7 +899,11 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
         .unwrap()
         .unwrap();
     let retry_task = retry.task.clone().unwrap();
-    assert!(retry_task.prompt.contains("Your last turn failed"), "{}", retry_task.prompt);
+    assert!(
+        retry_task.prompt.contains("Your last turn failed"),
+        "{}",
+        retry_task.prompt
+    );
     let retry_attempt = InspectAttemptRequest {
         task_id: retry_task.task_id.clone(),
         attempt_id: retry.attempt_id.clone(),

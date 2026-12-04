@@ -32,6 +32,9 @@ fn decision(id: &str, operation: &str, scope: ApprovalScope) -> DecideApprovalRe
 }
 
 async fn contract(url: String) {
+    // Approval-gated native actions are on only where the operator turned them on.
+    // SAFETY: this test binary sets it before any Control Plane reads it, and nothing unsets it.
+    unsafe { std::env::set_var("SUPERTAG_NATIVE_TOOL_APPROVALS", "on") };
     let store = Store::open(&url)
         .await
         .unwrap()

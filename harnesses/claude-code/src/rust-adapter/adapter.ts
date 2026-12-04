@@ -605,6 +605,8 @@ export function permissionHook(
       allowed = parsed !== undefined && scope.network.allows("GET", parsed);
       if (!allowed) reason = "outside the Task's network scope";
     }
+    // A call inside the Tag's memory directory is allowed whatever the Task's permissions.
+    let memoryCall = false;
     if (allowed && ["Read", "Write", "Edit", "Glob", "Grep"].includes(hook.tool_name)) {
       const input = hook.tool_input as Record<string, unknown>;
       const path = ["Read", "Write", "Edit"].includes(hook.tool_name)
@@ -613,6 +615,7 @@ export function permissionHook(
       const writes = hook.tool_name === "Write" || hook.tool_name === "Edit";
       const inMemory =
         scope.memory !== undefined && (await withinRoots(cwd, path, [scope.memory.root]));
+      memoryCall = inMemory;
       if (scope.memory?.only.has(hook.tool_name) && !inMemory) allowed = false;
       else if (inMemory) allowed = true;
       else
@@ -658,7 +661,7 @@ export function permissionHook(
         : "Outside the accepted Task permissions or allowed paths";
     // Every native call, root or subagent, goes to the Worker's check, which records its
     // decision; one the hook refused is recorded with the hook's reason.
-    const action = NATIVE_TOOL_ACTIONS[hook.tool_name];
+    const action = memoryCall ? "memory" : NATIVE_TOOL_ACTIONS[hook.tool_name];
     if (check && action) {
       const denied = await check({
         tool: hook.tool_name,

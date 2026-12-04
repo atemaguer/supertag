@@ -75,7 +75,7 @@ const PROTOCOL_HEADER = "x-supertag-protocol";
 /** The SuperTag protocol majors this client speaks. */
 const PROTOCOL_VERSIONS = [8];
 /** This client's minor of its newest major: the additions to the protocol since it began. */
-const PROTOCOL_MINOR = 5;
+const PROTOCOL_MINOR = 6;
 const protocolVersions: readonly number[] = Object.freeze(PROTOCOL_VERSIONS);
 
 export { PROTOCOL_MINOR, protocolVersions as PROTOCOL_VERSIONS };

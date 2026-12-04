@@ -53,6 +53,9 @@ pub(super) fn decide(task: &Task, authority: &ToolAuthority, action: &str) -> Lo
             "the Attempt's authority ended ({reason})"
         )));
     }
+    if action == supertag_protocol::native_tools::MEMORY {
+        return Local::Decided(Decision::Allow);
+    }
     if !supertag_protocol::native_tools::is_action(action) {
         return Local::Decided(Decision::Deny(format!(
             "{action} is not a native tool action"
@@ -300,6 +303,28 @@ mod tests {
         );
         assert!(matches!(
             decide(&task, &ToolAuthority::default(), "mcp:slack/post"),
+            Local::Decided(Decision::Deny(_))
+        ));
+    }
+
+    /// The Tag's own memory is readable and writable whatever the Task's permissions, as the
+    /// harness's hook already allows; the call is still decided, so it is recorded.
+    #[test]
+    fn a_call_in_the_tags_memory_is_allowed_whatever_the_permissions() {
+        let task = task(&[], &[]);
+        assert_eq!(
+            decide(
+                &task,
+                &ToolAuthority::default(),
+                supertag_protocol::native_tools::MEMORY
+            ),
+            Local::Decided(Decision::Allow)
+        );
+        let ended = ToolAuthority {
+            ended: Some("Control Plane ended the Task Attempt".into()),
+        };
+        assert!(matches!(
+            decide(&task, &ended, supertag_protocol::native_tools::MEMORY),
             Local::Decided(Decision::Deny(_))
         ));
     }

@@ -1764,11 +1764,20 @@ fn merge_runtime_requirement(
 /// then requires (see `placement::unsupported_runtime_actions`).
 fn supported_runtime_gate(action: &str, harness: i32) -> bool {
     matches!(action, WORKSTREAM_POST_ACTION | MAILBOX_SEND_ACTION)
-        || (supertag_protocol::native_tools::is_action(action)
+        || (native_tool_approvals()
+            && supertag_protocol::native_tools::is_action(action)
             && (harness == HarnessKind::Unspecified as i32
                 || supertag_protocol::native_tools::checks_calls(
                     HarnessKind::try_from(harness).unwrap_or_default(),
                 )))
+}
+
+/// Whether a native action that requires approval is admitted and asked on each call
+/// (`SUPERTAG_NATIVE_TOOL_APPROVALS=on`). Off, such an action stays out of the Task, as before
+/// per-call checks: a Worker Host from before them would run it without asking, and the Control
+/// Plane does not yet know which hosts check each call. Turn it on once every host does.
+fn native_tool_approvals() -> bool {
+    std::env::var("SUPERTAG_NATIVE_TOOL_APPROVALS").is_ok_and(|value| value == "on")
 }
 
 fn project_runtime(

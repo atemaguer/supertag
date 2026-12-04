@@ -84,7 +84,11 @@ async fn contract(url: String) {
     // The owner gets one more turn after a failure; when that fails too, the Session shows it.
     let claim = store.claim_task(&host, "retry").await.unwrap().unwrap();
     let task = claim.task.clone().unwrap();
-    assert!(task.prompt.contains("Your last turn failed"), "{}", task.prompt);
+    assert!(
+        task.prompt.contains("Your last turn failed"),
+        "{}",
+        task.prompt
+    );
     store
         .start_task(
             &host,

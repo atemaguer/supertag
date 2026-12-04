@@ -149,7 +149,7 @@ approvers, and a gated runtime action whose approvers name none is not admitted.
 | --- | --- |
 | MCP server tool (`target: mcp`), including collaboration surface tools | The Worker's policy proxy asks the Control Plane before forwarding each call; see [MCP server tools](#mcp-server-tools) |
 | Posting to a Workstream or sending a Mailbox message (`workstream:post`, `mailbox:send`) | The harness's coordination tool asks the Control Plane before each post or message |
-| A harness's own tools (`commands:execute`, `files:read`, `files:write`, `web:fetch`, `web:search`) | Claude Code asks its Worker before every call; see [Native tool calls](#native-tool-calls). An action that requires approval also asks the Control Plane. Codex, OpenCode, and Cursor don't check each call yet, so a Task with such an action waits for a Claude Code host |
+| A harness's own tools (`commands:execute`, `files:read`, `files:write`, `web:fetch`, `web:search`) | Claude Code asks its Worker before every call; see [Native tool calls](#native-tool-calls). An action that requires approval is left out of the Task, unless the Control Plane runs with `SUPERTAG_NATIVE_TOOL_APPROVALS=on`: then each call asks it, and a Task with such an action waits for a Claude Code host, since Codex, OpenCode, and Cursor don't check each call yet |
 | Other runtime actions, such as `schedule:create` | Only through Task admission. One that requires approval is left out of the Task |
 
 The Worklet fails closed. A gated call without a reachable Control Plane is not forwarded. The
@@ -181,12 +181,17 @@ is still running, without a network round trip:
 
 | Call | Decision |
 | --- | --- |
+| It reads or writes the Tag's own memory directory | Allowed, whatever the Task's permissions: the memory is the Tag's, not the Workspace's |
 | Its action is not in the snapshot | Refused |
 | After a Tag or Team halt, a revocation, or a lost lease ends the Task Attempt | Refused, whatever its action |
-| Its action requires approval | Asks the Control Plane, as an MCP tool call does. Refused when the Control Plane can't be reached |
+| Its action requires approval (only with `SUPERTAG_NATIVE_TOOL_APPROVALS=on`) | Asks the Control Plane, as an MCP tool call does. Refused when the Control Plane can't be reached |
 | Otherwise | Allowed |
 
 A Permission Set change applies to Tasks accepted after it; a running Task keeps its snapshot.
+
+Per-call approval of a harness's own tools is off unless the Control Plane runs with
+`SUPERTAG_NATIVE_TOOL_APPROVALS=on`, because a Worker Host older than protocol 8.6 runs such a
+Task without asking. Turn it on once every Worker Host speaks protocol 8.6 or later.
 
 A refused call reaches the model as the tool's error, `denied by SuperTag policy: REASON`, and
 the turn goes on. A call that needs approval is refused with `approval pending` and the request
