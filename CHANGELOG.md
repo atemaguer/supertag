@@ -9,6 +9,24 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Fixed
+
+- A Task whose ephemeral Worker Host was removed runs again on another host only when its Task
+  Attempt did nothing that running it again could do twice, and within the three-Attempt limit.
+  Otherwise it fails, says why, and appears in the operator inbox. Before, every such Task ran
+  again, even when the removed host might still have been running it with network access.
+- Replies to GitHub, Linear, Lark, and Microsoft Teams are sent again after the surface's rate
+  limit refused them, and once with a fresh credential after the surface refused a cached one.
+  Before, either refusal failed the reply for good. Slack already retried rate limits.
+- A crash while a Tag's memory was being replaced no longer leaves the memory empty on the next
+  turn: the Worker Host puts the last complete revision back.
+- The egress proxy refuses IPv4-compatible, 6to4, Teredo, site-local, benchmarking, and discard
+  IPv6 addresses as private, as it does loopback and private IPv4 addresses.
+- The hosted service image includes `git` and `ssh`, which a hosted Control Plane needs to
+  resolve and land git Workspaces.
+- `supertag deploy` replaces its private files (the operator environment file and TLS keys)
+  atomically, so a failed write no longer destroys the previous file.
+
 ## [0.3.24] - 2026-12-03
 
 ### Changed
