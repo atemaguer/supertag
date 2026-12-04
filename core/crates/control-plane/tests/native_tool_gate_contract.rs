@@ -246,7 +246,6 @@ async fn contract(url: String) {
                     }],
                     ..Default::default()
                 }),
-                ..Default::default()
             },
         )
         .await
