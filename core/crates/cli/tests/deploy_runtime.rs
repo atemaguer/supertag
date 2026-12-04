@@ -809,9 +809,10 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
     );
     assert!(
         report.contains(&format!(
-            "supertag host enroll HOST --control-plane {url} --state-directory ~/.supertag-HOST --auth-key file:HOST.key"
-        )) && report.contains("export SUPERTAG_SERVER_CA_FILE=/")
-            && report.contains("/repository/supertag-deploy-ca.pem\n"),
+            "    HOST:\n      type: host\n      control-plane: {url}\n      auth-key: join\n      control-plane-ca: ./supertag-deploy-ca.pem\n"
+        )) && report.contains("/repository/supertag-deploy-ca.pem copied there as supertag-deploy-ca.pem:\n")
+            && report.contains("\n  supertag up\n")
+            && !report.contains("export SUPERTAG_SERVER_CA_FILE"),
         "{report}"
     );
     // A path with a space, as macOS's configuration directory has, is quoted.
@@ -851,8 +852,8 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
     );
     let (issued, _) = modal.succeed(key).await?;
     let issued: Value = serde_json::from_str(&issued)?;
-    // A Worker Host enrolls as the report says: the Auth Key in a private file, and the public
-    // CA file, as deploy wrote it, in SUPERTAG_SERVER_CA_FILE.
+    // A Worker Host enrolls with the Auth Key in a private file and trusts the public CA file
+    // deploy wrote.
     let key = root.join("build-1.key");
     std::fs::write(&key, issued["auth_key"].as_str().context("Auth Key")?)?;
     std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600))?;

@@ -136,7 +136,7 @@ fn log_failure(previous: &mut HashSet<String>, url: &str, cause: &str) {
         return;
     }
     let hint = if cause.contains("certificate") || cause.contains("UnknownIssuer") {
-        "; export SUPERTAG_SERVER_CA_FILE with the issuing CA and run supertag up again"
+        "; set the host service's control-plane-ca in supertag.yaml to the issuing CA and run supertag up again"
     } else {
         ""
     };

@@ -88,6 +88,23 @@ pub async fn operator_endpoint(
     configured_endpoint(uri, timeout, files, Proxy::from_env()).await
 }
 
+/// A Worker Host's Control Plane endpoint: `server_ca`, its `control-plane-ca`, replaces
+/// `SUPERTAG_SERVER_CA_FILE` when set; the client certificate still comes from the environment.
+pub async fn host_endpoint(uri: String, server_ca: Option<PathBuf>) -> Result<Target> {
+    let files = server_ca.map(|server_ca| TlsFiles {
+        server_ca: Some(server_ca),
+        client_cert: std::env::var_os("SUPERTAG_CLIENT_CERT_FILE").map(PathBuf::from),
+        client_key: std::env::var_os("SUPERTAG_CLIENT_KEY_FILE").map(PathBuf::from),
+    });
+    configured_endpoint(
+        uri,
+        Duration::from_secs(15),
+        files.as_ref(),
+        Proxy::from_env(),
+    )
+    .await
+}
+
 pub async fn endpoint_with_timeout(uri: String, timeout: Duration) -> Result<Target> {
     configured_endpoint(uri, timeout, None, Proxy::from_env()).await
 }
