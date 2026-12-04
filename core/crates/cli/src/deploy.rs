@@ -928,6 +928,7 @@ async fn deploy(
             &report,
             saved.as_deref(),
             token.is_some(),
+            rollout.gateway_flags.is_some(),
         )?
     );
     Ok(())
@@ -1072,10 +1073,20 @@ fn summary(
     report: &str,
     saved: Option<&str>,
     token: bool,
+    gateway: bool,
 ) -> Result<String> {
     let url = &endpoint.url;
     let name = target.name();
-    let mut text = format!("\nDeployed. The Control Plane is at {url}\n{report}");
+    let mut text = format!("\nDeployed. The Control Plane is at {url}\n");
+    // Behind an edge that forwards only HTTP, the Control Plane relays this path to the Gateway.
+    if gateway && target.platform().tunnelled() {
+        text.push_str(&format!(
+            "The Gateway is at {}{}\n",
+            url.trim_end_matches('/'),
+            crate::deployment::GATEWAY_PATH
+        ));
+    }
+    text.push_str(report);
     let ca = ca_file.map(|file| shell_word(&file.display().to_string()));
     if let Some(ca) = &ca {
         text.push_str(&format!(

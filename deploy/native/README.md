@@ -30,9 +30,12 @@ The Gateway runs collaboration surfaces: Slack, GitHub, Linear, Lark, and Micros
 reply delivery, and operator notifications. Deploy it only when you use a surface or notification.
 It runs only the connectors its flags name. Its webhook listeners are loopback only, so put a
 reverse proxy for them in the same container or host; Lark, Slack in Socket Mode, and webhook
-notifications connect outbound and need none. Cloudflare and Modal route no inbound
-traffic to the Gateway, so there it serves only those outbound connectors. Its own gRPC listener
-serves only `supertag test notification`, on loopback inside its container. It holds no operator credential.
+notifications connect outbound and need none. Cloudflare and Modal route no webhooks to the
+Gateway, so there it serves only those outbound connectors, plus clients: the Control Plane
+relays tunnels on `/gateway` to the Gateway's own tunnel listener on `127.0.0.1:3437`
+(`--websocket-forward /gateway=127.0.0.1:3437`), where it serves the Control Plane's certificate.
+Elsewhere its own gRPC listener serves only `supertag test notification`, on loopback inside its
+container. It holds no operator credential.
 
 Every caller authenticates with its own credential, and the Control Plane checks each call
 against one table of roles. The deployment's Gateway is `gateway:local`: setup gives the Control
@@ -290,7 +293,9 @@ to `--listen`, and route the platform's HTTP traffic to that address. The listen
 WebSocket upgrade on any path and serves the upgraded connection as an ordinary gRPC connection,
 so every call works as it does natively. With `--websocket-listen`, the service prints the
 tunnel listener's address on the line after its gRPC address. Native gRPC on `--listen` is
-unchanged.
+unchanged. A Control Plane given `--websocket-forward PATH=ADDRESS` relays upgrades on that one
+path, byte for byte, to another tunnel listener, so a Gateway beside it is reachable through the
+same platform route; the Gateway's TLS runs end to end.
 
 Clients choose the tunnel by URL scheme: give a `wss://HOST[:PORT][/PATH]` URL instead of
 `https://` wherever a Control Plane URL is expected. That covers operator commands,

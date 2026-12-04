@@ -40,6 +40,7 @@ repository. No file passes through the Control Plane.
 | --- | --- |
 | `--listen` | Native gRPC over HTTP/2. With TLS settings it requires TLS; without them it accepts only loopback clients |
 | `--websocket-listen` | The same gRPC carried in a WebSocket, for platforms that forward only HTTP/1.1. Clients use `wss://`, and the Control Plane's own TLS runs inside the tunnel. It also answers `GET /healthz` |
+| `--websocket-forward PATH=ADDRESS` | Relays tunnels on one path of the `--websocket-listen` listener, byte for byte, to another service's tunnel listener, such as `/gateway=127.0.0.1:3437` for a Gateway beside the Control Plane. That service's TLS runs end to end; the Control Plane reads only the request line. Every other path reaches the Control Plane |
 
 Listeners outside loopback require TLS: set `SUPERTAG_TLS_CERT_FILE` and `SUPERTAG_TLS_KEY_FILE`,
 and `SUPERTAG_TLS_CLIENT_CA_FILE` to require client certificates. Clients trust a private

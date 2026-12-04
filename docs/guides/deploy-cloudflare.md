@@ -12,9 +12,10 @@ WebSocket, the **tunnel**, and runs SuperTag's own TLS end to end inside it. Cli
 `wss://` URL. Cloudflare sees only ciphertext.
 
 ```text
-operators, Worker Hosts ── wss:// ──> Worker ──> Durable Object ──> Container, port 8080
-                                                                     Control Plane
-                                                                     Gateway (optional)
+operators, Worker Hosts ── wss://HOST ─────────┐
+clients ────────────────── wss://HOST/gateway ──┴─> Worker ──> Durable Object ──> Container, port 8080
+                                                                                  Control Plane
+                                                                                   └─> Gateway (optional)
                                                                        │
                                                        external PostgreSQL
 ```
@@ -29,9 +30,12 @@ operators, Worker Hosts ── wss:// ──> Worker ──> Durable Object ─�
 | [`Dockerfile`](../../deploy/cloudflare/Dockerfile) | The Container image: the hosted image tagged `supertag-hosted:local` |
 
 Cloudflare gives containers no network to each other, so the Gateway, when on, runs in the same
-container as the Control Plane and reaches it on `https://127.0.0.1:3434`. The Gateway is not
-given the database URL, the operator token, or the Control Plane's TLS settings, and the Control
-Plane is not given the surface settings or surface credentials. Both run as one user in one container, though, so either
+container as the Control Plane and reaches it on `https://127.0.0.1:3434`. Clients reach the
+Gateway at the Worker's URL plus `/gateway`: the Control Plane relays tunnels on that path, unread,
+to the Gateway's own tunnel listener on `127.0.0.1:3437`
+([`--websocket-forward`](../reference/cli.md)), and the Gateway serves the Control Plane's
+certificate, so its TLS also runs end to end. The Gateway is not given the database URL, the
+operator token, or the Control Plane's client CA, and the Control Plane is not given the surface settings or surface credentials. Both run as one user in one container, though, so either
 could read the other's files, including the TLS key: they share one trust boundary. When either
 exits, the container stops, and the next request or cron run starts it again.
 
@@ -153,8 +157,8 @@ connects outbound and needs no inbound port.
 
 ## Collaboration surfaces
 
-The Worker forwards only the Control Plane's tunnel, so the Gateway can serve only connectors that
-connect outbound. Name them in `SUPERTAG_GATEWAY_FLAGS`, separated by spaces; the Worker refuses to
+Clients such as the CLI and the SDKs connect to the Gateway at `wss://HOST/gateway`. The Worker
+forwards only tunnels, so the Gateway can serve only connectors that connect outbound. Name them in `SUPERTAG_GATEWAY_FLAGS`, separated by spaces; the Worker refuses to
 start the Gateway without one.
 
 - **Lark or Feishu**, over its outbound long connection:
@@ -217,8 +221,8 @@ With the Gateway connected to Lark, mention the Tag in the Lark chat and confirm
   CLI uses your CA when you save the Control Plane with `supertag connect --server-ca-file`;
   the desktop app trusts only the system roots, so it cannot connect to a
   certificate from your own CA.
-- The Worker forwards no webhook routes, so the Gateway here serves Lark, Slack Socket Mode, and
-  webhook notifications only. GitHub, Linear, Microsoft Teams, and Slack HTTP events need a
+- The Worker forwards no webhook routes, so the Gateway here serves clients on `/gateway` and the
+  Lark, Slack Socket Mode, and webhook notification connectors only. GitHub, Linear, Microsoft Teams, and Slack HTTP events need a
   Gateway on another host.
 - `wrangler dev` runs this Worker locally only where Docker supports Wrangler's egress proxy
   container.

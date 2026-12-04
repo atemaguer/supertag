@@ -45,7 +45,7 @@ use tower_service::Service;
 use url::Url;
 
 pub use proxy::Proxy;
-pub use websocket::{HEALTH_PATH, Replayed, WebSocketIo};
+pub use websocket::{Forward, HEALTH_PATH, Replayed, WebSocketIo};
 
 /// How often each end of a tunnel pings the other. Platform proxies close idle
 /// connections (about 100 seconds on Cloudflare), and a
@@ -536,11 +536,16 @@ impl tokio::io::AsyncWrite for Connection {
 
 /// The connections a gRPC server accepts: every native connection on `native`, plus
 /// every completed WebSocket upgrade on `tunnel` when one is configured. Pass it to
-/// tonic's `serve_with_incoming*`; the server's TLS then runs inside each tunnel.
-pub fn incoming(native: TcpListener, tunnel: Option<TcpListener>) -> Incoming {
+/// tonic's `serve_with_incoming*`; the server's TLS then runs inside each tunnel. Requests on
+/// the tunnel listener for `forward`'s path are relayed to its address instead of served.
+pub fn incoming(
+    native: TcpListener,
+    tunnel: Option<TcpListener>,
+    forward: Option<Forward>,
+) -> Incoming {
     Incoming {
         native: TcpListenerStream::new(native),
-        tunnel: tunnel.map(|listener| websocket::Upgrades::spawn(listener, PING_INTERVAL)),
+        tunnel: tunnel.map(|listener| websocket::Upgrades::spawn(listener, PING_INTERVAL, forward)),
         prefer_tunnel: false,
     }
 }

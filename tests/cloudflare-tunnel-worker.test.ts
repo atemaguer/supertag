@@ -29,6 +29,15 @@ describe("Cloudflare tunnel Worker", () => {
     expect(out.headers.get("Sec-WebSocket-Key")).toBe("dGhlIHNhbXBsZSBub25jZQ==");
   });
 
+  it("forwards the Gateway's /gateway tunnel to the container, which relays it", () => {
+    const request = new Request("https://supertag.example.workers.dev/gateway", {
+      headers: { Upgrade: "websocket", Connection: "Upgrade" },
+    });
+    const forwarded = forwardable(request);
+    expect(forwarded).toBeInstanceOf(Request);
+    expect(new URL((forwarded as Request).url).pathname).toBe("/gateway");
+  });
+
   it("removes a client's container port selection", () => {
     const forwarded = forwardable(
       new Request("https://supertag.example.workers.dev/", {

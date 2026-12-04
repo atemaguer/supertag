@@ -406,6 +406,12 @@ enum Command {
         /// is reported after the gRPC address.
         #[arg(long)]
         websocket_listen: Option<SocketAddr>,
+        /// Relay WebSocket upgrades for PATH on the --websocket-listen listener, byte for byte,
+        /// to ADDRESS: another service's tunnel listener, such as a Gateway's beside this one
+        /// (/gateway=127.0.0.1:3437). That service's TLS runs end to end; this one reads only
+        /// the request line. Every other path reaches this service.
+        #[arg(long, value_name = "PATH=ADDRESS", requires = "websocket_listen")]
+        websocket_forward: Option<supertag_transport::Forward>,
         /// Private directory of git delivery, which reads remote Workspaces and opens review
         /// pull requests: scratch for each operation and remembered SSH host keys. Default:
         /// git-delivery in SUPERTAG_STATE_DIR or ~/.supertag. Workspace Credentials come from the
@@ -970,6 +976,7 @@ async fn run(command: Command) -> Result<()> {
         Command::ControlPlane {
             listen,
             websocket_listen,
+            websocket_forward,
             git_delivery_directory,
             audit_log,
         } => {
@@ -977,6 +984,7 @@ async fn run(command: Command) -> Result<()> {
                 listen,
                 websocket_listen,
                 ControlPlaneOptions {
+                    websocket_forward,
                     git_delivery: git_delivery_directory,
                     audit_log,
                 },
@@ -1133,6 +1141,8 @@ async fn run(command: Command) -> Result<()> {
 
 /// What the Control Plane serves beyond its listeners.
 struct ControlPlaneOptions {
+    /// `--websocket-forward`: the tunnel path relayed to another service.
+    websocket_forward: Option<supertag_transport::Forward>,
     git_delivery: Option<PathBuf>,
     /// `--audit-log`: also write each committed audit entry to `stderr` or this file.
     audit_log: Option<String>,
@@ -1279,7 +1289,7 @@ async fn control_plane(
             .layer(api.authorize())
             .add_routes(routes)
             .serve_with_incoming_shutdown(
-                supertag_transport::incoming(listener, tunnel),
+                supertag_transport::incoming(listener, tunnel, options.websocket_forward.clone()),
                 shutdown.clone().cancelled_owned(),
             )
             .await
@@ -1832,7 +1842,7 @@ async fn gateway(
     let grpc = async {
         let result = router
             .serve_with_incoming_shutdown(
-                supertag_transport::incoming(listener, tunnel),
+                supertag_transport::incoming(listener, tunnel, None),
                 shutdown.clone().cancelled_owned(),
             )
             .await;

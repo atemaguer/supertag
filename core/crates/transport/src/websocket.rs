@@ -2,8 +2,10 @@
 
 use std::{
     collections::VecDeque,
-    io,
+    fmt, io,
+    net::SocketAddr,
     pin::Pin,
+    str::FromStr,
     task::{Context, Poll, ready},
     time::Duration,
 };
@@ -202,6 +204,57 @@ where
     }
 }
 
+/// How long a forwarded upgrade may take to reach its target.
+const FORWARD_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// A path on a tunnel listener whose upgrades go to another listener, written `PATH=ADDRESS`
+/// (`/gateway=127.0.0.1:3437`). The listener reads only the request line: it relays the
+/// connection byte for byte, upgrade included, so the target's TLS runs end to end and the
+/// target makes every decision about the request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Forward {
+    path: String,
+    to: SocketAddr,
+}
+
+impl FromStr for Forward {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let (path, to) = value
+            .split_once('=')
+            .ok_or("write the forward as PATH=ADDRESS, such as /gateway=127.0.0.1:3437")?;
+        if !path.starts_with('/') || path.len() < 2 || path.contains(['?', '#', ' ']) {
+            return Err(format!(
+                "{path:?} is not a path such as /gateway: it must start with / and carry no query"
+            ));
+        }
+        if path == HEALTH_PATH {
+            return Err(format!("{HEALTH_PATH} is the listener's health route"));
+        }
+        let to = to
+            .parse()
+            .map_err(|_| format!("{to:?} is not an address such as 127.0.0.1:3437"))?;
+        Ok(Self {
+            path: path.to_owned(),
+            to,
+        })
+    }
+}
+
+impl fmt::Display for Forward {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}={}", self.path, self.to)
+    }
+}
+
+/// What an accepted connection became.
+enum Accepted {
+    Tunnel(Connection),
+    /// A request for the forwarded path, with the bytes already read.
+    Forward(Replayed<TcpStream>, SocketAddr),
+}
+
 /// Completed WebSocket upgrades from one listener. Each upgrade runs in its own task
 /// with a deadline, so a slow or hostile client never delays another connection.
 /// Dropping this stops the listener and every upgrade in progress.
@@ -211,11 +264,11 @@ pub(crate) struct Upgrades {
 }
 
 impl Upgrades {
-    pub(crate) fn spawn(listener: TcpListener, ping: Duration) -> Self {
+    pub(crate) fn spawn(listener: TcpListener, ping: Duration, forward: Option<Forward>) -> Self {
         let (sender, receiver) = mpsc::channel(16);
         Self {
             receiver,
-            task: tokio::spawn(accept(listener, sender, ping, MAX_HANDSHAKES)),
+            task: tokio::spawn(accept(listener, sender, ping, MAX_HANDSHAKES, forward)),
         }
     }
 
@@ -235,8 +288,12 @@ async fn accept(
     sender: mpsc::Sender<Connection>,
     ping: Duration,
     limit: usize,
+    forward: Option<Forward>,
 ) {
     let mut upgrades = JoinSet::new();
+    // Forwarded connections, which last as long as their clients keep them open. Not counted
+    // against `limit`: they finished the request head, like a completed upgrade.
+    let mut forwarded = JoinSet::new();
     // Upgrades in progress, oldest first.
     let mut in_progress: VecDeque<AbortHandle> = VecDeque::new();
     loop {
@@ -249,18 +306,23 @@ async fn accept(
                     {
                         oldest.abort();
                     }
-                    in_progress.push_back(upgrades.spawn(upgrade(stream, ping)));
+                    in_progress.push_back(upgrades.spawn(upgrade(stream, ping, forward.clone())));
                 }
                 // Accept failures such as running out of file descriptors are transient.
                 Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
             },
-            Some(finished) = upgrades.join_next() => {
-                if let Ok(Some(connection)) = finished
-                    && sender.send(connection).await.is_err()
-                {
-                    return;
+            Some(finished) = upgrades.join_next() => match finished {
+                Ok(Some(Accepted::Tunnel(connection))) => {
+                    if sender.send(connection).await.is_err() {
+                        return;
+                    }
                 }
-            }
+                Ok(Some(Accepted::Forward(stream, to))) => {
+                    forwarded.spawn(relay(stream, to));
+                }
+                _ => {}
+            },
+            Some(_) = forwarded.join_next() => {}
         }
     }
 }
@@ -282,7 +344,30 @@ impl Callback for RefuseBrowsers {
     }
 }
 
-async fn upgrade(stream: TcpStream, ping: Duration) -> Option<Connection> {
+/// Relays a forwarded connection to its target until either side closes.
+async fn relay(mut stream: Replayed<TcpStream>, to: SocketAddr) {
+    let Ok(Ok(mut target)) =
+        tokio::time::timeout(FORWARD_CONNECT_TIMEOUT, TcpStream::connect(to)).await
+    else {
+        let _ = stream.inner.write_all(UNAVAILABLE).await;
+        let _ = stream.inner.shutdown().await;
+        return;
+    };
+    let _ = target.set_nodelay(true);
+    let _ = tokio::io::copy_bidirectional(&mut stream, &mut target).await;
+}
+
+const UNAVAILABLE: &[u8] =
+    b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+/// The path of the request line in `head`, without a query.
+fn request_path(head: &[u8]) -> Option<&str> {
+    let line = head.split(|byte| *byte == b'\r').next()?;
+    let target = std::str::from_utf8(line).ok()?.split(' ').nth(1)?;
+    target.split('?').next()
+}
+
+async fn upgrade(stream: TcpStream, ping: Duration, forward: Option<Forward>) -> Option<Accepted> {
     let info = TcpConnectInfo {
         local_addr: stream.local_addr().ok(),
         remote_addr: stream.peer_addr().ok(),
@@ -297,6 +382,15 @@ async fn upgrade(stream: TcpStream, ping: Duration) -> Option<Connection> {
             let _ = stream.shutdown().await;
             return None;
         }
+        if let Some(forward) = forward
+            && request_path(&head) == Some(forward.path.as_str())
+        {
+            let stream = Replayed {
+                head: Bytes::from(head),
+                inner: stream,
+            };
+            return Some(Err(Accepted::Forward(stream, forward.to)));
+        }
         tokio_tungstenite::accept_hdr_async_with_config(
             Replayed {
                 head: Bytes::from(head),
@@ -307,13 +401,18 @@ async fn upgrade(stream: TcpStream, ping: Duration) -> Option<Connection> {
         )
         .await
         .ok()
+        .map(Ok)
     })
     .await
     .ok()??;
-    Some(Connection::Tunnel(
+    let socket = match socket {
+        Ok(socket) => socket,
+        Err(forward) => return Some(forward),
+    };
+    Some(Accepted::Tunnel(Connection::Tunnel(
         Box::new(WebSocketIo::new(socket, ping)),
         info,
-    ))
+    )))
 }
 
 /// Reads up to the end of the HTTP request head, or gives up on a head larger than
@@ -456,6 +555,26 @@ mod tests {
         assert_eq!(io.read_to_end(&mut rest).await.unwrap(), 0);
     }
 
+    #[test]
+    fn parses_a_forward_and_refuses_a_bad_one() {
+        let forward: Forward = "/gateway=127.0.0.1:3437".parse().unwrap();
+        assert_eq!(forward.to_string(), "/gateway=127.0.0.1:3437");
+        for bad in [
+            "/gateway",
+            "gateway=127.0.0.1:3437",
+            "/=127.0.0.1:3437",
+            "/gateway?x=127.0.0.1:3437",
+            "/healthz=127.0.0.1:3437",
+            "/gateway=localhost",
+        ] {
+            assert!(bad.parse::<Forward>().is_err(), "{bad}");
+        }
+        assert_eq!(
+            request_path(b"GET /gateway?a=b HTTP/1.1\r\nHost: x\r\n\r\n"),
+            Some("/gateway")
+        );
+    }
+
     #[tokio::test]
     async fn refuses_text_messages() {
         let (mut io, mut peer) = pair(Duration::from_secs(60)).await;
@@ -519,7 +638,13 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let listener = TcpListener::from_std(listener).unwrap();
         let (sender, receiver) = mpsc::channel(16);
-        let task = tokio::spawn(accept(listener, sender, Duration::from_secs(60), limit));
+        let task = tokio::spawn(accept(
+            listener,
+            sender,
+            Duration::from_secs(60),
+            limit,
+            None,
+        ));
         (address, Upgrades { receiver, task })
     }
 

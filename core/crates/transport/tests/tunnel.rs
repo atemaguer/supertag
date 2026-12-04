@@ -26,7 +26,7 @@ use supertag_protocol::v2::{
     remote_workspace_provider_server::{RemoteWorkspaceProvider, RemoteWorkspaceProviderServer},
     remote_workspace_stage_chunk,
 };
-use supertag_transport::{Proxy, Target, incoming, tunneled_uri};
+use supertag_transport::{Forward, Proxy, Target, incoming, tunneled_uri};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -336,6 +336,11 @@ impl Fixture {
 
     /// A server with mutual TLS on its native listener and its tunnel listener.
     async fn server(&self, tls: bool) -> Result<Served> {
+        self.forwarding_server(tls, None).await
+    }
+
+    /// A server whose tunnel listener relays `forward`'s path elsewhere.
+    async fn forwarding_server(&self, tls: bool, forward: Option<Forward>) -> Result<Served> {
         let native = TcpListener::bind("127.0.0.1:0").await?;
         let tunnel = TcpListener::bind("127.0.0.1:0").await?;
         let addresses = (native.local_addr()?, tunnel.local_addr()?);
@@ -350,7 +355,7 @@ impl Fixture {
         let task = tokio::spawn(
             builder
                 .add_service(RemoteWorkspaceProviderServer::new(Provider))
-                .serve_with_incoming(incoming(native, Some(tunnel))),
+                .serve_with_incoming(incoming(native, Some(tunnel), forward)),
         );
         Ok(Served {
             native: addresses.0,
@@ -577,6 +582,45 @@ async fn cleartext_ws_reaches_a_loopback_server_without_tls() -> Result<()> {
     let target = Target::tunnel(&url, endpoint, None).map_err(|error| anyhow::anyhow!(error))?;
     let mut client = RemoteWorkspaceProviderClient::new(target.connect().await?);
     exercise(&mut client).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_forwarded_path_reaches_the_other_server_with_its_tls_end_to_end() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let back = fixture.server(true).await?;
+    // The front serves cleartext, so a call that completes inner TLS through it ended at the back.
+    let front = fixture
+        .forwarding_server(
+            false,
+            Some(format!("/gateway={}", back.tunnel).parse().unwrap()),
+        )
+        .await?;
+    let edge = fixture.edge(front.tunnel).await?;
+    let forwarded = fixture.target(
+        &format!("wss://localhost:{}/gateway", edge.port()),
+        Some(&fixture.client),
+    )?;
+    exercise(&mut RemoteWorkspaceProviderClient::new(
+        forwarded.connect().await?,
+    ))
+    .await?;
+
+    // Every other path still reaches the front itself.
+    let url = format!("ws://127.0.0.1:{}/supertag", front.tunnel.port());
+    let endpoint = Endpoint::from_shared(tunneled_uri(&url).unwrap().context("tunnel URL")?)?;
+    let direct = Target::tunnel(&url, endpoint, None).map_err(|error| anyhow::anyhow!(error))?;
+    exercise(&mut RemoteWorkspaceProviderClient::new(
+        direct.connect().await?,
+    ))
+    .await?;
+
+    // With the back gone, the forwarded path fails and the front keeps serving.
+    drop(back);
+    assert!(refused(&forwarded).await);
+    exercise(&mut RemoteWorkspaceProviderClient::new(
+        direct.connect().await?,
+    ))
+    .await
 }
 
 /// Whether a call through `target` fails.

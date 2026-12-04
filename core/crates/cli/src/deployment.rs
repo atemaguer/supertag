@@ -39,6 +39,12 @@ pub const TUNNEL_PORT: u16 = 8080;
 /// The Gateway's test notification listener, reachable only inside its container.
 #[cfg(test)]
 const GATEWAY_LISTEN: &str = "127.0.0.1:3436";
+/// The path on the tunnel that reaches the Gateway beside the Control Plane, on platforms that
+/// forward only HTTP: the Control Plane relays it to the Gateway's own tunnel listener on
+/// [`GATEWAY_TUNNEL`], and the Gateway's TLS runs end to end inside it.
+pub const GATEWAY_PATH: &str = "/gateway";
+#[cfg(test)]
+const GATEWAY_TUNNEL: &str = "127.0.0.1:3437";
 /// Each service's persistent state mount: the Control Plane's SQLite database when it uses one,
 /// and the Gateway's file credential vault and connector state.
 pub const STATE_DIRECTORY: &str = "/var/lib/supertag";
@@ -2341,15 +2347,16 @@ mod tests {
             assert!(modal.contains(expected), "{expected}");
         }
 
-        // The pair: the same Control Plane command with the tunnel address, and a Gateway that
-        // dials it on loopback without the Control Plane's credentials.
+        // The pair: the same Control Plane command with the tunnel address, relaying the
+        // Gateway's path to the Gateway's tunnel, and a Gateway that dials the Control Plane on
+        // loopback without its credentials.
         assert!(pair.contains(&format!(
-            "control-plane --listen 127.0.0.1:{CONTROL_PLANE_PORT} --websocket-listen \"$tunnel\""
+            "control-plane --listen 127.0.0.1:{CONTROL_PLANE_PORT} --websocket-listen \"$tunnel\" \\\n  --websocket-forward {GATEWAY_PATH}={GATEWAY_TUNNEL} &"
         )));
         assert!(!pair.contains("--checkpoint-directory"));
         for platform in [Platform::Cloudflare, Platform::Modal] {
             assert!(pair.contains(&format!(
-                "gateway --listen {GATEWAY_LISTEN} --control-plane {} \\\n    \"$@\" &",
+                "gateway --listen {GATEWAY_LISTEN} --websocket-listen {GATEWAY_TUNNEL} \\\n    --control-plane {} \"$@\" &",
                 platform.gateway_upstream()
             )));
         }
@@ -2359,8 +2366,6 @@ mod tests {
             "SUPERTAG_DATABASE_URL",
             "SUPERTAG_OPERATOR_TOKEN",
             "SUPERTAG_BOOTSTRAP_GATEWAY_CREDENTIAL",
-            "SUPERTAG_TLS_KEY_FILE",
-            "SUPERTAG_TLS_CERT_FILE",
             "SUPERTAG_TLS_CLIENT_CA_FILE",
             "SUPERTAG_GATEWAY_CREDENTIAL",
         ] {

@@ -45,7 +45,9 @@ class HostedPair(unittest.TestCase):
             "SUPERTAG_BOOTSTRAP_GATEWAY_CREDENTIAL": "stcr_gateway",
             "SUPERTAG_BOOTSTRAP_HOST_TOKEN": "stcr_host",
             "SUPERTAG_GATEWAY_CREDENTIAL": "stcr_gateway",
+            "SUPERTAG_TLS_CERT_FILE": "/run/supertag-tls/server.pem",
             "SUPERTAG_TLS_KEY_FILE": "/run/supertag-tls/server.key",
+            "SUPERTAG_TLS_CLIENT_CA_FILE": "/run/supertag-tls/client-ca.pem",
             "SUPERTAG_CLIENT_CERT_FILE": "/run/supertag-tls/client.pem",
             "SUPERTAG_LARK_APP_ID": "cli_app",
             "SUPERTAG_NOTIFY_SECRET_OPS": "hook-secret",
@@ -75,10 +77,12 @@ class HostedPair(unittest.TestCase):
     def test_each_process_gets_its_own_settings_and_the_gateway_its_flags(self):
         process = self.start("--lark-state-directory", "/var/lib/supertag/lark", "--notify", "webhook:https://h.example/x#ops")
         self.assertEqual(self.read("gateway.args").splitlines(), [
-            "gateway", "--listen", "127.0.0.1:3436", "--control-plane", "https://127.0.0.1:3434",
+            "gateway", "--listen", "127.0.0.1:3436", "--websocket-listen", "127.0.0.1:3437",
+            "--control-plane", "https://127.0.0.1:3434",
             "--lark-state-directory", "/var/lib/supertag/lark", "--notify", "webhook:https://h.example/x#ops"])
         self.assertEqual(self.read("control-plane.args").splitlines(), [
-            "control-plane", "--listen", "127.0.0.1:3434", "--websocket-listen", "0.0.0.0:8080"])
+            "control-plane", "--listen", "127.0.0.1:3434", "--websocket-listen", "0.0.0.0:8080",
+            "--websocket-forward", "/gateway=127.0.0.1:3437"])
         control, gateway = self.environment("control-plane"), self.environment("gateway")
         for name in ("SUPERTAG_LARK_APP_ID", "SUPERTAG_NOTIFY_SECRET_OPS", "SUPERTAG_CLIENT_CERT_FILE",
                      "SUPERTAG_GATEWAY_CREDENTIAL", "SUPERTAG_GATEWAY_CREDENTIALS",
@@ -86,12 +90,13 @@ class HostedPair(unittest.TestCase):
             self.assertNotIn(name, control)
             self.assertIn(name, gateway)
         # Each service reads only its own credential document.
-        for name in ("SUPERTAG_DATABASE_URL", "SUPERTAG_OPERATOR_TOKEN", "SUPERTAG_TLS_KEY_FILE",
+        for name in ("SUPERTAG_DATABASE_URL", "SUPERTAG_OPERATOR_TOKEN", "SUPERTAG_TLS_CLIENT_CA_FILE",
                      "SUPERTAG_BOOTSTRAP_GATEWAY_CREDENTIAL", "SUPERTAG_BOOTSTRAP_HOST_TOKEN",
                      "SUPERTAG_CONTROL_PLANE_CREDENTIALS", "SUPERTAG_CONTROL_PLANE_CREDENTIALS_1"):
             self.assertIn(name, control)
             self.assertNotIn(name, gateway)
-        for name in ("SUPERTAG_CREDENTIAL_VAULT",):
+        # The Gateway serves the Control Plane's certificate to clients that reach it through /gateway.
+        for name in ("SUPERTAG_CREDENTIAL_VAULT", "SUPERTAG_TLS_CERT_FILE", "SUPERTAG_TLS_KEY_FILE"):
             self.assertIn(name, control)
             self.assertIn(name, gateway)
         # A line inside a multi-line value is not taken for a variable name.

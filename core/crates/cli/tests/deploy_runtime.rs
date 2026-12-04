@@ -1082,6 +1082,15 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
         report.contains("operator authentication passed"),
         "{report}"
     );
+    // Clients reach the Gateway on the endpoint's /gateway path.
+    let control_plane = report
+        .lines()
+        .find_map(|line| line.strip_prefix("Deployed. The Control Plane is at "))
+        .context("the report names the Control Plane's URL")?;
+    assert!(
+        report.contains(&format!("The Gateway is at {control_plane}/gateway\n")),
+        "{report}"
+    );
     let rollout = modal.rollout(modal.served)?;
     assert_eq!(rollout["SUPERTAG_MODAL_GATEWAY"], "on");
     assert_eq!(
@@ -1423,7 +1432,8 @@ async fn status_asks_the_target_what_it_runs(database: String) -> Result<()> {
     let (report, _) = modal.succeed(deploy).await?;
     assert!(
         report.contains("The Control Plane is at wss://acme--tags.modal.run")
-            && report.contains("operator authentication passed"),
+            && report.contains("operator authentication passed")
+            && !report.contains("The Gateway is at"),
         "{report}"
     );
     let log = modal.take_log()?;
