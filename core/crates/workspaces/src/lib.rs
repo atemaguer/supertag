@@ -525,11 +525,23 @@ impl Workspace {
             paths::remove_owned_directory(&trusted)?;
         }
         // A merge follow-up's checkout holds the merge, with conflict markers left in place.
-        let (merged_tree, merge) = match &request.merge_commit {
-            None => (None, None),
+        let merge_commit = match &request.merge_commit {
+            None => None,
             Some(commit) => {
                 git::validate_oid(commit)?;
                 repository.verify_commit(commit, cancel).await?;
+                // A target the Session already contains has nothing to merge: the Attempt starts
+                // as an ordinary one, and finishing without changes delivers nothing.
+                let contained = repository
+                    .assert_ancestor(commit, &start, cancel)
+                    .await
+                    .is_ok();
+                (!contained).then_some(commit)
+            }
+        };
+        let (merged_tree, merge) = match merge_commit {
+            None => (None, None),
+            Some(commit) => {
                 let (tree, conflicts) = repository.merge_tree(&start, commit, cancel).await?;
                 (
                     Some(tree),
@@ -1324,6 +1336,26 @@ impl Workspace {
         self.discard_checkout(checkout)
     }
 
+    /// This workspace state and the ones beside it that hold parked checkouts: one per base
+    /// commit of the same Worker slot, which runs one Task Attempt at a time.
+    fn parking_states(&self) -> Result<Vec<PathBuf>> {
+        let mut states = vec![self.inner.root.clone()];
+        if let Some(parent) = self.inner.root.parent() {
+            for entry in fs::read_dir(parent)? {
+                let state = entry?.path();
+                if state != self.inner.root
+                    && fs::symlink_metadata(state.join(PARKED)).is_ok_and(|kind| kind.is_dir())
+                {
+                    states.push(state);
+                }
+            }
+        }
+        states.retain(|state| {
+            fs::symlink_metadata(state.join(PARKED)).is_ok_and(|kind| kind.is_dir())
+        });
+        Ok(states)
+    }
+
     fn park(&self, checkout: &Checkout) -> Result<()> {
         let _guard = self
             .inner
@@ -1333,9 +1365,9 @@ impl Workspace {
         // A parked checkout holds its build outputs, often gigabytes: below the floor, keep none,
         // and let go of those already kept. The background purge then frees their space.
         if low_on_disk(&self.inner.root) {
-            let parked = self.inner.root.join(PARKED);
             let discarded = self.inner.root.join(DISCARDED);
-            if fs::symlink_metadata(&parked).is_ok() {
+            for state in self.parking_states()? {
+                let parked = state.join(PARKED);
                 paths::verify_directory(&parked)?;
                 for entry in fs::read_dir(&parked)? {
                     let path = entry?.path();
@@ -1397,21 +1429,10 @@ impl Workspace {
             },
         )?;
         File::open(&parked)?.sync_all()?;
-        // Keep the most recently parked; a slot a crash left without its record goes first.
-        let mut slots = Vec::new();
-        for entry in fs::read_dir(&parked)? {
-            let path = entry?.path();
-            let parked_at = fs::metadata(path.join("parked.json"))
-                .and_then(|metadata| metadata.modified())
-                .ok();
-            slots.push((parked_at, path));
-        }
-        slots.sort();
-        let excess = slots.len().saturating_sub(MAX_PARKED);
-        for (_, path) in slots.into_iter().take(excess) {
-            paths::verify_directory(&path)?;
-            discard(&path, &discarded)?;
-        }
+        // Keep the most recently parked; a slot a crash left without its record goes first. The
+        // limit counts every workspace state beside this one: each base commit has its own state,
+        // and a state whose base commit moved on is never opened again to trim its own.
+        keep_newest_parked(&self.parking_states()?, &discarded, MAX_PARKED)?;
         Ok(())
     }
 
@@ -1591,6 +1612,28 @@ const MAX_REUSED_PACK_FILES: usize = 96;
 /// Moves an owned directory into `discarded` with one rename, so the caller does not wait for
 /// its files to be deleted. A checkout of a large repository took seconds to delete, and the
 /// Worker Host claimed its next Task only after it.
+/// Discards all but the `keep` most recently parked checkouts across `states`, oldest first; a
+/// parked checkout without its record counts as oldest.
+fn keep_newest_parked(states: &[PathBuf], discarded: &Path, keep: usize) -> Result<()> {
+    let mut slots = Vec::new();
+    for state in states {
+        for entry in fs::read_dir(state.join(PARKED))? {
+            let path = entry?.path();
+            let parked_at = fs::metadata(path.join("parked.json"))
+                .and_then(|metadata| metadata.modified())
+                .ok();
+            slots.push((parked_at, path));
+        }
+    }
+    slots.sort();
+    let excess = slots.len().saturating_sub(keep);
+    for (_, path) in slots.into_iter().take(excess) {
+        paths::verify_directory(&path)?;
+        discard(&path, discarded)?;
+    }
+    Ok(())
+}
+
 fn discard(directory: &Path, discarded: &Path) -> Result<()> {
     paths::verify_directory(discarded)?;
     let name = format!(
@@ -1997,6 +2040,53 @@ fn hidden_links(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parked_checkouts_are_kept_newest_first_across_base_commits() -> Result<()> {
+        let temporary = tempfile::tempdir()?;
+        // The checks refuse a path through a link, and macOS's temporary directory is under one.
+        let root = fs::canonicalize(temporary.path())?;
+        let park = |state: &str, slot: &str, age: u64| -> Result<()> {
+            let directory = root.join(state).join(PARKED).join(slot);
+            fs::create_dir_all(&directory)?;
+            let record = directory.join("parked.json");
+            fs::write(&record, "{}")?;
+            let when = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+            File::options()
+                .write(true)
+                .open(&record)?
+                .set_modified(when)?;
+            Ok(())
+        };
+        // An old base commit's state, never opened again, and the current one.
+        park("old-base", "a", 300)?;
+        park("old-base", "b", 200)?;
+        park("current", "c", 100)?;
+        park("current", "d", 0)?;
+        let discarded = root.join("current").join(DISCARDED);
+        fs::create_dir_all(&discarded)?;
+        let states = vec![root.join("current"), root.join("old-base")];
+        keep_newest_parked(&states, &discarded, 2)?;
+        let left = |state: &str| -> Vec<String> {
+            let mut names: Vec<String> = fs::read_dir(root.join(state).join(PARKED))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        assert!(
+            left("old-base").is_empty(),
+            "the old base commit's checkouts go first"
+        );
+        assert_eq!(left("current"), ["c", "d"]);
+        assert_eq!(
+            fs::read_dir(&discarded)?.count(),
+            2,
+            "both moved where the purge deletes them"
+        );
+        Ok(())
+    }
 
     #[test]
     fn cargo_target_is_left_out_only_in_a_cargo_repository() {

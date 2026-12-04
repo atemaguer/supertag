@@ -427,7 +427,8 @@ pub async fn up(options: Background) -> Result<()> {
                 release(&status.version, &status.protocols, status.protocol_minor),
                 options.state.display()
             );
-            let undrained = stop(&options.state, Some(&status), options.force).await?;
+            let undrained =
+                stop(&options.state, Some(&status), options.force, Restart::Yes).await?;
             if let Some(undrained) = &undrained {
                 outln!("{}", undrained.notice(&status));
             }
@@ -474,7 +475,9 @@ pub async fn up(options: Background) -> Result<()> {
             if fenced.is_empty() {
                 outln!("SuperTag's settings changed, so it restarts.");
             }
-            if let Some(undrained) = stop(&options.state, Some(&status), options.force).await? {
+            if let Some(undrained) =
+                stop(&options.state, Some(&status), options.force, Restart::Yes).await?
+            {
                 outln!("{}", undrained.notice(&status));
             }
         }
@@ -927,10 +930,13 @@ async fn stop(
     state: &Path,
     status: Option<&SupervisorStatus>,
     force: bool,
+    restart: Restart,
 ) -> Result<Option<Undrained>> {
     let directory = private_directory(state)?;
     let undrained = match status {
-        Some(status) => drain(&directory, status, force).await?.map(Undrained::new),
+        Some(status) => drain(&directory, status, force, restart)
+            .await?
+            .map(Undrained::new),
         None => None,
     };
     let manager = ServiceManager::for_platform().ok();
@@ -974,10 +980,20 @@ async fn stop(
 /// Take no new Task Attempts on this supervisor's local hosts and wait for running ones.
 /// Returns why the Control Plane could not drain them, when it could not be reached or
 /// refused this CLI's protocol; fails only when running work outlasts the drain timeout.
+/// Whether the stop is part of a restart. When the drain gives up, a restart's Worker Hosts take
+/// work again, since SuperTag keeps running; a stop's stay drained, so their running Task
+/// Attempts finish and the next `supertag down` stops at once.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Restart {
+    Yes,
+    No,
+}
+
 async fn drain(
     directory: &Path,
     status: &SupervisorStatus,
     force: bool,
+    restart: Restart,
 ) -> Result<Option<anyhow::Error>> {
     let hosts: BTreeSet<String> = status
         .services
@@ -1056,9 +1072,37 @@ async fn drain(
         if running.is_empty() {
             return Ok(None);
         }
-        if started.elapsed() >= drain_timeout() {
+        if started.elapsed() >= drain_timeout() && restart == Restart::No {
             bail!(
                 "Worker Hosts still run Task Attempts: {}. SuperTag remains running; stop now with supertag down --force",
+                running.join(", ")
+            );
+        }
+        if started.elapsed() >= drain_timeout() {
+            // SuperTag keeps running, so its Worker Hosts take work again rather than stay
+            // drained until the next restart.
+            for host_id in &hosts {
+                match client
+                    .set_host_draining(crate::request(
+                        SetHostDrainingRequest {
+                            host_id: host_id.clone(),
+                            draining: false,
+                        },
+                        &token,
+                    )?)
+                    .await
+                {
+                    Ok(_) => {}
+                    Err(error) if error.code() == tonic::Code::NotFound => {}
+                    Err(error) => {
+                        return Err(anyhow::Error::from(error)
+                            .context(format!("resume Worker Host {host_id}")));
+                    }
+                }
+            }
+            clear_drained_hosts(directory)?;
+            bail!(
+                "Worker Hosts still run Task Attempts: {}. SuperTag remains running and its Worker Hosts take work again; stop now with supertag down --force",
                 running.join(", ")
             );
         }
@@ -1142,7 +1186,7 @@ pub async fn down(args: DownArgs) -> Result<()> {
     }
     let stopped = match &status {
         Supervisor::Running(status) => {
-            match stop(&state, Some(status), args.force).await? {
+            match stop(&state, Some(status), args.force, Restart::No).await? {
                 None => outln!("Stopped SuperTag (process {}).", status.pid),
                 Some(undrained) => outln!("{}", undrained.notice(status)),
             }

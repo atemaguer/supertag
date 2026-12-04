@@ -524,6 +524,91 @@ async fn halt_reaches_the_teams_below(store: &Store) {
     assert!(claim_all(store, &host).await.contains(&queued["planner"]));
 }
 
+/// The halted Teams the operator Inbox lists, as `(key, reason)`.
+async fn halt_items(store: &Store, principal: &str) -> Vec<(String, String)> {
+    store
+        .list_inbox_items(
+            principal,
+            &ListInboxItemsRequest {
+                kind: InboxItemKind::TeamHalt as i32,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|item| (item.key, item.reason))
+        .collect()
+}
+
+/// A Tag in two Teams starts no Task Attempt while either is halted, and runs again only once
+/// neither is. The Inbox lists each halted Team, not the Teams under it, until it is resumed.
+async fn a_tag_in_two_teams_waits_for_both(store: &Store) {
+    store
+        .put_tag("shared", "Review changes", vec![])
+        .await
+        .unwrap();
+    team(store, "docs", "", &["shared"]).await;
+    team(store, "support", "", &["shared"]).await;
+    team(store, "support-tier", "support", &[]).await;
+    let host = support::register_host(store, "shared-worker").await;
+    let task = store
+        .submit_task(OPERATOR, &submit("shared-task", "shared"))
+        .await
+        .unwrap()
+        .task_id;
+    assert!(halt_items(store, OPERATOR).await.is_empty());
+
+    halt(store, "halt-docs", "docs", true).await;
+    halt(store, "halt-support", "support", true).await;
+    assert!(claim_all(store, &host).await.is_empty());
+    let resume = |name: &str| {
+        (
+            format!("team_halt:{name}"),
+            format!(
+                "Team {name} is halted: its Tags and the Tags of every Team under it start no Task Attempt. Resume it with `supertag team resume {name}`."
+            ),
+        )
+    };
+    // The Team under a halted Team is stopped, but only the halted Team is listed.
+    assert_eq!(
+        halt_items(store, OPERATOR).await,
+        [resume("docs"), resume("support")]
+    );
+    // Team halts are operator work: a User and an Objective's view do not list them.
+    assert!(halt_items(store, "user:bob").await.is_empty());
+    let objective_view = store
+        .list_inbox_items(
+            OPERATOR,
+            &ListInboxItemsRequest {
+                objective_id: "planner-open".into(),
+                kind: InboxItemKind::TeamHalt as i32,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(objective_view.items.is_empty());
+
+    // Either halt alone keeps the Tag from starting work.
+    halt(store, "resume-docs", "docs", false).await;
+    assert_eq!(halt_items(store, OPERATOR).await, [resume("support")]);
+    assert_eq!(stopped_by(store, &task).await.as_deref(), Some("support"));
+    assert!(claim_all(store, &host).await.is_empty());
+    halt(store, "halt-docs-2", "docs", true).await;
+    halt(store, "resume-support", "support", false).await;
+    assert_eq!(halt_items(store, OPERATOR).await, [resume("docs")]);
+    assert_eq!(stopped_by(store, &task).await.as_deref(), Some("docs"));
+    assert!(claim_all(store, &host).await.is_empty());
+
+    // With neither halted, it runs, and the Inbox lists no halt.
+    halt(store, "resume-docs-2", "docs", false).await;
+    assert!(halt_items(store, OPERATOR).await.is_empty());
+    assert_eq!(stopped_by(store, &task).await, None);
+    assert_eq!(claim_all(store, &host).await, [task]);
+}
+
 /// A Team that does not exist is named in the answer, wherever a caller names one.
 async fn a_missing_team_is_named(store: &Store) {
     let missing = store.get_team(OPERATOR, "nowhere").await.unwrap_err();
@@ -561,6 +646,7 @@ async fn contract(url: String) {
         .with_execution_clock(|| NOW);
     halt_and_resume(&store).await;
     halt_reaches_the_teams_below(&store).await;
+    a_tag_in_two_teams_waits_for_both(&store).await;
     a_missing_team_is_named(&store).await;
     store.close().await;
 }

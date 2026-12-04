@@ -158,6 +158,14 @@ Teams
     service-identity: lead Tag lead; stopped by engineering
 ```
 
+While the Team is halted, the operator inbox lists it as a `team-halt` item that names the
+resume command. It lists only the Team you halted, not the Teams under it, and the item goes
+away when you resume the Team:
+
+```sh
+supertag get inbox-item --kind team-halt
+```
+
 Resuming unpauses only the Objectives the halt paused: one you paused yourself stays paused. Both
 commands are idempotent. A Tag starts no work while any Team it is in, or any Team above one of
 those, is halted. You may halt a Team under a halted Team and resume the two in either order:
