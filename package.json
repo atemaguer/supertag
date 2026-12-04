@@ -1,6 +1,6 @@
 {
   "name": "supertag-workspace",
-  "version": "0.3.27",
+  "version": "0.3.28",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.18.0",

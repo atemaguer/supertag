@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.28] - 2026-12-04
+
 ### Added
 
 - `modal.region` in `supertag-deploy.yaml` pins the Modal container to a region, such as `us-east`,
@@ -2263,7 +2265,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.27...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.28...HEAD
+[0.3.28]: https://github.com/atemaguer/supertag/compare/v0.3.27...v0.3.28
 [0.3.27]: https://github.com/atemaguer/supertag/compare/v0.3.26...v0.3.27
 [0.3.26]: https://github.com/atemaguer/supertag/compare/v0.3.25...v0.3.26
 [0.3.25]: https://github.com/atemaguer/supertag/compare/v0.3.24...v0.3.25
