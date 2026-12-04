@@ -263,10 +263,15 @@ Started SuperTag in the background (process 4242).
 Migrated the database schema from version 82 to 83.
 ```
 
-When the old services speak the same protocol, `up` first drains their Worker Hosts and waits
-for running Task Attempts, as `supertag down` does. When they speak another protocol, the new CLI
-cannot drain through their Control Plane. It stops them with a signal instead, and each Worklet
-still stops gracefully. A per-user service unit is restarted with the new executable.
+While Task Attempts run on this machine, `up` first waits for them to finish, as
+`supertag update --wait` does, and says so: `Task Attempts are running (1); the local services
+restart on SuperTag 0.3.28 when they finish.` It counts them through the old Control Plane, or
+from the Worker Hosts' journals when that Control Plane speaks another protocol. Press Ctrl-C to
+leave the old services running, or pass `--force` to restart without waiting.
+
+When the old services speak the same protocol, `up` then drains their Worker Hosts, as
+`supertag down` does. When they speak another protocol, the new CLI cannot drain through their
+Control Plane. It stops them with a signal instead, and each Worklet still stops gracefully. A per-user service unit is restarted with the new executable.
 
 The new Control Plane migrates the database when it starts, and `up` prints each migration. A
 migrated database belongs to the new release: an older release refuses to start against it,
