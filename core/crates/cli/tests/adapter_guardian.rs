@@ -5,7 +5,7 @@ use std::{
     os::unix::process::CommandExt,
     path::Path,
     process::{Child, ChildStdin, Command, ExitStatus, Stdio},
-    sync::Once,
+    sync::{Mutex, Once},
     thread,
     time::{Duration, Instant},
 };
@@ -37,6 +37,13 @@ struct Guardian(Child);
 
 impl Guardian {
     fn launch(script: &str, marker: &Path) -> Result<(Self, ChildStdin)> {
+        // On macOS std creates a child's stdin pipe with pipe() and only then marks it
+        // close-on-exec, so a guardian spawned meanwhile by a parallel test would inherit this
+        // pipe's write end and keep it open after the test drops it. Spawn one at a time.
+        static SPAWN: Mutex<()> = Mutex::new(());
+        let _spawning = SPAWN
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         warm_up();
         let mut guardian = Self(
             Command::new(env!("CARGO_BIN_EXE_supertag"))
