@@ -499,14 +499,16 @@ does not mean a release has been published.
 The version in `core/Cargo.toml` is the release version: the tag must be `v` followed by it, and
 every manifest and lockfile must carry the same version. The release and SDK publish workflows run
 `release_version.py` on the tag before they build or publish anything.
-A release commit releases itself once it lands on `main`. Its subject starts with
-`Release X.Y.Z`, where X.Y.Z is `core/Cargo.toml`'s new version, and it carries the version bump
+A release commit releases itself once it lands on `main`, pushed directly or inside a landing's
+merge. Its subject starts with `Release X.Y.Z`, where X.Y.Z is `core/Cargo.toml`'s new version,
+followed by nothing, a space, a comma, or a colon, and it carries the version bump
 (`release_version.py --sync`, the lockfiles, the dated `CHANGELOG.md` section, and the versions
 in the install docs). Land one only with the operator's approval. **Release train**
-(`release-train.yml`) then does the three steps below itself: it tags the commit, dispatches
+(`release-train.yml`) then does the three steps below itself: it tags the pushed commit, dispatches
 **Release SuperTag** with `upload_assets`, waits for it, publishes the draft, and dispatches the
 installer check and both SDK publishes. Events made with a workflow's own token start no other
-workflow, which is why it dispatches each one.
+workflow, which is why it dispatches each one. For a release commit already on `main` whose push
+did not start it, run it by hand: `gh workflow run release-train.yml --ref main`.
 
 By hand, a release takes three steps, so the README's `releases/latest` installer URL never points
 at a release without its archives:
