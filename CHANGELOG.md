@@ -50,6 +50,11 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- A Worker Host keeps at most eight parked checkouts per slot across all base commits. Each new base
+  commit started a workspace state of its own, and the old states' parked checkouts, gigabytes of
+  build output each, were never removed.
+- `supertag up` that gives up waiting for running Task Attempts no longer leaves the Worker Hosts
+  draining: SuperTag keeps running, so they take work again.
 - A User can no longer point their personal Tag at a cataloged remote Workspace, or change the
   Volumes it copies in, and a Worker Host a User owns receives only minted git credentials. Before,
   a User with their own host could receive the organization's stored token or SSH key for any

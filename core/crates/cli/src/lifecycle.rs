@@ -1057,8 +1057,30 @@ async fn drain(
             return Ok(None);
         }
         if started.elapsed() >= drain_timeout() {
+            // SuperTag keeps running, so its Worker Hosts take work again rather than stay
+            // drained until the next restart.
+            for host_id in &hosts {
+                match client
+                    .set_host_draining(crate::request(
+                        SetHostDrainingRequest {
+                            host_id: host_id.clone(),
+                            draining: false,
+                        },
+                        &token,
+                    )?)
+                    .await
+                {
+                    Ok(_) => {}
+                    Err(error) if error.code() == tonic::Code::NotFound => {}
+                    Err(error) => {
+                        return Err(anyhow::Error::from(error)
+                            .context(format!("resume Worker Host {host_id}")));
+                    }
+                }
+            }
+            clear_drained_hosts(directory)?;
             bail!(
-                "Worker Hosts still run Task Attempts: {}. SuperTag remains running; stop now with supertag down --force",
+                "Worker Hosts still run Task Attempts: {}. SuperTag remains running and its Worker Hosts take work again; stop now with supertag down --force",
                 running.join(", ")
             );
         }
