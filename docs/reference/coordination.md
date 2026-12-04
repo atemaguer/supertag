@@ -1148,14 +1148,8 @@ Sessions and conversations with people. Objectives name no Team.
   queued Tasks wait with the placement requirement `team-halted`. Halting pauses each open
   Objective those Tags own and records which; resuming unpauses only those, so an Objective an
   operator paused separately stays paused. Both are idempotent, raise the revision only when they
-  change the Team, and are audited as `team.update`. An Objective whose owner is also in another
-  halted Team stays paused when one resumes, until the last of them resumes. Deleting a halted
-  Team resumes it first. A manifest does not declare a halt.
-- The operator Inbox shows one `team-halt` item (`INBOX_ITEM_KIND_TEAM_HALT`) per halted Team,
-  keyed `team_halt:TEAM_ID`, from `halted_at_ms` until it is resumed or deleted. Its `team_halt`
-  carries the Team's ID, name, and `halted_at_ms`; resume it with `UpdateTeamRequest.halted`
-  false (`supertag team resume NAME`). Only operators see it, and a client whose Auth Key limits
-  its Tags sees only Teams made entirely of those Tags.
+  change the Team, and are audited as `team.update`. Deleting a halted Team resumes it first. A
+  manifest does not declare a halt.
 
 ### The Team tree
 
@@ -1397,6 +1391,7 @@ question still goes to its home thread and the operator inbox.
 | `task-attention` | A Task needs a person: an [uncertain Task Attempt](scheduling-and-recovery.md#uncertain-task-attempts) of any Task, a conversation turn included, or for a week, a Task that was interrupted and not [redelivered](scheduling-and-recovery.md#redelivery) |
 | `mcp-login` | A queued Task needs an MCP server whose login lapsed on every Worker Host serving it |
 | `wake-limit` | A [wake limit](#wake-limits) held a Tag's messages in the last 24 hours |
+| `team-halt` | An operator halted a Team; operators only |
 
 - Each item carries `key`, `occurrence`, `kind`, `objective_id`, `task_id`, `reason`, and
   `operator_eligible`, which is false for an item only a Tag can act on. A `question` item
@@ -1417,6 +1412,11 @@ question still goes to its home thread and the operator inbox.
   budget or moves the deadline, or when the Objective finishes.
 - An `mcp-login` item names the server; log the Worker Host in with `supertag mcp login SERVER`.
   See [MCP OAuth login](../surfaces/worker-tools.md#write-the-hosts-catalog).
+- A `team-halt` item has the key `team_halt:TEAM_ID` and names the command that resumes the Team,
+  `supertag team resume TEAM_ID`. Only the halted Team is listed, not the Teams under it that the
+  halt also stops. The item goes away when the Team is resumed or deleted. Its `team_halt`
+  carries the Team's ID, name, and `halted_at_ms`, and `UpdateTeamRequest.halted` false resumes
+  it. A client whose Auth Key limits its Tags sees only Teams made entirely of those Tags.
 
 The inbox remains the stored route in a headless deployment; external delivery is optional. A
 missing or unusable destination never removes an item. `supertag test notification [--objective

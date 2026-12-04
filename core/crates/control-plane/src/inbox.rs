@@ -946,8 +946,8 @@ fn team_halt_item(team: Team) -> InboxItem {
         operator_eligible: true,
         actionable_since_ms: halted_at_ms,
         reason: format!(
-            "Team {} is halted: its Tags start no Task Attempt until `supertag team resume {}`.",
-            team.name, team.name
+            "Team {} is halted: its Tags and the Tags of every Team under it start no Task Attempt. Resume it with `supertag team resume {}`.",
+            team.name, team.team_id
         ),
         question: None,
         approval: None,

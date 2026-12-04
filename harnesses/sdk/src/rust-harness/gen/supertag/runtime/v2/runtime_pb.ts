@@ -12781,7 +12781,8 @@ export enum InboxItemKind {
   WAKE_LIMIT = 6,
 
   /**
-   * An operator halted a Team: its Tags start no Task Attempt until it is resumed.
+   * An operator halted a Team: its Tags, and those of every Team under it, start no Task Attempt
+   * until it is resumed. The key is `team_halt:TEAM_ID`.
    *
    * @generated from enum value: INBOX_ITEM_KIND_TEAM_HALT = 7;
    */

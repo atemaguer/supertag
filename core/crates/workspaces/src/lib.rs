@@ -525,11 +525,23 @@ impl Workspace {
             paths::remove_owned_directory(&trusted)?;
         }
         // A merge follow-up's checkout holds the merge, with conflict markers left in place.
-        let (merged_tree, merge) = match &request.merge_commit {
-            None => (None, None),
+        let merge_commit = match &request.merge_commit {
+            None => None,
             Some(commit) => {
                 git::validate_oid(commit)?;
                 repository.verify_commit(commit, cancel).await?;
+                // A target the Session already contains has nothing to merge: the Attempt starts
+                // as an ordinary one, and finishing without changes delivers nothing.
+                let contained = repository
+                    .assert_ancestor(commit, &start, cancel)
+                    .await
+                    .is_ok();
+                (!contained).then_some(commit)
+            }
+        };
+        let (merged_tree, merge) = match merge_commit {
+            None => (None, None),
+            Some(commit) => {
                 let (tree, conflicts) = repository.merge_tree(&start, commit, cancel).await?;
                 (
                     Some(tree),
