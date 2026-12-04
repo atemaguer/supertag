@@ -244,6 +244,8 @@ async fn webhook(State(linear): State<Linear>, headers: HeaderMap, body: Bytes) 
 #[derive(Debug)]
 enum GraphqlFailure {
     Rejected,
+    /// Linear's rate limit refused the call before it ran.
+    RateLimited(crate::delivery_journal::Refused),
     Uncertain,
 }
 impl Connector {
@@ -263,9 +265,12 @@ impl Connector {
             .send()
             .await
             .map_err(|_| GraphqlFailure::Uncertain)?;
+        if let Some(refused) = crate::delivery_journal::rate_limited(&response) {
+            return Err(GraphqlFailure::RateLimited(refused));
+        }
         if matches!(
             response.status().as_u16(),
-            400 | 401 | 403 | 404 | 405 | 410 | 422 | 429
+            400 | 401 | 403 | 404 | 405 | 410 | 422
         ) {
             return Err(GraphqlFailure::Rejected);
         }
