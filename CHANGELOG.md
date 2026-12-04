@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Changed
+
+- A Worklet that misses its readiness no longer stops `supertag up`'s other Worker Hosts: it retries with a doubling delay, `supertag ps` shows it as `failing` with the reason, and `supertag up` reports it instead of failing.
+
 ### Added
 
 - A host service's `control-plane-ca` in `supertag.yaml` names the CA its Worker Host trusts for the Control Plane, so a service restart no longer depends on `SUPERTAG_SERVER_CA_FILE`; `supertag deploy` prints a host service that uses it.

@@ -71,6 +71,11 @@ does not start it again, since that would fence the other registration in turn. 
 shows the host as `fenced`, and `supertag status` says why under its row. Stop the other process,
 then run `supertag up`, which restarts the services to start the host again.
 
+A Worklet that misses its readiness within 90 seconds is stopped and started again after 1
+second, then after waits that double up to a minute, while the supervisor's other Worklets keep
+running. `supertag ps` shows the host as `failing` with the reason under its row until a start
+succeeds, and `supertag up` reports it under the host instead of failing.
+
 A Worklet that can't record a presence report, for example because the disk is full, keeps
 running and sends no presence until it can. The Control Plane shows the host offline meanwhile,
 and the host's log says why. Nothing fenced it.

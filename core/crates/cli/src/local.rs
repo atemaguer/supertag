@@ -368,6 +368,7 @@ impl Children {
                 concurrency: None,
                 state_directory: None,
                 fenced: None,
+                failing: None,
             });
         }
         if let Some(service) = &self.gateway {
@@ -381,6 +382,7 @@ impl Children {
                 concurrency: None,
                 state_directory: None,
                 fenced: None,
+                failing: None,
             });
         }
         services
@@ -799,6 +801,10 @@ struct ManagedHost {
     started_at: Option<time::Instant>,
     /// When a Worklet that exited unexpectedly starts again.
     restart_at: Option<time::Instant>,
+    /// Why the Worklet is not running while it waits to start again, which status reports.
+    failing: Option<String>,
+    /// How long a start waits for the Worklet's readiness.
+    start_timeout: Duration,
 }
 
 impl ManagedHost {
@@ -821,6 +827,8 @@ impl ManagedHost {
             failures: 0,
             started_at: None,
             restart_at: None,
+            failing: None,
+            start_timeout: WORKLET_START_TIMEOUT,
         }
     }
 
@@ -960,13 +968,14 @@ impl ManagedHost {
             &name,
             &self.logs,
             &self.definition.name,
-            WORKLET_START_TIMEOUT,
+            self.start_timeout,
         )
         .await;
         match started {
             Ok(ready) => {
                 ensure!(ready == "ready", "invalid Worklet readiness signal");
                 self.started_at = Some(time::Instant::now());
+                self.failing = None;
                 Ok(())
             }
             Err(error) => {
@@ -979,6 +988,35 @@ impl ManagedHost {
                 }
             }
         }
+    }
+
+    /// Start the Worklet, or stop what a failed start left and schedule the next try with a
+    /// growing delay. The host's other Worklets keep running either way.
+    async fn start_or_retry(&mut self, executable: &Path) {
+        let Err(error) = self.start(executable).await else {
+            return;
+        };
+        let name = self.definition.name.clone();
+        // Whatever stopped it, such as a full disk or an unreachable Control Plane, may pass.
+        if let Some(mut service) = self.service.take() {
+            let _ = stop_child(&mut service.process, &format!("Worklet {name}")).await;
+        }
+        self.schedule_retry(format!("{error:#}"), "could not start");
+    }
+
+    /// Record why the Worklet is not running, and when it starts again.
+    fn schedule_retry(&mut self, reason: String, what: &str) {
+        let name = &self.definition.name;
+        self.failures += 1;
+        let delay = restart_delay(self.failures);
+        let line = format!(
+            "Worklet {name} {what}, so it starts again in {} seconds: {reason}",
+            delay.as_secs()
+        );
+        supervisor_log(&line);
+        let _ = note_line(&self.logs, name, &line);
+        self.failing = Some(reason);
+        self.restart_at = Some(time::Instant::now() + delay);
     }
 
     /// Run `concurrency` Worker slots, shared by the host's harnesses, without a restart: the
@@ -1185,7 +1223,9 @@ pub async fn configured(
                 target,
                 host_directory,
             ));
-            hosts[index].start(&executable).await?;
+            // A Worklet that misses its readiness does not stop the others: it starts again
+            // with a growing delay, and status reports why it is not running.
+            hosts[index].start_or_retry(&executable).await;
         }
         if let (Some(endpoint), Some(credentials)) = (&endpoint, &credentials) {
             undrain(&directory, endpoint, &credentials.operator).await?;
@@ -1249,6 +1289,7 @@ pub async fn configured(
                 concurrency: Some(host.definition.concurrency),
                 state_directory: Some(host.directory.clone()),
                 fenced: host.fenced.clone(),
+                failing: host.failing.clone(),
             });
         }
         lifecycle::record(
@@ -1568,21 +1609,7 @@ async fn supervise_host(host: &mut ManagedHost, executable: &Path) -> Result<boo
             return Ok(false);
         }
         host.restart_at = None;
-        if let Err(error) = host.start(executable).await {
-            // Whatever stopped it, such as a full disk, may pass: try again later.
-            if let Some(mut service) = host.service.take() {
-                let _ = stop_child(&mut service.process, &format!("Worklet {name}")).await;
-            }
-            host.failures += 1;
-            let delay = restart_delay(host.failures);
-            let line = format!(
-                "Worklet {name} could not start again, so it tries in {} seconds: {error:#}",
-                delay.as_secs()
-            );
-            supervisor_log(&line);
-            let _ = note_line(&host.logs, &name, &line);
-            host.restart_at = Some(time::Instant::now() + delay);
-        }
+        host.start_or_retry(executable).await;
         return Ok(true);
     }
     let Some(service) = host.service.as_mut() else {
@@ -1622,13 +1649,10 @@ async fn supervise_host(host: &mut ManagedHost, executable: &Path) -> Result<boo
         host.definition.restart == crate::local_config::Restart::UnlessStopped,
         "Worklet {name} exited unexpectedly with {status}{reason}"
     );
-    host.failures += 1;
-    let delay = restart_delay(host.failures);
-    supervisor_log(&format!(
-        "Worklet {name} exited unexpectedly with {status}{reason}; it starts again in {} seconds",
-        delay.as_secs()
-    ));
-    host.restart_at = Some(time::Instant::now() + delay);
+    host.schedule_retry(
+        format!("exited with {status}{reason}"),
+        "exited unexpectedly",
+    );
     Ok(true)
 }
 
@@ -1784,6 +1808,109 @@ mod tests {
         let delays: Vec<u64> = (1..=9).map(|n| restart_delay(n).as_secs()).collect();
         assert_eq!(delays, [1, 2, 4, 8, 16, 32, 60, 60, 60]);
         assert_eq!(restart_delay(u32::MAX), MAX_RESTART_DELAY);
+    }
+
+    /// One Worklet that never becomes ready leaves the supervisor's other Worklets running: it
+    /// is reported as failing and started again, each time after a longer delay.
+    #[tokio::test]
+    async fn a_worklet_that_misses_readiness_retries_while_the_others_keep_running() {
+        let directory = tempfile::tempdir().unwrap();
+        let logs = Logs::new(directory.path()).unwrap();
+        let script = |name: &str, body: &str| {
+            let path = directory.path().join(name);
+            fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .unwrap();
+            path
+        };
+        let healthy = script("healthy", "echo ready; exec sleep 30");
+        let silent = script("silent", "exec sleep 30");
+        let host = |name: &str| {
+            let mut host = ManagedHost::new(
+                logs.clone(),
+                crate::local_config::Host {
+                    name: name.into(),
+                    control_plane: None,
+                    key: None,
+                    operator_token: None,
+                    harnesses: Vec::new(),
+                    harness_limits: Vec::new(),
+                    concurrency: 1,
+                    attempt_timeout_seconds: 60,
+                    labels: Vec::new(),
+                    skills: None,
+                    control_plane_ca: None,
+                    restart: crate::local_config::Restart::No,
+                    network_credentials: Vec::new(),
+                    volumes: BTreeMap::new(),
+                    session_branches: BTreeMap::new(),
+                    remote_workspaces: Vec::new(),
+                    local_vm: false,
+                },
+                Arc::new(Environment::default()),
+                "http://127.0.0.1:1".into(),
+                directory.path().join("hosts").join(name),
+            );
+            host.start_timeout = Duration::from_millis(200);
+            host
+        };
+        let mut good = host("good");
+        // Only the silent Worklet's wait is cut short; a loaded machine may start the other slowly.
+        good.start_timeout = Duration::from_secs(10);
+        let mut bad = host("bad");
+        good.start_or_retry(&healthy).await;
+        bad.start_or_retry(&silent).await;
+        assert!(
+            good.failing.is_none() && good.service.is_some(),
+            "{:?}",
+            good.failing
+        );
+        let reason = bad
+            .failing
+            .clone()
+            .expect("the failing Worklet is reported");
+        assert!(
+            reason.contains("Worklet bad did not become ready"),
+            "{reason}"
+        );
+        assert!(bad.service.is_none(), "a failed start leaves no process");
+        let log = fs::read_to_string(lifecycle::log_path(&logs.state, "bad")).unwrap();
+        assert!(
+            log.contains("Worklet bad could not start, so it starts again in 1 seconds"),
+            "{log}"
+        );
+        // Each retry that fails waits twice as long as the one before.
+        let mut delays = Vec::new();
+        for _ in 0..3 {
+            let due = bad.restart_at.expect("a retry is scheduled");
+            delays.push((due - time::Instant::now()).as_millis().div_ceil(1000) as u64);
+            bad.restart_at = Some(time::Instant::now());
+            assert!(supervise_host(&mut bad, &silent).await.unwrap());
+            assert!(!supervise_host(&mut good, &healthy).await.unwrap());
+        }
+        assert_eq!(delays, [1, 2, 4]);
+        assert_eq!(bad.failures, 4);
+        // The healthy Worklet ran throughout; the failing one comes up once it can.
+        let pid = good.service.as_ref().unwrap().process.id();
+        assert!(
+            pid.is_some()
+                && good
+                    .service
+                    .as_mut()
+                    .unwrap()
+                    .process
+                    .try_wait()
+                    .unwrap()
+                    .is_none()
+        );
+        bad.start_timeout = Duration::from_secs(10);
+        bad.restart_at = Some(time::Instant::now());
+        assert!(supervise_host(&mut bad, &healthy).await.unwrap());
+        assert!(bad.failing.is_none() && bad.service.is_some());
+        for host in [&mut good, &mut bad] {
+            let mut service = host.service.take().unwrap();
+            stop_child(&mut service.process, "Worklet").await.unwrap();
+        }
     }
 
     #[test]
