@@ -14,6 +14,7 @@
 
 pub mod client_api;
 mod delivery_journal;
+pub mod email;
 pub mod github;
 pub mod lark;
 pub mod linear;

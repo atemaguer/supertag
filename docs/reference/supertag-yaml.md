@@ -135,7 +135,7 @@ that credential and ignore the key, so the key file can be deleted.
 | `name` | Instance name, default `supertag`. Labels service units. |
 | `services` | Service name to service: one to 33 services, at most 32 of them hosts. Names use lowercase letters, digits, `-`, and `_`, up to 63 characters. A host cannot be named `supervisor`, `control-plane`, or `gateway`. |
 | `secrets` | Secret name to source. Services refer to secrets by name. See [Secrets](#secrets). |
-| `surfaces` | Surface Accounts the local Gateway serves. `supertag setup surface` and `supertag tag update` write it; see [Connect a collaboration surface](../surfaces/README.md). |
+| `surfaces` | Surface Accounts the local Gateway serves, and at most one mailbox (`provider: email`) with its `tag`, `imap`, `smtp`, `authentication-results`, and `allowed-senders`; see [Give a Tag a mailbox](../surfaces/email.md). `supertag setup surface` and `supertag tag update` write it; see [Connect a collaboration surface](../surfaces/README.md). |
 | `updates` | Optional. `{ verify: COMMAND }` installs each new release on its own: every hour the supervisor looks for one, and runs `supertag update --wait --verify COMMAND` in a process of its own, logging to `logs/update.log`. The services switch only when COMMAND passes on the new release, and only once no Task Attempt is running; a release that fails is not tried again. See [Upgrade](../operations/install.md#upgrade). |
 | `env_file` | A file, or a list of files, of `KEY=value` lines for interpolation, `environment` secrets, and provider credentials. The process environment wins over it. Default: `.env` beside this file, when present. |
 | `x-*` | Ignored. Use these keys for YAML anchors. |

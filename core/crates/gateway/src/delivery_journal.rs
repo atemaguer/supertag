@@ -62,7 +62,7 @@ impl Journal {
         ensure!(
             matches!(
                 provider,
-                "slack" | "github" | "linear" | "lark" | "microsoft-teams"
+                "slack" | "github" | "linear" | "lark" | "microsoft-teams" | "email"
             ),
             "unknown delivery provider"
         );

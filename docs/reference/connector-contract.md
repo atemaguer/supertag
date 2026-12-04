@@ -2,7 +2,7 @@
 
 A **Connector** links one collaboration surface account to SuperTag. It turns surface events into
 [Tasks](glossary.md#task) and delivers each Task's reply back to the surface. The built-in
-connectors for Slack, GitHub, Linear, Lark, and Microsoft Teams run inside a
+connectors for Slack, GitHub, Linear, Lark, Microsoft Teams, and email run inside a
 [Gateway](glossary.md#gateway). A connector you write runs as its own process and uses the same
 contract.
 
