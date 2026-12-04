@@ -470,3 +470,55 @@ async fn shutdown_ends_only_a_held_reply_claim() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+/// What `paced` settles when the provider answers `answers` in turn, and how many sends and
+/// fresh credentials that took.
+async fn paced_through(answers: Vec<Result<Outcome, Refused>>) -> (Outcome, usize, usize) {
+    let answers = std::sync::Mutex::new(answers.into_iter());
+    let (sends, mints) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let outcome = paced(
+        (),
+        |()| async {
+            sends.fetch_add(1, Ordering::SeqCst);
+            answers.lock().unwrap().next().unwrap()
+        },
+        || async {
+            mints.fetch_add(1, Ordering::SeqCst);
+            Some(())
+        },
+    )
+    .await;
+    (
+        outcome,
+        sends.load(Ordering::SeqCst),
+        mints.load(Ordering::SeqCst),
+    )
+}
+
+#[tokio::test]
+async fn a_refusal_that_wrote_nothing_is_sent_again_within_bounds() {
+    let limited = || Err(Refused::RateLimited(Duration::ZERO));
+    let delivered = || {
+        Ok(Outcome::Delivered {
+            provider_receipt: "1".into(),
+        })
+    };
+    // A rate limit, then a dropped credential, then the reply is written.
+    let (outcome, sends, mints) =
+        paced_through(vec![limited(), Err(Refused::Unauthorized), delivered()]).await;
+    assert!(matches!(outcome, Outcome::Delivered { .. }));
+    assert_eq!((sends, mints), (3, 2));
+    // A rate limit that outlasts three sends fails the reply.
+    let (outcome, sends, _) = paced_through(vec![limited(), limited(), limited()]).await;
+    assert!(matches!(outcome, Outcome::Failed));
+    assert_eq!(sends, 3);
+    // A fresh credential is tried once.
+    let (outcome, sends, _) =
+        paced_through(vec![Err(Refused::Unauthorized), Err(Refused::Unauthorized)]).await;
+    assert!(matches!(outcome, Outcome::Failed));
+    assert_eq!(sends, 2);
+    // An uncertain send is never repeated.
+    let (outcome, sends, _) = paced_through(vec![Ok(Outcome::Uncertain), delivered()]).await;
+    assert!(matches!(outcome, Outcome::Uncertain));
+    assert_eq!(sends, 1);
+}

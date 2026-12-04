@@ -218,7 +218,8 @@ SuperTag records an uncertain Task Attempt as failed on its own, 60 seconds afte
 when both hold:
 
 1. Its Worker Host confirmed that execution stopped and reported no cleanup failure. The host's
-   late report that the Task Attempt ended counts, as does the removal of an ephemeral host.
+   late report that the Task Attempt ended counts. The Task Attempts of a removed
+   [ephemeral host](#ephemeral-hosts) are settled when it is removed.
 2. SuperTag recorded no effect for the Task that a person must judge: no reply, no message the Tag
    wrote to the person, and no post to a conversation or collaboration surface; no external write,
    MCP call, or approved action; no delivery of the Session's changes, Volume write, or published
@@ -239,8 +240,14 @@ two executions of one Session never overlap.
 
 ### Ephemeral hosts
 
-A host that joined with an `--ephemeral` Auth Key is removed once it goes offline. Its running Task
-Attempts return to the queue.
+A host that joined with an `--ephemeral` Auth Key is removed once it goes offline. It cannot report
+again, so its running Task Attempts count as stopped, and SuperTag decides for each as it does for
+a [redelivery](#redelivery): the Task runs again on another host when its Task Attempt did nothing
+that running it again could do twice, and it has had fewer than three Task Attempts. Otherwise the
+Task fails, its result says why it was not run again, and the operator inbox shows it. A host that
+only lost its connection may still be running the Task Attempt, which is why a Task that could
+write outside SuperTag, such as one whose commands reach the network outside a sandbox, is not run
+a second time. The decision is recorded and audited as `control-plane`.
 
 ## Reclaiming capacity
 
@@ -250,8 +257,8 @@ A Task Attempt that ends, is cancelled, or is resolved frees its host slot. On a
 ## Automatic retries
 
 SuperTag runs a Task again on its own in two cases: a [redelivery](#redelivery) after its Worklet
-reclaimed a lost Task Attempt, and the Task Attempts of a removed
-[ephemeral host](#ephemeral-hosts). Claude Code retries retryable API errors
+reclaimed a lost Task Attempt, and a Task Attempt of a removed
+[ephemeral host](#ephemeral-hosts) that is safe to repeat. Claude Code retries retryable API errors
 itself, such as overload, server, and connection errors, inside the same request before it produces
 output, and SuperTag records each retry as Task progress. Rate and usage limits end the Task
 Attempt.

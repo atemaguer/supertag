@@ -342,6 +342,15 @@ message InboxItem {
   // For a TASK_ATTENTION item about an uncertain Task Attempt: what it blocks, what its Worker
   // Host confirmed, and whether SuperTag settles it on its own.
   InboxUncertainAttempt uncertain_attempt = 5400;
+  // For a TEAM_HALT item: the halted Team. Resume it with UpdateTeam, halted=false.
+  InboxTeamHalt team_halt = 5500;
+}
+
+// A halted Team. The item goes away once the Team is resumed or deleted.
+message InboxTeamHalt {
+  string team_id = 1;
+  string name = 2;
+  int64 halted_at_ms = 3;
 }
 
 // An uncertain Task Attempt waiting for a decision. Its Session runs no later turn until then.

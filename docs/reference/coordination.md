@@ -1414,7 +1414,9 @@ question still goes to its home thread and the operator inbox.
   See [MCP OAuth login](../surfaces/worker-tools.md#write-the-hosts-catalog).
 - A `team-halt` item has the key `team_halt:TEAM_ID` and names the command that resumes the Team,
   `supertag team resume TEAM_ID`. Only the halted Team is listed, not the Teams under it that the
-  halt also stops. The item goes away when the Team is resumed.
+  halt also stops. The item goes away when the Team is resumed or deleted. Its `team_halt`
+  carries the Team's ID, name, and `halted_at_ms`, and `UpdateTeamRequest.halted` false resumes
+  it. A client whose Auth Key limits its Tags sees only Teams made entirely of those Tags.
 
 The inbox remains the stored route in a headless deployment; external delivery is optional. A
 missing or unusable destination never removes an item. `supertag test notification [--objective

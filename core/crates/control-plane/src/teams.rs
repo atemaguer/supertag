@@ -1141,3 +1141,33 @@ impl teams_server::Teams for ControlPlane {
         ))
     }
 }
+
+/// Halted Teams `principal` sees, halted by `as_of_ms`, oldest halt first, for the operator
+/// Inbox: at most `limit`, and whether there were more.
+pub(crate) async fn halted_teams_in(
+    tx: &mut Transaction<'_, Any>,
+    principal: &str,
+    as_of_ms: i64,
+    limit: usize,
+) -> Result<(Vec<Team>, bool)> {
+    let rows = sqlx::query(
+        "SELECT * FROM supertag_v2_teams WHERE halted_at_ms IS NOT NULL AND halted_at_ms<=$1 ORDER BY halted_at_ms,team_id",
+    )
+    .bind(as_of_ms)
+    .fetch_all(&mut **tx)
+    .await?;
+    let allowed = crate::store::client_tags_in(tx, principal).await?;
+    let mut teams = Vec::new();
+    for row in &rows {
+        let team = team_with_members(tx, row).await?;
+        if allowed
+            .as_ref()
+            .is_none_or(|tags| team.member_tag_ids.iter().all(|tag| tags.contains(tag)))
+        {
+            teams.push(team);
+        }
+    }
+    let more = teams.len() > limit;
+    teams.truncate(limit);
+    Ok((teams, more))
+}

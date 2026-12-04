@@ -1,6 +1,6 @@
 use super::{Connector, DELIVERY_TIMEOUT, GraphqlFailure, canonical_uuid};
 use crate::delivery_journal::{
-    Claim, Entry, Hold, Outcome, claim_call, settle_call, with_claim_lease,
+    Claim, Entry, Hold, Outcome, claim_call, paced, settle_call, with_claim_lease,
 };
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
@@ -150,16 +150,25 @@ impl Connector {
             return Outcome::Failed;
         }
         let issue = &destination.conversation_id;
-        let result = self.graphql(
-            "mutation SuperTagLinearReply($input: CommentCreateInput!) { commentCreate(input: $input) { success comment { id issue { id } } } }",
-            json!({"input":{"issueId": issue,"body":limit_text(&reply.text)}}),
-            DELIVERY_TIMEOUT,
-        ).await;
-        match result {
-            Ok(value) => provider_outcome(&value, issue),
-            Err(GraphqlFailure::Rejected) => Outcome::Failed,
-            Err(GraphqlFailure::Uncertain) => Outcome::Uncertain,
-        }
+        // The API key never changes, so only a rate limit sends again.
+        paced(
+            (),
+            |()| async move {
+                let result = self.graphql(
+                    "mutation SuperTagLinearReply($input: CommentCreateInput!) { commentCreate(input: $input) { success comment { id issue { id } } } }",
+                    json!({"input":{"issueId": issue,"body":limit_text(&reply.text)}}),
+                    DELIVERY_TIMEOUT,
+                ).await;
+                match result {
+                    Ok(value) => Ok(provider_outcome(&value, issue)),
+                    Err(GraphqlFailure::RateLimited(refused)) => Err(refused),
+                    Err(GraphqlFailure::Rejected) => Ok(Outcome::Failed),
+                    Err(GraphqlFailure::Uncertain) => Ok(Outcome::Uncertain),
+                }
+            },
+            || async { Some(()) },
+        )
+        .await
     }
 }
 fn limit_text(text: &str) -> std::borrow::Cow<'_, str> {

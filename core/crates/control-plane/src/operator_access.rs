@@ -382,6 +382,19 @@ impl Store {
         replace: bool,
         kind: &str,
     ) -> Result<()> {
+        // Most calls committed their entries with their change, and a call's entries are only
+        // ever added while it runs: look before taking the write order.
+        if !replace {
+            let recorded: Option<i64> = sqlx::query_scalar(
+                "SELECT CAST(1 AS BIGINT) FROM supertag_v2_audit_entries WHERE call_id=$1 LIMIT 1",
+            )
+            .bind(call_id)
+            .fetch_optional(&self.pool)
+            .await?;
+            if recorded.is_some() {
+                return Ok(());
+            }
+        }
         let mut tx = self.pool.begin().await?;
         crate::store::increment_order(&mut tx).await?;
         let existing: Vec<(String, String)> =
