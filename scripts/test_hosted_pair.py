@@ -90,13 +90,14 @@ class HostedPair(unittest.TestCase):
             self.assertNotIn(name, control)
             self.assertIn(name, gateway)
         # Each service reads only its own credential document.
-        for name in ("SUPERTAG_DATABASE_URL", "SUPERTAG_OPERATOR_TOKEN", "SUPERTAG_TLS_CLIENT_CA_FILE",
+        for name in ("SUPERTAG_DATABASE_URL", "SUPERTAG_OPERATOR_TOKEN",
                      "SUPERTAG_BOOTSTRAP_GATEWAY_CREDENTIAL", "SUPERTAG_BOOTSTRAP_HOST_TOKEN",
                      "SUPERTAG_CONTROL_PLANE_CREDENTIALS", "SUPERTAG_CONTROL_PLANE_CREDENTIALS_1"):
             self.assertIn(name, control)
             self.assertNotIn(name, gateway)
-        # The Gateway serves the Control Plane's certificate to clients that reach it through /gateway.
-        for name in ("SUPERTAG_CREDENTIAL_VAULT", "SUPERTAG_TLS_CERT_FILE", "SUPERTAG_TLS_KEY_FILE"):
+        # The Gateway serves /gateway with the Control Plane's certificate and client CA.
+        for name in ("SUPERTAG_CREDENTIAL_VAULT", "SUPERTAG_TLS_CERT_FILE", "SUPERTAG_TLS_KEY_FILE",
+                     "SUPERTAG_TLS_CLIENT_CA_FILE"):
             self.assertIn(name, control)
             self.assertIn(name, gateway)
         # A line inside a multi-line value is not taken for a variable name.

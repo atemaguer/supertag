@@ -665,6 +665,8 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
         report.contains(&format!("The Control Plane is at {url}")),
         "{report}"
     );
+    // No Gateway runs yet, so the report names none.
+    assert!(!report.contains("The Gateway is at"), "{report}");
     assert!(
         report.contains("operator authentication passed")
             && report.contains("Readiness: not ready"),
@@ -1082,13 +1084,12 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
         report.contains("operator authentication passed"),
         "{report}"
     );
-    // Clients reach the Gateway on the endpoint's /gateway path.
-    let control_plane = report
-        .lines()
-        .find_map(|line| line.strip_prefix("Deployed. The Control Plane is at "))
-        .context("the report names the Control Plane's URL")?;
+    // The Gateway is reached through the Control Plane's /gateway path.
+    let url = modal.url();
     assert!(
-        report.contains(&format!("The Gateway is at {control_plane}/gateway\n")),
+        report.contains(&format!(
+            "The Control Plane is at {url}\nThe Gateway is at {url}/gateway\n"
+        )),
         "{report}"
     );
     let rollout = modal.rollout(modal.served)?;
@@ -1432,8 +1433,7 @@ async fn status_asks_the_target_what_it_runs(database: String) -> Result<()> {
     let (report, _) = modal.succeed(deploy).await?;
     assert!(
         report.contains("The Control Plane is at wss://acme--tags.modal.run")
-            && report.contains("operator authentication passed")
-            && !report.contains("The Gateway is at"),
+            && report.contains("operator authentication passed"),
         "{report}"
     );
     let log = modal.take_log()?;

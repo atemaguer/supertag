@@ -48,6 +48,13 @@ const MAX_REQUEST_HEAD: usize = 16 * 1024;
 /// for exactly this path without an `Upgrade` or `Origin` header is answered `200 OK`
 /// with no detail; every other request must be a WebSocket upgrade.
 pub const HEALTH_PATH: &str = "/healthz";
+/// How long a forwarded connection waits to reach its target before it is answered
+/// `502 Bad Gateway`.
+const FORWARD_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const BAD_GATEWAY: &[u8] =
+    b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+const FORBIDDEN: &[u8] =
+    b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 const HEALTHY: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 3\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nok\n";
 
 pub(crate) fn config() -> WebSocketConfig {
@@ -204,57 +211,6 @@ where
     }
 }
 
-/// How long a forwarded upgrade may take to reach its target.
-const FORWARD_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// A path on a tunnel listener whose upgrades go to another listener, written `PATH=ADDRESS`
-/// (`/gateway=127.0.0.1:3437`). The listener reads only the request line: it relays the
-/// connection byte for byte, upgrade included, so the target's TLS runs end to end and the
-/// target makes every decision about the request.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Forward {
-    path: String,
-    to: SocketAddr,
-}
-
-impl FromStr for Forward {
-    type Err = String;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let (path, to) = value
-            .split_once('=')
-            .ok_or("write the forward as PATH=ADDRESS, such as /gateway=127.0.0.1:3437")?;
-        if !path.starts_with('/') || path.len() < 2 || path.contains(['?', '#', ' ']) {
-            return Err(format!(
-                "{path:?} is not a path such as /gateway: it must start with / and carry no query"
-            ));
-        }
-        if path == HEALTH_PATH {
-            return Err(format!("{HEALTH_PATH} is the listener's health route"));
-        }
-        let to = to
-            .parse()
-            .map_err(|_| format!("{to:?} is not an address such as 127.0.0.1:3437"))?;
-        Ok(Self {
-            path: path.to_owned(),
-            to,
-        })
-    }
-}
-
-impl fmt::Display for Forward {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}={}", self.path, self.to)
-    }
-}
-
-/// What an accepted connection became.
-enum Accepted {
-    Tunnel(Connection),
-    /// A request for the forwarded path, with the bytes already read.
-    Forward(Replayed<TcpStream>, SocketAddr),
-}
-
 /// Completed WebSocket upgrades from one listener. Each upgrade runs in its own task
 /// with a deadline, so a slow or hostile client never delays another connection.
 /// Dropping this stops the listener and every upgrade in progress.
@@ -264,11 +220,11 @@ pub(crate) struct Upgrades {
 }
 
 impl Upgrades {
-    pub(crate) fn spawn(listener: TcpListener, ping: Duration, forward: Option<Forward>) -> Self {
+    pub(crate) fn spawn(listener: TcpListener, ping: Duration, forwards: Vec<Forward>) -> Self {
         let (sender, receiver) = mpsc::channel(16);
         Self {
             receiver,
-            task: tokio::spawn(accept(listener, sender, ping, MAX_HANDSHAKES, forward)),
+            task: tokio::spawn(accept(listener, sender, ping, MAX_HANDSHAKES, forwards)),
         }
     }
 
@@ -288,12 +244,13 @@ async fn accept(
     sender: mpsc::Sender<Connection>,
     ping: Duration,
     limit: usize,
-    forward: Option<Forward>,
+    forwards: Vec<Forward>,
 ) {
+    let forwards = std::sync::Arc::new(forwards);
     let mut upgrades = JoinSet::new();
-    // Forwarded connections, which last as long as their clients keep them open. Not counted
-    // against `limit`: they finished the request head, like a completed upgrade.
-    let mut forwarded = JoinSet::new();
+    // Forwarded connections. They are not upgrades, so they never count against `limit`,
+    // and dropping this set when the listener stops closes every one.
+    let mut relays = JoinSet::new();
     // Upgrades in progress, oldest first.
     let mut in_progress: VecDeque<AbortHandle> = VecDeque::new();
     loop {
@@ -306,7 +263,7 @@ async fn accept(
                     {
                         oldest.abort();
                     }
-                    in_progress.push_back(upgrades.spawn(upgrade(stream, ping, forward.clone())));
+                    in_progress.push_back(upgrades.spawn(upgrade(stream, ping, forwards.clone())));
                 }
                 // Accept failures such as running out of file descriptors are transient.
                 Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
@@ -317,12 +274,12 @@ async fn accept(
                         return;
                     }
                 }
-                Ok(Some(Accepted::Forward(stream, to))) => {
-                    forwarded.spawn(relay(stream, to));
+                Ok(Some(Accepted::Forward(stream, head, target))) => {
+                    relays.spawn(relay(stream, head, target));
                 }
                 _ => {}
             },
-            Some(_) = forwarded.join_next() => {}
+            Some(_) = relays.join_next() => {}
         }
     }
 }
@@ -344,30 +301,112 @@ impl Callback for RefuseBrowsers {
     }
 }
 
-/// Relays a forwarded connection to its target until either side closes.
-async fn relay(mut stream: Replayed<TcpStream>, to: SocketAddr) {
-    let Ok(Ok(mut target)) =
-        tokio::time::timeout(FORWARD_CONNECT_TIMEOUT, TcpStream::connect(to)).await
-    else {
-        let _ = stream.inner.write_all(UNAVAILABLE).await;
-        let _ = stream.inner.shutdown().await;
-        return;
-    };
-    let _ = target.set_nodelay(true);
-    let _ = tokio::io::copy_bidirectional(&mut stream, &mut target).await;
+/// What a connection on the tunnel listener turned out to be.
+enum Accepted {
+    Tunnel(Connection),
+    /// A request for a forwarded path: the stream, the request head already read from it,
+    /// and the address to splice it to.
+    Forward(TcpStream, Vec<u8>, SocketAddr),
 }
 
-const UNAVAILABLE: &[u8] =
-    b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+/// A path on a tunnel listener whose connections are spliced, byte for byte, to another
+/// address. TLS inside them ends at that address; the listener never terminates it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Forward {
+    path: String,
+    address: SocketAddr,
+}
 
-/// The path of the request line in `head`, without a query.
+impl Forward {
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+}
+
+impl FromStr for Forward {
+    type Err = String;
+
+    /// Parses `PATH=ADDRESS`, such as `/gateway=127.0.0.1:3437`.
+    fn from_str(value: &str) -> Result<Self, String> {
+        let (path, address) = value
+            .split_once('=')
+            .ok_or_else(|| format!("{value:?} is not PATH=ADDRESS"))?;
+        if !path.starts_with('/') || path == "/" {
+            return Err(format!(
+                "forward path {path:?} must start with / and name a path"
+            ));
+        }
+        if path.contains(['?', '#']) || path.contains(char::is_whitespace) {
+            return Err(format!("forward path {path:?} may not carry a query"));
+        }
+        if path == HEALTH_PATH {
+            return Err(format!(
+                "{HEALTH_PATH} is the health check and cannot be forwarded"
+            ));
+        }
+        let address = address
+            .parse()
+            .map_err(|error| format!("forward address {address:?}: {error}"))?;
+        Ok(Self {
+            path: path.to_owned(),
+            address,
+        })
+    }
+}
+
+impl fmt::Display for Forward {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}={}", self.path, self.address)
+    }
+}
+
+/// The path in `head`'s request line.
 fn request_path(head: &[u8]) -> Option<&str> {
     let line = head.split(|byte| *byte == b'\r').next()?;
-    let target = std::str::from_utf8(line).ok()?.split(' ').nth(1)?;
-    target.split('?').next()
+    std::str::from_utf8(line).ok()?.split(' ').nth(1)
 }
 
-async fn upgrade(stream: TcpStream, ping: Duration, forward: Option<Forward>) -> Option<Accepted> {
+/// Whether `head` carries an `Origin` header, as every browser request does.
+fn from_browser(head: &[u8]) -> bool {
+    std::str::from_utf8(head).map_or(true, |text| {
+        text.split("\r\n")
+            .skip(1)
+            .take_while(|line| !line.is_empty())
+            .any(|line| {
+                line.split(':')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .eq_ignore_ascii_case("origin")
+            })
+    })
+}
+
+/// Splices a forwarded connection to its target, replaying the head already read, or
+/// answers `502 Bad Gateway` when the target cannot be reached in time.
+async fn relay(mut stream: TcpStream, head: Vec<u8>, target: SocketAddr) {
+    let connected = tokio::time::timeout(FORWARD_CONNECT_TIMEOUT, TcpStream::connect(target)).await;
+    let Ok(Ok(mut upstream)) = connected else {
+        let _ = stream.write_all(BAD_GATEWAY).await;
+        let _ = stream.shutdown().await;
+        return;
+    };
+    let _ = upstream.set_nodelay(true);
+    if upstream.write_all(&head).await.is_err() {
+        return;
+    }
+    let _ = tokio::io::copy_bidirectional(&mut stream, &mut upstream).await;
+}
+
+async fn upgrade(
+    stream: TcpStream,
+    ping: Duration,
+    forwards: std::sync::Arc<Vec<Forward>>,
+) -> Option<Accepted> {
     let info = TcpConnectInfo {
         local_addr: stream.local_addr().ok(),
         remote_addr: stream.peer_addr().ok(),
@@ -382,14 +421,15 @@ async fn upgrade(stream: TcpStream, ping: Duration, forward: Option<Forward>) ->
             let _ = stream.shutdown().await;
             return None;
         }
-        if let Some(forward) = forward
-            && request_path(&head) == Some(forward.path.as_str())
-        {
-            let stream = Replayed {
-                head: Bytes::from(head),
-                inner: stream,
-            };
-            return Some(Err(Accepted::Forward(stream, forward.to)));
+        let path = request_path(&head);
+        if let Some(forward) = forwards.iter().find(|forward| Some(forward.path()) == path) {
+            // The same rule as the tunnel's own upgrades: no browser reaches the target.
+            if from_browser(&head) {
+                let _ = stream.write_all(FORBIDDEN).await;
+                let _ = stream.shutdown().await;
+                return None;
+            }
+            return Some(Err((stream, head, forward.address())));
         }
         tokio_tungstenite::accept_hdr_async_with_config(
             Replayed {
@@ -405,14 +445,13 @@ async fn upgrade(stream: TcpStream, ping: Duration, forward: Option<Forward>) ->
     })
     .await
     .ok()??;
-    let socket = match socket {
-        Ok(socket) => socket,
-        Err(forward) => return Some(forward),
-    };
-    Some(Accepted::Tunnel(Connection::Tunnel(
-        Box::new(WebSocketIo::new(socket, ping)),
-        info,
-    )))
+    Some(match socket {
+        Ok(socket) => Accepted::Tunnel(Connection::Tunnel(
+            Box::new(WebSocketIo::new(socket, ping)),
+            info,
+        )),
+        Err((stream, head, address)) => Accepted::Forward(stream, head, address),
+    })
 }
 
 /// Reads up to the end of the HTTP request head, or gives up on a head larger than
@@ -555,26 +594,6 @@ mod tests {
         assert_eq!(io.read_to_end(&mut rest).await.unwrap(), 0);
     }
 
-    #[test]
-    fn parses_a_forward_and_refuses_a_bad_one() {
-        let forward: Forward = "/gateway=127.0.0.1:3437".parse().unwrap();
-        assert_eq!(forward.to_string(), "/gateway=127.0.0.1:3437");
-        for bad in [
-            "/gateway",
-            "gateway=127.0.0.1:3437",
-            "/=127.0.0.1:3437",
-            "/gateway?x=127.0.0.1:3437",
-            "/healthz=127.0.0.1:3437",
-            "/gateway=localhost",
-        ] {
-            assert!(bad.parse::<Forward>().is_err(), "{bad}");
-        }
-        assert_eq!(
-            request_path(b"GET /gateway?a=b HTTP/1.1\r\nHost: x\r\n\r\n"),
-            Some("/gateway")
-        );
-    }
-
     #[tokio::test]
     async fn refuses_text_messages() {
         let (mut io, mut peer) = pair(Duration::from_secs(60)).await;
@@ -633,6 +652,10 @@ mod tests {
     }
 
     fn listen(limit: usize) -> (std::net::SocketAddr, Upgrades) {
+        listen_forwarding(limit, Vec::new())
+    }
+
+    fn listen_forwarding(limit: usize, forwards: Vec<Forward>) -> (std::net::SocketAddr, Upgrades) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
@@ -643,9 +666,73 @@ mod tests {
             sender,
             Duration::from_secs(60),
             limit,
-            None,
+            forwards,
         ));
         (address, Upgrades { receiver, task })
+    }
+
+    #[test]
+    fn parses_a_forward_and_refuses_what_cannot_be_one() {
+        let forward: Forward = "/gateway=127.0.0.1:3437".parse().unwrap();
+        assert_eq!(forward.path(), "/gateway");
+        assert_eq!(forward.address(), "127.0.0.1:3437".parse().unwrap());
+        assert_eq!(forward.to_string(), "/gateway=127.0.0.1:3437");
+        for refused in [
+            "gateway=127.0.0.1:1",
+            "/=127.0.0.1:1",
+            "/gateway?x=1=127.0.0.1:1",
+            "/healthz=127.0.0.1:1",
+            "/gateway=localhost:1",
+            "/gateway=127.0.0.1",
+            "/gateway",
+        ] {
+            assert!(refused.parse::<Forward>().is_err(), "{refused}");
+        }
+    }
+
+    #[tokio::test]
+    async fn forwarded_connections_do_not_count_against_the_upgrade_limit() {
+        let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let forward = Forward {
+            path: "/gateway".into(),
+            address: target.local_addr().unwrap(),
+        };
+        let (address, mut upgrades) = listen_forwarding(1, vec![forward]);
+        let mut held = Vec::new();
+        for _ in 0..3 {
+            let mut stream = TcpStream::connect(address).await.unwrap();
+            stream
+                .write_all(b"GET /gateway HTTP/1.1\r\nHost: x\r\n\r\nafter")
+                .await
+                .unwrap();
+            let (mut spliced, _) = target.accept().await.unwrap();
+            let sent: &[u8] = b"GET /gateway HTTP/1.1\r\nHost: x\r\n\r\nafter";
+            let mut received = vec![0_u8; sent.len()];
+            spliced.read_exact(&mut received).await.unwrap();
+            assert_eq!(received, sent);
+            spliced.write_all(b"back").await.unwrap();
+            let mut back = [0_u8; 4];
+            stream.read_exact(&mut back).await.unwrap();
+            assert_eq!(&back, b"back");
+            held.push((stream, spliced));
+        }
+        // With three forwarded connections open, the one upgrade slot is still free.
+        let stream = TcpStream::connect(address).await.unwrap();
+        let client = tokio::spawn(tokio_tungstenite::client_async_with_config(
+            format!("ws://{address}/tunnel"),
+            stream,
+            Some(config()),
+        ));
+        next_upgrade(&mut upgrades).await;
+        client.await.unwrap().unwrap();
+        // Stopping the listener closes every forwarded connection.
+        drop(upgrades);
+        for (mut stream, _) in held {
+            let mut rest = Vec::new();
+            let _ = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut rest))
+                .await
+                .expect("the forwarded connection closes");
+        }
     }
 
     async fn next_upgrade(upgrades: &mut Upgrades) -> Connection {

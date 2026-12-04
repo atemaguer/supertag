@@ -25,9 +25,9 @@ ciphertext. Modal's raw TCP tunnels would carry native gRPC, but their addresses
 each container, so this deployment does not use them.
 
 ```text
-operators, Worker Hosts ── wss://WORKSPACE--supertag.modal.run ──────────> web endpoint, port 8080
-clients ────────────────── wss://WORKSPACE--supertag.modal.run/gateway ──>   Control Plane
-                                                                               └─> Gateway (optional)
+operators, Worker Hosts ── wss://WORKSPACE--supertag.modal.run ──> web endpoint, port 8080
+                                                                    Control Plane
+                                                                    Gateway (optional), at /gateway
                                                                       │
                                     external PostgreSQL, Modal Volume
 ```
@@ -36,11 +36,12 @@ The deployment is one container (`min_containers=1`, `max_containers=1`, non-pre
 hosted image, defined by [`app.py`](../../deploy/modal/app.py), which is built into the CLI. A
 Modal Volume at `/var/lib/supertag` holds the Gateway's connector state. With the Gateway on, it
 runs in the same container and reaches the Control Plane on `https://127.0.0.1:3434`. Clients reach
-the Gateway at the endpoint's URL plus `/gateway`: the Control Plane relays tunnels on that path,
-unread, to the Gateway's own tunnel listener on `127.0.0.1:3437`
-([`--websocket-forward`](../reference/cli.md)), and the Gateway serves the Control Plane's
-certificate, so its TLS also runs end to end. The Gateway is not given the database URL, the
-operator token, or the Control Plane's client CA, and the Control Plane is not given the surface settings or surface credentials. Both run as one user in
+the Gateway at the same URL plus `/gateway`, such as `wss://WORKSPACE--supertag.modal.run/gateway`:
+the Control Plane passes that path's connections, unopened, to the Gateway's own tunnel listener,
+so SuperTag's TLS ends at the Gateway. The Gateway serves with the Control Plane's certificate,
+and when a client CA is set (`SUPERTAG_TLS_CLIENT_CA_PEM`), `/gateway` requires client
+certificates from it too. The Gateway is not given the database URL or the operator token, and the
+Control Plane is not given the surface settings or surface credentials. Both run as one user in
 one container, though, so either could read the other's files, including the TLS key: they share
 one trust boundary.
 
@@ -269,9 +270,8 @@ env:
   SUPERTAG_SLACK_ALLOWED_USERS: U0123456789
 ```
 
-Deploy then reports the Gateway's URL, `wss://WORKSPACE--LABEL.modal.run/gateway`, beside the
-Control Plane's. Clients such as the CLI and the SDKs connect there. The web endpoint carries only
-tunnels, so the Gateway can serve only connectors that connect outbound:
+The web endpoint carries only WebSocket tunnels, so the Gateway can serve only connectors that
+connect outbound:
 
 - **Lark or Feishu**, over its outbound long connection:
   `--lark-state-directory /var/lib/supertag/lark`, with `SUPERTAG_LARK_ACCOUNT_ID`,
@@ -382,7 +382,7 @@ image, or a secret is not ready, and it changes nothing.
 The host name `WORKSPACE--LABEL.modal.run` cannot carry a publicly trusted certificate for
 SuperTag's own TLS. Deploy therefore issues a certificate authority of its own, and from it one
 certificate for the endpoint's host and for `127.0.0.1`, where the Gateway reaches the Control
-Plane. The Gateway serves the same certificate to clients on `/gateway`. Every client trusts that authority through `SUPERTAG_SERVER_CA_FILE`, or through
+Plane. The Gateway serves `/gateway` with the same certificate. Every client trusts that authority through `SUPERTAG_SERVER_CA_FILE`, or through
 `supertag connect --server-ca-file`.
 
 Deploy discards the authority's private key once the certificate is signed. Nothing can then
@@ -427,8 +427,8 @@ Plane migrates its database schema when it starts. See
   CLI uses your CA when the deployment is saved with `supertag connect --server-ca-file`, as
   deploy saves it; the desktop app trusts only the system roots, so it cannot connect to a
   certificate from your own CA.
-- The web endpoint carries only tunnels, so the Gateway here serves clients on `/gateway` and the
-  Lark, Slack Socket Mode, and webhook notification connectors only. GitHub, Linear, Microsoft Teams, and Slack HTTP events
+- The web endpoint carries only WebSocket tunnels, so the Gateway here serves clients at
+  `/gateway`, Lark, Slack Socket Mode, and webhook notifications only. GitHub, Linear, Microsoft Teams, and Slack HTTP events
   need a Gateway on another host.
 - Modal returns no secret's value, so the credentials you push have one readable copy, on the
   machine that pushed them.

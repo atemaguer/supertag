@@ -536,16 +536,18 @@ impl tokio::io::AsyncWrite for Connection {
 
 /// The connections a gRPC server accepts: every native connection on `native`, plus
 /// every completed WebSocket upgrade on `tunnel` when one is configured. Pass it to
-/// tonic's `serve_with_incoming*`; the server's TLS then runs inside each tunnel. Requests on
-/// the tunnel listener for `forward`'s path are relayed to its address instead of served.
+/// tonic's `serve_with_incoming*`; the server's TLS then runs inside each tunnel.
+/// A request on `tunnel` for a path in `forwards` is spliced to that forward's address
+/// instead, and the server never sees it.
 pub fn incoming(
     native: TcpListener,
     tunnel: Option<TcpListener>,
-    forward: Option<Forward>,
+    forwards: Vec<Forward>,
 ) -> Incoming {
     Incoming {
         native: TcpListenerStream::new(native),
-        tunnel: tunnel.map(|listener| websocket::Upgrades::spawn(listener, PING_INTERVAL, forward)),
+        tunnel: tunnel
+            .map(|listener| websocket::Upgrades::spawn(listener, PING_INTERVAL, forwards)),
         prefer_tunnel: false,
     }
 }

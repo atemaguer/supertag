@@ -544,7 +544,7 @@ impl Store {
             if version > 0 {
                 // Before the work, which can take minutes on a large database: `supertag up` keeps
                 // waiting for a Control Plane that said this, rather than stop it mid-migration.
-                // terminal-safe: fixed text and two schema version numbers.
+                // terminal-safe: a fixed sentence and two schema version numbers.
                 eprintln!("{MIGRATING} {version} to {SCHEMA_VERSION}.");
             }
             for migration in &migrations[version as usize..] {

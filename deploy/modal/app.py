@@ -4,9 +4,10 @@ Modal's web endpoint terminates TLS and forwards HTTP/1.1 and WebSocket upgrades
 container, so the Control Plane accepts gRPC carried in a WebSocket on TUNNEL_PORT
 (`--websocket-listen`) and runs its own TLS inside the tunnel. Clients use
 wss://WORKSPACE--LABEL.modal.run, a stable URL; the service certificate must name that host and
-comes from your own CA, given to every client as SUPERTAG_SERVER_CA_FILE. With the Gateway on,
-the Control Plane relays tunnels on /gateway to it, so clients reach it at that URL plus /gateway.
-Native gRPC stays on loopback. See README.md.
+comes from your own CA, given to every client as SUPERTAG_SERVER_CA_FILE. Native gRPC stays on
+loopback. With the Gateway on, clients reach it at wss://WORKSPACE--LABEL.modal.run/gateway: the
+Control Plane passes that path, unopened, to the Gateway, which serves with the same certificate
+and, when SUPERTAG_TLS_CLIENT_CA_PEM is set, requires client certificates. See README.md.
 
 `supertag deploy` deploys this file, which is compiled into the CLI, and sets everything below.
 To deploy it by hand, with the hosted image (rust-service.Dockerfile target "hosted") by digest:

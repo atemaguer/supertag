@@ -26,7 +26,7 @@ use supertag_protocol::v2::{
     remote_workspace_provider_server::{RemoteWorkspaceProvider, RemoteWorkspaceProviderServer},
     remote_workspace_stage_chunk,
 };
-use supertag_transport::{Forward, Proxy, Target, incoming, tunneled_uri};
+use supertag_transport::{Proxy, Target, incoming, tunneled_uri};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -336,11 +336,6 @@ impl Fixture {
 
     /// A server with mutual TLS on its native listener and its tunnel listener.
     async fn server(&self, tls: bool) -> Result<Served> {
-        self.forwarding_server(tls, None).await
-    }
-
-    /// A server whose tunnel listener relays `forward`'s path elsewhere.
-    async fn forwarding_server(&self, tls: bool, forward: Option<Forward>) -> Result<Served> {
         let native = TcpListener::bind("127.0.0.1:0").await?;
         let tunnel = TcpListener::bind("127.0.0.1:0").await?;
         let addresses = (native.local_addr()?, tunnel.local_addr()?);
@@ -355,7 +350,7 @@ impl Fixture {
         let task = tokio::spawn(
             builder
                 .add_service(RemoteWorkspaceProviderServer::new(Provider))
-                .serve_with_incoming(incoming(native, Some(tunnel), forward)),
+                .serve_with_incoming(incoming(native, Some(tunnel), Vec::new())),
         );
         Ok(Served {
             native: addresses.0,
@@ -584,45 +579,6 @@ async fn cleartext_ws_reaches_a_loopback_server_without_tls() -> Result<()> {
     exercise(&mut client).await
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_forwarded_path_reaches_the_other_server_with_its_tls_end_to_end() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let back = fixture.server(true).await?;
-    // The front serves cleartext, so a call that completes inner TLS through it ended at the back.
-    let front = fixture
-        .forwarding_server(
-            false,
-            Some(format!("/gateway={}", back.tunnel).parse().unwrap()),
-        )
-        .await?;
-    let edge = fixture.edge(front.tunnel).await?;
-    let forwarded = fixture.target(
-        &format!("wss://localhost:{}/gateway", edge.port()),
-        Some(&fixture.client),
-    )?;
-    exercise(&mut RemoteWorkspaceProviderClient::new(
-        forwarded.connect().await?,
-    ))
-    .await?;
-
-    // Every other path still reaches the front itself.
-    let url = format!("ws://127.0.0.1:{}/supertag", front.tunnel.port());
-    let endpoint = Endpoint::from_shared(tunneled_uri(&url).unwrap().context("tunnel URL")?)?;
-    let direct = Target::tunnel(&url, endpoint, None).map_err(|error| anyhow::anyhow!(error))?;
-    exercise(&mut RemoteWorkspaceProviderClient::new(
-        direct.connect().await?,
-    ))
-    .await?;
-
-    // With the back gone, the forwarded path fails and the front keeps serving.
-    drop(back);
-    assert!(refused(&forwarded).await);
-    exercise(&mut RemoteWorkspaceProviderClient::new(
-        direct.connect().await?,
-    ))
-    .await
-}
-
 /// Whether a call through `target` fails.
 async fn refused(target: &Target) -> bool {
     match target.connect().await {
@@ -723,6 +679,99 @@ async fn a_plain_http_request_to_the_tunnel_listener_is_not_served() -> Result<(
     .await??;
     let text = String::from_utf8_lossy(&response);
     ensure!(!text.contains(" 200 "), "plain HTTP was served: {text}");
+    Ok(())
+}
+
+/// A front server, like a Control Plane, with TLS the client never trusts (the platform's
+/// certificate), whose tunnel listener forwards `/gateway` to `backend`.
+async fn front(fixture: &Fixture, backend: SocketAddr) -> Result<Served> {
+    let native = TcpListener::bind("127.0.0.1:0").await?;
+    let tunnel = TcpListener::bind("127.0.0.1:0").await?;
+    let addresses = (native.local_addr()?, tunnel.local_addr()?);
+    let forward = format!("/gateway={backend}")
+        .parse()
+        .map_err(anyhow::Error::msg)?;
+    let task = tokio::spawn(
+        Server::builder()
+            .tls_config(ServerTlsConfig::new().identity(fixture.edge.identity()?))?
+            .add_service(RemoteWorkspaceProviderServer::new(Provider))
+            .serve_with_incoming(incoming(native, Some(tunnel), vec![forward])),
+    );
+    Ok(Served {
+        native: addresses.0,
+        tunnel: addresses.1,
+        task,
+    })
+}
+
+async fn plain_request(address: SocketAddr, request: &str) -> Result<String> {
+    let response = tokio::time::timeout(Duration::from_secs(15), async {
+        let mut stream = TcpStream::connect(address).await?;
+        let _ = stream.write_all(request.as_bytes()).await;
+        let mut response = Vec::new();
+        let _ = stream.read_to_end(&mut response).await;
+        anyhow::Ok(response)
+    })
+    .await??;
+    Ok(String::from_utf8_lossy(&response).into_owned())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_forwarded_path_relays_to_a_tls_back_end_that_ends_the_tls() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let backend = fixture.server(true).await?;
+    let front = front(&fixture, backend.tunnel).await?;
+    let edge = fixture.edge(front.tunnel).await?;
+    let url = |path: &str| format!("wss://localhost:{}{path}", edge.port());
+
+    // Through /gateway the client completes mutual TLS with the back end: the front's own
+    // certificate, which the client does not trust, never takes part.
+    let target = fixture.target(&url("/gateway"), Some(&fixture.client))?;
+    let mut client = RemoteWorkspaceProviderClient::new(target.connect().await?)
+        .max_decoding_message_size(4 << 20);
+    exercise(&mut client).await?;
+    // The back end alone checks client certificates: none, or a rogue one, is refused.
+    ensure!(refused(&fixture.target(&url("/gateway"), None)?).await);
+    ensure!(refused(&fixture.target(&url("/gateway"), Some(&fixture.rogue_client))?).await);
+    // Every other path reaches the front, whose TLS the client refuses.
+    for path in ["/", "/gateway/", "/gatewayx", "/other"] {
+        ensure!(
+            refused(&fixture.target(&url(path), Some(&fixture.client))?).await,
+            "{path} reached the back end"
+        );
+    }
+    // The health check is the front's own.
+    let healthy = plain_request(front.tunnel, "GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n").await?;
+    ensure!(healthy.starts_with("HTTP/1.1 200 OK"), "{healthy}");
+    // A browser is refused before anything reaches the back end, as on the tunnel itself.
+    let browser = plain_request(
+        front.tunnel,
+        "GET /gateway HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nOrigin: https://evil.example\r\n\r\n",
+    )
+    .await?;
+    ensure!(browser.starts_with("HTTP/1.1 403 "), "{browser}");
+
+    // Stopping the front closes the forwarded connections it carries.
+    drop(front);
+    let status = tokio::time::timeout(
+        Duration::from_secs(30),
+        client.allocate(RemoteWorkspaceAllocateRequest::default()),
+    )
+    .await?;
+    ensure!(status.is_err(), "a forwarded call outlived the listener");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_forward_whose_target_is_down_answers_bad_gateway() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let closed = TcpListener::bind("127.0.0.1:0").await?.local_addr()?;
+    let front = front(&fixture, closed).await?;
+    let response = plain_request(front.tunnel, "GET /gateway HTTP/1.1\r\nHost: x\r\n\r\n").await?;
+    ensure!(
+        response.starts_with("HTTP/1.1 502 Bad Gateway\r\n"),
+        "{response}"
+    );
     Ok(())
 }
 

@@ -31,11 +31,9 @@ reply delivery, and operator notifications. Deploy it only when you use a surfac
 It runs only the connectors its flags name. Its webhook listeners are loopback only, so put a
 reverse proxy for them in the same container or host; Lark, Slack in Socket Mode, and webhook
 notifications connect outbound and need none. Cloudflare and Modal route no webhooks to the
-Gateway, so there it serves only those outbound connectors, plus clients: the Control Plane
-relays tunnels on `/gateway` to the Gateway's own tunnel listener on `127.0.0.1:3437`
-(`--websocket-forward /gateway=127.0.0.1:3437`), where it serves the Control Plane's certificate.
-Elsewhere its own gRPC listener serves only `supertag test notification`, on loopback inside its
-container. It holds no operator credential.
+Gateway, so there it serves only those outbound connectors, and clients at the deployment's URL
+plus `/gateway` (see [One container](#one-container-cloudflare-and-modal)). It holds no operator
+credential.
 
 Every caller authenticates with its own credential, and the Control Plane checks each call
 against one table of roles. The deployment's Gateway is `gateway:local`: setup gives the Control
@@ -142,8 +140,8 @@ own path when it receives it. Set these secrets per role:
 
 | Secret | Control Plane | Gateway |
 | --- | --- | --- |
-| `SUPERTAG_TLS_CERT_PEM`, `SUPERTAG_TLS_KEY_PEM` | Required | Not used |
-| `SUPERTAG_TLS_CLIENT_CA_PEM` | Optional | Not used |
+| `SUPERTAG_TLS_CERT_PEM`, `SUPERTAG_TLS_KEY_PEM` | Required | Not used; in one container it serves with the Control Plane's |
+| `SUPERTAG_TLS_CLIENT_CA_PEM` | Optional | Not used; in one container it requires client certificates from the Control Plane's |
 | `SUPERTAG_SERVER_CA_PEM` | Optional | When the Control Plane's CA is private |
 | `SUPERTAG_CLIENT_CERT_PEM`, `SUPERTAG_CLIENT_KEY_PEM` | Optional | When the Control Plane requires client certificates |
 
@@ -185,6 +183,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 
   -subj "/CN=SuperTag deployment CA" -addext basicConstraints=critical,CA:TRUE \
   -addext keyUsage=critical,keyCertSign,cRLSign -keyout ca.key -out ca.pem
 # The public host, plus IP 127.0.0.1 on Cloudflare and Modal, where a Gateway dials loopback.
+# There the Gateway serves /gateway with this certificate too.
 printf 'subjectAltName=DNS:HOST,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > server.ext
 openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=control-plane \
   -keyout server.key -out server.csr
@@ -270,10 +269,16 @@ With the Gateway turned on (`SUPERTAG_GATEWAY=on` in Wrangler's `vars`, or
 from `SUPERTAG_GATEWAY_FLAGS` or `SUPERTAG_MODAL_GATEWAY_FLAGS`; both platforms refuse the Gateway
 without one. [`rust-hosted-pair.sh`](../docker/rust-hosted-pair.sh) starts the Control Plane,
 waits until it answers health checks, then starts the Gateway against `https://127.0.0.1:3434`
-as `gateway:local` with those flags. The container receives both roles' settings:
+as `gateway:local` with those flags. The Control Plane runs with
+`--websocket-forward /gateway=127.0.0.1:3437` and the Gateway with
+`--websocket-listen 127.0.0.1:3437`, so clients reach the Gateway at the deployment's URL plus
+`/gateway`; the Control Plane passes those connections on unopened, and SuperTag's TLS ends at
+the Gateway. The Gateway serves with the Control Plane's certificate and key and, when
+`SUPERTAG_TLS_CLIENT_CA_PEM` is set, requires client certificates from that CA. The certificate
+must name the public host and IP 127.0.0.1. The container receives both roles' settings:
 `control-plane.env`, `gateway.env`, the PEM values, and the connector settings. The pair gives the
-Gateway none of the database URL, the operator token, the bootstrap credentials, or the Control
-Plane's TLS settings, and the Control Plane neither the Gateway's credential nor the surface
+Gateway none of the database URL, the operator token, or the bootstrap credentials, and the
+Control Plane neither the Gateway's credential nor the surface
 settings (`SUPERTAG_LARK_*`,
 `SUPERTAG_NOTIFY_SECRET_*`, and the other surfaces' prefixes). Both run as UID 10001 in one
 container, though, so either could read the other's files, including the TLS key: they share one
@@ -293,9 +298,7 @@ to `--listen`, and route the platform's HTTP traffic to that address. The listen
 WebSocket upgrade on any path and serves the upgraded connection as an ordinary gRPC connection,
 so every call works as it does natively. With `--websocket-listen`, the service prints the
 tunnel listener's address on the line after its gRPC address. Native gRPC on `--listen` is
-unchanged. A Control Plane given `--websocket-forward PATH=ADDRESS` relays upgrades on that one
-path, byte for byte, to another tunnel listener, so a Gateway beside it is reachable through the
-same platform route; the Gateway's TLS runs end to end.
+unchanged.
 
 Clients choose the tunnel by URL scheme: give a `wss://HOST[:PORT][/PATH]` URL instead of
 `https://` wherever a Control Plane URL is expected. That covers operator commands,
@@ -309,6 +312,13 @@ The tunnel listener also answers one plain HTTP request, `GET /healthz` with no 
 `Origin` header, with `200 ok`, for a platform's HTTP health check. It reports only that the
 listener accepts connections. Every other request must be a WebSocket upgrade, and an upgrade on
 `/healthz` is an ordinary tunnel.
+
+A Control Plane started with `--websocket-forward PATH=ADDRESS` (which needs `--websocket-listen`)
+passes every request for exactly `PATH` on its tunnel listener, byte for byte, to `ADDRESS`, such
+as `/gateway=127.0.0.1:3437` for a Gateway's own `--websocket-listen`. It reads only the request
+head and never terminates the TLS inside, which ends at `ADDRESS`. A request from a browser (one
+with an `Origin` header) is refused there too, and a target that does not answer within 10 seconds
+gets the client a `502`. Every other path, `/healthz` included, works as before.
 
 Security does not depend on the platform's proxy:
 
