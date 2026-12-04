@@ -107,6 +107,9 @@ enum Service {
         workspaces: BTreeMap<String, WorkspaceMapping>,
         #[serde(default)]
         skills: Option<PathBuf>,
+        /// A PEM file of the certificate authority this host trusts for its Control Plane.
+        #[serde(default, rename = "control-plane-ca")]
+        control_plane_ca: Option<PathBuf>,
         #[serde(default, rename = "allow-unsandboxed-commands")]
         unsandboxed: Vec<String>,
         #[serde(default, rename = "sandbox-commands")]
@@ -366,6 +369,9 @@ pub struct Host {
     /// Declared placement labels, as written; the Host reports them with its presence.
     pub labels: Vec<String>,
     pub skills: Option<PathBuf>,
+    /// `control-plane-ca`: the CA this host trusts for its Control Plane, in place of
+    /// `SUPERTAG_SERVER_CA_FILE`.
+    pub control_plane_ca: Option<PathBuf>,
     pub restart: Restart,
     /// Network credentials by name, with the secret holding each value. Only Codex lanes get them.
     pub network_credentials: Vec<(String, Secret)>,
@@ -697,6 +703,7 @@ pub(crate) fn parse(
             models,
             workspaces,
             skills,
+            control_plane_ca,
             unsandboxed,
             sandboxed,
             opencode_auth_file,
@@ -1079,6 +1086,9 @@ pub(crate) fn parse(
             attempt_timeout_seconds,
             labels,
             skills,
+            control_plane_ca: control_plane_ca
+                .map(|p| resolve_path(base, &p))
+                .transpose()?,
             restart,
             network_credentials: credential_secrets,
             session_branches,
@@ -1576,6 +1586,31 @@ secrets:
         .unwrap();
         assert!(c.plane.is_none());
         assert!(c.hosts[0].key.is_some());
+    }
+    #[test]
+    fn control_plane_ca_resolves_from_the_configuration_directory() {
+        let c = parse(
+            br#"services:
+  control-plane: {type: control-plane}
+  relative: {type: host, harnesses: [codex], control-plane-ca: ./ca.pem}
+  absolute: {type: host, harnesses: [codex], control-plane-ca: /etc/ca.pem}
+  unset: {type: host, harnesses: [codex]}
+"#,
+            Path::new("/trusted"),
+            |_| None,
+        )
+        .unwrap();
+        let ca = |name: &str| {
+            c.hosts
+                .iter()
+                .find(|host| host.name == name)
+                .unwrap()
+                .control_plane_ca
+                .clone()
+        };
+        assert_eq!(ca("relative"), Some(PathBuf::from("/trusted/./ca.pem")));
+        assert_eq!(ca("absolute"), Some(PathBuf::from("/etc/ca.pem")));
+        assert_eq!(ca("unset"), None);
     }
     #[test]
     fn network_credentials_reach_only_codex_lanes_by_name() {

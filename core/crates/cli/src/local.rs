@@ -943,11 +943,10 @@ impl ManagedHost {
         for label in &self.definition.labels {
             host.arg("--label").arg(label);
         }
-        host.envs(
-            HOST_TLS_ENVIRONMENT
-                .into_iter()
-                .filter_map(|name| std::env::var_os(name).map(|value| (name, value))),
-        );
+        host.envs(host_tls_environment(
+            self.definition.control_plane_ca.as_deref(),
+            |name| std::env::var_os(name),
+        ));
         // The Worklet presents the host credential, which it reads from the host's enrollment;
         // its Workers never receive it.
         let name = format!("Worklet {}", self.definition.name);
@@ -1381,6 +1380,21 @@ fn hand_over(command: &mut Command, listener: std::net::TcpListener) -> Result<(
     Ok(())
 }
 
+/// The TLS files a Worklet reaches its Control Plane with: the process's TLS variables, with
+/// the host's `control-plane-ca` in place of `SUPERTAG_SERVER_CA_FILE` when it sets one.
+fn host_tls_environment(
+    control_plane_ca: Option<&Path>,
+    variable: impl Fn(&str) -> Option<OsString>,
+) -> Vec<(&'static str, OsString)> {
+    HOST_TLS_ENVIRONMENT
+        .into_iter()
+        .filter_map(|name| match control_plane_ca {
+            Some(ca) if name == "SUPERTAG_SERVER_CA_FILE" => Some((name, ca.into())),
+            _ => variable(name).map(|value| (name, value)),
+        })
+        .collect()
+}
+
 fn stable_listen(directory: &Path, configured: SocketAddr) -> Result<SocketAddr> {
     let path = directory.join(CONTROL_PLANE_ADDRESS);
     match fs::symlink_metadata(&path) {
@@ -1406,7 +1420,8 @@ async fn enroll_configured(
     state: &Path,
     local: Option<&Credentials>,
 ) -> Result<()> {
-    let control_plane = crate::network::endpoint(endpoint.into()).await?;
+    let control_plane =
+        crate::network::host_endpoint(endpoint.into(), definition.control_plane_ca.clone()).await?;
     match supertag_worker_host::enroll(
         control_plane.clone(),
         state,
@@ -1697,6 +1712,38 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn a_host_control_plane_ca_wins_over_the_server_ca_variable() {
+        let variable = |name: &str| (name != "SUPERTAG_CLIENT_KEY_FILE").then(|| name.into());
+        let ca = |environment: Vec<(&str, OsString)>| {
+            environment
+                .into_iter()
+                .find(|(name, _)| *name == "SUPERTAG_SERVER_CA_FILE")
+                .map(|(_, value)| value)
+        };
+        assert_eq!(
+            ca(host_tls_environment(Some(Path::new("/c/ca.pem")), variable)),
+            Some("/c/ca.pem".into())
+        );
+        assert_eq!(
+            ca(host_tls_environment(None, variable)),
+            Some("SUPERTAG_SERVER_CA_FILE".into())
+        );
+        assert_eq!(ca(host_tls_environment(None, |_| None)), None);
+        assert_eq!(
+            ca(host_tls_environment(Some(Path::new("/c/ca.pem")), |_| None)),
+            Some("/c/ca.pem".into())
+        );
+        let names: Vec<_> = host_tls_environment(None, variable)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(
+            names,
+            ["SUPERTAG_SERVER_CA_FILE", "SUPERTAG_CLIENT_CERT_FILE"]
+        );
     }
 
     #[tokio::test]

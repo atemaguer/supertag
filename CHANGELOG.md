@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- A host service's `control-plane-ca` in `supertag.yaml` names the CA its Worker Host trusts for the Control Plane, so a service restart no longer depends on `SUPERTAG_SERVER_CA_FILE`; `supertag deploy` prints a host service that uses it.
+
 ## [0.3.28] - 2026-12-04
 
 ### Added
