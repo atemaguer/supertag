@@ -37,6 +37,8 @@ use uuid::Uuid;
 const START_TIMEOUT: Duration = Duration::from_secs(15);
 // A Worklet registers, reports capacity, and recovers its journal before signaling readiness.
 const WORKLET_START_TIMEOUT: Duration = Duration::from_secs(90);
+// How long `up` waits for a Control Plane that is migrating its database.
+const MIGRATION_TIMEOUT: Duration = Duration::from_secs(3600);
 const STOP_TIMEOUT: Duration = Duration::from_secs(12);
 const KILL_TIMEOUT: Duration = Duration::from_secs(3);
 /// The Control Plane address an enrolled installation keeps across restarts.
@@ -460,11 +462,28 @@ async fn start_child(
         .context("child readiness pipe missing")?;
     let mut stdout = BufReader::new(stdout);
     let mut line = String::new();
-    let read = time::timeout(
-        startup_timeout,
-        (&mut stdout).take(256).read_line(&mut line),
-    )
-    .await;
+    let mut waited = Duration::ZERO;
+    let read = loop {
+        let read = time::timeout(
+            startup_timeout,
+            (&mut stdout).take(256).read_line(&mut line),
+        )
+        .await;
+        waited += startup_timeout;
+        // A Control Plane migrating a large database takes longer than any start; stopping it
+        // would roll the migration back and the next start would begin it again, so wait for it
+        // while it runs, up to an hour.
+        let migrating = read.is_err()
+            && waited < MIGRATION_TIMEOUT
+            && matches!(child.try_wait(), Ok(None))
+            && log_since(&log, logged_before).is_some_and(|logged| {
+                logged.contains(supertag_control_plane::MIGRATING)
+                    && !logged.contains(lifecycle::MIGRATED)
+            });
+        if !migrating {
+            break read;
+        }
+    };
     if read.is_err() {
         time::sleep(Duration::from_millis(200)).await;
         let reason = last_error_since(&log, logged_before)
@@ -498,6 +517,12 @@ fn last_error(log: &Path) -> Option<String> {
 }
 
 /// The last `Error: ` line written to `log` after its first `offset` bytes.
+/// What the service logged after `offset`.
+fn log_since(log: &Path, offset: u64) -> Option<String> {
+    let text = fs::read(log).ok()?;
+    Some(String::from_utf8_lossy(text.get(usize::try_from(offset).ok()?..)?).into_owned())
+}
+
 fn last_error_since(log: &Path, offset: u64) -> Option<String> {
     let text = fs::read(log).ok()?;
     let text = String::from_utf8_lossy(text.get(usize::try_from(offset).ok()?..)?);
@@ -1764,6 +1789,56 @@ mod tests {
             "{error}"
         );
     }
+    /// A Control Plane migrating a large database outlasts the start timeout; `up` waits for it
+    /// instead of stopping it mid-migration, and still gives up on one that only stays silent.
+    #[tokio::test]
+    async fn a_migrating_control_plane_is_waited_for_past_the_start_timeout() {
+        let directory = tempfile::tempdir().unwrap();
+        let logs = Logs::new(directory.path()).unwrap();
+        let start = |script: String| {
+            let mut command = Command::new("/bin/sh");
+            command
+                .arg("-c")
+                .arg(script)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            command
+        };
+        let mut migrating = start(format!(
+            "echo '{} 135 to 139.' >&2; sleep 1; echo '{} 135 to 139.' >&2; echo 127.0.0.1:4000; sleep 5",
+            supertag_control_plane::MIGRATING,
+            lifecycle::MIGRATED
+        ));
+        let mut slot = None;
+        let address = start_child(
+            &mut slot,
+            &mut migrating,
+            "Control Plane",
+            &logs,
+            lifecycle::CONTROL_PLANE,
+            Duration::from_millis(200),
+        )
+        .await
+        .unwrap();
+        assert_eq!(address, "127.0.0.1:4000");
+        let mut silent = start("sleep 5".into());
+        let error = start_child(
+            &mut None,
+            &mut silent,
+            "Control Plane",
+            &logs,
+            lifecycle::CONTROL_PLANE,
+            Duration::from_millis(200),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("did not become ready"),
+            "{error}"
+        );
+    }
+
     #[test]
     fn the_local_gateway_comes_back_on_its_last_port_when_free() {
         let temp = tempfile::tempdir().unwrap();
