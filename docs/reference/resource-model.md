@@ -195,6 +195,7 @@ The lead Tag is the Control Plane's default Tag: `supertag init` makes the Tag i
 and the desktop app shows it first. At most one active Tag is the lead; making
 a second one the lead is refused with the name of the current one, so clear that one first with
 `lead: false` or `supertag tag put TAG --lead false`. Retiring the lead Tag leaves no lead.
+The flag only marks the default Tag that clients open first; it is unrelated to a Team's lead.
 
 Each `acceptsMessagesFrom` entry names one sender Tag this Tag accepts messages from. Tags that
 share a Team need no entry. See [Mailbox](coordination.md#mailbox).
