@@ -1472,6 +1472,59 @@ pub(crate) async fn objective_lease_deadline_in(
     })
 }
 
+/// The owner's turn failed. With nothing else running for the Objective, the owner gets one more
+/// turn that says so, to retry the work or report the Objective blocked; after that the Objective
+/// waits, shown as idle, for a person. Before, a failed owner turn left a working Objective with
+/// nothing queued and nothing shown.
+pub(crate) async fn objective_failed_in(
+    tx: &mut Transaction<'_, Any>,
+    task: &Task,
+    now_ms: i64,
+) -> Result<()> {
+    let id: Option<String> =
+        sqlx::query_scalar("SELECT objective_id FROM supertag_v2_objective_tasks WHERE task_id=$1")
+            .bind(&task.task_id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    let Some(id) = id else {
+        return Ok(());
+    };
+    let mut record = get_in(tx, &id).await?;
+    if record.value.owner_tag_id != task.tag_id
+        || record.value.session_id != task.session_id
+        || record.value.status != ObjectiveStatus::Working as i32
+    {
+        return Ok(());
+    }
+    let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_tasks t JOIN supertag_v2_objective_tasks ot ON ot.task_id=t.task_id WHERE ot.objective_id=$1 AND t.task_id<>$2 AND (t.state IN ($3,$4,$5,$6) OR t.cleanup_pending=1)")
+        .bind(&id).bind(&task.task_id).bind(TaskState::Queued as i64).bind(TaskState::Claimed as i64).bind(TaskState::Running as i64).bind(TaskState::Uncertain as i64).fetch_one(&mut **tx).await?;
+    if open > 0 {
+        return Ok(());
+    }
+    record.value.idle_since_ms.get_or_insert(now_ms);
+    if record.idle_wake_count == 0 {
+        record.idle_wake_count = 1;
+        let why: String = task
+            .result
+            .as_deref()
+            .unwrap_or("")
+            .chars()
+            .take(500)
+            .collect();
+        internal_turn_in(
+            tx,
+            &record,
+            &format!("failed:{}", task.task_id),
+            &format!("Your last turn failed: {why}. Nothing is running for the Objective. Try the work again, in a fresh Work Session if the failure came from one, or call report_objective to report it blocked."),
+            // The same wake as an idle turn's: one more opportunity, then a person.
+            "idle",
+            now_ms,
+        )
+        .await?;
+    }
+    save_in(tx, &record).await
+}
+
 pub(crate) async fn objective_finish_in(
     tx: &mut Transaction<'_, Any>,
     task: &Task,

@@ -384,6 +384,83 @@ async fn contract(url: &str) {
     store.close().await;
 }
 
+/// An Objective whose owner turn failed gets one more turn that says so, rather than staying
+/// working with nothing queued; a second failure in a row leaves it idle for a person.
+async fn failed_owner_turn_contract(url: &str) {
+    let clock = Arc::new(AtomicI64::new(NOW));
+    let store = open(url, &clock).await;
+    let host = support::register_host(&store, "boundaries").await;
+    store.put_tag("lead", "Do the work", vec![]).await.unwrap();
+    let objective = store
+        .create_objective(
+            OPERATOR,
+            &CreateObjectiveRequest {
+                operation_id: "failing".into(),
+                objective_id: "failing".into(),
+                owner_tag_id: "lead".into(),
+                outcome: "Ship the importer".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let fail = |attempt: InspectAttemptRequest| {
+        let store = &store;
+        let host = &host;
+        async move {
+            store
+                .finish_task(
+                    host,
+                    &FinishTaskRequest {
+                        task_id: attempt.task_id.clone(),
+                        attempt_id: attempt.attempt_id.clone(),
+                        lease_token: attempt.lease_token.clone(),
+                        result: "the workspace could not be prepared".into(),
+                        succeeded: false,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+        }
+    };
+    let (_, first) = start(&store, &host, &objective.session_id).await;
+    fail(first).await;
+    let (retry, retry_attempt) = start(&store, &host, &objective.session_id).await;
+    assert!(
+        retry
+            .prompt
+            .contains("Your last turn failed: the workspace could not be prepared"),
+        "{}",
+        retry.prompt
+    );
+    fail(retry_attempt).await;
+    let idle = store.get_objective(OPERATOR, "failing").await.unwrap();
+    assert!(
+        idle.idle_since_ms.is_some(),
+        "a second failure waits for a person"
+    );
+    assert!(
+        store
+            .claim_task(&host, &uuid::Uuid::new_v4().to_string())
+            .await
+            .unwrap()
+            .is_none(),
+        "no third turn"
+    );
+    store.close().await;
+}
+
+#[tokio::test]
+async fn sqlite_failed_owner_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    failed_owner_turn_contract(&format!(
+        "sqlite://{}?mode=rwc",
+        dir.path().join("failed.db").display()
+    ))
+    .await;
+}
+
 #[tokio::test]
 async fn sqlite_tag_session_boundaries() {
     let dir = tempfile::tempdir().unwrap();

@@ -892,6 +892,34 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
             .state,
         TaskState::Failed as i32
     );
+    // The failed owner turn brings one more turn that says so.
+    let retry = store
+        .claim_task(host, &Uuid::new_v4().to_string())
+        .await
+        .unwrap()
+        .unwrap();
+    let retry_task = retry.task.clone().unwrap();
+    assert!(retry_task.prompt.contains("Your last turn failed"), "{}", retry_task.prompt);
+    let retry_attempt = InspectAttemptRequest {
+        task_id: retry_task.task_id.clone(),
+        attempt_id: retry.attempt_id.clone(),
+        lease_token: retry.lease_token.clone(),
+    };
+    store
+        .start_task(
+            host,
+            &StartTaskRequest {
+                task_id: retry_attempt.task_id.clone(),
+                attempt_id: retry_attempt.attempt_id.clone(),
+                lease_token: retry_attempt.lease_token.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    store
+        .finish_task(host, &finish(&retry_attempt, ObjectiveSignal::Progress))
+        .await
+        .unwrap();
     let after_denial = store
         .submit_task(
             OPERATOR,

@@ -1930,6 +1930,9 @@ impl Store {
             )
             .await?;
         }
+        if state == TaskState::Running && task.state() == TaskState::Failed {
+            crate::objectives::objective_failed_in(&mut transaction, &task, now).await?;
+        }
         if task.state == TaskState::Succeeded as i32 {
             enqueue_reply(&mut transaction, &task, order).await?;
             crate::workspace_landings::finish_in(&mut transaction, &task).await?;

@@ -9,6 +9,12 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Fixed
+
+- An Objective whose owner turn failed gets one more turn that says what failed, to retry or report
+  itself blocked; a second failure in a row leaves it idle for a person. Before, it stayed working
+  with nothing queued.
+
 ## [0.3.26] - 2026-12-04
 
 ### Fixed
