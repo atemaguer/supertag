@@ -10,7 +10,7 @@
 //! issue another certificate that clients would trust, and no secret store has to guard a key
 //! whose only later use would be a renewal. The cost: renewing, or naming another host, issues a
 //! new authority, and every client needs the new file. The certificate is therefore long-lived.
-use std::{io::Write as _, os::unix::fs::OpenOptionsExt as _, path::Path};
+use std::{io::Write as _, path::Path};
 
 use anyhow::{Context, Result, ensure};
 
@@ -132,23 +132,42 @@ pub(crate) fn write_public(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// Writes a file only its owner can read, replacing one that exists.
+/// Writes a file only its owner can read, replacing one that exists. The file it replaces
+/// stays whole until the new one is complete.
 pub(crate) fn write_private(path: &Path, text: &str) -> Result<()> {
-    let _ = std::fs::remove_file(path);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
+    let directory = path.parent().context("the file has no directory")?;
+    // A temporary file is created readable by its owner alone.
+    let mut temporary = tempfile::Builder::new()
+        .prefix(".supertag-deploy-private-")
+        .tempfile_in(directory)
         .with_context(|| format!("write {}", path.display()))?;
-    file.write_all(text.as_bytes())?;
-    file.sync_all()?;
+    temporary.write_all(text.as_bytes())?;
+    temporary.as_file().sync_all()?;
+    temporary
+        .persist(path)
+        .map_err(|error| anyhow::anyhow!("write {}: {}", path.display(), error.error))?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_private_file_is_replaced_whole_and_stays_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("operator.env");
+        write_private(&path, "first").unwrap();
+        write_private(&path, "second").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        // Nothing is left beside it.
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn an_issued_certificate_names_its_hosts_and_the_authority_file_says_so() -> Result<()> {
