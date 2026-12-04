@@ -20,9 +20,10 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
-- An Objective whose owner turn failed gets one more turn that says what failed, to retry or report
-  itself blocked; a second failure in a row leaves it idle for a person. Before, it stayed working
-  with nothing queued.
+- When a turn SuperTag started for an Objective fails, such as its first turn or a Work Session
+  report, the owner gets one more turn that says what failed. It can retry, or report the Objective
+  blocked. A second failure in a row leaves it idle for a person. Before, it stayed working with
+  nothing queued. A failed Task that someone submitted gets no retry, since they see the failure.
 
 ## [0.3.26] - 2026-12-04
 

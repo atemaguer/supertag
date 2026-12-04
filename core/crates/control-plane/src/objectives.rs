@@ -1490,6 +1490,16 @@ pub(crate) async fn objective_failed_in(
         return Ok(());
     };
     let mut record = get_in(tx, &id).await?;
+    // Only a turn SuperTag started (the start, a report, a notice) gets a retry: whoever submitted
+    // any other Task sees its failure themselves.
+    let notice: Option<String> =
+        sqlx::query_scalar("SELECT task_id FROM supertag_v2_objective_notices WHERE task_id=$1")
+            .bind(&task.task_id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    if notice.is_none() && record.value.starting_task_id != task.task_id {
+        return Ok(());
+    }
     if record.value.owner_tag_id != task.tag_id
         || record.value.session_id != task.session_id
         || record.value.status != ObjectiveStatus::Working as i32
