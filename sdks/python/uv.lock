@@ -1485,7 +1485,7 @@ wheels = [
 
 [[package]]
 name = "supertag"
-version = "0.3.26"
+version = "0.3.27"
 source = { editable = "." }
 
 [package.optional-dependencies]

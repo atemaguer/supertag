@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.27] - 2026-12-04
+
 ### Added
 
 - Claude Code asks its Worker before every call of its own tools, root or subagent, and the Worker
@@ -2255,7 +2257,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.26...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.27...HEAD
+[0.3.27]: https://github.com/atemaguer/supertag/compare/v0.3.26...v0.3.27
 [0.3.26]: https://github.com/atemaguer/supertag/compare/v0.3.25...v0.3.26
 [0.3.25]: https://github.com/atemaguer/supertag/compare/v0.3.24...v0.3.25
 [0.3.24]: https://github.com/atemaguer/supertag/compare/v0.3.23...v0.3.24
