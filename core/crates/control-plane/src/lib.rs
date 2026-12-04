@@ -77,8 +77,8 @@ pub use policy::{
 };
 pub use remote_workspaces::validate_manifest_workspace;
 pub use store::{
-    AttemptAccess, AttemptCall, CAPABILITIES, HostAuthority, Role, SCHEMA_VERSION, Store,
-    StoreError,
+    AttemptAccess, AttemptCall, CAPABILITIES, HostAuthority, MIGRATING, Role, SCHEMA_VERSION,
+    Store, StoreError,
 };
 pub use surface_policy::{validate_manifest_account, validate_manifest_location};
 pub use watch::OperatorWatch;

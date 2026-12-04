@@ -124,6 +124,9 @@ pub const CAPABILITIES: &[&str] = &[
 
 /// The schema version this release migrates a database to, and the only one export and import
 /// accept.
+/// The line the Control Plane writes to standard error as it starts migrating an existing database.
+pub const MIGRATING: &str = "Migrating the database schema from version";
+
 pub const SCHEMA_VERSION: i64 = 139;
 
 impl Store {
@@ -538,6 +541,11 @@ impl Store {
             ]
         };
         if version < SCHEMA_VERSION {
+            if version > 0 {
+                // Before the work, which can take minutes on a large database: `supertag up` keeps
+                // waiting for a Control Plane that said this, rather than stop it mid-migration.
+                eprintln!("{MIGRATING} {version} to {SCHEMA_VERSION}.");
+            }
             for migration in &migrations[version as usize..] {
                 sqlx::raw_sql(migration).execute(&mut *transaction).await?;
             }

@@ -11,6 +11,8 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- `supertag up` waits for a Control Plane that is migrating a large database, up to an hour, instead
+  of stopping it after 15 seconds; each stop rolled the migration back, so it never finished.
 - A Task whose ephemeral Worker Host was removed runs again on another host only when its Task
   Attempt did nothing that running it again could do twice, and within the three-Attempt limit.
   Otherwise it fails, says why, and appears in the operator inbox. Before, every such Task ran
