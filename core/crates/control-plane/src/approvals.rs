@@ -964,6 +964,7 @@ pub(crate) async fn pending_in(
             }),
             notification: None,
             uncertain_attempt: None,
+            team_halt: None,
         });
     }
     Ok(items)
