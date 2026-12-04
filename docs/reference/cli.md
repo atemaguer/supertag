@@ -4521,7 +4521,7 @@ Options:
       --objective <OBJECTIVE>
           Only items for this Objective [default: ""]
       --kind <KIND>
-          Only items of this kind [possible values: question, budget, limit, task-attention, approval, mcp-login, wake-limit]
+          Only items of this kind [possible values: question, budget, limit, task-attention, approval, mcp-login, wake-limit, team-halt]
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --limit <LIMIT>
@@ -4869,7 +4869,7 @@ Options:
       --objective <OBJECTIVE>
           With `watch inbox-item`: only items for this Objective
       --kind <KIND>
-          With `watch inbox-item`: only items of this kind [possible values: question, budget, limit, task-attention, approval, mcp-login, wake-limit]
+          With `watch inbox-item`: only items of this kind [possible values: question, budget, limit, task-attention, approval, mcp-login, wake-limit, team-halt]
       --settle-seconds <SETTLE_SECONDS>
           With `watch objective ID`: seconds to wait after the Objective closes for its running Sessions to record their turns [default: 10]
       --resume-token <RESUME_TOKEN>

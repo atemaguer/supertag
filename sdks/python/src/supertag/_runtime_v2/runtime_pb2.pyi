@@ -46,6 +46,7 @@ class InboxItemKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     INBOX_ITEM_KIND_TASK_ATTENTION: _ClassVar[InboxItemKind]
     INBOX_ITEM_KIND_APPROVAL: _ClassVar[InboxItemKind]
     INBOX_ITEM_KIND_WAKE_LIMIT: _ClassVar[InboxItemKind]
+    INBOX_ITEM_KIND_TEAM_HALT: _ClassVar[InboxItemKind]
     INBOX_ITEM_KIND_MCP_LOGIN: _ClassVar[InboxItemKind]
 
 class InboxNotificationStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
@@ -372,6 +373,7 @@ INBOX_ITEM_KIND_OBJECTIVE_LIMIT: InboxItemKind
 INBOX_ITEM_KIND_TASK_ATTENTION: InboxItemKind
 INBOX_ITEM_KIND_APPROVAL: InboxItemKind
 INBOX_ITEM_KIND_WAKE_LIMIT: InboxItemKind
+INBOX_ITEM_KIND_TEAM_HALT: InboxItemKind
 INBOX_ITEM_KIND_MCP_LOGIN: InboxItemKind
 INBOX_NOTIFICATION_STATUS_UNSPECIFIED: InboxNotificationStatus
 INBOX_NOTIFICATION_STATUS_NOT_CONFIGURED: InboxNotificationStatus

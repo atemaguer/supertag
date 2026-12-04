@@ -79,6 +79,7 @@ const KINDS: Record<number, InboxKind> = {
   [InboxItemKind.OBJECTIVE_LIMIT]: "limit",
   [InboxItemKind.TASK_ATTENTION]: "attention",
   [InboxItemKind.MCP_LOGIN]: "mcp_login",
+  [InboxItemKind.TEAM_HALT]: "team_halt",
 };
 
 /** What the execution report says of an Attempt's cleanup, as one word: `confirmed`. */

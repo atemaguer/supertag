@@ -527,6 +527,16 @@ pub(crate) async fn inbox_page_in(
         }
         items.extend(trips);
     }
+    if creator.is_empty()
+        && cursor.objective_id.is_empty()
+        && wants(&cursor, InboxItemKind::TeamHalt)
+    {
+        let (halts, more) = team_halts_in(tx, &cursor).await?;
+        if more {
+            truncated.push(InboxItemKind::TeamHalt as i32);
+        }
+        items.extend(halts);
+    }
     items.sort_by(|a, b| (a.actionable_since_ms, &a.key).cmp(&(b.actionable_since_ms, &b.key)));
     items.retain(|item| {
         (item.actionable_since_ms, item.key.as_str()) > (cursor.at, cursor.key.as_str())
@@ -911,6 +921,48 @@ async fn wake_limits_in(
             notification: None, uncertain_attempt: None,
         });
     }
+    Ok((items, rows.len() > SCAN))
+}
+
+/// Halted Teams: one item per Team an operator halted, not per Team under it, since a halt is
+/// stored only on the halted Team. Resuming the Team removes the item.
+async fn team_halts_in(
+    tx: &mut Transaction<'_, Any>,
+    cursor: &Cursor,
+) -> Result<(Vec<InboxItem>, bool)> {
+    let rows: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT team_id,name,halted_at_ms FROM supertag_v2_teams
+         WHERE halted_at_ms IS NOT NULL AND halted_at_ms<=$1
+         ORDER BY halted_at_ms,team_id LIMIT $2",
+    )
+    .bind(cursor.as_of_ms)
+    .bind((SCAN + 1) as i64)
+    .fetch_all(&mut **tx)
+    .await?;
+    let items = rows
+        .iter()
+        .take(SCAN)
+        .map(|(team_id, name, since)| {
+            let key = format!("team_halt:{team_id}");
+            InboxItem {
+                occurrence: format!("{key}:{since}"),
+                key,
+                kind: InboxItemKind::TeamHalt as i32,
+                objective_id: String::new(),
+                task_id: String::new(),
+                attempt_id: None,
+                operator_eligible: true,
+                actionable_since_ms: *since,
+                reason: format!(
+                    "Team {name} is halted: its Tags and the Tags of every Team under it start no Task Attempt. Resume it with `supertag team resume {team_id}`."
+                ),
+                question: None,
+                approval: None,
+                notification: None,
+                uncertain_attempt: None,
+            }
+        })
+        .collect();
     Ok((items, rows.len() > SCAN))
 }
 

@@ -1386,6 +1386,40 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
     .await?;
     assert!(!found);
 
+    // A halted Team waits in the operator inbox with the command that resumes it, until resumed.
+    let halts = [
+        "get",
+        "--gateway",
+        &public,
+        "inbox-items",
+        "--kind",
+        "team-halt",
+    ];
+    cli(
+        &["team", "--gateway", &public, "halt", "release"],
+        &operator_token,
+    )
+    .await?;
+    let inbox = cli(&halts, &operator_token).await?;
+    let items = inbox["items"].as_array().context("inbox items")?;
+    assert_eq!(items.len(), 1, "{inbox}");
+    assert_eq!(items[0]["kind"], "team_halt");
+    assert_eq!(items[0]["key"], "team_halt:release");
+    assert!(
+        items[0]["reason"]
+            .as_str()
+            .context("reason")?
+            .eq("Team Release review is halted: its Tags and the Tags of every Team under it start no Task Attempt. Resume it with `supertag team resume release`."),
+        "{inbox}"
+    );
+    cli(
+        &["team", "--gateway", &public, "resume", "release"],
+        &operator_token,
+    )
+    .await?;
+    let inbox = cli(&halts, &operator_token).await?;
+    assert_eq!(inbox["items"], serde_json::json!([]), "{inbox}");
+
     plane.kill().await?;
     Ok(())
 }
