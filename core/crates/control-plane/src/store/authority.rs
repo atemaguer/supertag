@@ -186,7 +186,7 @@ impl Store {
                     Some(host) => format!(
                         "Worker Host {host} reclaimed this Task Attempt after it proved the Attempt's processes stopped"
                     ),
-                    None if principal == AUTOMATIC_PRINCIPAL => "SuperTag already recorded this Task Attempt as failed: its host confirmed it stopped and it recorded no effect".into(),
+                    None if principal == AUTOMATIC_PRINCIPAL => "SuperTag already decided this Task Attempt on its own: its host confirmed it stopped and it recorded no effect, or its ephemeral host was removed".into(),
                     None => "Task Attempt already has a recovery decision".into(),
                 },
             ));
@@ -366,45 +366,18 @@ impl Store {
                 ));
             }
         };
-        // A cancelled Task stays cancelled; a failed one may run again.
-        let not_redelivered = match state {
-            TaskState::Failed => {
-                not_redelivered_in(&mut transaction, &task, &attempt.attempt_id).await?
-            }
-            _ => None,
-        };
-        let decision = if state == TaskState::Failed && not_redelivered.is_none() {
-            AttemptDecision::Retry
-        } else {
-            AttemptDecision::Failed
-        };
-        sqlx::query("INSERT INTO supertag_v2_attempt_resolutions (attempt_id, task_id, operator_principal, operation_id, decision, evidence, confirmed_stopped, resolved_at_ms, not_redelivered_reason) VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8)")
-            .bind(&attempt.attempt_id).bind(&attempt.task_id).bind(&host.principal).bind(&attempt.attempt_id)
-            .bind(decision as i64).bind(&input.evidence).bind(now).bind(&not_redelivered)
-            .execute(&mut *transaction).await?;
-        if decision == AttemptDecision::Retry {
-            let started = started_attempts_in(&mut transaction, &attempt.task_id).await?;
-            let backoff = REDELIVERY_BACKOFF_MS[usize::try_from(started - 1)
-                .unwrap_or(0)
-                .min(REDELIVERY_BACKOFF_MS.len() - 1)];
-            sqlx::query("UPDATE supertag_v2_tasks SET state = $1, result = NULL, attempt_id = NULL, host_principal = NULL, host_generation = NULL, lease_token = NULL, lease_expires_at_ms = NULL, cleanup_pending = 0, cleanup_observed = 0, cleanup_failure = NULL, event_sequence_base = 0, finish_objective_signal = 0, redeliver_after_ms = $2 WHERE task_id = $3")
-                .bind(TaskState::Queued as i64).bind(now.saturating_add(backoff)).bind(&attempt.task_id)
-                .execute(&mut *transaction).await?;
-            // Messages the lost Attempt was given or may have read are covered by the redelivery.
-            crate::session_inputs::redeliver_in(
-                &mut transaction,
-                &attempt.task_id,
-                &attempt.attempt_id,
-                now,
-            )
-            .await?;
-        } else {
-            sqlx::query("UPDATE supertag_v2_tasks SET state = $1, result = COALESCE(result, $2), cleanup_pending = 0, cleanup_observed = 1, cleanup_failure = NULL WHERE task_id = $3")
-                // A cancelled Task keeps its cancellation as its result.
-                .bind(state as i64).bind(not_redelivered.as_deref().map(reclaimed_result)).bind(&attempt.task_id)
-                .execute(&mut *transaction).await?;
-            crate::teams::requeue_halted_in(&mut transaction, now).await?;
-        }
+        let decision = settle_lost_attempt_in(
+            &mut transaction,
+            &task,
+            &attempt.attempt_id,
+            state,
+            &host.principal,
+            &input.evidence,
+            true,
+            reclaimed_result,
+            now,
+        )
+        .await?;
         crate::objectives::objective_sweep_in(&mut transaction, now).await?;
         transaction.commit().await?;
         Ok(AttemptResolution {
@@ -851,6 +824,57 @@ async fn started_attempts_in(transaction: &mut Transaction<'_, Any>, task_id: &s
     .bind(task_id)
     .fetch_one(&mut **transaction)
     .await?)
+}
+
+/// Records the decision for `task`'s lost Attempt `attempt_id`, whose execution counts as
+/// stopped, and applies it. A Task that would fail is redelivered instead, keeping its ID, after
+/// a short backoff, when the lost Attempt did nothing that cannot be repeated (see
+/// [`not_redelivered_in`]). Otherwise it ends in `state`: a cancelled Task stays cancelled, and a
+/// failed one records `result`, given why it was not run again.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn settle_lost_attempt_in(
+    transaction: &mut Transaction<'_, Any>,
+    task: &Task,
+    attempt_id: &str,
+    state: TaskState,
+    principal: &str,
+    evidence: &str,
+    confirmed_stopped: bool,
+    result: fn(&str) -> String,
+    now: i64,
+) -> Result<AttemptDecision> {
+    // A cancelled Task stays cancelled; a failed one may run again.
+    let not_redelivered = match state {
+        TaskState::Failed => not_redelivered_in(transaction, task, attempt_id).await?,
+        _ => None,
+    };
+    let decision = if state == TaskState::Failed && not_redelivered.is_none() {
+        AttemptDecision::Retry
+    } else {
+        AttemptDecision::Failed
+    };
+    sqlx::query("INSERT INTO supertag_v2_attempt_resolutions (attempt_id, task_id, operator_principal, operation_id, decision, evidence, confirmed_stopped, resolved_at_ms, not_redelivered_reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+        .bind(attempt_id).bind(&task.task_id).bind(principal).bind(attempt_id)
+        .bind(decision as i64).bind(evidence).bind(i64::from(confirmed_stopped)).bind(now).bind(&not_redelivered)
+        .execute(&mut **transaction).await?;
+    if decision == AttemptDecision::Retry {
+        let started = started_attempts_in(transaction, &task.task_id).await?;
+        let backoff = REDELIVERY_BACKOFF_MS[usize::try_from(started - 1)
+            .unwrap_or(0)
+            .min(REDELIVERY_BACKOFF_MS.len() - 1)];
+        sqlx::query("UPDATE supertag_v2_tasks SET state = $1, result = NULL, attempt_id = NULL, host_principal = NULL, host_generation = NULL, lease_token = NULL, lease_expires_at_ms = NULL, cleanup_pending = 0, cleanup_observed = 0, cleanup_failure = NULL, event_sequence_base = 0, finish_objective_signal = 0, redeliver_after_ms = $2 WHERE task_id = $3")
+            .bind(TaskState::Queued as i64).bind(now.saturating_add(backoff)).bind(&task.task_id)
+            .execute(&mut **transaction).await?;
+        // Messages the lost Attempt was given or may have read are covered by the redelivery.
+        crate::session_inputs::redeliver_in(transaction, &task.task_id, attempt_id, now).await?;
+    } else {
+        sqlx::query("UPDATE supertag_v2_tasks SET state = $1, result = COALESCE(result, $2), cleanup_pending = 0, cleanup_observed = 1, cleanup_failure = NULL WHERE task_id = $3")
+            // A cancelled Task keeps its cancellation as its result.
+            .bind(state as i64).bind(not_redelivered.as_deref().map(result)).bind(&task.task_id)
+            .execute(&mut **transaction).await?;
+        crate::teams::requeue_halted_in(transaction, now).await?;
+    }
+    Ok(decision)
 }
 
 /// Why the interrupted `attempt_id` of `task` may not run again, or `None` when the Task is

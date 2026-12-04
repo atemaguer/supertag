@@ -3,8 +3,9 @@ use supertag_protocol::v2::{HostRecord, TaskState};
 
 use super::{
     Result, Store, StoreError,
+    authority::{AUTOMATIC_PRINCIPAL, settle_lost_attempt_in},
     enrollments::{Role, enrollee_name, revoke_enrollment_in},
-    name,
+    name, task_row,
 };
 
 /// An ephemeral host that joined but never came online is removed after this window.
@@ -316,9 +317,11 @@ async fn fence_execution_in(
     Ok(())
 }
 
-/// A removed ephemeral host can never report again, so its interrupted
-/// Attempts count as stopped: a running Task is queued to run elsewhere and a
-/// cancelled one finishes its cleanup.
+/// A removed ephemeral host can never report again, so its interrupted Attempts count as
+/// stopped, and the Control Plane decides for each as it does when a host reclaims one (see
+/// [`settle_lost_attempt_in`]): a Task whose Attempt did nothing that cannot be repeated is
+/// queued to run elsewhere, any other fails saying why, because the removed host may still be
+/// running it, and a cancelled one finishes its cleanup.
 async fn settle_removed_host_in(
     transaction: &mut Transaction<'_, Any>,
     id: &str,
@@ -329,13 +332,53 @@ async fn settle_removed_host_in(
         return Ok(());
     }
     let principal = format!("host:{id}");
-    sqlx::query("UPDATE supertag_v2_tasks SET state=$1,result=NULL,attempt_id=NULL,host_principal=NULL,host_generation=NULL,lease_token=NULL,lease_expires_at_ms=NULL,cleanup_pending=0,cleanup_observed=0,cleanup_failure=NULL,event_sequence_base=0,finish_objective_signal=0 WHERE host_principal=$2 AND host_generation=$3 AND state=$4")
-        .bind(TaskState::Queued as i64).bind(&principal).bind(generation).bind(TaskState::Uncertain as i64)
-        .execute(&mut **transaction).await?;
+    let rows = sqlx::query("SELECT * FROM supertag_v2_tasks t WHERE host_principal=$1 AND host_generation=$2 AND state=$3 AND attempt_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM supertag_v2_attempt_resolutions r WHERE r.attempt_id=t.attempt_id) ORDER BY task_id")
+        .bind(&principal).bind(generation).bind(TaskState::Uncertain as i64)
+        .fetch_all(&mut **transaction).await?;
+    for row in rows {
+        let task = task_row(&row)?;
+        let Some(attempt_id) = task.attempt_id.clone() else {
+            continue;
+        };
+        settle_lost_attempt_in(
+            transaction,
+            &task,
+            &attempt_id,
+            TaskState::Failed,
+            AUTOMATIC_PRINCIPAL,
+            &format!("Ephemeral Worker Host {id} went offline and was removed."),
+            false,
+            removed_host_result,
+            now,
+        )
+        .await?;
+        crate::audit::insert_in(
+            transaction,
+            None,
+            now,
+            crate::operator_access::AuditRecord {
+                actor: AUTOMATIC_PRINCIPAL.into(),
+                action: "attempt.resolve".into(),
+                target: format!("Task/{}", task.task_id),
+                succeeded: true,
+                code: "OK".into(),
+                method: "automatic".into(),
+            },
+            "Task",
+        )
+        .await?;
+    }
     sqlx::query("UPDATE supertag_v2_tasks SET cleanup_pending=0,cleanup_observed=1 WHERE host_principal=$1 AND host_generation=$2 AND state=$3 AND cleanup_pending=1")
         .bind(&principal).bind(generation).bind(TaskState::Cancelled as i64)
         .execute(&mut **transaction).await?;
     crate::teams::requeue_halted_in(transaction, now).await
+}
+
+/// The result of a Task that is not run again after its ephemeral Worker Host was removed.
+fn removed_host_result(reason: &str) -> String {
+    format!(
+        "Execution was interrupted before the harness finished: its ephemeral Worker Host went offline and was removed. The outcome is unknown, and SuperTag did not run the Task again because {reason}."
+    )
 }
 
 fn next_generation(generation: i64) -> Result<i64> {
