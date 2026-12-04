@@ -613,7 +613,15 @@ pub fn public(address: IpAddr) -> bool {
                 || (segments[0] & 0xfe00) == 0xfc00
                 || (segments[0] & 0xffc0) == 0xfe80
                 || (segments[0] == 0x2001 && segments[1] == 0x0db8)
-                || (segments[0] == 0x0064 && segments[1] == 0xff9b))
+                || (segments[0] == 0x0064 && segments[1] == 0xff9b)
+                // IPv4-compatible (::/96), 6to4 and Teredo, which carry an IPv4 address this
+                // check would not see; the rest of the IETF's 2001::/23, such as benchmarking;
+                // site-local; and the discard prefix.
+                || segments[..6] == [0; 6]
+                || segments[0] == 0x2002
+                || (segments[0] == 0x2001 && segments[1] < 0x0200)
+                || (segments[0] & 0xffc0) == 0xfec0
+                || segments[..4] == [0x0100, 0, 0, 0])
         }
     }
 }

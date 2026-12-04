@@ -547,6 +547,59 @@ async fn removed_host_cancelled_attempt_contract(url: &str) {
     assert!(store.list_events(&task, 0, 0).await.unwrap().is_empty());
 }
 
+/// A removed ephemeral host may still be running its Attempt, so a Task whose Attempt could have
+/// done something that cannot be repeated is not run again: it fails, saying why, and the
+/// decision is recorded as SuperTag's own.
+async fn removed_host_unrepeatable_attempt_contract(url: &str) {
+    let clock = Arc::new(AtomicI64::new(NOW));
+    let store = open(url, &clock).await;
+    assert!(store.sweep_ephemeral_hosts().await.unwrap().is_empty());
+    store
+        .put_tag(
+            "fetcher",
+            "Run commands online",
+            vec!["commands:execute".into(), "web:fetch".into()],
+        )
+        .await
+        .unwrap();
+    let ci = key(&store, "ci", &["fetcher"], &[], true).await;
+    let worker = join(&store, &ci, "worker").await;
+    report(&store, &worker, 1, &[]).await;
+    let task = submit(&store, "fetcher", "fetch").await;
+    assert_eq!(start_running(&store, &worker, "worker-1").await, task);
+    clock.store(NOW + 30_000, Ordering::SeqCst);
+    assert_eq!(store.sweep_ephemeral_hosts().await.unwrap(), ["worker"]);
+    let failed = store.get_task(&task).await.unwrap();
+    assert_eq!(failed.state, TaskState::Failed as i32, "{failed:?}");
+    let result = failed.result.unwrap();
+    assert!(
+        result.contains("its ephemeral Worker Host went offline and was removed")
+            && result.contains(
+                "did not run the Task again because it could run commands with network access outside a sandbox"
+            ),
+        "{result}"
+    );
+    let items = store
+        .list_inbox_items(
+            OPERATOR,
+            &ListInboxItemsRequest {
+                kind: InboxItemKind::TaskAttention as i32,
+                page_size: 100,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .items;
+    assert!(
+        items
+            .iter()
+            .any(|item| item.key.starts_with("task_interrupted:") && item.task_id == task),
+        "{items:?}"
+    );
+    store.close().await;
+}
+
 /// A reusable Auth Key's host join that asks for a taken name enrolls the first free `NAME-N`, as
 /// tests/auth-key-runtime.test.ts "lets reusable keys join hosts under NAME-2"; a lost response
 /// replays the same host, and the same operation with another credential is refused. A one-time
@@ -1140,6 +1193,12 @@ async fn sqlite_removed_host_cancelled_attempt_contract() {
 }
 
 #[tokio::test]
+async fn sqlite_removed_host_unrepeatable_attempt_contract() {
+    let directory = tempfile::tempdir().unwrap();
+    removed_host_unrepeatable_attempt_contract(&sqlite_url(&directory)).await;
+}
+
+#[tokio::test]
 async fn sqlite_host_id_suffix_contract() {
     let directory = tempfile::tempdir().unwrap();
     host_id_suffix_contract(&sqlite_url(&directory)).await;
@@ -1212,6 +1271,12 @@ async fn postgres_capacity_wait_contract() {
 #[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL test server"]
 async fn postgres_ephemeral_host_contract() {
     on_postgres(|url| async move { ephemeral_contract(&url).await }).await;
+}
+
+#[tokio::test]
+#[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL test server"]
+async fn postgres_removed_host_unrepeatable_attempt_contract() {
+    on_postgres(|url| async move { removed_host_unrepeatable_attempt_contract(&url).await }).await;
 }
 
 #[tokio::test]

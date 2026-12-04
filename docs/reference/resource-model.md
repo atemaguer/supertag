@@ -288,8 +288,9 @@ revoked and unbound from its Tags, and `supertag get host ID` shows when it was 
 
 Persistent hosts keep the stricter recovery rule: a Task Attempt whose outcome is unknown keeps its
 capacity until the host's Worklet reports evidence. An ephemeral host cannot come back after removal, so its
-interrupted Task Attempts count as stopped, and their Tasks run again on another host. The usual
-retry limits apply. See [Leases and unknown outcomes](scheduling-and-recovery.md#leases-and-unknown-outcomes).
+interrupted Task Attempts count as stopped. A Task whose Task Attempt did nothing that running it
+again could do twice runs again on another host, within the usual retry limits; any other Task
+fails and says why. See [Ephemeral hosts](scheduling-and-recovery.md#ephemeral-hosts).
 
 #### Storage durability
 

@@ -418,6 +418,7 @@ pub(crate) async fn inbox_page_in(
                 approval: None,
                 notification: None,
                 uncertain_attempt: None,
+                team_halt: None,
             });
         }
     }
@@ -480,6 +481,7 @@ pub(crate) async fn inbox_page_in(
                     approval: None,
                     notification: None,
                     uncertain_attempt: None,
+                    team_halt: None,
                 });
             }
         }
@@ -527,15 +529,17 @@ pub(crate) async fn inbox_page_in(
         }
         items.extend(trips);
     }
+    // A halted Team is the operator's to resume, so a User sees none, and it has no Objective.
     if creator.is_empty()
         && cursor.objective_id.is_empty()
         && wants(&cursor, InboxItemKind::TeamHalt)
     {
-        let (halts, more) = team_halts_in(tx, &cursor).await?;
+        let (teams, more) =
+            crate::teams::halted_teams_in(tx, principal, cursor.as_of_ms, SCAN).await?;
         if more {
             truncated.push(InboxItemKind::TeamHalt as i32);
         }
-        items.extend(halts);
+        items.extend(teams.into_iter().map(team_halt_item));
     }
     items.sort_by(|a, b| (a.actionable_since_ms, &a.key).cmp(&(b.actionable_since_ms, &b.key)));
     items.retain(|item| {
@@ -662,6 +666,7 @@ async fn uncertain_attempts_in(
                 auto_resolve_at_ms: auto_resolve_at.unwrap_or(0),
                 held_reason,
             }),
+            team_halt: None,
         });
     }
     Ok((items, rows.len() > SCAN))
@@ -715,6 +720,7 @@ async fn not_redelivered_in(
             approval: None,
             notification: None,
             uncertain_attempt: None,
+            team_halt: None,
         });
     }
     Ok((items, rows.len() > SCAN))
@@ -829,6 +835,7 @@ async fn mcp_logins_in(
                 question: None,
                 approval: None,
                 notification: None, uncertain_attempt: None,
+            team_halt: None,
             });
         }
     }
@@ -919,51 +926,39 @@ async fn wake_limits_in(
             question: None,
             approval: None,
             notification: None, uncertain_attempt: None,
+            team_halt: None,
         });
     }
     Ok((items, rows.len() > SCAN))
 }
 
-/// Halted Teams: one item per Team an operator halted, not per Team under it, since a halt is
-/// stored only on the halted Team. Resuming the Team removes the item.
-async fn team_halts_in(
-    tx: &mut Transaction<'_, Any>,
-    cursor: &Cursor,
-) -> Result<(Vec<InboxItem>, bool)> {
-    let rows: Vec<(String, String, i64)> = sqlx::query_as(
-        "SELECT team_id,name,halted_at_ms FROM supertag_v2_teams
-         WHERE halted_at_ms IS NOT NULL AND halted_at_ms<=$1
-         ORDER BY halted_at_ms,team_id LIMIT $2",
-    )
-    .bind(cursor.as_of_ms)
-    .bind((SCAN + 1) as i64)
-    .fetch_all(&mut **tx)
-    .await?;
-    let items = rows
-        .iter()
-        .take(SCAN)
-        .map(|(team_id, name, since)| {
-            let key = format!("team_halt:{team_id}");
-            InboxItem {
-                occurrence: format!("{key}:{since}"),
-                key,
-                kind: InboxItemKind::TeamHalt as i32,
-                objective_id: String::new(),
-                task_id: String::new(),
-                attempt_id: None,
-                operator_eligible: true,
-                actionable_since_ms: *since,
-                reason: format!(
-                    "Team {name} is halted: its Tags and the Tags of every Team under it start no Task Attempt. Resume it with `supertag team resume {team_id}`."
-                ),
-                question: None,
-                approval: None,
-                notification: None,
-                uncertain_attempt: None,
-            }
-        })
-        .collect();
-    Ok((items, rows.len() > SCAN))
+/// A halted Team: its Tags start no Task Attempt until an operator resumes it.
+fn team_halt_item(team: Team) -> InboxItem {
+    let halted_at_ms = team.halted_at_ms.unwrap_or_default();
+    let key = format!("team_halt:{}", team.team_id);
+    InboxItem {
+        occurrence: format!("{key}:{halted_at_ms}"),
+        key,
+        kind: InboxItemKind::TeamHalt as i32,
+        objective_id: String::new(),
+        task_id: String::new(),
+        attempt_id: None,
+        operator_eligible: true,
+        actionable_since_ms: halted_at_ms,
+        reason: format!(
+            "Team {} is halted: its Tags and the Tags of every Team under it start no Task Attempt. Resume it with `supertag team resume {}`.",
+            team.name, team.team_id
+        ),
+        question: None,
+        approval: None,
+        notification: None,
+        uncertain_attempt: None,
+        team_halt: Some(InboxTeamHalt {
+            team_id: team.team_id,
+            name: team.name,
+            halted_at_ms,
+        }),
+    }
 }
 
 fn mcp_login_command(server: &str) -> String {

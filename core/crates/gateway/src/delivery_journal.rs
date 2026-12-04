@@ -34,6 +34,68 @@ pub(crate) enum Outcome {
     Uncertain,
 }
 
+/// A provider's refusal of a reply write that proves nothing was written, and that sending
+/// again may cure.
+#[derive(Debug)]
+pub(crate) enum Refused {
+    /// The provider's rate limit, with the wait it asks for.
+    RateLimited(Duration),
+    /// The provider no longer accepts the credential, which the connector has dropped.
+    Unauthorized,
+}
+
+/// Rate-limit retries stay well inside a reply claim's 30-second lease.
+const RATE_LIMIT_ATTEMPTS: usize = 3;
+const RATE_LIMIT_WAIT: Duration = Duration::from_secs(1);
+const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(3);
+
+/// The rate-limit refusal in `response`, if it is one, with the wait its `Retry-After` asks for.
+pub(crate) fn rate_limited(response: &reqwest::Response) -> Option<Refused> {
+    (response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS).then(|| {
+        let wait = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok()?.trim().parse::<u64>().ok())
+            .map_or(RATE_LIMIT_WAIT, Duration::from_secs);
+        Refused::RateLimited(wait.min(MAX_RATE_LIMIT_WAIT))
+    })
+}
+
+/// Sends a reply with `token`, and again when the provider refused it without writing: after
+/// the wait a rate limit asks for, up to [`RATE_LIMIT_ATTEMPTS`] sends, and once with a `fresh`
+/// credential after the provider refused a cached one. Any other refusal fails the reply.
+pub(crate) async fn paced<T, Sending, Minting>(
+    token: T,
+    send: impl Fn(T) -> Sending,
+    fresh: impl Fn() -> Minting,
+) -> Outcome
+where
+    Sending: Future<Output = Result<Outcome, Refused>>,
+    Minting: Future<Output = Option<T>>,
+{
+    let mut token = Some(token);
+    let mut attempts = 1;
+    let mut reauthorized = false;
+    loop {
+        let current = match token.take() {
+            Some(token) => token,
+            None => match fresh().await {
+                Some(token) => token,
+                None => return Outcome::Failed,
+            },
+        };
+        match send(current).await {
+            Ok(outcome) => return outcome,
+            Err(Refused::RateLimited(wait)) if attempts < RATE_LIMIT_ATTEMPTS => {
+                attempts += 1;
+                time::sleep(wait).await;
+            }
+            Err(Refused::Unauthorized) if !reauthorized => reauthorized = true,
+            Err(_) => return Outcome::Failed,
+        }
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(tag = "stage", rename_all = "snake_case")]
 pub(crate) enum Entry {
