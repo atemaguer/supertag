@@ -550,7 +550,7 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 | --- | --- | --- |
 | `start_session` | `title` (up to 120 characters), `instruction` (up to 8,000), optional `harness` | Starts a work Session of the Tag; see [Work Sessions](#work-sessions) |
 | `continue_session` | `sessionId`, `message` (up to 8,000 characters) | Offers the message to a running Codex or Claude Code Task (`steered`); otherwise queues the next Task (`queued`) |
-| `close_session` | `sessionId`, optional `discard` | Closes one of the Tag's work Sessions, which lands its changes where its Workspace merges finished work Sessions, unless `discard` is true, and stops it counting toward the [limit](#open-work-sessions). A report turn closes only the work Session it reports |
+| `close_session` | `sessionId`, optional `discard` | Closes one of the Tag's work Sessions, which lands its changes where its Workspace merges finished work Sessions, unless `discard` is true, and stops it counting toward the [limit](#open-work-sessions). In a conversation, a report turn closes only the work Session it reports |
 | `ask` | `text` (up to 16,000 characters; 2,000 in a work Session) | Ends the Task waiting on a person's answer |
 | `report_objective` | `status` (`ready_for_review`, `completed`, or `blocked`; not `completed` for an ongoing Objective), `summary` (up to 16,000 characters) | When the turn ends, sets the Objective's status; the summary becomes the turn's result, and the Objective records it with the Session's delivered commit and branch |
 | `ask_tag` | `text` (up to 8,000 characters) | Asks the Objective's own Tag; the inbox answer is the Objective's next turn. See [Asking the Tag](#asking-the-tag) |

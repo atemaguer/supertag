@@ -210,9 +210,14 @@ impl Store {
             ));
         }
         let scope = task_scope_in(&mut tx, &parent.task_id).await?;
-        if scope
-            .as_ref()
-            .is_some_and(|scope| scope.work_session_id != input.work_session_id)
+        // A conversation's report turn reaches only the Work Session it reports. Every turn of an
+        // Objective's owner Session, a report too, continues any of the Objective's Work Sessions.
+        let confined = match crate::objectives::owner_session_objective_in(&mut tx, &parent).await?
+        {
+            Some(_) => None,
+            None => scope.as_ref(),
+        };
+        if confined.is_some_and(|scope| scope.work_session_id != input.work_session_id)
             || !may_continue_in(&mut tx, &parent, scope.as_ref()).await?
         {
             return Err(StoreError::PermissionDenied);
@@ -295,7 +300,7 @@ impl Store {
                             == Some(&scope.task_id)
                     })
             });
-        if scope.is_some() && !objective_report {
+        if confined.is_some() && !objective_report {
             return Err(StoreError::PermissionDenied);
         }
         let report_state = match &report {

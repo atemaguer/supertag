@@ -2,7 +2,8 @@
 //! started it (a person, a Work Session's report, a resume, an answer, a landing notice), may ask,
 //! report the Objective's status, and start, continue, or close Work Sessions. And the owner's
 //! question stays open until it is answered, replaced by its next question, superseded by a
-//! reported status, or the Objective closes; every later turn is told it still waits.
+//! reported status, or the Objective closes; every later turn is told it still waits. A report
+//! turn continues any of the Objective's Work Sessions, not only the one it reports.
 mod support;
 
 use sha2::{Digest, Sha256};
@@ -385,6 +386,81 @@ async fn contract(url: &str) {
             .status(),
         ObjectiveStatus::Completed
     );
+
+    // One Work Session's report turn continues another Work Session of the Objective.
+    let fanout = store
+        .create_objective(
+            OPERATOR,
+            &CreateObjectiveRequest {
+                operation_id: "fanout".into(),
+                objective_id: "fanout".into(),
+                owner_tag_id: "lead".into(),
+                outcome: "Build two parts".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let first = start(&store, &host, &fanout.starting_task_id).await;
+    let mut parts = vec![];
+    for part in ["part-a", "part-b"] {
+        parts.push(
+            store
+                .start_work_session(
+                    &AttemptAccess::new(&host, &first),
+                    &StartWorkSessionRequest {
+                        operation_id: part.into(),
+                        title: part.into(),
+                        instruction: format!("Build {part}"),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap(),
+        );
+    }
+    finish(&store, &host, &first, ObjectiveSignal::Progress, None).await;
+    for part in &parts {
+        let child = start(&store, &host, &part.latest_task_id).await;
+        finish(&store, &host, &child, ObjectiveSignal::Progress, Some(HEAD)).await;
+    }
+    let mut reports = vec![];
+    for part in &parts {
+        reports.push(
+            store
+                .get_work_session(OPERATOR, &part.work_session_id)
+                .await
+                .unwrap()
+                .report_task_id
+                .expect("a report turn"),
+        );
+    }
+    let report_a = start(&store, &host, &reports[0]).await;
+    finish(&store, &host, &report_a, ObjectiveSignal::Progress, None).await;
+    let report_b = start(&store, &host, &reports[1]).await;
+    let continued = store
+        .continue_work_session(
+            &AttemptAccess::new(&host, &report_b),
+            &ContinueWorkSessionRequest {
+                operation_id: "continue-a".into(),
+                work_session_id: parts[0].work_session_id.clone(),
+                message: "Match part B's interface".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(continued.work_session_id, parts[0].work_session_id);
+    store
+        .cancel_objective(
+            OPERATOR,
+            &ObjectiveActionRequest {
+                objective_id: "fanout".into(),
+                operation_id: "cancel-fanout".into(),
+                reason: String::new(),
+            },
+        )
+        .await
+        .unwrap();
     store.close().await;
 }
 
