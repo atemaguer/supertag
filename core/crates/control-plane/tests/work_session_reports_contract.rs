@@ -471,6 +471,14 @@ async fn question_report_contract(
     assert!(!capabilities.may_continue_work_session);
     assert!(capabilities.may_close_work_session);
     assert!(!capabilities.may_start_work_session);
+    // The turn is told which tools it lacks and why.
+    assert!(
+        capabilities
+            .delivery_note
+            .contains("This turn has no start_session or continue_session"),
+        "{}",
+        capabilities.delivery_note
+    );
     assert!(
         store
             .get_task(&id)

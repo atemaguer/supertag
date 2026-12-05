@@ -527,6 +527,10 @@ tool the turn does not get; it does not only leave it out of the list.
 A turn no person is waiting on also gets `stay_quiet`: a Schedule's wake-up, an Objective's
 notice or idle wake, a memory review, and an inbox turn. See [Quiet results](#quiet-results).
 
+A work Session's report turn gets `start_session` only when it reports to an open Objective that
+its Tag owns. Without that, its context names the tools it lacks, `start_session` and, when it
+also cannot continue the work Session, `continue_session`, and says why.
+
 Only a Tag's inbox and its conversations with people reach other Tags. An Objective's
 conversation asks its own Tag's inbox instead; see [Asking the Tag](#asking-the-tag).
 

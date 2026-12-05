@@ -150,6 +150,23 @@ pub(crate) async fn may_start_in(tx: &mut Transaction<'_, Any>, parent: &Task) -
     }
 }
 
+/// Why a Work Session report turn lacks coordination tools, so the Tag need not guess. Other
+/// turns that lack them (Work Sessions, private and review Sessions) get no note.
+pub(crate) fn withheld_tools_note(
+    scope_kind: Option<i64>,
+    may_start: bool,
+    may_continue: bool,
+) -> Option<&'static str> {
+    if scope_kind != Some(REPORT) || may_start {
+        return None;
+    }
+    Some(if may_continue {
+        "This turn has no start_session: only an ordinary turn of this Tag's own Sessions, or a Work Session's report to the Objective that owns it, may start Work Sessions; this report is not in an open Objective this Tag owns."
+    } else {
+        "This turn has no start_session or continue_session: only an ordinary turn of this Tag's own Sessions, or a Work Session's report to the Objective that owns it, may start or continue Work Sessions; this report is not in an open Objective this Tag owns."
+    })
+}
+
 /// A Tag's `max_work_sessions` being written: as requested, else as it was, else the default.
 pub(crate) async fn max_work_sessions_in(
     tx: &mut Transaction<'_, Any>,
