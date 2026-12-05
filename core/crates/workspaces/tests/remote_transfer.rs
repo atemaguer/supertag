@@ -79,6 +79,7 @@ impl Fixture {
                     setup: None,
                     merge_commit: None,
                     author: None,
+                    title: None,
                 },
                 &CancellationToken::new(),
             )

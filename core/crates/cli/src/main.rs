@@ -2799,6 +2799,13 @@ fn task_json(task: &Task) -> serde_json::Value {
         "task_id": task.task_id, "tag_id": task.tag_id, "session_id": task.session_id,
         "state": task.state().as_str_name(), "result": task.result, "quiet": task.quiet, "attempt_id": task.attempt_id,
         "harness": task.harness_kind().as_str_name(),
+        // When the Task was accepted, first claimed and started, and when it ended.
+        "accepted_at_ms": task.accepted_at_ms,
+        "claimed_at_ms": task.claimed_at_ms,
+        "started_at_ms": task.started_at_ms,
+        "finished_at_ms": task.finished_at_ms,
+        // Each Attempt, oldest first, with the cost its harness reported (`get task ID` only).
+        "attempts": task.attempts.iter().map(attempt_json).collect::<Vec<_>>(),
         "file_scope": supertag_protocol::file_scope::of_task(task).map(|scope| json!({
             "summary": supertag_protocol::file_scope::summary(scope),
             "write": scope.write,
@@ -2892,6 +2899,25 @@ fn task_json(task: &Task) -> serde_json::Value {
     })
 }
 
+/// One Task Attempt: when it ran, and the cost its harness reported, or `unknown`.
+fn attempt_json(attempt: &supertag_protocol::v2::TaskAttempt) -> serde_json::Value {
+    let cost = match (attempt.cost_amount_minor, &attempt.cost_currency) {
+        (Some(amount_minor), Some(currency)) => json!({
+            "amount_minor": amount_minor,
+            "currency": currency,
+            "estimated": attempt.cost_estimated,
+        }),
+        _ => json!("unknown"),
+    };
+    json!({
+        "attempt_id": attempt.attempt_id,
+        "claimed_at_ms": attempt.claimed_at_ms,
+        "started_at_ms": attempt.started_at_ms,
+        "finished_at_ms": attempt.finished_at_ms,
+        "reported_cost": cost,
+    })
+}
+
 /// The Task execution report's classifications, as lower-case words without their prefixes.
 fn execution_report_json(report: &supertag_protocol::v2::TaskExecutionReport) -> serde_json::Value {
     use supertag_protocol::v2::ExecutionThreshold;
@@ -2933,6 +2959,63 @@ mod tests {
 
     use super::{Cli, error_text, usage_error_text};
     use crate::{observe::WATCH_EVENT_STREAMS, resources::KINDS};
+
+    /// A Task shows when it ran, and each Attempt its times and reported cost, or `unknown`.
+    #[test]
+    fn a_task_shows_its_times_and_each_attempts_cost() {
+        use supertag_protocol::v2::{Task, TaskAttempt};
+        let attempt = TaskAttempt {
+            attempt_id: "a1".into(),
+            claimed_at_ms: Some(1_000),
+            started_at_ms: Some(1_500),
+            finished_at_ms: Some(9_000),
+            cost_amount_minor: Some(125),
+            cost_currency: Some("USD".into()),
+            cost_estimated: true,
+        };
+        let task = Task {
+            accepted_at_ms: Some(500),
+            claimed_at_ms: Some(1_000),
+            started_at_ms: Some(1_500),
+            finished_at_ms: Some(9_000),
+            attempts: vec![
+                attempt.clone(),
+                TaskAttempt {
+                    attempt_id: "a2".into(),
+                    cost_amount_minor: None,
+                    cost_currency: None,
+                    finished_at_ms: None,
+                    ..attempt
+                },
+            ],
+            ..Default::default()
+        };
+        let shown = super::task_json(&task);
+        assert_eq!(
+            [
+                &shown["accepted_at_ms"],
+                &shown["claimed_at_ms"],
+                &shown["started_at_ms"],
+                &shown["finished_at_ms"]
+            ],
+            [
+                &serde_json::json!(500),
+                &serde_json::json!(1_000),
+                &serde_json::json!(1_500),
+                &serde_json::json!(9_000)
+            ]
+        );
+        assert_eq!(
+            shown["attempts"],
+            serde_json::json!([
+                {"attempt_id": "a1", "claimed_at_ms": 1_000, "started_at_ms": 1_500,
+                 "finished_at_ms": 9_000,
+                 "reported_cost": {"amount_minor": 125, "currency": "USD", "estimated": true}},
+                {"attempt_id": "a2", "claimed_at_ms": 1_000, "started_at_ms": 1_500,
+                 "finished_at_ms": null, "reported_cost": "unknown"},
+            ])
+        );
+    }
 
     /// The address is recorded and listened on again at every later start, so it must not be one
     /// the operating system gives another program meanwhile.

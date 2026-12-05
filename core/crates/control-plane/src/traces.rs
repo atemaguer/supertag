@@ -189,47 +189,191 @@ pub(crate) async fn grant_in(
     ))
 }
 
-async fn objects_in(pool: &sqlx::Pool<Any>, attempt_id: &str) -> Result<Vec<TraceObject>> {
-    sqlx::query(COMPLETE)
-        .bind(attempt_id)
-        .fetch_all(pool)
-        .await?
-        .iter()
-        .map(object)
-        .collect()
-}
-
-/// The traces of the Task's Attempts, oldest first, each with its segments.
+/// The traces of the Task's Attempts, oldest first, each with its segments: two reads, whatever
+/// the number of Attempts.
 pub(crate) async fn for_task(pool: &sqlx::Pool<Any>, task_id: &str) -> Result<Vec<TaskTrace>> {
-    let rows = sqlx::query(
-        "SELECT * FROM supertag_v2_task_traces WHERE task_id=$1 ORDER BY created_at_ms,attempt_id",
-    )
-    .bind(task_id)
-    .fetch_all(pool)
-    .await?;
+    let (rows, objects) = tokio::try_join!(
+        sqlx::query(
+            "SELECT * FROM supertag_v2_task_traces WHERE task_id=$1 ORDER BY created_at_ms,attempt_id",
+        )
+        .bind(task_id)
+        .fetch_all(pool),
+        sqlx::query(
+            "SELECT o.attempt_id,o.name,o.segment,o.byte_length,o.sha256
+             FROM supertag_v2_task_trace_objects o
+             JOIN supertag_v2_task_traces t ON t.attempt_id=o.attempt_id
+             WHERE t.task_id=$1 GROUP BY o.attempt_id,o.name,o.segment,o.byte_length,o.sha256
+             HAVING COUNT(*)=MAX(o.parts) ORDER BY o.attempt_id,o.name,o.segment",
+        )
+        .bind(task_id)
+        .fetch_all(pool),
+    )?;
+    let mut by_attempt: std::collections::HashMap<String, Vec<TraceObject>> =
+        std::collections::HashMap::new();
+    for row in &objects {
+        by_attempt
+            .entry(row.try_get("attempt_id")?)
+            .or_default()
+            .push(object(row)?);
+    }
     let mut found = Vec::with_capacity(rows.len());
     for row in &rows {
         let attempt_id: String = row.try_get("attempt_id")?;
-        found.push(TaskTrace {
-            objects: objects_in(pool, &attempt_id).await?,
-            attempt_id,
-            backend: backend(row)?.into(),
-            volume_id: row
-                .try_get::<Option<String>, _>("volume_id")?
-                .unwrap_or_default(),
-            holder_host_id: row
-                .try_get::<Option<String>, _>("holder_host_id")?
-                .unwrap_or_default(),
-            key_prefix: row.try_get("key_prefix")?,
-            harness: row.try_get("harness")?,
-            normalized: row.try_get::<i64, _>("normalized")? != 0,
-            schema_version: row.try_get("schema_version")?,
-            step_count: row.try_get::<i64, _>("step_count")? as u32,
-            created_at_ms: row.try_get("created_at_ms")?,
-            closed_at_ms: row.try_get("closed_at_ms")?,
-        });
+        found.push(trace(
+            row,
+            by_attempt.remove(&attempt_id).unwrap_or_default(),
+        )?);
     }
     Ok(found)
+}
+
+/// A trace's record with `objects`.
+fn trace(row: &AnyRow, objects: Vec<TraceObject>) -> Result<TaskTrace> {
+    Ok(TaskTrace {
+        objects,
+        attempt_id: row.try_get("attempt_id")?,
+        backend: backend(row)?.into(),
+        volume_id: row
+            .try_get::<Option<String>, _>("volume_id")?
+            .unwrap_or_default(),
+        holder_host_id: row
+            .try_get::<Option<String>, _>("holder_host_id")?
+            .unwrap_or_default(),
+        key_prefix: row.try_get("key_prefix")?,
+        harness: row.try_get("harness")?,
+        normalized: row.try_get::<i64, _>("normalized")? != 0,
+        schema_version: row.try_get("schema_version")?,
+        step_count: row.try_get::<i64, _>("step_count")? as u32,
+        created_at_ms: row.try_get("created_at_ms")?,
+        closed_at_ms: row.try_get("closed_at_ms")?,
+    })
+}
+
+/// The record of the trace a Tag reads of one of its Tasks: the named Attempt's, or with no
+/// name the latest Attempt's that stored one. Whether the Tag may read the Task is the
+/// caller's to decide first, from the Task.
+pub(crate) async fn of_task_in(
+    tx: &mut Transaction<'_, Any>,
+    task_id: &str,
+    attempt_id: &str,
+) -> Result<Option<AnyRow>> {
+    let named = if attempt_id.is_empty() {
+        ""
+    } else {
+        " AND attempt_id=$2"
+    };
+    let sql = format!(
+        "SELECT * FROM supertag_v2_task_traces WHERE task_id=$1{named}
+         ORDER BY created_at_ms DESC, attempt_id DESC LIMIT 1"
+    );
+    let mut query = sqlx::query(&sql).bind(task_id);
+    if !attempt_id.is_empty() {
+        query = query.bind(attempt_id);
+    }
+    Ok(query.fetch_optional(&mut **tx).await?)
+}
+
+/// What `read_turn` says of a Task's trace: that its latest Attempt that stored one has it, and
+/// how many steps its normalized form holds.
+pub(crate) async fn turn_in(
+    tx: &mut Transaction<'_, Any>,
+    task_id: &str,
+) -> Result<Option<TagTurnTrace>> {
+    of_task_in(tx, task_id, "")
+        .await?
+        .map(|record| {
+            Ok(TagTurnTrace {
+                attempt_id: record.try_get("attempt_id")?,
+                normalized: record.try_get::<i64, _>("normalized")? != 0,
+                step_count: record.try_get::<i64, _>("step_count")? as u32,
+            })
+        })
+        .transpose()
+}
+
+/// A trace's record and its normalized form for a reader of steps: part `part` of its bytes
+/// from the database store, or where a Volume or a Worker Host keeps it. `None` when the
+/// adapter left no normalized form. The harness's own records are never returned.
+pub(crate) async fn normalized_in(
+    tx: &mut Transaction<'_, Any>,
+    record: &AnyRow,
+    part: u32,
+) -> Result<(TaskTrace, Option<StoredTraceObject>)> {
+    if record.try_get::<i64, _>("normalized")? == 0 {
+        return Ok((trace(record, vec![])?, None));
+    }
+    let stored = stored_in(tx, record, (traces::NORMALIZED, 0, part)).await?;
+    Ok((
+        trace(record, stored.object.iter().cloned().collect())?,
+        Some(stored),
+    ))
+}
+
+/// One object of the trace `record` is of: its bytes from the database store, or where a
+/// Volume or a Worker Host keeps them.
+async fn stored_in(
+    connection: &mut sqlx::AnyConnection,
+    record: &AnyRow,
+    (name, segment, part): (&str, u32, u32),
+) -> Result<StoredTraceObject> {
+    let row = sqlx::query(
+        "SELECT * FROM supertag_v2_task_trace_objects
+         WHERE attempt_id=$1 AND name=$2 AND segment=$3 AND part=$4",
+    )
+    .bind(record.try_get::<String, _>("attempt_id")?)
+    .bind(name)
+    .bind(i64::from(segment))
+    .bind(i64::from(part))
+    .fetch_optional(&mut *connection)
+    .await?
+    .ok_or_else(|| StoreError::NotFound("the trace has no such segment".into()))?;
+    let found = object(&row)?;
+    let backend = backend(record)?;
+    let key = traces::object_key(
+        &record.try_get::<String, _>("key_prefix")?,
+        &found.name,
+        found.segment,
+    );
+    let volume = match record.try_get::<Option<String>, _>("volume_id")? {
+        Some(id) => Some(
+            sqlx::query("SELECT volume_id,source,revision FROM supertag_v2_artifact_volumes WHERE volume_id=$1 AND deleted=0")
+                .bind(&id)
+                .fetch_optional(&mut *connection)
+                .await?
+                .map(|row| -> Result<ArtifactVolume> {
+                    Ok(ArtifactVolume {
+                        volume_id: row.try_get("volume_id")?,
+                        source: row.try_get("source")?,
+                        revision: row.try_get::<i64, _>("revision")? as u64,
+                    })
+                })
+                .transpose()?
+                .ok_or_else(|| {
+                    StoreError::FailedPrecondition(format!(
+                        "Volume {id}, which holds the trace, is no longer registered"
+                    ))
+                })?,
+        ),
+        None => None,
+    };
+    Ok(StoredTraceObject {
+        object: Some(found),
+        backend: backend.into(),
+        content: row
+            .try_get::<Option<Vec<u8>>, _>("content")?
+            .unwrap_or_default(),
+        volume,
+        presigned: None,
+        key: if backend == TraceBackend::Database {
+            String::new()
+        } else {
+            key
+        },
+        holder_host_id: record
+            .try_get::<Option<String>, _>("holder_host_id")?
+            .unwrap_or_default(),
+        parts: row.try_get::<i64, _>("parts")? as u32,
+    })
 }
 
 impl Store {
@@ -372,71 +516,20 @@ impl Store {
     ) -> Result<StoredTraceObject> {
         operator(principal)?;
         name("Attempt ID", &input.attempt_id)?;
-        let mut tx = self.pool.begin().await?;
-        let missing = || StoreError::NotFound("the trace has no such segment".into());
+        // Reads only, outside a transaction: a trace is read one segment per call, so each
+        // call's round trips to the database add up over the trace.
+        let mut connection = self.pool.acquire().await?;
         let record = sqlx::query("SELECT * FROM supertag_v2_task_traces WHERE attempt_id=$1")
             .bind(&input.attempt_id)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut *connection)
             .await?
-            .ok_or_else(missing)?;
-        let row = sqlx::query(
-            "SELECT * FROM supertag_v2_task_trace_objects
-             WHERE attempt_id=$1 AND name=$2 AND segment=$3 AND part=$4",
+            .ok_or_else(|| StoreError::NotFound("the trace has no such segment".into()))?;
+        stored_in(
+            &mut connection,
+            &record,
+            (&input.name, input.segment, input.part),
         )
-        .bind(&input.attempt_id)
-        .bind(&input.name)
-        .bind(i64::from(input.segment))
-        .bind(i64::from(input.part))
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(missing)?;
-        let found = object(&row)?;
-        let backend = backend(&record)?;
-        let key = traces::object_key(
-            &record.try_get::<String, _>("key_prefix")?,
-            &found.name,
-            found.segment,
-        );
-        let volume = match record.try_get::<Option<String>, _>("volume_id")? {
-            Some(id) => Some(
-                sqlx::query("SELECT volume_id,source,revision FROM supertag_v2_artifact_volumes WHERE volume_id=$1 AND deleted=0")
-                    .bind(&id)
-                    .fetch_optional(&mut *tx)
-                    .await?
-                    .map(|row| -> Result<ArtifactVolume> {
-                        Ok(ArtifactVolume {
-                            volume_id: row.try_get("volume_id")?,
-                            source: row.try_get("source")?,
-                            revision: row.try_get::<i64, _>("revision")? as u64,
-                        })
-                    })
-                    .transpose()?
-                    .ok_or_else(|| {
-                        StoreError::FailedPrecondition(format!(
-                            "Volume {id}, which holds the trace, is no longer registered"
-                        ))
-                    })?,
-            ),
-            None => None,
-        };
-        Ok(StoredTraceObject {
-            object: Some(found),
-            backend: backend.into(),
-            content: row
-                .try_get::<Option<Vec<u8>>, _>("content")?
-                .unwrap_or_default(),
-            volume,
-            presigned: None,
-            key: if backend == TraceBackend::Database {
-                String::new()
-            } else {
-                key
-            },
-            holder_host_id: record
-                .try_get::<Option<String>, _>("holder_host_id")?
-                .unwrap_or_default(),
-            parts: row.try_get::<i64, _>("parts")? as u32,
-        })
+        .await
     }
 
     /// Deletes an Attempt's trace record and segments. A Volume's objects are queued for

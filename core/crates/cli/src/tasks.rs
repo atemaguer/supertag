@@ -200,28 +200,26 @@ pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
         } => crate::traces::print(connection, task_id, attempt, raw, host_storage).await?,
         TaskCommand::Events { task_id, after } => {
             let (mut operator, token) = crate::operator(connection).await?;
-            let events = operator
-                .list_events(request(
-                    ListEventsRequest {
-                        task_id,
-                        after_sequence: after,
-                        limit: 100,
-                    },
-                    &token,
-                )?)
-                .await?
-                .into_inner();
-            for event in events.events {
-                let kind = match event.kind() {
-                    TaskEventKind::Message => "message",
-                    TaskEventKind::Activity => "activity",
-                    TaskEventKind::Progress => "progress",
-                    TaskEventKind::ToolDecision => "tool_decision",
-                    TaskEventKind::Unspecified => "unspecified",
-                };
-                crate::terminal::print_json(
-                    &json!({ "sequence": event.sequence, "kind": kind, "text": event.text }),
-                )?;
+            // The Control Plane returns a page at a time; read until a page comes back empty.
+            let mut after = after;
+            loop {
+                let events = operator
+                    .list_events(request(
+                        ListEventsRequest {
+                            task_id: task_id.clone(),
+                            after_sequence: after,
+                            limit: 100,
+                        },
+                        &token,
+                    )?)
+                    .await?
+                    .into_inner()
+                    .events;
+                let Some(last) = events.last() else { break };
+                after = last.sequence;
+                for event in events {
+                    crate::terminal::print_json(&event_json(&event))?;
+                }
             }
         }
         TaskCommand::Usage {
@@ -293,6 +291,23 @@ pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// One line of `supertag task events`.
+fn event_json(event: &supertag_protocol::v2::TaskEvent) -> Value {
+    let kind = match event.kind() {
+        TaskEventKind::Message => "message",
+        TaskEventKind::Activity => "activity",
+        TaskEventKind::Progress => "progress",
+        TaskEventKind::ToolDecision => "tool_decision",
+        TaskEventKind::Unspecified => "unspecified",
+    };
+    json!({
+        "sequence": event.sequence,
+        "recorded_at_ms": event.recorded_at_ms,
+        "kind": kind,
+        "text": event.text,
+    })
 }
 
 /// A Session of a Tag's conversation, which only the Conversations service sends to.
@@ -377,6 +392,25 @@ pub(crate) async fn fetch(channel: ProtocolChannel, token: &str, task_id: String
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_event_shows_when_it_was_recorded() {
+        use supertag_protocol::v2::{TaskEvent, TaskEventKind};
+        assert_eq!(
+            super::event_json(&TaskEvent {
+                sequence: 3,
+                text: "Reading".into(),
+                kind: TaskEventKind::Activity as i32,
+                recorded_at_ms: Some(1_700_000_000_000),
+            }),
+            serde_json::json!({
+                "sequence": 3,
+                "recorded_at_ms": 1_700_000_000_000_i64,
+                "kind": "activity",
+                "text": "Reading",
+            })
+        );
+    }
+
     #[test]
     fn conversation_sessions_are_refused_before_any_call() {
         assert!(super::conversation_session("conversation/8fa5d323"));

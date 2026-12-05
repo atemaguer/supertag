@@ -181,12 +181,12 @@ impl From<Action> for ObjectiveActionRequest {
 // Options for `supertag get objectives`.
 #[derive(Args)]
 pub struct ListArgs {
-    /// Most entries to return on one page.
+    /// Most Objectives to return on one page, up to 100. A page holds fewer when more would not fit in one response.
     #[arg(long, default_value_t = 20, conflicts_with = "id")]
     limit: u32,
-    /// Continue after the last ID the previous page returned.
+    /// Continue from the cursor the previous page returned.
     #[arg(long, default_value = "", conflicts_with = "id")]
-    after_id: String,
+    cursor: String,
 }
 
 fn client(channel: ProtocolChannel) -> ObjectivesClient<ProtocolChannel> {
@@ -214,13 +214,16 @@ pub(crate) async fn list(connection: Connection, args: ListArgs) -> Result<Value
         .list_objectives(request(
             ListObjectivesRequest {
                 limit: args.limit,
-                after_id: args.after_id,
+                after_id: args.cursor,
             },
             &token,
         )?)
         .await?
         .into_inner();
-    Ok(json!({ "objectives": page.objectives.into_iter().map(output).collect::<Vec<_>>() }))
+    Ok(json!({
+        "objectives": page.objectives.into_iter().map(output).collect::<Vec<_>>(),
+        "next_cursor": page.next_cursor,
+    }))
 }
 
 pub async fn run(connection: Connection, command: ObjectiveCommand) -> Result<()> {
@@ -478,5 +481,8 @@ pub(crate) fn output(objective: Objective) -> Value {
         "completion_summary": objective.completion_summary,
         "cancelled_at_ms": objective.cancelled_at_ms,
         "cancellation_reason": objective.cancellation_reason,
+        "created_at_ms": objective.created_at_ms,
+        "updated_at_ms": objective.updated_at_ms,
+        "closed_at_ms": objective.closed_at_ms,
     })
 }

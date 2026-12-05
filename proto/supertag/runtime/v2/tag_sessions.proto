@@ -3,6 +3,7 @@ syntax = "proto3";
 package supertag.runtime.v2;
 
 import "supertag/runtime/v2/runtime.proto";
+import "supertag/runtime/v2/artifact.proto";
 import "supertag/runtime/v2/objective_overview.proto";
 
 // A Tag is one actor across many Sessions. A root turn of a Tag (a conversation's, an
@@ -21,6 +22,11 @@ service AttemptTagSessions {
   rpc ReadTurn(ReadTagTurnRequest) returns (ReadTagTurnResponse);
   rpc ListObjectives(ListTagObjectivesRequest) returns (ListTagObjectivesResponse);
   rpc ReadObjective(ReadTagObjectiveRequest) returns (TagObjectiveView);
+  // Where the normalized trace of a turn is, for the Worker Host that serves `read_trace`: the
+  // trace's record and its `trace.atif.json`, as bytes from the database store, a presigned GET
+  // or the object's key for a Volume, the holder and key for host storage. A turn is visible
+  // exactly as it is to ReadTurn. Never the harness's own records. Since protocol 8.7.
+  rpc FindTrace(FindTagTraceRequest) returns (FindTagTraceResponse);
 }
 
 // Served by a Worker Host to its harness adapter. The Worker Host sets `attempt` from the
@@ -32,6 +38,9 @@ service HarnessTagSessions {
   rpc ReadTurn(ReadTagTurnRequest) returns (ReadTagTurnResponse);
   rpc ListObjectives(ListTagObjectivesRequest) returns (ListTagObjectivesResponse);
   rpc ReadObjective(ReadTagObjectiveRequest) returns (TagObjectiveView);
+  // `read_trace`: a range of the steps of a visible finished turn's normalized trace. The Worker
+  // Host finds the trace with AttemptTagSessions.FindTrace and reads it from the trace store.
+  rpc ReadTrace(ReadTagTraceRequest) returns (ReadTagTraceResponse);
 }
 
 // Who sees a Session from the Tag's other Sessions.
@@ -136,6 +145,80 @@ message ReadTagTurnResponse {
   TaskState state = 2;
   repeated TaskEvent events = 3;
   optional uint64 next_after = 4;
+  // The trace of the turn's latest Task Attempt that stored one, which `read_trace` reads.
+  // Unset when the turn stored none.
+  optional TagTurnTrace trace = 5;
+}
+
+// That a turn has a trace: what its harness reasoned, each tool call with its input and output,
+// and what it said.
+message TagTurnTrace {
+  string attempt_id = 1;
+  // Whether the trace has a normalized form. Without one, only the harness's own records were
+  // kept, and `read_trace` reads none of it.
+  bool normalized = 2;
+  // How many steps the normalized form holds.
+  uint32 step_count = 3;
+}
+
+message FindTagTraceRequest {
+  string task_id = 1;
+  // The Task Attempt whose trace to find. Empty: the Task's latest Attempt that stored one.
+  string attempt_id = 2;
+  // TRACE_BACKEND_DATABASE: which part of the normalized trace's bytes, from 0.
+  uint32 part = 3;
+}
+
+message FindTagTraceResponse {
+  string session_id = 1;
+  // The trace's record. `objects` holds only the normalized trace, when there is one.
+  TaskTrace trace = 2;
+  // The normalized trace, or where its bytes are. Unset when the trace has no normalized form.
+  StoredTraceObject normalized = 3;
+}
+
+// A range of a trace's steps: those after step `after`, at most `limit` of them.
+message ReadTagTraceRequest {
+  string task_id = 1;
+  // The Task Attempt whose trace to read. Empty: the Task's latest Attempt that stored one.
+  string attempt_id = 2;
+  // A previous response's `next_after`; 0 or unset starts at the first step.
+  uint32 after = 3;
+  // At most 50 steps (default 20). With 1, the step's tool output is not cut short.
+  uint32 limit = 4;
+  // An embedded subagent trajectory to read in place of the turn's own steps, by the
+  // `trajectory_id` a response lists it under.
+  string trajectory_id = 5;
+}
+
+// Steps in order. A response stops early at about 256 KiB. Any one text in a step is cut at
+// 8,000 characters, and a tool's output at 2,000, each with a marker that gives its full
+// length; a step read alone (`limit` 1) keeps up to 64,000 characters of each.
+message ReadTagTraceResponse {
+  string session_id = 1;
+  string attempt_id = 2;
+  // The harness whose turn this is, such as `claude-code`; empty for a custom adapter.
+  string harness = 3;
+  // The normalized form's version, such as `ATIF-v1.8`.
+  string schema_version = 4;
+  // How many steps the trajectory read holds in all.
+  uint32 step_count = 5;
+  // Each step as one ATIF step object, in JSON.
+  repeated string steps = 6;
+  // Set when later steps remain: pass it as `after`.
+  optional uint32 next_after = 7;
+  // What was cut from the steps returned, and how to read it.
+  repeated string cuts = 8;
+  // The subagent trajectories embedded in the trajectory read.
+  repeated TagTraceSubagent subagents = 9;
+  // Why no step can be read from here, when none can: the trace has no normalized form, or
+  // another Worker Host holds it. `steps` is then empty.
+  string unreadable = 10;
+}
+
+message TagTraceSubagent {
+  string trajectory_id = 1;
+  uint32 step_count = 2;
 }
 
 message TagObjectiveSummary {

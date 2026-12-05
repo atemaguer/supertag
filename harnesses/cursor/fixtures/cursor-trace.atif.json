@@ -1,0 +1,98 @@
+{
+  "schema_version": "ATIF-v1.8",
+  "session_id": "agent-fixture",
+  "agent": {
+    "name": "cursor",
+    "version": "unknown",
+    "model_name": "fixture-model"
+  },
+  "steps": [
+    {
+      "step_id": 1,
+      "source": "user",
+      "message": "Why does the deploy fail?"
+    },
+    {
+      "step_id": 2,
+      "source": "agent",
+      "model_name": "fixture-model",
+      "message": "Reading the log.",
+      "reasoning_content": "The log will say which step failed.",
+      "tool_calls": [
+        {
+          "tool_call_id": "call_1",
+          "function_name": "shell",
+          "arguments": {
+            "command": "curl -H 'x-api-key: [REDACTED]' https://deploy.test/log"
+          }
+        },
+        {
+          "tool_call_id": "call_2",
+          "function_name": "read_session",
+          "arguments": {
+            "sessionId": "conversation/earlier"
+          },
+          "extra": {
+            "provider": "custom-user-tools"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_1",
+            "content": "{\"exitCode\":22,\"stdout\":\"401 for key [REDACTED]\"}",
+            "extra": {
+              "truncated": true
+            }
+          },
+          {
+            "source_call_id": "call_2",
+            "content": "Session not found or not visible",
+            "extra": {
+              "is_error": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 3,
+      "source": "agent",
+      "model_name": "fixture-model",
+      "message": "Its key expired.",
+      "reasoning_content": "The key expired.",
+      "tool_calls": [
+        {
+          "tool_call_id": "call_3",
+          "function_name": "read",
+          "arguments": {
+            "input": "x"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_3",
+            "content": ""
+          }
+        ]
+      }
+    }
+  ],
+  "final_metrics": {
+    "total_prompt_tokens": 136,
+    "total_completion_tokens": 34,
+    "total_cached_tokens": 100,
+    "total_steps": 3
+  },
+  "extra": {
+    "supertag": {
+      "tag_id": "tag",
+      "session_id": "conversation",
+      "task_id": "task-1",
+      "attempt_id": "a-1"
+    }
+  }
+}

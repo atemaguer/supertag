@@ -344,9 +344,7 @@ lists them, and `supertag describe session ID` shows one with its latest Task an
   after it stops running and the Tag has reported it, with your current message's permissions. A
   continued work Session counts against your current message's limits, like a new one. If the
   Tag's permissions changed since the work Session last ran, the Tag starts a new work Session
-  instead. A Role edit that changes only its purpose or instructions doesn't count: the continued
-  work Session runs with the new instructions. Changing its Permission Sets, Context Sets,
-  harness or models does count.
+  instead.
 
 ## If something goes wrong
 

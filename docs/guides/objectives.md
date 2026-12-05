@@ -98,8 +98,10 @@ supertag get objective usage-billing
 supertag get objective | jq '.objectives[] | select(.owner_tag_id == "lead")'
 ```
 
-A list page holds at most 12 Objectives; pass the last ID as `--after-id` for the next page. The
-other `supertag objective` commands each print the updated Objective as JSON. The outcome and
+A list page holds up to `--limit` Objectives (at most 100), each with its completion summary and
+its created, updated, and closed times. A page holds fewer when more would not fit in one
+response. When more remain, the page's `next_cursor` is set: pass it as `--cursor` for the next
+page. The other `supertag objective` commands each print the updated Objective as JSON. The outcome and
 owner are fixed once created; an operator can later move the deadline, raise the budget, or
 change runtime actions.
 

@@ -207,6 +207,186 @@ it("keeps no trace of a turn that added nothing, and a result whose call came ea
   if (trace) check(trace);
 });
 
+/**
+ * Shapes real Claude Code transcripts hold that the first fixture does not: a reply Claude Code
+ * wrote itself, a compacted context's summary, an API error with no text, one model response
+ * that something a person sent lands inside, a tool result that loads a tool, and results that
+ * name the subagent a call started.
+ */
+const shapes = [
+  entry("user", {
+    uuid: "c1",
+    isCompactSummary: true,
+    isVisibleInTranscriptOnly: true,
+    message: { role: "user", content: "This session continues an earlier conversation." },
+  }),
+  entry("system", {
+    subtype: "api_error",
+    level: "error",
+    error: { message: "Connection error.", formatted: "Connection error." },
+    retryAttempt: 2,
+    maxRetries: 10,
+    retryInMs: 1000,
+  }),
+  entry("assistant", {
+    uuid: "e1",
+    isApiErrorMessage: true,
+    message: {
+      id: "msg_synthetic",
+      role: "assistant",
+      model: "<synthetic>",
+      content: [{ type: "text", text: "API Error: the request timed out" }],
+      usage: { input_tokens: 0, output_tokens: 0 },
+    },
+  }),
+  entry("assistant", {
+    uuid: "r1",
+    message: {
+      id: "msg_split",
+      role: "assistant",
+      model: "claude-fixture",
+      content: [{ type: "thinking", thinking: "", signature: "sig" }],
+    },
+  }),
+  entry("assistant", {
+    uuid: "r2",
+    message: {
+      id: "msg_split",
+      role: "assistant",
+      model: "claude-fixture",
+      content: [{ type: "tool_use", id: "toolu_a", name: "ToolSearch", input: { query: "docs" } }],
+    },
+  }),
+  // A message a person queued arrives while the response is still being written.
+  entry("user", { uuid: "q1", message: { role: "user", content: "Also check staging." } }),
+  entry("assistant", {
+    uuid: "r3",
+    message: {
+      id: "msg_split",
+      role: "assistant",
+      model: "claude-fixture",
+      content: [
+        { type: "tool_use", id: "toolu_b", name: "Agent", input: { prompt: "Check staging" } },
+      ],
+      usage: { input_tokens: 9, output_tokens: 3 },
+    },
+  }),
+  entry("user", {
+    uuid: "t1",
+    message: {
+      role: "user",
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: "toolu_a",
+          content: [{ type: "tool_reference", tool_name: "mcp__docs__search" }, { type: "image" }],
+        },
+      ],
+    },
+  }),
+  entry("user", {
+    uuid: "t2",
+    message: {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: "toolu_b", content: "Staging is healthy." }],
+    },
+    toolUseResult: { agentId: "a7", status: "completed" },
+  }),
+];
+
+/** The subagent the `Agent` call started, which started one of its own. */
+const child = [
+  entry("user", { uuid: "k1", isSidechain: true, message: { role: "user", content: "Check" } }),
+  entry("assistant", {
+    uuid: "k2",
+    isSidechain: true,
+    message: {
+      id: "msg_child",
+      role: "assistant",
+      model: "claude-fixture",
+      content: [{ type: "tool_use", id: "toolu_c", name: "Agent", input: { prompt: "Ping" } }],
+    },
+  }),
+  entry("user", {
+    uuid: "k3",
+    isSidechain: true,
+    message: {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: "toolu_c", content: "pong" }],
+    },
+    toolUseResult: { agentId: "b8" },
+  }),
+];
+
+it("maps the shapes real transcripts hold that a hand-written turn does not", () => {
+  const trace = claudeTrace(
+    [
+      { sessionId: session, entries: shapes },
+      { sessionId: session, subpath: "subagents/agent-a7", entries: child },
+    ],
+    session,
+  );
+  expect(trace).toBeDefined();
+  if (!trace) return;
+  check(trace);
+  // The Rust validator checks this same document (`core/crates/protocol/src/atif.rs`).
+  expect(JSON.parse(JSON.stringify(trace))).toEqual(
+    JSON.parse(readFileSync(join(here, "fixtures/claude-trace-shapes.atif.json"), "utf8")),
+  );
+  expect(trace.steps.map((step) => step.source)).toEqual([
+    "system",
+    "system",
+    "agent",
+    "agent",
+    "user",
+  ]);
+  // The summary of a compacted context is Claude Code's, not something a person said.
+  expect(trace.steps[0]).toMatchObject({ extra: { compact_summary: true } });
+  // An API error has an error in place of text.
+  expect(trace.steps[1]).toEqual({
+    step_id: 2,
+    source: "system",
+    message: "Connection error.",
+    extra: { subtype: "api_error", retry_attempt: 2, max_retries: 10 },
+  });
+  // A reply Claude Code wrote itself called no model: no model name, no metrics.
+  expect(trace.steps[2]).toEqual({
+    step_id: 3,
+    source: "agent",
+    message: "API Error: the request timed out",
+    llm_call_count: 0,
+    extra: { synthetic: true, is_api_error: true },
+  });
+  // One response stays one step though a person's message landed inside it, and thinking kept
+  // only as a signature leaves no reasoning.
+  expect(trace.steps[3]).toEqual({
+    step_id: 4,
+    source: "agent",
+    model_name: "claude-fixture",
+    message: "",
+    tool_calls: [
+      { tool_call_id: "toolu_a", function_name: "ToolSearch", arguments: { query: "docs" } },
+      { tool_call_id: "toolu_b", function_name: "Agent", arguments: { prompt: "Check staging" } },
+    ],
+    observation: {
+      results: [
+        { source_call_id: "toolu_a", content: "[tool_reference: mcp__docs__search]\n[image]" },
+        {
+          source_call_id: "toolu_b",
+          content: "Staging is healthy.",
+          // The call that started a subagent refers to its embedded trajectory.
+          subagent_trajectory_ref: [{ trajectory_id: "subagents/agent-a7" }],
+          extra: { agent_id: "a7" },
+        },
+      ],
+    },
+    metrics: { prompt_tokens: 9, completion_tokens: 3, cached_tokens: 0 },
+  });
+  // A subagent's own subagent is not embedded in it, so its result keeps only the ID.
+  const nested = trace.subagent_trajectories?.[0]?.steps[1]?.observation?.results[0];
+  expect(nested).toEqual({ source_call_id: "toolu_c", content: "pong", extra: { agent_id: "b8" } });
+});
+
 it("writes each entry a turn appends through to a raw file, and never the resumed ones", async () => {
   const directory = mkdtempSync(join(tmpdir(), "claude-raw-"));
   try {

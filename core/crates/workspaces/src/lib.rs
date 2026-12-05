@@ -186,6 +186,23 @@ pub struct PrepareRequest {
     /// Who the Task's commit names as its author; SuperTag's own identity when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<CommitAuthor>,
+    /// What the commit SuperTag makes of the Task's changes is titled after; its result's first
+    /// sentence when absent. A harness's own commit keeps its message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<CommitTitle>,
+}
+
+/// The title of the commit SuperTag makes of a Task's changes, such as its Work Session's: the
+/// result then goes in the commit's body, so a reply such as "I stopped where you asked." never
+/// titles a commit.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CommitTitle {
+    /// This title.
+    Given(String),
+    /// The subject of the Session's first commit since its base: a later turn of a Session its
+    /// first turn titled. The result's first sentence when the Session has no commit yet.
+    FirstCommit,
 }
 
 /// A commit's author and committer, and a person credited with a `Co-authored-by` trailer.
@@ -652,6 +669,41 @@ impl Workspace {
         Ok(checkout)
     }
 
+    /// Lets the harness read commits its checkout does not start from, such as its Workspace's
+    /// current main branch and the branches its Work Sessions delivered: each `(branch, commit)`
+    /// becomes the remote-tracking ref `refs/remotes/origin/<branch>` in the prepared checkout,
+    /// with the commit's history since the checkout's base. `HEAD`, the index and the files stay
+    /// as prepared. A commit this Workspace's repository does not hold is left out; the branches
+    /// added are returned. Call it before the harness starts, while the checkout's `.git` is
+    /// still SuperTag's.
+    pub async fn add_references(
+        &self,
+        checkout: &Checkout,
+        references: &[(String, String)],
+        cancel: &CancellationToken,
+    ) -> Result<Vec<String>> {
+        check_cancelled(cancel)?;
+        let _guard = self.inner.gate.lock().await;
+        paths::verify_directory(&checkout.path)?;
+        let references: Vec<(String, String)> = references
+            .iter()
+            .map(|(branch, commit)| (format!("refs/remotes/origin/{branch}"), commit.clone()))
+            .collect();
+        let repository = self.repository(cancel).await?;
+        let added = repository
+            .add_checkout_references(
+                &checkout.path,
+                (&checkout.base_commit, &checkout.start_commit),
+                &references,
+                cancel,
+            )
+            .await?;
+        Ok(added
+            .into_iter()
+            .map(|name| name["refs/remotes/origin/".len()..].to_owned())
+            .collect())
+    }
+
     pub async fn finalize(
         &self,
         checkout: &Checkout,
@@ -892,7 +944,27 @@ impl Workspace {
             .await
             {
                 Some(message) => message,
-                None => commit_message(&request.summary, author),
+                None => match &prior.request.title {
+                    None => commit_message(&request.summary, author),
+                    Some(title) => {
+                        let title = match title {
+                            CommitTitle::Given(title) => Some(title.clone()),
+                            CommitTitle::FirstCommit => repository
+                                .first_subject(
+                                    &checkout.base_commit,
+                                    &checkout.start_commit,
+                                    cancel,
+                                )
+                                .await
+                                .ok()
+                                .flatten(),
+                        };
+                        match title {
+                            Some(title) => titled_message(&title, &request.summary, author),
+                            None => commit_message(&request.summary, author),
+                        }
+                    }
+                },
             };
             repository
                 .commit(
@@ -1754,6 +1826,40 @@ fn commit_message(summary: &str, author: Option<&CommitAuthor>) -> String {
     with_co_author(message, author)
 }
 
+/// The most characters of a result a titled commit's body keeps.
+const BODY_CHARS: usize = 4_000;
+
+/// A commit titled `title`, with the result as its body and the requester as a
+/// `Co-authored-by` trailer.
+fn titled_message(title: &str, summary: &str, author: Option<&CommitAuthor>) -> String {
+    let title: String = title
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect();
+    let subject = shortened(title);
+    let mut message = if subject.is_empty() {
+        commit_subject(summary)
+    } else {
+        subject
+    };
+    let body: String = summary
+        .chars()
+        .filter(|character| !character.is_control() || matches!(character, '\n' | '\t'))
+        .collect();
+    let body = body.trim();
+    if !body.is_empty() {
+        let mut kept: String = body.chars().take(BODY_CHARS).collect();
+        if kept.len() < body.len() {
+            kept.push('…');
+        }
+        message.push_str(&format!("\n\n{kept}"));
+    }
+    with_co_author(message, author)
+}
+
 /// The message the harness gave its own commit, when the checkout's `HEAD` is a new commit
 /// whose tree is exactly `tree`, the tree being delivered: the agent described this change
 /// itself. Control characters other than newlines and tabs are dropped.
@@ -1796,7 +1902,12 @@ const SUBJECT_CHARS: usize = 72;
 /// The result's first non-empty line, as the commit's subject: at most `SUBJECT_CHARS`, cut at a
 /// word boundary and marked with an ellipsis when longer, never mid-word.
 fn commit_subject(summary: &str) -> String {
-    let line = summary_line(summary);
+    shortened(summary_line(summary))
+}
+
+/// `line` as a commit subject: at most `SUBJECT_CHARS`, cut at a word boundary and marked with
+/// an ellipsis when longer.
+fn shortened(line: String) -> String {
     if line.chars().count() <= SUBJECT_CHARS {
         return line;
     }

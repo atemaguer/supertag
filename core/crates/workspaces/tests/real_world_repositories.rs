@@ -103,6 +103,7 @@ async fn prepare(root: &Path, source: &Path, base: &str) -> anyhow::Result<PathB
                 setup: None,
                 merge_commit: None,
                 author: None,
+                title: None,
             },
             &CancellationToken::new(),
         )

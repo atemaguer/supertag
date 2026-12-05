@@ -173,6 +173,8 @@ enum Part {
     Reasoning,
     Message,
     Call,
+    /// A call Codex's own tool made while it ran, such as a command inside `exec`.
+    Nested,
 }
 
 /// The steps of one thread's records, in order.
@@ -183,12 +185,18 @@ enum Part {
 ///   encrypted content is left out).
 /// - `function_call`, `custom_tool_call`, `local_shell_call`, `web_search_call`: a tool call,
 ///   and `function_call_output` or `custom_tool_call_output` its observation.
-/// - `turn_context`: the model and effort of the steps after it. `event_msg` `token_count`: the
-///   metrics of the agent step before it. `compacted`: a system step.
+/// - `event_msg` `item_completed` for a command, an MCP tool call, a file change, or a web
+///   search that no `response_item` recorded: a tool call with its output. Codex's `exec` tool
+///   runs a script that makes such calls, and a rollout holds them only as these events. They
+///   join the step in progress; with none, they are a step that called no model.
+/// - `turn_context`, or the `model` of a `world_state`: the model and effort of the steps after
+///   it. `event_msg` `token_count`: the metrics of the agent step before it. `compacted`: a
+///   system step.
 ///
 /// A rollout does not mark where one model response ends, so an agent step ends when a tool
 /// output arrives for it, or when reasoning or a message follows its message or its calls. Every
-/// other record (the `event_msg` copies of messages, session metadata) is left out.
+/// other record (the `event_msg` copies of messages and reasoning, session metadata) is left
+/// out.
 #[derive(Default)]
 struct Steps {
     steps: Vec<Value>,
@@ -226,20 +234,26 @@ impl Steps {
                 .as_str()
                 .is_some_and(|text| !text.is_empty());
             let called = step.get("tool_calls").is_some();
-            step.get("observation").is_none()
-                && match part {
-                    Part::Reasoning | Part::Message => !said && !called,
-                    Part::Call => true,
-                }
+            match part {
+                Part::Nested => true,
+                _ if step.get("observation").is_some() => false,
+                Part::Reasoning | Part::Message => !said && !called,
+                Part::Call => true,
+            }
         });
         if !continues {
             let (model, effort) = (self.model.clone(), self.effort.clone());
             let step = self.push("agent", String::new());
-            if let Some(model) = model {
-                step.insert("model_name".into(), json!(model));
-            }
-            if let Some(effort) = effort {
-                step.insert("reasoning_effort".into(), json!(effort));
+            if part == Part::Nested {
+                // No model response came before it in this trace.
+                step.insert("llm_call_count".into(), json!(0));
+            } else {
+                if let Some(model) = model {
+                    step.insert("model_name".into(), json!(model));
+                }
+                if let Some(effort) = effort {
+                    step.insert("reasoning_effort".into(), json!(effort));
+                }
             }
             self.open = Some(self.steps.len() - 1);
         }
@@ -248,7 +262,8 @@ impl Steps {
             .expect("a step is an object")
     }
 
-    fn call(&mut self, id: Option<&str>, name: &str, arguments: Value) {
+    /// Adds a tool call to the step it belongs to, and returns the ID it has in the trajectory.
+    fn call(&mut self, part: Part, id: Option<&str>, name: &str, arguments: Value) -> String {
         let id = match id.filter(|id| !id.is_empty() && !self.callers.contains_key(*id)) {
             Some(id) => id.to_owned(),
             // A call Codex gave no ID of its own still needs one in its trajectory.
@@ -258,7 +273,7 @@ impl Steps {
             Value::Object(_) => arguments,
             other => json!({"input": other}),
         };
-        let step = self.agent(Part::Call);
+        let step = self.agent(part);
         let calls = step.entry("tool_calls").or_insert_with(|| json!([]));
         if let Some(calls) = calls.as_array_mut() {
             calls.push(json!({
@@ -267,7 +282,82 @@ impl Steps {
                 "arguments": arguments,
             }));
         }
-        self.callers.insert(id, self.open.expect("the call's step"));
+        self.callers
+            .insert(id.clone(), self.open.expect("the call's step"));
+        id
+    }
+
+    /// A completed item of Codex's event stream. A command, an MCP tool call, a file change, or
+    /// a web search that no `response_item` recorded is a tool call with its output; every other
+    /// item repeats a `response_item`.
+    fn item(&mut self, item: &Value) {
+        let field = |name: &str| item.get(name).and_then(Value::as_str);
+        let Some(id) = field("id").filter(|id| !self.callers.contains_key(*id)) else {
+            return;
+        };
+        let kind = field("type")
+            .unwrap_or_default()
+            .replace('_', "")
+            .to_lowercase();
+        let (name, arguments, output, failed) = match kind.as_str() {
+            "commandexecution" => (
+                "command_execution".to_owned(),
+                json!({"command": item["command"], "cwd": item["cwd"]}),
+                json!({
+                    "content": item["aggregated_output"],
+                    "exit_code": item["exit_code"],
+                }),
+                item["exit_code"].as_i64().is_some_and(|code| code != 0),
+            ),
+            "mcptoolcall" => (
+                format!(
+                    "mcp__{}__{}",
+                    field("server").unwrap_or_default(),
+                    field("tool").unwrap_or_default()
+                ),
+                item["arguments"].clone(),
+                match &item["result"] {
+                    Value::Null => item["error"].clone(),
+                    result => result.clone(),
+                },
+                item.pointer("/result/isError").and_then(Value::as_bool) == Some(true)
+                    || !item["error"].is_null(),
+            ),
+            "filechange" => (
+                "file_change".to_owned(),
+                json!({"changes": item["changes"]}),
+                item["status"].clone(),
+                false,
+            ),
+            "extension" if item.get("query").is_some() => (
+                field("kind").unwrap_or("web_search").to_owned(),
+                json!({"query": item["query"], "action": item["action"]}),
+                match &item["results"] {
+                    Value::Array(results) if results.is_empty() => Value::Null,
+                    Value::Null => Value::Null,
+                    results => json!(results.to_string()),
+                },
+                false,
+            ),
+            _ => return,
+        };
+        let id = self.call(Part::Nested, Some(id), &name, arguments);
+        let mut extra = Map::new();
+        if let Some(code) = output.get("exit_code").filter(|code| !code.is_null()) {
+            extra.insert("exit_code".into(), code.clone());
+        }
+        if failed {
+            extra.insert("success".into(), json!(false));
+        }
+        self.output(Some(&id), &output);
+        if !extra.is_empty()
+            && let Some(result) = self.steps[self.callers[&id]]
+                .pointer_mut("/observation/results")
+                .and_then(Value::as_array_mut)
+                .and_then(|results| results.last_mut())
+        {
+            result["extra"] = Value::Object(extra);
+        }
     }
 
     fn output(&mut self, id: Option<&str>, output: &Value) {
@@ -307,6 +397,18 @@ impl Steps {
                 self.model = field("model").map(str::to_owned).or(self.model.take());
                 self.effort = field("effort").map(str::to_owned).or(self.effort.take());
             }
+            // Newer Codex names the model here, and writes a `turn_context` only now and then.
+            Some("world_state") => {
+                if let Some(model) = payload
+                    .pointer("/state/model/model")
+                    .and_then(Value::as_str)
+                {
+                    self.model = Some(model.to_owned());
+                }
+            }
+            Some("event_msg") if field("type") == Some("item_completed") => {
+                self.item(&payload["item"]);
+            }
             Some("compacted") => {
                 let message = field("message").unwrap_or_default().to_owned();
                 self.push("system", message)
@@ -316,7 +418,13 @@ impl Steps {
                 let Some(usage) = payload.pointer("/info/last_token_usage") else {
                     return;
                 };
-                let Some(open) = self.open else { return };
+                // A step that called no model has no metrics.
+                let Some(open) = self
+                    .open
+                    .filter(|open| self.steps[*open].get("llm_call_count").is_none())
+                else {
+                    return;
+                };
                 let count = |name: &str| usage.get(name).and_then(Value::as_u64).unwrap_or(0);
                 let mut metrics = json!({
                     "prompt_tokens": count("input_tokens"),
@@ -368,24 +476,45 @@ impl Steps {
                     let arguments = field("arguments")
                         .and_then(|text| serde_json::from_str(text).ok())
                         .unwrap_or_else(|| payload["arguments"].clone());
-                    self.call(
+                    let id = self.call(
+                        Part::Call,
                         field("call_id"),
                         field("name").unwrap_or("function"),
                         arguments,
                     );
+                    // A tool of an MCP server or a plugin is named within its namespace.
+                    if let Some(namespace) = field("namespace")
+                        && let Some(call) = self.steps[self.callers[&id]]
+                            .pointer_mut("/tool_calls")
+                            .and_then(Value::as_array_mut)
+                            .and_then(|calls| calls.last_mut())
+                    {
+                        call["extra"] = json!({"namespace": namespace});
+                    }
                 }
-                Some("custom_tool_call") => self.call(
-                    field("call_id"),
-                    field("name").unwrap_or("custom_tool"),
-                    json!({"input": payload["input"]}),
-                ),
-                Some("local_shell_call") => self.call(
-                    field("call_id").or(field("id")),
-                    "local_shell",
-                    payload["action"].clone(),
-                ),
+                Some("custom_tool_call") => {
+                    self.call(
+                        Part::Call,
+                        field("call_id"),
+                        field("name").unwrap_or("custom_tool"),
+                        json!({"input": payload["input"]}),
+                    );
+                }
+                Some("local_shell_call") => {
+                    self.call(
+                        Part::Call,
+                        field("call_id").or(field("id")),
+                        "local_shell",
+                        payload["action"].clone(),
+                    );
+                }
                 Some("web_search_call") => {
-                    self.call(field("id"), "web_search", payload["action"].clone())
+                    self.call(
+                        Part::Call,
+                        field("id"),
+                        "web_search",
+                        payload["action"].clone(),
+                    );
                 }
                 Some("function_call_output" | "custom_tool_call_output") => {
                     self.output(field("call_id"), &payload["output"])
@@ -804,6 +933,126 @@ mod tests {
         assert_eq!(
             trace["steps"][1]["observation"]["results"][0],
             json!({"source_call_id": "call_3", "content": "big"})
+        );
+    }
+
+    /// An event of Codex's own stream, which a rollout also records.
+    fn completed(item: Value) -> Value {
+        json!({"timestamp": "2026-12-04T10:00:01.000Z", "type": "event_msg", "payload": {
+            "type": "item_completed", "thread_id": "thread-1", "turn_id": "turn-1", "item": item,
+        }})
+    }
+
+    #[test]
+    fn calls_a_script_made_inside_exec_are_tool_calls_of_its_step_with_their_outputs() {
+        // Shapes real rollouts hold: Codex's `exec` tool runs a script whose commands, MCP
+        // calls, searches, and file changes a rollout records only as completed items; the
+        // model is named by a `world_state`; a function is named within a namespace.
+        let turn = lines(&[
+            json!({"type": "session_meta", "payload": {"id": "thread-1", "cli_version": "0.171.0"}}),
+            json!({"type": "world_state", "payload": {"full": true, "state": {"model": {"model": "gpt-fixture", "instructions": "Be brief."}}}}),
+            item(
+                json!({"type": "custom_tool_call", "call_id": "call_exec", "name": "exec", "input": "await tools.shell('cargo test')", "status": "completed"}),
+            ),
+            completed(
+                json!({"type": "CommandExecution", "id": "cmd_1", "command": ["cargo", "test"], "cwd": "/work", "aggregated_output": format!("1 failed with {SECRET}"), "exit_code": 101, "status": "failed"}),
+            ),
+            completed(
+                json!({"type": "McpToolCall", "id": "mcp_1", "server": "docs", "tool": "search", "arguments": {"query": "deploy"}, "result": {"content": [{"type": "text", "text": "two pages"}], "isError": false}, "status": "completed"}),
+            ),
+            completed(
+                json!({"type": "Extension", "id": "web_1", "kind": "web_search", "query": "deploy key", "action": {"type": "search", "query": "deploy key"}, "results": [{"title": "Keys"}]}),
+            ),
+            completed(
+                json!({"type": "FileChange", "id": "patch_1", "changes": {"deploy.yaml": {"type": "update"}}, "status": "completed"}),
+            ),
+            // Items that repeat a `response_item` are left out.
+            completed(json!({"type": "AgentMessage", "id": "msg_1", "content": []})),
+            completed(json!({"type": "Reasoning", "id": "rs_1", "summary_text": []})),
+            json!({"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"input_tokens": 50, "output_tokens": 9}}}}),
+            item(
+                json!({"type": "custom_tool_call_output", "call_id": "call_exec", "output": [{"type": "input_text", "text": "script done"}, {"type": "input_image", "image_url": "data:"}]}),
+            ),
+            item(
+                json!({"type": "function_call", "call_id": "call_js", "namespace": "mcp__repl", "name": "js", "arguments": "{\"code\":\"1+1\"}"}),
+            ),
+            // The same call again as an item: already recorded.
+            completed(
+                json!({"type": "McpToolCall", "id": "call_js", "server": "repl", "tool": "js", "arguments": {"code": "1+1"}, "result": {"content": [], "isError": false}}),
+            ),
+            item(
+                json!({"type": "function_call_output", "call_id": "call_js", "output": [{"type": "input_text", "text": "2"}]}),
+            ),
+        ]);
+        let home = home(&[("rollout-thread-1.jsonl", &turn)]);
+        let trace = captured(home.path(), &Lengths::new());
+        assert_eq!(atif::validate(&trace), Ok(2));
+        assert!(!trace.to_string().contains(SECRET));
+        assert_eq!(trace["agent"]["model_name"], "gpt-fixture");
+        let step = &trace["steps"][0];
+        assert_eq!(step["model_name"], "gpt-fixture");
+        assert_eq!(
+            step["tool_calls"],
+            json!([
+                {"tool_call_id": "call_exec", "function_name": "exec", "arguments": {"input": "await tools.shell('cargo test')"}},
+                {"tool_call_id": "cmd_1", "function_name": "command_execution", "arguments": {"command": ["cargo", "test"], "cwd": "/work"}},
+                {"tool_call_id": "mcp_1", "function_name": "mcp__docs__search", "arguments": {"query": "deploy"}},
+                {"tool_call_id": "web_1", "function_name": "web_search", "arguments": {"query": "deploy key", "action": {"type": "search", "query": "deploy key"}}},
+                {"tool_call_id": "patch_1", "function_name": "file_change", "arguments": {"changes": {"deploy.yaml": {"type": "update"}}}},
+            ])
+        );
+        assert_eq!(
+            step["observation"]["results"],
+            json!([
+                {"source_call_id": "cmd_1", "content": "1 failed with [REDACTED]", "extra": {"exit_code": 101, "success": false}},
+                {"source_call_id": "mcp_1", "content": "two pages"},
+                {"source_call_id": "web_1", "content": "[{\"title\":\"Keys\"}]"},
+                {"source_call_id": "patch_1", "content": "completed"},
+                {"source_call_id": "call_exec", "content": "script done\n[input_image]"},
+            ])
+        );
+        assert_eq!(
+            step["metrics"],
+            json!({"prompt_tokens": 50, "completion_tokens": 9, "cached_tokens": 0})
+        );
+        // A function of a namespace keeps it, and is one call though an item repeats it.
+        assert_eq!(
+            trace["steps"][1]["tool_calls"],
+            json!([{"tool_call_id": "call_js", "function_name": "js", "arguments": {"code": "1+1"}, "extra": {"namespace": "mcp__repl"}}])
+        );
+        assert_eq!(
+            trace["steps"][1]["observation"]["results"],
+            json!([{"source_call_id": "call_js", "content": "2"}])
+        );
+    }
+
+    #[test]
+    fn a_call_with_no_model_response_before_it_is_a_step_that_called_no_model() {
+        // A command still running when the earlier turn ended completes in this one.
+        let turn = lines(&[
+            json!({"type": "session_meta", "payload": {"id": "thread-1"}}),
+            json!({"type": "turn_context", "payload": {"model": "gpt-fixture", "effort": "low"}}),
+            completed(
+                json!({"type": "command_execution", "id": "cmd_9", "command": ["sleep", "5"], "cwd": "/work", "aggregated_output": "", "exit_code": 0}),
+            ),
+            json!({"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"input_tokens": 5, "output_tokens": 1}}}}),
+            // An item of a kind this converter does not know is left out.
+            completed(json!({"type": "ImageView", "id": "img_1", "path": "a.png"})),
+        ]);
+        let home = home(&[("rollout-thread-1.jsonl", &turn)]);
+        let trace = captured(home.path(), &Lengths::new());
+        assert_eq!(atif::validate(&trace), Ok(1));
+        assert_eq!(
+            trace["steps"][0],
+            json!({
+                "step_id": 1,
+                "source": "agent",
+                "timestamp": "2026-12-04T10:00:01.000Z",
+                "message": "",
+                "llm_call_count": 0,
+                "tool_calls": [{"tool_call_id": "cmd_9", "function_name": "command_execution", "arguments": {"command": ["sleep", "5"], "cwd": "/work"}}],
+                "observation": {"results": [{"source_call_id": "cmd_9", "content": "", "extra": {"exit_code": 0}}]},
+            })
         );
     }
 

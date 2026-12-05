@@ -1537,11 +1537,11 @@ it("starts a Work Session through the real Claude SDK with a scoped replay recei
       () => run.completions[0]?.result,
     ),
   ).toBe(true);
-  expect(run.completions[0]?.result).toBe("fixture started two Work Sessions");
+  expect(run.completions[0]?.result).toBe("fixture started one Work Session");
   expect(run.workSessionStarts).toHaveLength(7);
-  const [first, retry, second] = run.workSessionStarts;
+  const [first, retry, again, other] = run.workSessionStarts;
   expect(first).toMatchObject({
-    operationId: expect.stringMatching(/^claude-work-session:[0-9a-f-]{36}$/),
+    operationId: expect.stringMatching(/^claude-work-session:[0-9a-f]{64}$/),
     title: "Investigate release",
     instruction: "Inspect the pinned checkout [REDACTED]",
     harness: "claude-code",
@@ -1549,7 +1549,9 @@ it("starts a Work Session through the real Claude SDK with a scoped replay recei
   // A Work Session works on its parent Task's Tag and in its Workspace; the tool takes neither.
   expect(first?.workspaceId).toBeUndefined();
   expect(retry).toEqual(first);
-  expect(second?.operationId).not.toBe(first?.operationId);
+  // Calling again with the same request replays its operation; another request is another one.
+  expect(again).toEqual(first);
+  expect(other?.operationId).not.toBe(first?.operationId);
 }, 30000);
 
 it("omits Start Work Session without the Attempt capability", async () => {

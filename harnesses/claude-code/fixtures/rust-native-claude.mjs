@@ -568,13 +568,14 @@ async function workSessionTools() {
       throw new Error("Work Session returned an invalid provider receipt");
     ids.add(receipt.workSessionId);
   }
-  if (ids.size !== 2) throw new Error("Distinct Work Session requests shared a receipt");
+  // The same request is the same operation: calling again returns the first Work Session.
+  if (ids.size !== 1) throw new Error("A repeated Work Session request started another");
   for (const title of ["Wrong starter", "Wrong parent", "Wrong target", "Wrong child"]) {
     const result = await coordinationCall("start_session", { ...input, title });
     if (!result.isError || result.content[0].text.includes("other-"))
       throw new Error("Work Session tool exposed an unverified receipt");
   }
-  return "fixture started two Work Sessions";
+  return "fixture started one Work Session";
 }
 
 async function approvalAndQuestion(order) {

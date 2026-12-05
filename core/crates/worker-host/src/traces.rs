@@ -8,8 +8,9 @@
 //! organization chooses one in the Control Plane's configuration.
 //!
 //! Who may do what is separate from where the bytes are: a [`Catalog`] is the Control Plane's
-//! record of the trace, reached as the Attempt's Worker (which writes) or as an operator (who
-//! reads and deletes).
+//! record of the trace, reached as the Attempt's Worker (which writes), as an operator (who
+//! reads and deletes), or as the Worker of a turn whose Tag may read the trace (which reads its
+//! normalized form, for `read_trace`).
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -25,10 +26,13 @@ use tonic::Status;
 use crate::worklet::volume_objects::{self, HostVolumes, ObjectGrant};
 
 pub(crate) mod pipeline;
+pub(crate) mod read;
 pub(crate) mod ship;
 
 /// The Control Plane's record of one Attempt's trace. Each call is refused for a caller that
-/// may not make it: only the Attempt's own Worker records segments, only operators read them.
+/// may not make it: only the Attempt's own Worker records segments, only operators read the
+/// harness's own records and delete, and a Tag's turn reads the normalized form of a trace its
+/// Tag may read.
 #[tonic::async_trait]
 pub trait Catalog: Send + Sync {
     /// Records one object. When the Control Plane's database is the store, `content` is part

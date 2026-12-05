@@ -53,32 +53,6 @@ pub(crate) async fn objective_session_in(
     .await?)
 }
 
-/// The open Objective a turn may ask its Tag for: one of the Objective's own turns or a report
-/// to it, never a Work Session's Task or a limit notice.
-pub(crate) async fn asking_objective_in(
-    tx: &mut Transaction<'_, Any>,
-    task: &Task,
-    kind: Option<i64>,
-) -> Result<Option<String>> {
-    if kind.is_some_and(|kind| kind != crate::work_sessions::REPORT) {
-        return Ok(None);
-    }
-    Ok(sqlx::query_scalar(
-        "SELECT o.objective_id FROM supertag_v2_objective_sessions s
-         JOIN supertag_v2_objectives o ON o.objective_id=s.objective_id
-         WHERE s.tag_id=$1 AND s.session_id=$2 AND o.owner_tag_id=$1 AND o.status NOT IN ($3,$4)
-           AND NOT EXISTS (SELECT 1 FROM supertag_v2_objective_tasks n
-                           WHERE n.task_id=$5 AND n.kind='notice')",
-    )
-    .bind(&task.tag_id)
-    .bind(&task.session_id)
-    .bind(ObjectiveStatus::Completed as i64)
-    .bind(ObjectiveStatus::Cancelled as i64)
-    .bind(&task.task_id)
-    .fetch_optional(&mut **tx)
-    .await?)
-}
-
 /// Whether the Objective asked its Tag something the inbox Session has not answered yet.
 pub(crate) async fn waiting_in(tx: &mut Transaction<'_, Any>, objective_id: &str) -> Result<bool> {
     let open: i64 = sqlx::query_scalar(
@@ -203,8 +177,8 @@ impl Store {
             ));
         }
         let task = crate::store::task_row(&row)?;
-        let kind = crate::work_sessions::task_kind_in(&mut tx, &task.task_id).await?;
-        let objective = asking_objective_in(&mut tx, &task, kind)
+        // Every turn of an Objective's owner Session may ask its Tag.
+        let objective = crate::objectives::owner_session_objective_in(&mut tx, &task)
             .await?
             .ok_or(StoreError::PermissionDenied)?;
         if let Some((prior, message_id)) = messages::operation_in(

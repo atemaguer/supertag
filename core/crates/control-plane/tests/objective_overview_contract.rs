@@ -63,6 +63,7 @@ async fn all_objectives(store: &Store) -> Vec<Objective> {
         .list_objectives("operator:local", &ListObjectivesRequest::default())
         .await
         .unwrap()
+        .objectives
 }
 
 async fn create(store: &Store, id: &str, budget: Option<u64>) -> Objective {
@@ -383,7 +384,7 @@ async fn operator_completion(store: &Store, host: &HostAuthority) {
             .state(),
         TaskState::Cancelled
     );
-    // Get carries the summary; a list page leaves it out to stay bounded.
+    // Get and a list page both carry the summary; a page stays bounded by its size instead.
     assert_eq!(
         store
             .get_objective("operator:local", id)
@@ -394,7 +395,7 @@ async fn operator_completion(store: &Store, host: &HostAuthority) {
     );
     let listed = all_objectives(store).await;
     let listed = listed.iter().find(|o| o.objective_id == id).unwrap();
-    assert_eq!(listed.completion_summary, None);
+    assert_eq!(listed.completion_summary, completed.completion_summary);
     assert_eq!(listed.status(), ObjectiveStatus::Completed);
 
     // Only an operator completes an ongoing responsibility.

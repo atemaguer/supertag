@@ -7,10 +7,19 @@
 //! containing `slowly` pauses between two records, so the Worker ships the first while the turn
 //! runs; one containing `crash` stops the adapter after its records, before it writes the
 //! normalized trace or completes.
+//!
+//! A prompt `read trace TASK [AFTER [LIMIT]]` reads an earlier turn's trace as a Tag's
+//! `read_trace` tool does, and its result is what came back.
 use anyhow::Result;
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use supertag_protocol::v2::{HarnessRun, SessionCheckpoint, Task};
+use supertag_protocol::{
+    authenticated_request,
+    v2::{
+        AdapterBootstrap, HarnessRun, ReadTagTraceRequest, ReadTagTurnRequest, SessionCheckpoint,
+        Task, harness_tag_sessions_client::HarnessTagSessionsClient,
+    },
+};
 
 pub fn enabled() -> bool {
     std::env::args().any(|arg| arg == "--checkpoint-fixture")
@@ -31,6 +40,92 @@ pub fn summary(run: &HarnessRun) -> Result<String> {
         })).collect::<Vec<_>>(),
     })
     .to_string())
+}
+
+/// `value` with each text over 200 characters as its length and its two ends, so that a step
+/// fits a Task's result.
+fn brief(value: Value) -> Value {
+    match value {
+        Value::String(text) if text.chars().count() > 200 => {
+            let chars: Vec<char> = text.chars().collect();
+            json!({
+                "chars": chars.len(),
+                "start": chars[..40].iter().collect::<String>(),
+                "end": chars[chars.len() - 60..].iter().collect::<String>(),
+            })
+        }
+        Value::Array(values) => values.into_iter().map(brief).collect(),
+        Value::Object(fields) => fields
+            .into_iter()
+            .map(|(key, value)| (key, brief(value)))
+            .collect(),
+        other => other,
+    }
+}
+
+/// What `read_turn` says of the named turn's trace and what `read_trace` returns of it, for a
+/// prompt that asks; a refusal is its reason.
+pub async fn read_trace(bootstrap: &AdapterBootstrap, task: &Task) -> Result<Option<String>> {
+    let Some(asked) = task.prompt.strip_prefix("read trace ") else {
+        return Ok(None);
+    };
+    let mut words = asked.split_whitespace();
+    let task_id = words.next().unwrap_or_default().to_owned();
+    let mut number = || words.next().and_then(|word| word.parse().ok()).unwrap_or(0);
+    let (after, limit) = (number(), number());
+    let token = bootstrap.token.as_str();
+    let mut client = HarnessTagSessionsClient::connect(bootstrap.endpoint.clone())
+        .await?
+        .max_decoding_message_size(supertag_protocol::MAX_MESSAGE_BYTES);
+    let turn = client
+        .read_turn(authenticated_request(
+            ReadTagTurnRequest {
+                task_id: task_id.clone(),
+                after: None,
+                limit: 1,
+            },
+            token,
+            None,
+        )?)
+        .await;
+    let read = client
+        .read_trace(authenticated_request(
+            ReadTagTraceRequest {
+                task_id,
+                after,
+                limit,
+                ..Default::default()
+            },
+            token,
+            None,
+        )?)
+        .await;
+    Ok(Some(
+        json!({
+            "turn": turn.ok().and_then(|turn| turn.into_inner().trace).map(|trace| json!({
+                "attemptId": trace.attempt_id,
+                "normalized": trace.normalized,
+                "stepCount": trace.step_count,
+            })),
+            "read": match read {
+                Ok(page) => {
+                    let page = page.into_inner();
+                    json!({
+                        "attemptId": page.attempt_id,
+                        "harness": page.harness,
+                        "format": page.schema_version,
+                        "stepCount": page.step_count,
+                        "steps": page.steps.iter().map(|step| serde_json::from_str::<Value>(step).map(brief)).collect::<Result<Vec<_>, _>>()?,
+                        "nextAfter": page.next_after,
+                        "cuts": page.cuts,
+                        "unreadable": page.unreadable,
+                    })
+                }
+                Err(status) => json!({"refused": status.message()}),
+            },
+        })
+        .to_string(),
+    ))
 }
 
 /// The checkpoint this turn proposes: its prompt, padded past the resume limit when asked.

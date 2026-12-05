@@ -1,0 +1,94 @@
+{
+  "schema_version": "ATIF-v1.8",
+  "session_id": "ses_fixtureTrace",
+  "agent": {
+    "name": "opencode",
+    "version": "1.14.51",
+    "model_name": "fixture-model"
+  },
+  "steps": [
+    {
+      "step_id": 1,
+      "timestamp": "2026-12-04T12:00:00.000Z",
+      "source": "user",
+      "message": "Why does the deploy fail?\n[file]"
+    },
+    {
+      "step_id": 2,
+      "timestamp": "2026-12-04T12:00:01.000Z",
+      "source": "agent",
+      "model_name": "fixture-model",
+      "message": "Reading the log.",
+      "reasoning_content": "The log will say which step failed.",
+      "tool_calls": [
+        {
+          "tool_call_id": "call_1",
+          "function_name": "bash",
+          "arguments": {
+            "command": "curl -H 'x-api-key: [REDACTED]' https://deploy.test/log"
+          }
+        },
+        {
+          "tool_call_id": "call_2",
+          "function_name": "read",
+          "arguments": {
+            "filePath": "deploy.yaml"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_1",
+            "content": "401 for key [REDACTED]"
+          },
+          {
+            "source_call_id": "call_2",
+            "content": "File not found",
+            "extra": {
+              "is_error": true
+            }
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 130,
+        "completion_tokens": 30,
+        "cached_tokens": 100,
+        "cost_usd": 0.0021,
+        "extra": {
+          "cache_write_tokens": 20,
+          "reasoning_tokens": 12
+        }
+      }
+    },
+    {
+      "step_id": 3,
+      "timestamp": "2026-12-04T12:00:05.000Z",
+      "source": "agent",
+      "model_name": "fixture-model",
+      "message": "Its key expired.",
+      "metrics": {
+        "prompt_tokens": 6,
+        "completion_tokens": 4,
+        "cached_tokens": 0,
+        "cost_usd": 0.0004
+      }
+    }
+  ],
+  "final_metrics": {
+    "total_prompt_tokens": 136,
+    "total_completion_tokens": 34,
+    "total_cached_tokens": 100,
+    "total_cost_usd": 0.0025,
+    "total_steps": 3
+  },
+  "extra": {
+    "supertag": {
+      "tag_id": "tag",
+      "session_id": "conversation",
+      "task_id": "task-1",
+      "attempt_id": "a-1"
+    }
+  }
+}
