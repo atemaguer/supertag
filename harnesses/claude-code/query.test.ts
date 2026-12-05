@@ -1308,31 +1308,45 @@ setInterval(() => {}, 1000);
       let pid = 0;
       const kill = vi.spyOn(process, "kill");
       try {
-        const results: string[] = [];
+        let results: string[] = [];
         let cleanupFailed = false;
-        try {
-          for await (const message of claudeQuery(
-            sdkQuery,
-            "main",
-            { pathToClaudeCodeExecutable: script, env: { ...process.env } },
-            new AbortController().signal,
-            { exitMs: 300 },
-          ))
-            if (message.type === "result") results.push(message.subtype);
-          // The stream ends only after process-tree cleanup. A bare PID cannot prove the
-          // original process is gone: a loaded host may already have reused that number.
-        } catch (error) {
-          expect(error).toMatchObject({ name: "ExecutionCleanupError" });
-          // Inventory failures before launch cannot establish post-result cleanup behavior. The
-          // fake Claude writes its PID as it starts, which a loaded machine can delay: wait for it.
-          let launched = "";
-          for (const deadline = Date.now() + 5_000; Date.now() < deadline; ) {
-            launched = await readFile(join(dir, "pid"), "utf8").catch(() => "");
-            if (launched) break;
-            await new Promise((resolve) => setTimeout(resolve, 50));
+        // A loaded host can take longer than `exitMs` to take the process baseline, which fails
+        // the query before Claude Code launches and so cannot show post-result cleanup. Run it
+        // again until Claude Code launches; the test timeout bounds the retries.
+        for (let launched = false; !launched; ) {
+          results = [];
+          launched = true;
+          try {
+            for await (const message of claudeQuery(
+              sdkQuery,
+              "main",
+              { pathToClaudeCodeExecutable: script, env: { ...process.env } },
+              new AbortController().signal,
+              { exitMs: 300 },
+            ))
+              if (message.type === "result") results.push(message.subtype);
+            // The stream ends only after process-tree cleanup. A bare PID cannot prove the
+            // original process is gone: a loaded host may already have reused that number.
+          } catch (error) {
+            expect(error).toMatchObject({ name: "ExecutionCleanupError" });
+            if ((error as Error).message === "Claude Code process inventory is unavailable") {
+              // Nothing was spawned, so nothing can have written the fake Claude's PID.
+              await expect(readFile(join(dir, "pid"), "utf8")).rejects.toThrow();
+              expect(results).toEqual([]);
+              launched = false;
+              continue;
+            }
+            // Here Claude Code was spawned. The fake Claude writes its PID as it starts, which a
+            // loaded machine can delay: wait for it.
+            let spawned = "";
+            for (const deadline = Date.now() + 5_000; Date.now() < deadline; ) {
+              spawned = await readFile(join(dir, "pid"), "utf8").catch(() => "");
+              if (spawned) break;
+              await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+            expect(spawned).toMatch(/^\d+$/u);
+            cleanupFailed = true;
           }
-          expect(launched).toMatch(/^\d+$/u);
-          cleanupFailed = true;
         }
         // Without confirmed cleanup the stream fails, so the result never completes an Attempt.
         expect(results).toEqual(cleanupFailed ? expect.any(Array) : ["success"]);
@@ -1357,6 +1371,6 @@ setInterval(() => {}, 1000);
         await rm(dir, { recursive: true, force: true });
       }
     },
-    15_000,
+    30_000,
   );
 });
