@@ -12,6 +12,12 @@ within the pre-1.0 compatibility policy described in
 ### Added
 
 - Tags can read the full trace of an earlier turn with the new `read_trace` tool: its reasoning, tool calls and their output, by step range, under the same rules as `read_turn`. `read_turn` says when a turn has a trace. OpenCode and Cursor turns now keep traces too, and the Claude Code and Codex traces hold more (Codex calls made inside `exec`, Claude Code API errors and subagent links). The protocol is 8.8.
+- Tasks, Task Attempts, events, and Objectives show when they happened. `supertag get task` shows when each Task was accepted, claimed, started, and finished. `supertag describe task` also shows each Task Attempt's times and reported cost (`unknown` when none was reported). `supertag task events` shows when each event was recorded. `supertag get objective` shows when each Objective was created, last updated, and closed.
+
+### Fixed
+
+- `supertag get tasks` and `supertag get objectives` no longer fail or stop silently on large pages. A page holds fewer items when more would not fit in one response, and its `next_cursor` names the next page. Objective pages now carry completion summaries and hold up to 100 Objectives; `--cursor` replaces `--after-id`. `supertag status` counts every open Objective, not only the first 12, and `supertag task events` prints every event, not only the first 32.
+- `supertag describe task` and `supertag task trace` no longer time out against a distant Control Plane: reading a Task runs its database reads together instead of one after another. `task trace` reads up to eight segments at a time and allows large segments more time.
 
 ### Changed
 

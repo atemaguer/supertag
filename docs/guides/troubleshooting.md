@@ -156,7 +156,10 @@ supertag get reply
 ```
 
 `task events` shows the run's progress and result: each line has a `kind`, `message` for what
-the Tag wrote, `activity` for what it did, or `progress` for its plan. `get reply` shows whether
+the Tag wrote, `activity` for what it did, or `progress` for its plan, and `recorded_at_ms`, when
+the Control Plane recorded it. `supertag describe task TASK_ID` shows when the Task was accepted,
+claimed, started, and finished, and each Task Attempt's times and reported cost (`unknown` when
+its harness reported none). `get reply` shows whether
 the Gateway delivered the reply. When a Task failed, `supertag logs HOST_NAME` shows why: the
 Worklet logs the failure with the last lines its harness adapter wrote to standard error,
 secrets hidden. When the Worklet itself failed the Task, for example because it could not

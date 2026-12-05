@@ -192,21 +192,17 @@ pub async fn status(args: StatusArgs) -> Result<()> {
                 &token,
             )?)
             .await?
-            .into_inner()
-            .objectives;
-        let full = page.len() as u32 == PAGE;
-        if let Some(last) = page.last() {
-            after = last.objective_id.clone();
-        }
-        objectives.extend(page.into_iter().filter(|objective| {
+            .into_inner();
+        objectives.extend(page.objectives.into_iter().filter(|objective| {
             !matches!(
                 objective.status(),
                 ObjectiveStatus::Completed | ObjectiveStatus::Cancelled
             )
         }));
-        if !full {
+        if page.next_cursor.is_empty() {
             break;
         }
+        after = page.next_cursor;
     }
     let mut items = Vec::new();
     let mut expiring = Vec::new();

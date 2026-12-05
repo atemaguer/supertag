@@ -1090,7 +1090,7 @@ impl Store {
             .await?;
         let (session, state) = visible_turn_in(&mut tx, &viewer, &input.task_id).await?;
         let trace = crate::traces::turn_in(&mut tx, &input.task_id).await?;
-        let rows = sqlx::query("SELECT sequence,text,kind FROM supertag_v2_task_events WHERE task_id=$1 AND sequence>$2 ORDER BY sequence LIMIT $3")
+        let rows = sqlx::query("SELECT sequence,text,kind,recorded_at_ms FROM supertag_v2_task_events WHERE task_id=$1 AND sequence>$2 ORDER BY sequence LIMIT $3")
             .bind(&input.task_id)
             .bind(after)
             .bind(limit)
@@ -1110,6 +1110,7 @@ impl Store {
                 sequence: row.try_get::<i64, _>("sequence")? as u64,
                 text,
                 kind: row.try_get::<i64, _>("kind")? as i32,
+                recorded_at_ms: row.try_get("recorded_at_ms")?,
             });
         }
         let next_after = (full || events.len() < rows.len())

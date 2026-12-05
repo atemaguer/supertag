@@ -178,7 +178,8 @@ supertag task trace TASK --raw           # the harness's own records, as JSON li
 supertag task trace TASK --attempt ATTEMPT_ID
 ```
 
-The command reads through the store, so it is the same for every store. For traces kept on a
+The command reads through the store, so it is the same for every store. It reads up to eight
+segments at a time, and gives each call 10 seconds plus one second for each 64 KiB it carries. For traces kept on a
 Worker Host, run it on that machine; add `--host-storage DIRECTORY` when the host is not one of
 this machine's local services. Elsewhere it names the host that holds the trace.
 
@@ -191,7 +192,8 @@ from its database, signs one read of an S3 Volume's object, or names the Worker 
 the files. It accepts the call only under the reading Task Attempt's live lease. No tool reads a
 trace for a person who is not an operator yet.
 
-Traces need protocol 8.7 on the Worker Host and the Control Plane.
+Traces need protocol 8.7 on the Worker Host and the Control Plane. The times of Tasks, Task
+Attempts, events, and Objectives need protocol 8.8 on the Control Plane.
 
 The Gateway forwards client calls to the Control Plane, and a running Task Attempt's data calls
 under its Task Attempt credential when the Control Plane names it as the data endpoint

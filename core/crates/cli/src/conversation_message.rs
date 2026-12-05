@@ -816,6 +816,7 @@ mod tests {
             sequence,
             text: text.into(),
             kind: TaskEventKind::Message as i32,
+            recorded_at_ms: None,
         }
     }
 
@@ -885,6 +886,7 @@ mod tests {
                 sequence: 2,
                 text: "Reading".into(),
                 kind: TaskEventKind::Activity as i32,
+                recorded_at_ms: None,
             },
         ];
         reply.take(running.clone());
@@ -989,6 +991,7 @@ mod tests {
             sequence: 6,
             text: "Reading".into(),
             kind: TaskEventKind::Activity as i32,
+            recorded_at_ms: None,
         });
         reply.take(done);
         assert_eq!(

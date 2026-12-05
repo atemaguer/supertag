@@ -93,6 +93,9 @@ pub(crate) const POSTGRES_SESSION_LIMITS: &str = "SELECT \
 pub(crate) const MAX_TASK_PROMPT_BYTES: usize = 262_144;
 // Reserve framing space for the enclosing conversation and execution messages.
 pub(crate) const MAX_TASK_MESSAGE_BYTES: usize = supertag_protocol::MAX_MESSAGE_BYTES - 4096;
+/// The most a page of a listing holds, leaving room for its cursor: a page stops before the next
+/// item would pass it, and always holds at least one.
+pub(crate) const PAGE_BYTES: usize = supertag_protocol::MAX_MESSAGE_BYTES - 1024;
 
 #[derive(Clone)]
 pub struct Store {
@@ -129,7 +132,7 @@ pub const CAPABILITIES: &[&str] = &[
 /// The line the Control Plane writes to standard error as it starts migrating an existing database.
 pub const MIGRATING: &str = "Migrating the database schema from version";
 
-pub const SCHEMA_VERSION: i64 = 142;
+pub const SCHEMA_VERSION: i64 = 143;
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
@@ -399,6 +402,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0140_tool_decision_events.sql"),
                 include_str!("../migrations/sqlite/0141_local_landings.sql"),
                 include_str!("../migrations/sqlite/0142_task_traces.sql"),
+                include_str!("../migrations/sqlite/0143_task_event_times.sql"),
             ]
         } else {
             [
@@ -546,6 +550,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0140_tool_decision_events.sql"),
                 include_str!("../migrations/postgresql/0141_local_landings.sql"),
                 include_str!("../migrations/postgresql/0142_task_traces.sql"),
+                include_str!("../migrations/postgresql/0143_task_event_times.sql"),
             ]
         };
         if version < SCHEMA_VERSION {
@@ -1086,30 +1091,81 @@ impl Store {
         .bind(i64::from(limit) + 1)
         .fetch_all(&self.pool)
         .await?;
+        let mut tasks = rows
+            .iter()
+            .take(limit as usize)
+            .map(|row| {
+                let mut task = task_row(row)?;
+                task.finished_at_ms = row.try_get("completed_at_ms")?;
+                Ok(task)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        crate::task_times::fill(&self.pool, &mut tasks).await?;
+        // A Task may hold nearly a whole message, so a page stops before the response would
+        // outgrow one; the next page starts after its last Task.
         let mut response = ListTasksResponse::default();
-        for row in rows.iter().take(limit as usize) {
-            response.tasks.push(task_row(row)?);
+        let mut bytes = 0;
+        let more = rows.len() > limit as usize;
+        let count = tasks.len();
+        for task in tasks {
+            let entry = 1 + prost::length_delimiter_len(task.encoded_len()) + task.encoded_len();
+            if !response.tasks.is_empty() && bytes + entry > PAGE_BYTES {
+                break;
+            }
+            bytes += entry;
+            response.tasks.push(task);
         }
-        if rows.len() > limit as usize {
-            let last: i64 = rows[limit as usize - 1].try_get("accepted_order")?;
-            response.next_cursor = last.to_string();
+        if more || response.tasks.len() < count {
+            let last = &rows[response.tasks.len() - 1];
+            response.next_cursor = last.try_get::<i64, _>("accepted_order")?.to_string();
         }
         Ok(response)
     }
 
     pub async fn get_task(&self, task_id: &str) -> Result<Task> {
-        name("Task ID", task_id)?;
-        let row = sqlx::query("SELECT * FROM supertag_v2_tasks WHERE task_id = $1")
-            .bind(task_id)
-            .fetch_optional(&self.pool)
-            .await?
-            .ok_or_else(|| StoreError::NotFound("Task was not found".into()))?;
-        let mut task = task_row(&row)?;
-        task.workspace_mount_writes =
-            crate::workspace_mounts::writes_for(&self.pool, task_id).await?;
-        task.network_logs = crate::network_logs::logs_for(&self.pool, task_id).await?;
-        task.traces = crate::traces::for_task(&self.pool, task_id).await?;
+        Ok(self.get_task_row(task_id).await?.0)
+    }
+
+    /// The Task as `GetTask` returns it to `principal`: with when it and each of its Attempts
+    /// ran, what each Attempt reported it cost, and its execution report.
+    pub async fn read_task(&self, principal: &str, task_id: &str) -> Result<Task> {
+        // The access check runs beside the reads; nothing read is returned unless it passes.
+        let ((), (mut task, row), attempts) = tokio::try_join!(
+            self.ensure_task_access(principal, task_id),
+            self.get_task_row(task_id),
+            crate::task_times::attempts_for(&self.pool, task_id),
+        )?;
+        task.finished_at_ms = row.try_get("completed_at_ms")?;
+        crate::task_times::set_attempts(&mut task, attempts);
+        task.execution_report = Some(
+            self.task_row_execution_report(&row, &task, principal)
+                .await?,
+        );
         Ok(task)
+    }
+
+    /// The Task with its mount writes, network logs and traces, and its row. The reads are
+    /// independent and run together: against a distant database each costs a round trip, and
+    /// in sequence they made `GetTask` take seconds.
+    async fn get_task_row(&self, task_id: &str) -> Result<(Task, AnyRow)> {
+        name("Task ID", task_id)?;
+        let (row, workspace_mount_writes, network_logs, traces) = tokio::try_join!(
+            async {
+                sqlx::query("SELECT * FROM supertag_v2_tasks WHERE task_id = $1")
+                    .bind(task_id)
+                    .fetch_optional(&self.pool)
+                    .await?
+                    .ok_or_else(|| StoreError::NotFound("Task was not found".into()))
+            },
+            crate::workspace_mounts::writes_for(&self.pool, task_id),
+            crate::network_logs::logs_for(&self.pool, task_id),
+            crate::traces::for_task(&self.pool, task_id),
+        )?;
+        let mut task = task_row(&row)?;
+        task.workspace_mount_writes = workspace_mount_writes;
+        task.network_logs = network_logs;
+        task.traces = traces;
+        Ok((task, row))
     }
 
     pub async fn cancel_task(&self, task_id: &str) -> Result<Task> {
@@ -1722,13 +1778,16 @@ impl Store {
             .checked_add(sequence)
             .ok_or_else(|| invalid("event sequence is too large"))?;
         let prior = sqlx::query(
-            "SELECT text, kind FROM supertag_v2_task_events WHERE task_id = $1 AND sequence = $2",
+            "SELECT text, kind, recorded_at_ms FROM supertag_v2_task_events WHERE task_id = $1 AND sequence = $2",
         )
         .bind(&attempt.task_id)
         .bind(sequence)
         .fetch_optional(&mut *transaction)
         .await?;
+        let now = self.execution_now_ms();
+        let mut recorded_at_ms = Some(now);
         if let Some(prior) = prior {
+            recorded_at_ms = prior.try_get("recorded_at_ms")?;
             if prior.try_get::<String, _>("text")? != input.text
                 || prior.try_get::<i64, _>("kind")? != kind as i64
             {
@@ -1759,12 +1818,13 @@ impl Store {
                 ));
             }
             sqlx::query(
-                "INSERT INTO supertag_v2_task_events (task_id, sequence, text, kind) VALUES ($1,$2,$3,$4)",
+                "INSERT INTO supertag_v2_task_events (task_id, sequence, text, kind, recorded_at_ms) VALUES ($1,$2,$3,$4,$5)",
             )
             .bind(&attempt.task_id)
             .bind(sequence)
             .bind(&input.text)
             .bind(kind as i64)
+            .bind(now)
             .execute(&mut *transaction)
             .await?;
             sqlx::query(
@@ -1799,6 +1859,7 @@ impl Store {
             sequence: input.sequence,
             text: input.text.clone(),
             kind: kind as i32,
+            recorded_at_ms,
         })
     }
 
@@ -2127,12 +2188,13 @@ impl Store {
         let after =
             i64::try_from(after_sequence).map_err(|_| invalid("event cursor is too large"))?;
         let limit = if limit == 0 { 32 } else { limit.min(32) } as i64;
-        sqlx::query("SELECT sequence, text, kind FROM supertag_v2_task_events WHERE task_id = $1 AND sequence > $2 ORDER BY sequence LIMIT $3")
+        sqlx::query("SELECT sequence, text, kind, recorded_at_ms FROM supertag_v2_task_events WHERE task_id = $1 AND sequence > $2 ORDER BY sequence LIMIT $3")
             .bind(task_id).bind(after).bind(limit).fetch_all(&self.pool).await?.into_iter()
             .map(|row| Ok(TaskEvent {
                 sequence: row.try_get::<i64, _>("sequence")? as u64,
                 text: row.try_get("text")?,
                 kind: row.try_get::<i64, _>("kind")? as i32,
+                recorded_at_ms: row.try_get("recorded_at_ms")?,
             }))
             .collect()
     }
@@ -2900,6 +2962,12 @@ pub(crate) fn task_row(row: &AnyRow) -> Result<Task> {
         quiet: row.try_get::<i64, _>("quiet")? != 0,
         network_logs: vec![],
         traces: vec![],
+        accepted_at_ms: row.try_get("accepted_at_ms")?,
+        // Reads that report when the Task ran add these (`task_times`).
+        claimed_at_ms: None,
+        started_at_ms: None,
+        finished_at_ms: None,
+        attempts: vec![],
     })
 }
 

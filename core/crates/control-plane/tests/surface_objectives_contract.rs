@@ -47,6 +47,7 @@ async fn objectives(store: &Store) -> Vec<Objective> {
         .list_objectives("operator:local", &ListObjectivesRequest::default())
         .await
         .unwrap()
+        .objectives
 }
 
 async fn reply_route(url: &str, task: &str) -> Option<(String, String, String)> {

@@ -57,6 +57,7 @@ mod tag_sessions;
 mod tags;
 mod task_artifact_inputs;
 mod task_files;
+mod task_times;
 mod teams;
 mod traces;
 mod usage;
@@ -521,10 +522,9 @@ impl operator_server::Operator for ControlPlane {
     async fn get_task(&self, request: Request<GetTaskRequest>) -> Result<Response<Task>, Status> {
         let principal = self.actor(&request)?;
         let task_id = request.into_inner().task_id;
-        self.store.ensure_task_access(&principal, &task_id).await?;
-        let mut task = self.store.get_task(&task_id).await?;
-        task.execution_report = Some(self.store.task_execution_report(&task, &principal).await?);
-        Ok(Response::new(task))
+        Ok(Response::new(
+            self.store.read_task(&principal, &task_id).await?,
+        ))
     }
 
     async fn get_session_delivery(
