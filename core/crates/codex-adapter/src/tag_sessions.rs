@@ -2,9 +2,7 @@
 //! `search_sessions`, `read_session`, `read_turn`, `list_objectives`, and `read_objective`. Results are
 //! untrusted history and grant no authority. A Work Session's own Task gets only `read_session`
 //! and `read_turn`, for its own Session.
-use std::time::Duration;
-
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use supertag_protocol::{
@@ -16,7 +14,7 @@ use supertag_protocol::{
         TaskEventKind, TaskState, harness_tag_sessions_client::HarnessTagSessionsClient,
     },
 };
-use tonic::{Code, Response, Status, transport::Channel};
+use tonic::{Response, Status, transport::Channel};
 
 use crate::coordination::response;
 
@@ -68,6 +66,20 @@ pub(crate) enum Call {
     ReadTurn(Turn),
     ListObjectives(Page),
     ReadObjective(ReadObjective),
+}
+
+impl Call {
+    /// The tool this call is.
+    fn name(&self) -> &'static str {
+        match self {
+            Call::ListSessions(_) => "list_sessions",
+            Call::SearchSessions(_) => "search_sessions",
+            Call::ReadSession(_) => "read_session",
+            Call::ReadTurn(_) => "read_turn",
+            Call::ListObjectives(_) => "list_objectives",
+            Call::ReadObjective(_) => "read_objective",
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -356,35 +368,12 @@ pub(crate) struct Client {
 }
 
 /// A refusal carries the Control Plane's reason; other failures fail the call.
+/// Sends the identical request within the tool call's budget; see
+/// [`crate::coordination::confirm`].
 async fn confirm<T>(
-    mut call: impl AsyncFnMut() -> Result<Response<T>, Status>,
-) -> Result<std::result::Result<T, String>> {
-    for retry in 0..3 {
-        match call().await {
-            Ok(response) => return Ok(Ok(response.into_inner())),
-            Err(status)
-                if retry < 2
-                    && matches!(status.code(), Code::Unavailable | Code::DeadlineExceeded) =>
-            {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            Err(status)
-                if matches!(
-                    status.code(),
-                    Code::PermissionDenied
-                        | Code::Unauthenticated
-                        | Code::FailedPrecondition
-                        | Code::AlreadyExists
-                        | Code::InvalidArgument
-                        | Code::NotFound
-                ) =>
-            {
-                return Ok(Err(status.message().to_owned()));
-            }
-            Err(_) => break,
-        }
-    }
-    bail!("could not read the Tag's Sessions")
+    call: impl AsyncFnMut() -> Result<Response<T>, Status>,
+) -> Result<std::result::Result<T, crate::coordination::Failure>> {
+    Ok(crate::coordination::confirm(crate::coordination::CALL_BUDGET, call).await)
 }
 
 impl Client {
@@ -406,7 +395,7 @@ impl Client {
             crate::request(message, token)
                 .map_err(|_| Status::unauthenticated("invalid execution credential"))
         }
-        let result: std::result::Result<Value, String> = match call {
+        let result: std::result::Result<Value, crate::coordination::Failure> = match call {
             Call::ListSessions(page) => {
                 let input = ListTagSessionsRequest {
                     limit: page.limit.unwrap_or(MAX_RESULTS),
@@ -556,10 +545,15 @@ impl Client {
         };
         Ok(match result {
             Ok(value) => response(crate::auth::redact(value.to_string(), secrets), true),
-            Err(reason) => response(
-                crate::auth::redact(format!("Refused: {reason}"), secrets),
-                false,
-            ),
+            Err(failure) => {
+                let tool = call.name();
+                crate::coordination::failed(
+                    tool,
+                    failure,
+                    &crate::coordination::no_answer(tool),
+                    secrets,
+                )
+            }
         })
     }
 }
