@@ -1205,6 +1205,16 @@ async fn control_plane(
             .with_time_zone(&zone)
             .map_err(|_| anyhow::anyhow!("SUPERTAG_TIME_ZONE {zone:?} is not an IANA time zone"))?;
     }
+    // `partition-grace-seconds` in supertag.yaml reaches the Control Plane as
+    // SUPERTAG_PARTITION_GRACE_SECONDS.
+    if let Some(seconds) = nonempty_env("SUPERTAG_PARTITION_GRACE_SECONDS") {
+        let seconds: u64 = seconds.parse().map_err(|_| {
+            anyhow::anyhow!(
+                "SUPERTAG_PARTITION_GRACE_SECONDS {seconds:?} is not a whole number of seconds"
+            )
+        })?;
+        plane = plane.with_partition_grace(std::time::Duration::from_secs(seconds));
+    }
     // Tests move the Control Plane's clock forward by the milliseconds this file holds, so a
     // Schedule falls due without waiting.
     #[cfg(feature = "test-fixtures")]

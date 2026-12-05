@@ -5,7 +5,7 @@
 //! socket, Tokio mutex, or response acknowledgement never owns durable work.
 
 mod attempt_credentials;
-mod authority;
+pub(crate) mod authority;
 mod enrollments;
 mod execution;
 #[path = "github_events.rs"]
@@ -98,6 +98,11 @@ pub(crate) const MAX_TASK_MESSAGE_BYTES: usize = supertag_protocol::MAX_MESSAGE_
 pub struct Store {
     pub(crate) pool: AnyPool,
     execution_clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
+    /// How long a running Task Attempt's lease outlasts its last renewal, beyond the usual 30
+    /// seconds, so a Worker Host cut off from the Control Plane keeps it (see
+    /// [`Store::with_partition_grace`]). None unless set; the Control Plane service sets
+    /// [`authority::DEFAULT_PARTITION_GRACE_MS`].
+    pub(crate) partition_grace_ms: i64,
     /// When this process first swept ephemeral Worker Hosts.
     ephemeral_watch_since: Arc<std::sync::OnceLock<i64>>,
     /// Keeps a second process off a SQLite database while this Store lives.
@@ -582,6 +587,7 @@ impl Store {
         Ok(Self {
             pool,
             execution_clock: None,
+            partition_grace_ms: 0,
             ephemeral_watch_since: Arc::default(),
             _process_lock: process_lock,
             audit_sink: None,
@@ -1565,7 +1571,7 @@ impl Store {
             let deadline = crate::objectives::objective_lease_deadline_in(
                 &mut transaction,
                 &task_row(&row)?,
-                authority::lease_deadline(now),
+                self.running_lease_deadline(now),
             )
             .await?;
             sqlx::query("UPDATE supertag_v2_tasks SET state = $1, cleanup_pending = 1, cleanup_observed = 0, lease_expires_at_ms = $2 WHERE task_id = $3")

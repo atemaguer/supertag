@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Fixed
+
+- A running Task Attempt now survives its Worker Host losing contact with the Control Plane for up to 5 minutes, such as when a hosted Control Plane's connections drop: the harness keeps running and the Task Attempt resumes once back in touch, instead of being stopped and marked uncertain after 30 seconds. `partition-grace-seconds` on the control-plane service in `supertag.yaml` changes the grace.
+
 ### Changed
 
 - A Task Attempt interrupted before SuperTag heard how it ended, such as by a Control Plane restart, now runs again as a new Task Attempt a minute after its lease lapsed when its Worker Host confirmed it stopped and it recorded no reply, message, delivery, or other effect, instead of being marked failed; it is still marked failed when running it again could repeat something.

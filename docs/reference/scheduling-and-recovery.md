@@ -111,6 +111,27 @@ A host's Worklet holds a lease on each running Task Attempt and renews it while 
 runs. Each lease is fenced by the Task Attempt's generation: once a lease is lost, the Worklet can no longer
 record events, results, or deliveries for that Task Attempt.
 
+### Losing contact with the Control Plane
+
+A running Task Attempt's lease lasts 30 seconds past its last renewal, plus a partition grace of 5
+minutes. A Worker Host that loses contact with the Control Plane, for example when a network drop
+cuts its connection, keeps the harness running and keeps trying to renew. Once it is back in
+touch, the Task Attempt carries on with the same lease, as if nothing happened. Until the lease
+lapses, the Control Plane neither marks the Task Attempt uncertain nor gives the Task to another
+host.
+
+While out of touch, the harness's calls that need the Control Plane, such as sending a message or
+publishing an artifact, fail as unavailable and record nothing; the harness may try them again.
+A Task Attempt that ends while out of touch keeps its result on the Worker Host, which reports it
+once it is back in touch.
+
+The Worker Host stops the harness when its lease lapses without a renewal, or when, back in touch,
+the Control Plane answers that the Task Attempt is no longer its own: it was settled, cancelled,
+or given to another host. Set `partition-grace-seconds` on the
+[control-plane service](supertag-yaml.md) to change the grace; `0` makes a lease last 30 seconds.
+A Worker Host that dies keeps its Task Attempts from being recovered for this grace too, unless it
+restarts and reclaims them.
+
 ### Interrupted Task Attempts
 
 When a host or its Worklet stops or loses contact while a Task Attempt runs, the Control Plane cannot know

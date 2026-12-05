@@ -18,6 +18,10 @@ use super::{
 };
 
 const LEASE_MS: i64 = 30_000;
+/// How long past [`LEASE_MS`] a running Attempt's lease lasts by default: a Worker Host cut off
+/// from the Control Plane keeps its harness running this long, and nothing reclaims or
+/// redelivers the Attempt meanwhile.
+pub(crate) const DEFAULT_PARTITION_GRACE_MS: i64 = 5 * 60 * 1000;
 /// The most Task Attempts a Task gets when its Attempts are interrupted: two redeliveries.
 pub(crate) const MAX_TASK_ATTEMPTS: i64 = 3;
 /// How long a redelivered Task waits before it can be claimed: after its first interrupted
@@ -55,6 +59,20 @@ impl Store {
     pub fn with_execution_clock(mut self, clock: impl Fn() -> i64 + Send + Sync + 'static) -> Self {
         self.execution_clock = Some(Arc::new(clock));
         self
+    }
+
+    /// Lets a running Task Attempt's Worker Host stay out of touch for `grace` beyond the 30
+    /// second lease before the Attempt counts as lost. A Store has none until this sets it; the
+    /// Control Plane service starts from [`DEFAULT_PARTITION_GRACE_MS`].
+    pub fn with_partition_grace(mut self, grace: std::time::Duration) -> Self {
+        self.partition_grace_ms = i64::try_from(grace.as_millis()).unwrap_or(i64::MAX);
+        self
+    }
+
+    /// When a running Attempt's lease renewed at `now` ends: [`LEASE_MS`] plus the partition
+    /// grace.
+    pub(crate) fn running_lease_deadline(&self, now: i64) -> i64 {
+        lease_deadline(now).saturating_add(self.partition_grace_ms)
     }
 
     pub(crate) fn execution_now_ms(&self) -> i64 {
@@ -102,7 +120,7 @@ impl Store {
                 let deadline = crate::objectives::objective_lease_deadline_in(
                     &mut transaction,
                     &task,
-                    lease_deadline(now),
+                    self.running_lease_deadline(now),
                 )
                 .await?;
                 sqlx::query(
