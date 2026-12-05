@@ -16,6 +16,7 @@ pub enum Kind {
     McpLogin,
     WakeLimit,
     TeamHalt,
+    CredentialExpiry,
 }
 
 impl From<Kind> for InboxItemKind {
@@ -29,6 +30,7 @@ impl From<Kind> for InboxItemKind {
             Kind::McpLogin => Self::McpLogin,
             Kind::WakeLimit => Self::WakeLimit,
             Kind::TeamHalt => Self::TeamHalt,
+            Kind::CredentialExpiry => Self::CredentialExpiry,
         }
     }
 }
@@ -365,6 +367,11 @@ fn item_json(item: InboxItem) -> Value {
                 "held_reason": (!attempt.held_reason.is_empty()).then_some(attempt.held_reason),
             })
         }),
+        "credential_expiry": item.credential_expiry.map(|expiry| json!({
+            "credential": expiry.credential,
+            "name": expiry.name,
+            "expires_at_ms": expiry.expires_at_ms,
+        })),
     })
 }
 

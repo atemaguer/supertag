@@ -85,6 +85,10 @@ supertag get auth-key --gateway team
 supertag auth-key revoke laptops --gateway team
 ```
 
+`supertag get auth-key` shows each key's `expires_at_ms`. For the last 7 days of a reusable key,
+except a User's invite key, `supertag status` and the operator inbox warn that it expires; create
+a replacement before then.
+
 Rotate or revoke an enrolled principal with `host rotate-credential`, `client
 rotate-credential`, `gateway rotate-credential`, and the matching `revoke` commands. A revoked
 credential is refused at once, and its name is never reused.
@@ -142,7 +146,9 @@ supertag get operator-token --gateway team
 ```
 
 Each command that issues a token prints its secret once. A token expires 90 days after it is
-created or rotated. Only the admin operator manages Operator Tokens.
+created or rotated; `supertag get operator-token` shows `expires_at_ms`, and for its last 7 days
+`supertag status` and the operator inbox warn about it. Only the admin operator manages Operator
+Tokens.
 
 ### Audit log
 
@@ -171,6 +177,7 @@ The operator inbox lists what needs a person:
 | `approval` | An action that requires approval |
 | `mcp-login` | A Task is held until an MCP server is logged in on a Worker Host |
 | `team-halt` | A Team is halted; resume it with `supertag team resume TEAM_ID` |
+| `credential-expiry` | A reusable Auth Key or an Operator Token expires within 7 days; replace the key with `supertag auth-key create`, or run `supertag operator-token rotate NAME` |
 
 ```sh
 supertag get inbox-item --kind question --gateway team

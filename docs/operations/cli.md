@@ -150,7 +150,7 @@ A script or app can run `init` without a terminal:
 | `supertag ps` | Lists this machine's services and their state, and under each Worker Host its running Workers |
 | `supertag logs -f` | Follows the service logs; name `control-plane`, `gateway`, or a host to narrow them |
 | `supertag config` | Prints the resolved `supertag.yaml`, or every problem in it |
-| `supertag status` | Shows Worker Hosts, Tags with the Workspace each works in and its folder on this machine, unfinished Objectives, and the operator inbox |
+| `supertag status` | Shows Worker Hosts, Tags with the Workspace each works in and its folder on this machine, unfinished Objectives, reusable Auth Keys and Operator Tokens that expire within 7 days, and the operator inbox |
 | `supertag version` | Prints this CLI's version and the version of the running services |
 | `supertag update` | Installs the latest release and restarts the local services on it when no Task Attempt is running |
 
