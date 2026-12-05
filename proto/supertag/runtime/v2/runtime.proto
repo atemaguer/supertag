@@ -306,6 +306,9 @@ enum InboxItemKind {
   // An operator halted a Team: its Tags, and those of every Team under it, start no Task Attempt
   // until it is resumed. The key is `team_halt:TEAM_ID`.
   INBOX_ITEM_KIND_TEAM_HALT = 7;
+  // A reusable Auth Key or an Operator Token expires within 7 days. The key is
+  // `credential_expiry:auth_key:NAME` or `credential_expiry:operator_token:NAME`.
+  INBOX_ITEM_KIND_CREDENTIAL_EXPIRY = 8;
   // A queued Task needs an OAuth MCP server whose login lapsed on every Worker Host serving it.
   INBOX_ITEM_KIND_MCP_LOGIN = 1800;
 }
@@ -344,6 +347,17 @@ message InboxItem {
   InboxUncertainAttempt uncertain_attempt = 5400;
   // For a TEAM_HALT item: the halted Team. Resume it with UpdateTeam, halted=false.
   InboxTeamHalt team_halt = 5500;
+  // For a CREDENTIAL_EXPIRY item: the credential that expires soon.
+  InboxCredentialExpiry credential_expiry = 5600;
+}
+
+// A reusable Auth Key or an Operator Token that expires within 7 days. The item goes away once
+// it is revoked, rotated to a later expiry, or expired.
+message InboxCredentialExpiry {
+  // `auth_key` or `operator_token`.
+  string credential = 1;
+  string name = 2;
+  int64 expires_at_ms = 3;
 }
 
 // A halted Team. The item goes away once the Team is resumed or deleted.

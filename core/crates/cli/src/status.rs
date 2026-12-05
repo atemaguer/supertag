@@ -45,7 +45,17 @@ struct StatusView {
     memory_endpoint_problems: Vec<String>,
     tags: Vec<TagView>,
     objectives: Vec<ObjectiveView>,
+    /// Reusable Auth Keys and Operator Tokens that expire within 7 days, soonest first.
+    expiring_credentials: Vec<CredentialView>,
     inbox: InboxView,
+}
+
+#[derive(Serialize)]
+struct CredentialView {
+    /// `auth_key` or `operator_token`.
+    credential: String,
+    name: String,
+    expires_at_ms: i64,
 }
 
 #[derive(Serialize)]
@@ -199,6 +209,7 @@ pub async fn status(args: StatusArgs) -> Result<()> {
         }
     }
     let mut items = Vec::new();
+    let mut expiring = Vec::new();
     let mut truncated = false;
     let mut cursor = String::new();
     for _ in 0..MAX_PAGES {
@@ -214,12 +225,16 @@ pub async fn status(args: StatusArgs) -> Result<()> {
             .await?
             .into_inner();
         truncated |= !page.truncated_kinds.is_empty();
-        items.extend(
-            page.items
-                .into_iter()
-                .filter(|item| item.operator_eligible)
-                .map(|item| item.objective_id),
-        );
+        for item in page.items.into_iter().filter(|item| item.operator_eligible) {
+            if let Some(expiry) = &item.credential_expiry {
+                expiring.push(CredentialView {
+                    credential: expiry.credential.clone(),
+                    name: expiry.name.clone(),
+                    expires_at_ms: expiry.expires_at_ms,
+                });
+            }
+            items.push(item.objective_id);
+        }
         if page.next_cursor.is_empty() {
             break;
         }
@@ -287,6 +302,10 @@ pub async fn status(args: StatusArgs) -> Result<()> {
                     .count(),
             })
             .collect(),
+        expiring_credentials: {
+            expiring.sort_by(|a, b| (a.expires_at_ms, &a.name).cmp(&(b.expires_at_ms, &b.name)));
+            expiring
+        },
         inbox: InboxView {
             items: items.len(),
             truncated,
@@ -409,6 +428,25 @@ fn format_status(view: &StatusView, now_ms: i64) -> String {
             details.push(format!("{} need you", objective.needs_operator));
         }
         lines.push(format!("  {}  {}", objective.id, details.join("; ")));
+    }
+    if !view.expiring_credentials.is_empty() {
+        lines.push(String::new());
+        lines.push("Credentials expiring within 7 days".into());
+    }
+    for credential in &view.expiring_credentials {
+        let (label, renew) = if credential.credential == "operator_token" {
+            (
+                "Operator Token",
+                format!("supertag operator-token rotate {}", credential.name),
+            )
+        } else {
+            ("Auth Key", "supertag auth-key create".to_owned())
+        };
+        lines.push(format!(
+            "  {label} {}  expires in {}; renew with {renew}",
+            credential.name,
+            span(((credential.expires_at_ms - now_ms) / 60_000).max(0))
+        ));
     }
     lines.push(String::new());
     lines.push(if view.inbox.items == 0 && !view.inbox.truncated {
@@ -573,6 +611,18 @@ mod tests {
                 deadline_ms: Some(3 * 3_600_000 + 5 * 60_000),
                 needs_operator: 2,
             }],
+            expiring_credentials: vec![
+                CredentialView {
+                    credential: "operator_token".into(),
+                    name: "ci".into(),
+                    expires_at_ms: 3 * 86_400_000,
+                },
+                CredentialView {
+                    credential: "auth_key".into(),
+                    name: "fleet".into(),
+                    expires_at_ms: 90 * 60_000,
+                },
+            ],
             inbox: InboxView {
                 items: 2,
                 truncated: false,
@@ -598,8 +648,28 @@ mod tests {
         );
         assert!(text.contains("  ship  working; owner lead; 120 of 1000 USD minor units; deadline in 3h 5m; 2 need you\n"), "{text}");
         assert!(
+            text.contains("Credentials expiring within 7 days\n  Operator Token ci  expires in 3d; renew with supertag operator-token rotate ci\n  Auth Key fleet  expires in 1h 30m; renew with supertag auth-key create\n"),
+            "{text}"
+        );
+        assert!(
             text.ends_with("Operator inbox: 2 items; see supertag get inbox-items\n"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn status_text_omits_the_credential_section_when_none_expire_soon() {
+        let view = StatusView {
+            worker_hosts: vec![],
+            memory_endpoint_problems: vec![],
+            tags: vec![],
+            objectives: vec![],
+            expiring_credentials: vec![],
+            inbox: InboxView {
+                items: 0,
+                truncated: false,
+            },
+        };
+        assert!(!format_status(&view, 0).contains("Credentials expiring"));
     }
 }

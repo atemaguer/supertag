@@ -431,6 +431,7 @@ pub(crate) async fn inbox_page_in(
                 notification: None,
                 uncertain_attempt: None,
                 team_halt: None,
+                credential_expiry: None,
             });
         }
     }
@@ -494,6 +495,7 @@ pub(crate) async fn inbox_page_in(
                     notification: None,
                     uncertain_attempt: None,
                     team_halt: None,
+                    credential_expiry: None,
                 });
             }
         }
@@ -552,6 +554,17 @@ pub(crate) async fn inbox_page_in(
             truncated.push(InboxItemKind::TeamHalt as i32);
         }
         items.extend(teams.into_iter().map(team_halt_item));
+    }
+    // Credentials are operator business and belong to no Objective.
+    if principal.starts_with("operator:")
+        && cursor.objective_id.is_empty()
+        && wants(&cursor, InboxItemKind::CredentialExpiry)
+    {
+        let (expiring, more) = credential_expiries_in(tx, principal, cursor.as_of_ms).await?;
+        if more {
+            truncated.push(InboxItemKind::CredentialExpiry as i32);
+        }
+        items.extend(expiring);
     }
     items.sort_by(|a, b| (a.actionable_since_ms, &a.key).cmp(&(b.actionable_since_ms, &b.key)));
     items.retain(|item| {
@@ -679,6 +692,7 @@ async fn uncertain_attempts_in(
                 held_reason,
             }),
             team_halt: None,
+            credential_expiry: None,
         });
     }
     Ok((items, rows.len() > SCAN))
@@ -733,6 +747,7 @@ async fn not_redelivered_in(
             notification: None,
             uncertain_attempt: None,
             team_halt: None,
+            credential_expiry: None,
         });
     }
     Ok((items, rows.len() > SCAN))
@@ -848,6 +863,7 @@ async fn mcp_logins_in(
                 approval: None,
                 notification: None, uncertain_attempt: None,
             team_halt: None,
+            credential_expiry: None,
             });
         }
     }
@@ -939,6 +955,7 @@ async fn wake_limits_in(
             approval: None,
             notification: None, uncertain_attempt: None,
             team_halt: None,
+            credential_expiry: None,
         });
     }
     Ok((items, rows.len() > SCAN))
@@ -969,6 +986,85 @@ fn team_halt_item(team: Team) -> InboxItem {
             team_id: team.team_id,
             name: team.name,
             halted_at_ms,
+        }),
+        credential_expiry: None,
+    }
+}
+
+/// How long before a credential expires the Inbox warns about it.
+pub const CREDENTIAL_EXPIRY_WARNING_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// Reusable Auth Keys and Operator Tokens that expire within [`CREDENTIAL_EXPIRY_WARNING_MS`]
+/// and are not revoked. A single-use key is a one-time bootstrap secret and a User's invite key
+/// lasts a week by design, so their expiry needs no warning. Every operator sees the Auth Keys; only the admin operator, who manages Operator
+/// Tokens, sees them.
+async fn credential_expiries_in(
+    tx: &mut Transaction<'_, Any>,
+    principal: &str,
+    now: i64,
+) -> Result<(Vec<InboxItem>, bool)> {
+    let until = now.saturating_add(CREDENTIAL_EXPIRY_WARNING_MS);
+    let keys = sqlx::query("SELECT name, expires_at_ms FROM supertag_v2_auth_keys WHERE reusable=1 AND user_name IS NULL AND revoked_at_ms IS NULL AND expires_at_ms>$1 AND expires_at_ms<=$2 ORDER BY expires_at_ms, name LIMIT $3")
+        .bind(now).bind(until).bind((SCAN + 1) as i64).fetch_all(&mut **tx).await?;
+    let tokens = if crate::operator_access::is_admin(principal) {
+        sqlx::query("SELECT name, expires_at_ms FROM supertag_v2_operator_tokens WHERE revoked_at_ms IS NULL AND expires_at_ms>$1 AND expires_at_ms<=$2 ORDER BY expires_at_ms, name LIMIT $3")
+            .bind(now).bind(until).bind((SCAN + 1) as i64).fetch_all(&mut **tx).await?
+    } else {
+        Vec::new()
+    };
+    let more = keys.len() > SCAN || tokens.len() > SCAN;
+    let mut items = Vec::new();
+    for (credential, rows) in [("auth_key", &keys), ("operator_token", &tokens)] {
+        for row in rows.iter().take(SCAN) {
+            let name: String = row.try_get("name")?;
+            let expires_at_ms: i64 = row.try_get("expires_at_ms")?;
+            items.push(credential_expiry_item(credential, name, expires_at_ms, now));
+        }
+    }
+    Ok((items, more))
+}
+
+fn credential_expiry_item(
+    credential: &str,
+    name: String,
+    expires_at_ms: i64,
+    now: i64,
+) -> InboxItem {
+    let key = format!("credential_expiry:{credential}:{name}");
+    let hours = (expires_at_ms - now).max(0) / 3_600_000;
+    let left = if hours >= 48 {
+        format!("{} days", hours / 24)
+    } else {
+        format!("{hours} hours")
+    };
+    let reason = if credential == "auth_key" {
+        format!(
+            "Auth Key {name} expires in {left}. Create a replacement with `supertag auth-key create` before then."
+        )
+    } else {
+        format!(
+            "Operator Token {name} expires in {left}. Rotate it with `supertag operator-token rotate {name}` before then."
+        )
+    };
+    InboxItem {
+        occurrence: format!("{key}:{expires_at_ms}"),
+        key,
+        kind: InboxItemKind::CredentialExpiry as i32,
+        objective_id: String::new(),
+        task_id: String::new(),
+        attempt_id: None,
+        operator_eligible: true,
+        actionable_since_ms: expires_at_ms - CREDENTIAL_EXPIRY_WARNING_MS,
+        reason,
+        question: None,
+        approval: None,
+        notification: None,
+        uncertain_attempt: None,
+        team_halt: None,
+        credential_expiry: Some(InboxCredentialExpiry {
+            credential: credential.into(),
+            name,
+            expires_at_ms,
         }),
     }
 }

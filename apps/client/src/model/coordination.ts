@@ -251,7 +251,8 @@ export type InboxKind =
   | "limit"
   | "attention"
   | "mcp_login"
-  | "team_halt";
+  | "team_halt"
+  | "credential_expiry";
 
 /** One item waiting on an operator: a question to answer, an approval to decide, or a held Objective. */
 export interface InboxItem {

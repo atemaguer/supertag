@@ -1074,10 +1074,13 @@ async fn a_session_its_change_merged_is_not_merged_again_by_reconciling(
     let root = directory.path();
     let (supervisor, _, _, base) = checked_session(root, &database, "true", "once").await?;
     let source = root.join("source");
+    // The supervisor's own output starts over; its log files under the state directory don't.
+    let landings = |logs: String| logs.matches("merged into agents").count();
+    // The branch moves before the supervisor logs the landing, so wait for both.
     let merged = timeout(WAIT, async {
         loop {
             let agents = git(&source, &["rev-parse", "agents"]).await?;
-            if agents != base {
+            if agents != base && landings(supervisor.logs()) > 0 {
                 return Ok::<_, anyhow::Error>(agents);
             }
             sleep(Duration::from_millis(100)).await;
@@ -1085,8 +1088,6 @@ async fn a_session_its_change_merged_is_not_merged_again_by_reconciling(
     })
     .await
     .with_context(|| format!("the Session was not merged: {}", supervisor.logs()));
-    // The supervisor's own output starts over; its log files under the state directory don't.
-    let landings = |logs: String| logs.matches("merged into agents").count();
     let first = landings(supervisor.logs());
     supervisor.stop().await;
     let merged = merged??;

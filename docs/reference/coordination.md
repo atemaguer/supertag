@@ -1396,6 +1396,7 @@ question still goes to its home thread and the operator inbox.
 | `mcp-login` | A queued Task needs an MCP server whose login lapsed on every Worker Host serving it |
 | `wake-limit` | A [wake limit](#wake-limits) held a Tag's messages in the last 24 hours |
 | `team-halt` | An operator halted a Team; operators only |
+| `credential-expiry` | A reusable Auth Key or an Operator Token expires within 7 days; operators only |
 
 - Each item carries `key`, `occurrence`, `kind`, `objective_id`, `task_id`, `reason`, and
   `operator_eligible`, which is false for an item only a Tag can act on. A `question` item
@@ -1421,6 +1422,13 @@ question still goes to its home thread and the operator inbox.
   halt also stops. The item goes away when the Team is resumed or deleted. Its `team_halt`
   carries the Team's ID, name, and `halted_at_ms`, and `UpdateTeamRequest.halted` false resumes
   it. A client whose Auth Key limits its Tags sees only Teams made entirely of those Tags.
+- A `credential-expiry` item has the key `credential_expiry:auth_key:NAME` or
+  `credential_expiry:operator_token:NAME` and appears 7 days before the credential expires. Its
+  `credential_expiry` carries `credential` (`auth_key` or `operator_token`), `name`, and
+  `expires_at_ms`. It names the command that renews it: `supertag auth-key create` for a
+  replacement key, or `supertag operator-token rotate NAME`. Single-use Auth Keys and User invite
+  keys get no item, and only the admin operator sees Operator Tokens. The item goes away when the
+  credential is revoked, rotated, or expires.
 
 The inbox remains the stored route in a headless deployment; external delivery is optional. A
 missing or unusable destination never removes an item. `supertag test notification [--objective
