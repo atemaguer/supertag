@@ -227,6 +227,17 @@ when the turn starts. In an Objective's conversation, `origin/supertag/session/H
 of its work Sessions' latest delivery that the Worker Host holds, so
 `git diff HEAD origin/supertag/session/HASH` shows one. The checkout's own commit, files, and
 changes stay as they were.
+The continuation runs under the continuing turn's current permissions, as `start_session` does;
+only the work Session's harness and Workspace stay fixed.
+
+The report turn names the work Session's state and its result, up to 16,000 characters, with
+`[truncated: N more characters]` when it is cut. A failed work Session's report adds why its
+Worker Host failed it, such as `the Worklet is shutting down`. A delivery adds its commit, its
+branch `supertag/session/ID`, and how many files changed, so the owner can `git diff` it. A work
+Session closed to land adds how its landing stands. A report counts as delivered only when a turn
+that carried it succeeds. When the report turn fails, such as at a provider's usage limit, the
+next turn of the same Session carries the report after its own input, and so does each later one
+until one succeeds. Landing notices to an Objective are carried the same way.
 In a conversation, a work Session's result returns the same way, and the Tag reports it to the
 person. When the work Session asked a question, the report turn may answer it with
 `continue_session` if what the person already said in that Session answers it; otherwise the Tag
@@ -272,8 +283,12 @@ Session stays open after it reports, so the Tag can send fixes with `continue_se
 when:
 
 - the Tag calls `close_session` because the work is done. Closing lands the work Session's changes
-  where its Workspace merges finished work Sessions; `discard: true` closes it without landing
-  them, for work the Tag reviewed and rejected;
+  where its Workspace merges finished work Sessions, and the close stands: when a merge conflicts
+  or fails the Workspace's check, the follow-up Task's fix merges again by itself, with no report
+  turn and no second close. An Objective's owner hears once, when the work Session lands or waits
+  for a person. `discard: true` closes it without landing them, for work the Tag reviewed and
+  rejected. A discard also takes back an earlier close to land: it cancels any follow-up Task,
+  queued or running, and records when it was discarded;
 - an operator runs `supertag session close ID`, or `supertag session close ID --discard` to close
   it without landing;
 - the pull request its Workspace's review landing opened is merged, which the Gateway's GitHub
@@ -283,7 +298,7 @@ when:
 
 A work Session that has had no turn, continuation, or delivery change for 14 days also closes, as
 `closed after 14 days without activity`, so the limit cannot fill up with abandoned work.
-Closing a work Session leaves a turn it already queued. An explicit close is final: the work
+Closing a work Session cancels a turn it already queued, with no report. An explicit close is final: the work
 Session cannot be continued. An idle close is not: `continue_session` reopens the work Session
 when the Tag is under its limit, and at the limit is refused with the same list as
 `start_session`. `supertag get session ID` shows `closed_at_ms` and `close_reason`, and the
@@ -293,7 +308,9 @@ At the limit, `start_session` starts nothing and the turn goes on. The tool retu
 that lists the open work Sessions, each with its ID, title, and state, and asks the Tag to
 continue one or close one. A work Session in a conversation the turn may not see is listed without
 its title. The `start_session` description says how many are open, such as "3 of 8", and so do
-`supertag get session`, `supertag get tag`, and the desktop app's conversation.
+`supertag get session`, `supertag get tag`, and the desktop app's conversation. An operator lists
+the Tag's open work Sessions across all its Sessions, the same ones the count covers, by naming
+the parent Tag and no parent Session.
 
 A Tag can let its work Sessions use any harness offered by a bound Worker Host. Set
 `spec.workSessionHarness: any` in its manifest, or pass `--work-session-harness any` when

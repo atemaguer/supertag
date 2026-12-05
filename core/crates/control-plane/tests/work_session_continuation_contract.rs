@@ -189,17 +189,10 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
+    // A turn under broader authority may continue too (as `later` does below): the next turn
+    // runs under the parent turn's current authority, as a new Work Session would.
     let changed = submit(&store, "parent").await;
     let changed = run(&store, &host, &changed.task_id).await;
-    assert!(matches!(
-        store
-            .continue_work_session(
-                &supertag_control_plane::AttemptAccess::new(&host, &changed),
-                &next(&started.work_session_id, "changed-authority")
-            )
-            .await,
-        Err(StoreError::FailedPrecondition(_))
-    ));
     finish(&store, &host, &changed, None).await;
     store
         .put_tag(
@@ -569,18 +562,28 @@ async fn terminal_and_role_boundaries(url: &str) {
     let parent = submit(&store, "boundary-parent").await;
     let parent = run(&store, &host, &parent.task_id).await;
     let request = next(&failed.work_session_id, "changed-role");
+    let continued = store
+        .continue_work_session(
+            &supertag_control_plane::AttemptAccess::new(&host, &parent),
+            &request,
+        )
+        .await
+        .expect("a Role revision does not stop a continuation: it runs under the current Role");
+    let continued_task = store.get_task(&continued.latest_task_id).await.unwrap();
     assert!(
-        matches!(
-            store
-                .continue_work_session(
-                    &supertag_control_plane::AttemptAccess::new(&host, &parent),
-                    &request
-                )
-                .await,
-            Err(StoreError::FailedPrecondition(_))
-        ),
-        "a Role revision is part of accepted authority even if native action strings are unchanged"
+        continued_task
+            .policy_snapshot
+            .unwrap()
+            .roles
+            .iter()
+            .any(|role| role
+                .role
+                .as_ref()
+                .is_some_and(|role| role.purpose == "A revised responsibility")),
+        "the continuation runs under the revised Role"
     );
+    store.cancel_task(&continued.latest_task_id).await.unwrap();
+    let request = next(&failed.work_session_id, "stale");
     store.close().await;
     let store = Store::open(url)
         .await

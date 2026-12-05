@@ -222,6 +222,8 @@ enum Merged {
     CheckFailed(String, std::result::Result<String, String>),
     /// The target moved while the merge was checked: merge and check again.
     Moved(String),
+    /// Its Work Session was discarded: nothing of it lands, follow-up or not.
+    Discarded,
 }
 
 /// Tries every pending merge whose Session's work is done.
@@ -361,6 +363,12 @@ pub(crate) async fn merge_pending(
                 )
                 .await;
             }
+            Ok(Merged::Discarded) => {
+                pending.remove(&key);
+                log(&format!(
+                    "Session {session_id} was discarded, so it was not merged"
+                ));
+            }
             Ok(Merged::Moved(target)) => {
                 changed = false;
                 log(&format!(
@@ -400,8 +408,10 @@ async fn merge_one(
         valid_merge_target(target),
         "{target} is not a branch SuperTag may merge into"
     );
-    if !entry.ready && !done(channel, token, session_id).await? {
-        return Ok(Merged::Waiting);
+    match standing(channel, token, session_id).await? {
+        Standing::Discarded => return Ok(Merged::Discarded),
+        Standing::Open if !entry.ready => return Ok(Merged::Waiting),
+        Standing::Open | Standing::Done => {}
     }
     let repository = &landing.path;
     let head = &entry.head_commit;
@@ -800,11 +810,20 @@ async fn follow_up_state(
     Ok(task.state())
 }
 
-/// Whether the Session's work was reported done: its Work Session closed for its Tag, an
-/// operator, or its Objective. A conversation's own Session never is.
-async fn done(channel: &ProtocolChannel, token: &str, session_id: &str) -> Result<bool> {
+/// Where a Session stands for its merge.
+enum Standing {
+    /// Its work goes on: a conversation's own Session always, or an open Work Session.
+    Open,
+    /// Its work was reported done: its Work Session closed for its Tag, an operator, or its
+    /// Objective.
+    Done,
+    /// Its Work Session was discarded.
+    Discarded,
+}
+
+async fn standing(channel: &ProtocolChannel, token: &str, session_id: &str) -> Result<Standing> {
     if !session_id.starts_with("work/") {
-        return Ok(false);
+        return Ok(Standing::Open);
     }
     let work = WorkSessionsClient::new(channel.clone())
         .max_decoding_message_size(MAX_MESSAGE_BYTES)
@@ -817,13 +836,16 @@ async fn done(channel: &ProtocolChannel, token: &str, session_id: &str) -> Resul
         )?)
         .await?
         .into_inner();
-    Ok(work.closed_at_ms.is_some()
-        && matches!(
-            work.close_reason(),
-            WorkSessionCloseReason::Tag
-                | WorkSessionCloseReason::Operator
-                | WorkSessionCloseReason::ObjectiveClosed
-        ))
+    if work.closed_at_ms.is_none() {
+        return Ok(Standing::Open);
+    }
+    Ok(match work.close_reason() {
+        WorkSessionCloseReason::Tag
+        | WorkSessionCloseReason::Operator
+        | WorkSessionCloseReason::ObjectiveClosed => Standing::Done,
+        WorkSessionCloseReason::Discarded => Standing::Discarded,
+        _ => Standing::Open,
+    })
 }
 
 async fn author(channel: &ProtocolChannel, token: &str, tag_id: &str) -> Result<(String, String)> {
