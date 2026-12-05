@@ -163,7 +163,19 @@ impl Store {
             memory_trusted,
             may_stay_quiet,
             may_ask_tag,
-            delivery_note: crate::tag_sessions::delivery_note(&task).unwrap_or_default(),
+            delivery_note: [
+                crate::tag_sessions::delivery_note(&task),
+                crate::work_sessions::withheld_tools_note(
+                    kind,
+                    may_start_work_session,
+                    may_continue_work_session,
+                )
+                .map(str::to_owned),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n"),
         })
     }
 

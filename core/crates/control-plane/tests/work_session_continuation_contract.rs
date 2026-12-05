@@ -412,15 +412,18 @@ async fn objective_report_continuation(url: &str) {
     );
     // A direct owner Objective report can start additional work under the
     // current pool and capacity. Derived approval-report turns stay scoped.
+    let capabilities = store
+        .attempt_capabilities(&supertag_control_plane::AttemptAccess::new(
+            &host,
+            &first_report,
+        ))
+        .await
+        .unwrap();
+    assert!(capabilities.may_start_work_session);
     assert!(
-        store
-            .attempt_capabilities(&supertag_control_plane::AttemptAccess::new(
-                &host,
-                &first_report
-            ))
-            .await
-            .unwrap()
-            .may_start_work_session
+        !capabilities.delivery_note.contains("This turn has no"),
+        "{}",
+        capabilities.delivery_note
     );
     finish(&store, &host, &first_report, None).await;
     let second_report = run(
