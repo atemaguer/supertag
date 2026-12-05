@@ -136,27 +136,27 @@ fn work_session_harness(parent: &Task, requested: Option<&str>) -> Result<Option
     Ok(Some(harness))
 }
 
-/// Direct owner Objective reports may start follow-up work. An approval
-/// continuation remains scoped to its original report and cannot gain this right.
+/// Every turn of an open Objective's owner Session may start Work Sessions, whatever started the
+/// turn. Elsewhere a person directs the work: only a turn of the Tag's own Sessions that is not
+/// a Work Session's report starts new work.
 pub(crate) async fn may_start_in(tx: &mut Transaction<'_, Any>, parent: &Task) -> Result<bool> {
     if crate::mailbox::private_session(&parent.session_id)
         || crate::memories::review_session(&parent.session_id)
+        || reserved_session(&parent.session_id)
     {
         return Ok(false);
     }
-    match task_scope_in(tx, &parent.task_id).await? {
-        None => Ok(!reserved_session(&parent.session_id)),
-        Some(scope) if scope.kind == REPORT && scope.task_id == parent.task_id => {
-            let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_work_sessions w JOIN supertag_v2_objectives o ON o.objective_id=w.objective_id WHERE w.work_session_id=$1 AND o.owner_tag_id=$2 AND o.session_id=$3 AND o.status NOT IN (5,6) AND EXISTS (SELECT 1 FROM supertag_v2_work_session_reports r WHERE r.work_session_id=w.work_session_id AND r.report_task_id=$4)")
-                .bind(scope.work_session_id).bind(&parent.tag_id).bind(&parent.session_id).bind(&parent.task_id).fetch_one(&mut **tx).await?;
-            Ok(count == 1)
-        }
-        _ => Ok(false),
+    if crate::objectives::owner_session_objective_in(tx, parent)
+        .await?
+        .is_some()
+    {
+        return Ok(true);
     }
+    Ok(task_scope_in(tx, &parent.task_id).await?.is_none())
 }
 
-/// Why a Work Session report turn lacks coordination tools, so the Tag need not guess. Other
-/// turns that lack them (Work Sessions, private and review Sessions) get no note.
+/// Why a conversation's Work Session report turn lacks start_session, so the Tag need not guess.
+/// Other turns that lack it (Work Sessions, private and review Sessions) get no note.
 pub(crate) fn withheld_tools_note(
     scope_kind: Option<i64>,
     may_start: bool,
@@ -166,9 +166,9 @@ pub(crate) fn withheld_tools_note(
         return None;
     }
     Some(if may_continue {
-        "This turn has no start_session: only an ordinary turn of this Tag's own Sessions, or a Work Session's report to the Objective that owns it, may start Work Sessions; this report is not in an open Objective this Tag owns."
+        "This turn has no start_session: in a conversation, only a person's turn starts new work; a Work Session's report may continue or close its own Work Session."
     } else {
-        "This turn has no start_session or continue_session: only an ordinary turn of this Tag's own Sessions, or a Work Session's report to the Objective that owns it, may start or continue Work Sessions; this report is not in an open Objective this Tag owns."
+        "This turn has no start_session or continue_session: in a conversation, only a person's turn starts new work; a Work Session's report may close its own Work Session, and continue it to answer its question."
     })
 }
 

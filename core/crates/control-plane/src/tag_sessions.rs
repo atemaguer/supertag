@@ -292,10 +292,11 @@ pub(crate) async fn viewer_in(
     .fetch_optional(&mut **tx)
     .await?;
     let turn = match (kind, &objective) {
-        (Some(_), _) => Turn::Report,
+        // Every turn of an Objective's Session reads as the Objective's own, a report too.
+        (_, Some(objective)) => Turn::Objective(objective.clone()),
+        (Some(_), None) => Turn::Report,
         (None, _) if crate::mailbox::private_session(&task.session_id) => Turn::Inbox,
         (None, _) if crate::memories::review_session(&task.session_id) => Turn::Review,
-        (None, Some(objective)) => Turn::Objective(objective.clone()),
         (None, None)
             if crate::work_sessions::reserved_session(&task.session_id)
                 || task.session_id.starts_with("surface-status:") =>

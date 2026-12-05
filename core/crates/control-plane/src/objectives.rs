@@ -1369,6 +1369,22 @@ pub(crate) async fn admission_refusal_in(
     }))
 }
 
+/// The open Objective whose owner Session `task` runs in. Every turn of that Session has the
+/// same coordination authority, whatever started it: a person, a report, a notice, a resume, a
+/// wake, or an answer.
+pub(crate) async fn owner_session_objective_in(
+    tx: &mut Transaction<'_, Any>,
+    task: &Task,
+) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT o.objective_id FROM supertag_v2_objective_sessions s JOIN supertag_v2_objectives o ON o.objective_id=s.objective_id WHERE s.tag_id=$1 AND s.session_id=$2 AND o.owner_tag_id=$1 AND o.status NOT IN ($3,$4)")
+        .bind(&task.tag_id)
+        .bind(&task.session_id)
+        .bind(ObjectiveStatus::Completed as i64)
+        .bind(ObjectiveStatus::Cancelled as i64)
+        .fetch_optional(&mut **tx)
+        .await?)
+}
+
 pub(crate) async fn objective_link_task_in(
     tx: &mut Transaction<'_, Any>,
     task: &Task,
@@ -1576,7 +1592,7 @@ pub(crate) async fn objective_finish_in(
         return Err(StoreError::PermissionDenied);
     }
     if signal == ObjectiveSignal::Progress {
-        if crate::inbox::task_waits_in(tx, &task.task_id).await?
+        if crate::inbox::open_question_in(tx, &id).await?.is_some()
             || crate::approvals::task_waits_in(tx, &task.task_id).await?
             || crate::work_sessions::reports::parent_has_pending_in(
                 tx,
@@ -1650,6 +1666,8 @@ pub(crate) async fn objective_finish_in(
     record.set_summary(&reported_summary(task, result));
     record.change_status(status, now_ms);
     save_in(tx, &record).await?;
+    // A reported status supersedes the question the owner still waited on.
+    crate::inbox::close_questions_in(tx, &id, now_ms).await?;
     if record.closed() {
         cancel_open_in(tx, &id, Some(&task.task_id)).await?;
         crate::schedules::close_objective_in(tx, &id, now_ms).await?;

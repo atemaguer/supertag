@@ -41,8 +41,10 @@ only `report_objective` changes an Objective's status from a turn. If the woken 
 idle, the Objective stays working and shows as idle until a person acts.
 
 A person directs the Objective from the CLI or by replying in its home thread. The
-owner asks the person a question with `ask`, which ends the turn. The answer arrives as the
-next turn. See [Define and complete an Objective](../guides/objectives.md).
+owner asks the person a question with `ask`, which ends the turn. The question stays open through
+later turns until the person answers it, the owner replaces it or reports the Objective's status,
+or the Objective closes. The answer arrives as the next turn. Every turn of the Objective's
+conversation has the same tools, whatever delivered it. See [Define and complete an Objective](../guides/objectives.md).
 
 ## Task
 

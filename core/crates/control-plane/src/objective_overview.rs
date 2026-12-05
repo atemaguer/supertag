@@ -255,9 +255,11 @@ async fn session_status(
         TaskState::Cancelled => ObjectiveSessionStatus::Cancelled,
         TaskState::Uncertain => ObjectiveSessionStatus::Uncertain,
         TaskState::Succeeded => {
-            let asked: Option<String> = if crate::inbox::task_waits_in(tx, &task_id).await? {
-                sqlx::query_scalar("SELECT q.text FROM supertag_v2_objective_questions q JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id WHERE q.task_id=$1")
-                    .bind(&task_id).fetch_optional(&mut **tx).await?
+            // An Objective's question waits through the owner Session's later turns.
+            let asked: Option<String> = if let Some(question) =
+                crate::inbox::session_question_in(tx, tag_id, session_id).await?
+            {
+                Some(question.text)
             } else {
                 sqlx::query_scalar("SELECT q.text FROM supertag_v2_work_session_questions q JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id WHERE q.task_id=$1 AND q.published_at_ms IS NOT NULL AND q.answer_task_id IS NULL")
                     .bind(&task_id).fetch_optional(&mut **tx).await?

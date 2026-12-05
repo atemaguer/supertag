@@ -10,4 +10,4 @@ CREATE TABLE supertag_v2_owed_turns (
 );
 CREATE INDEX supertag_v2_owed_turns_session
     ON supertag_v2_owed_turns (tag_id, session_id, created_order);
-UPDATE supertag_v2_schema SET version=143 WHERE version=142;
+UPDATE supertag_v2_schema SET version=144 WHERE version=143;
