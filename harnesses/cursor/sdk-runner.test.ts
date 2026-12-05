@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -1068,3 +1068,79 @@ it.each([
     }
   },
 );
+
+it("writes each SDK event whole to the trace directory and forwards only the stripped copy", async () => {
+  const directory = mkdtempSync(join(process.env["SUPERTAG_SCRATCH_DIR"] ?? tmpdir(), "trace-"));
+  const frames: Record<string, unknown>[] = [];
+  const events = [
+    { type: "thinking", agent_id: "agent-fixture", run_id: "run-1", text: "The log will say." },
+    {
+      type: "tool_call",
+      call_id: "call-1",
+      name: "shell",
+      status: "completed",
+      args: { command: "curl -H 'x-api-key: cursor-test-key' https://deploy.test/log" },
+      result: { stdout: "401" },
+    },
+    { type: "assistant", message: { content: [{ type: "text", text: "Its key expired." }] } },
+  ];
+  const fake = {
+    agentId: "agent-fixture",
+    async send() {
+      return {
+        id: "run-1",
+        async *stream() {
+          yield* events;
+        },
+        async wait() {
+          return { status: "finished", result: "Its key expired." };
+        },
+        async cancel() {},
+      };
+    },
+    async getUsage() {
+      return { runs: [] };
+    },
+    close() {},
+  };
+  const api = {
+    create: async () => fake,
+    resume: async () => fake,
+  } as unknown as Pick<typeof Agent, "create" | "resume">;
+  try {
+    const base = request();
+    await executeCursorSdk(
+      { ...base, request: { ...base.request, traceDirectory: directory } },
+      api,
+      () => ({}) as JsonlLocalAgentStore,
+      (frame) => frames.push(frame),
+      () => "sdk-entry",
+    );
+    const raw = readFileSync(join(directory, "raw", "events.jsonl"), "utf8")
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    // The trace keeps the thinking text and the call's arguments and result, without the
+    // runner's own key.
+    expect(raw).toEqual([
+      events[0],
+      {
+        ...events[1],
+        args: { command: "curl -H 'x-api-key: [REDACTED]' https://deploy.test/log" },
+      },
+      events[2],
+    ]);
+    // What the Worker receives for the conversation is unchanged: no text, arguments, or result.
+    expect(frames.filter((frame) => frame["type"] === "event")).toEqual([
+      { type: "event", event: { type: "thinking" } },
+      {
+        type: "event",
+        event: { type: "tool_call", call_id: "call-1", name: "shell", status: "completed" },
+      },
+      { type: "event", event: { type: "assistant", message: events[2]?.message } },
+    ]);
+    await cancelCursorSdk();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

@@ -1075,6 +1075,22 @@ async fn opencode_recovers_missing_terminal_from_credential_free_local_export(
         exports.len() == 1,
         "fallback did not perform exactly one local export"
     );
+    // That one export also gives the turn its trace: OpenCode's events as they arrived, the
+    // exported Session, and their normalized form.
+    let [trace] = result.traces.as_slice() else {
+        anyhow::bail!("the turn stored no trace: {:?}", result.traces);
+    };
+    let stored: Vec<&str> = trace
+        .objects
+        .iter()
+        .map(|object| object.name.as_str())
+        .collect();
+    ensure!(
+        trace.normalized
+            && trace.step_count == 1
+            && stored == ["raw/events.jsonl", "raw/export.jsonl", "trace.atif.json"],
+        "unexpected OpenCode trace: {trace:?}"
+    );
     let calls = runtime.calls()?;
     ensure!(
         calls.len() == 1

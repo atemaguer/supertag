@@ -535,8 +535,8 @@ Only a Tag's inbox and its conversations with people reach other Tags. An Object
 conversation asks its own Tag's inbox instead; see [Asking the Tag](#asking-the-tag).
 
 A work Session sees only its own work: it cannot message another Tag, start more work, or read
-the Tag's other Sessions or Objectives. It may reread its own earlier turns with `read_session`
-and `read_turn`. Its final reply returns to the Session that started it.
+the Tag's other Sessions or Objectives. It may reread its own earlier turns with `read_session`,
+`read_turn`, and `read_trace`. Its final reply returns to the Session that started it.
 A gated action needs no tool of its own: SuperTag requests approval
 when the Tag makes the call; see [Approval requests](#approval-requests). The [artifact tools](artifacts.md#agent-tools) are separate.
 
@@ -558,7 +558,8 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 | `list_sessions` | `limit` (1–20, default 20), `offset` | Lists the Tag's other visible Sessions, most recent first |
 | `search_sessions` | `query` (1–200 characters), `limit` (1–20) | Finds completed turns of visible Sessions whose request or result contains the query |
 | `read_session` | `sessionId`, `limit` (1–20), `before` | Reads one page of a visible Session's finished turns, oldest first |
-| `read_turn` | `taskId`, `limit` (1–100, default 50), `after` | Reads one page of what happened during a visible finished turn: the Tag's messages, its activity, and its progress, in order |
+| `read_turn` | `taskId`, `limit` (1–100, default 50), `after` | Reads one page of what happened during a visible finished turn: the Tag's messages, its activity, and its progress, in order. Says whether the turn has a trace |
+| `read_trace` | `taskId`, `limit` (1–50, default 20), `after`, optional `attemptId`, `trajectoryId` | Reads a range of the steps of a visible finished turn's [trace](control-plane.md#turn-traces): the reasoning, each tool call with its input and output, and what the harness said. See [Reading a turn's trace](#reading-a-turns-trace) |
 | `list_objectives` | `limit` (1–20), `offset` | Lists the Tag's open Objectives it may see |
 | `read_objective` | optional `objectiveId` | Reads an Objective's status, limits, budget pool, and Sessions, with each Session's delivered commit and branch |
 | `schedule` | `note` (up to 4,000 characters), and `at` or `every`, optional `timeZone` | When the turn succeeds, creates a [Schedule](#schedules) that wakes the Tag later in this Session |
@@ -574,6 +575,53 @@ more than once, the last call wins. Only an operator ends an `--ongoing` Objecti
 turns the tool offers `ready_for_review` and `blocked` only. A `completed` report is refused and
 the turn goes on. No tool creates an Objective. A person's `/goal` creates one; see
 [Creating an Objective](#creating-an-objective).
+
+### Reading a turn's trace
+
+`read_turn` returns the short record of a turn. `read_trace` returns the turn's
+[trace](control-plane.md#turn-traces): each step the harness took, with its reasoning, its tool
+calls and their inputs, and each call's output. The steps are in one format, ATIF, whichever
+harness ran the turn, so a Tag on Claude Code reads a Codex turn the same way.
+
+- It reads the turns `read_turn` reads and no others: finished turns of the Tag's own Sessions
+  that this turn may see, the turn's own Session included, and of work Sessions under them.
+  Another Tag's trace is never readable.
+- A range is the steps after step `after`, at most `limit` of them (1–50, default 20). When later
+  steps remain, the response carries `nextAfter`; pass it as `after`.
+- It reads the trace of the turn's latest Task Attempt that stored one. `attemptId` names another.
+- The response carries `stepCount`, the `steps` as ATIF step objects, and the `harness` and
+  `format` of the trace. `subagents` lists the subagent trajectories the trace embeds; pass one's
+  `trajectoryId` to read its steps in place of the turn's own.
+- A response stops at about 256 KiB. Any one text in a step is cut at 8,000 characters, and a
+  tool's output at 2,000, each ending with `[truncated: N of M characters]`. `cuts` says which
+  steps were cut. A step read alone, with `limit` 1, keeps up to 64,000 characters of each text.
+- When nothing can be read, `unreadable` says why and `steps` is empty: the trace has no
+  normalized form, because its adapter died or it is a custom adapter's that wrote none; or the
+  organization keeps traces on Worker Hosts and another Worker Host holds this one. The harness's
+  own records are never parsed for a Tag.
+
+```json
+{
+  "trust": "untrusted",
+  "sessionId": "conversation/earlier",
+  "attemptId": "0f6c…",
+  "harness": "codex",
+  "format": "ATIF-v1.8",
+  "stepCount": 9,
+  "steps": [
+    {
+      "step_id": 7,
+      "source": "agent",
+      "message": "Checking the release",
+      "tool_calls": [
+        { "tool_call_id": "call-7", "function_name": "shell", "arguments": { "command": "ls" } }
+      ],
+      "observation": { "results": [{ "source_call_id": "call-7", "content": "notes.md" }] }
+    }
+  ],
+  "nextAfter": 7
+}
+```
 
 ### Recalling other Sessions
 
@@ -592,7 +640,7 @@ portfolio is state, not instructions. Its Objectives are bounded to about 3,800 
   `channel:C123`), its first request (up to 200 characters), and its last activity.
 - `search_sessions` matches completed turns, newest first, and returns up to 240 characters around
   the first match in the request and the result.
-- A work Session's own turns get only `read_session` and `read_turn`, for the work Session
+- A work Session's own turns get only `read_session`, `read_turn`, and `read_trace`, for the work Session
   itself, so a continued work Session that starts without its native session can page back
   past its recap.
 - `read_session` returns finished turns of the Tag, each with its request (up to 2,000 characters)
@@ -601,7 +649,8 @@ portfolio is state, not instructions. Its Objectives are bounded to about 3,800 
   `activity`, `progress`, or `tool_decision`), and its text (up to 4,000 characters). It reads turns of the same
   Sessions `read_session` does, the turn's own Session included. Pass a page's `nextAfter` as
   `after` for the next page. Take a `taskId` from `read_session`, `search_sessions`, or the
-  Session's recap.
+  Session's recap. When the turn stored a trace, the page also carries `trace`: the Task Attempt
+  it belongs to, whether `read_trace` can read it (`readable`), and its `stepCount`.
 - `read_objective` without `objectiveId` reads the Objective this turn works for. An Objective's
   own turn reads only its own Objective; another turn reads an Objective the Tag owns whose
   Session it may see. It returns no turn prompts, results, or failure text. Each Session carries

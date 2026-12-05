@@ -43,9 +43,10 @@ use supertag_protocol::v2::{
 use supertag_protocol::v2::{
     ListTagObjectivesRequest, ListTagObjectivesResponse, ListTagSessionsRequest,
     ListTagSessionsResponse, Objective, ReadTagObjectiveRequest, ReadTagSessionRequest,
-    ReadTagSessionResponse, ReadTagTurnRequest, ReadTagTurnResponse, SearchTagSessionsRequest,
-    SearchTagSessionsResponse, TagObjectiveSummary, TagObjectiveView, TagSessionAudience,
-    TagSessionEntry, TagSessionSearchHit, TagSessionSummary, TaskState,
+    ReadTagSessionResponse, ReadTagTraceRequest, ReadTagTraceResponse, ReadTagTurnRequest,
+    ReadTagTurnResponse, SearchTagSessionsRequest, SearchTagSessionsResponse, TagObjectiveSummary,
+    TagObjectiveView, TagSessionAudience, TagSessionEntry, TagSessionSearchHit, TagSessionSummary,
+    TagTraceSubagent, TagTurnTrace, TaskState,
     harness_tag_sessions_server::{HarnessTagSessions, HarnessTagSessionsServer},
 };
 use supertag_protocol::{
@@ -748,6 +749,54 @@ impl HarnessTagSessions for HarnessFixture {
                 kind: TaskEventKind::Activity as i32,
             }],
             next_after: None,
+            trace: Some(TagTurnTrace {
+                attempt_id: "earlier-attempt".into(),
+                normalized: true,
+                step_count: 9,
+            }),
+        }))
+    }
+    async fn read_trace(
+        &self,
+        request: Request<ReadTagTraceRequest>,
+    ) -> Result<Response<ReadTagTraceResponse>, Status> {
+        self.authenticate(&request)?;
+        assert_eq!(
+            request.get_ref(),
+            &ReadTagTraceRequest {
+                task_id: "earlier-task".into(),
+                attempt_id: String::new(),
+                after: 6,
+                limit: 1,
+                trajectory_id: String::new(),
+            }
+        );
+        self.observed
+            .lock()
+            .await
+            .tag_session_calls
+            .push("read_trace");
+        Ok(Response::new(ReadTagTraceResponse {
+            session_id: "conversation/earlier".into(),
+            attempt_id: "earlier-attempt".into(),
+            harness: "claude-code".into(),
+            schema_version: "ATIF-v1.8".into(),
+            step_count: 9,
+            steps: vec![
+                serde_json::json!({
+                    "step_id": 7,
+                    "source": "agent",
+                    "message": format!("tag-trace-receipt {KEY}"),
+                })
+                .to_string(),
+            ],
+            next_after: Some(7),
+            cuts: vec!["Step 7: tool output cut; read_trace returns no more of it.".into()],
+            subagents: vec![TagTraceSubagent {
+                trajectory_id: "subagents/agent-7".into(),
+                step_count: 2,
+            }],
+            unreadable: String::new(),
         }))
     }
     async fn list_objectives(
@@ -3513,7 +3562,7 @@ async fn native_tag_session_tools_read_and_carry_the_portfolio() -> Result<()> {
         // a fresh thread without them.
         assert_eq!(
             String::from_utf8_lossy(&saved.payload)
-                .contains(r#""tool_manifest":"none-v1+tag-sessions-v2""#),
+                .contains(r#""tool_manifest":"none-v1+tag-sessions-v3""#),
             read
         );
         if checkpoint.is_none() {
@@ -3526,6 +3575,7 @@ async fn native_tag_session_tools_read_and_carry_the_portfolio() -> Result<()> {
                 "search_sessions",
                 "read_session",
                 "read_turn",
+                "read_trace",
                 "list_objectives",
                 "read_objective",
             ]
@@ -3543,6 +3593,10 @@ async fn native_tag_session_tools_read_and_carry_the_portfolio() -> Result<()> {
                 "tag-search-receipt",
                 "tag-read-receipt [REDACTED]",
                 "tag-turn-receipt [REDACTED]",
+                // read_turn says the turn has a trace, and read_trace returns its steps as JSON.
+                "earlier-attempt",
+                "tag-trace-receipt [REDACTED]",
+                "subagents/agent-7",
                 "tag-objectives-receipt",
                 "Keep docs current",
             ] {
@@ -3552,6 +3606,7 @@ async fn native_tag_session_tools_read_and_carry_the_portfolio() -> Result<()> {
             for refusal in [
                 "limit must be an integer from 1 to 20",
                 "limit must be an integer from 1 to 100",
+                "limit must be an integer from 1 to 50",
             ] {
                 assert!(logs.contains(refusal), "{refusal} missing from {logs}");
             }

@@ -82,12 +82,13 @@ result, and the messages the Tag wrote during it. A Tag that reads its Sessions 
 turns with `read_session`, and what happened during one turn with `read_turn`. A Task never
 receives the recap alongside a resume.
 
-A Claude Code or Codex turn also leaves a trace: its reasoning and every tool call with its input
+A turn also leaves a trace: its reasoning and every tool call with its input
 and output, with credentials hidden. SuperTag stores it outside the harness while the turn runs,
 both as the harness's own records and in one common format, so a turn that fails or loses its
 native state still has its trace. By default traces go in the Control Plane's database; an
 operator can keep them on a Volume or on Worker Hosts instead, and prints one with
-`supertag task trace`. See [Turn traces](../reference/control-plane.md#turn-traces).
+`supertag task trace`. A Tag reads the trace of a turn it may see with `read_trace`, whichever
+harness ran that turn. See [Turn traces](../reference/control-plane.md#turn-traces).
 
 The recap covers a first turn, lost state, and a turn that failed for a reason other than its
 spending limit. SuperTag also drops a Session's native state on purpose, so the next turn starts
@@ -101,7 +102,8 @@ from the recap:
 So a conversation never grows too large to continue, and a Tag can change model without losing
 it. A Session keeps one harness for its whole life, because a Tag keeps the harness it was
 created with. A fresh native session loses the earlier tool output and the harness's own
-reasoning; the recap and `read_turn` recover what matters.
+reasoning; the recap and `read_turn` recover what matters, and `read_trace` reads the rest from
+the turn's trace.
 
 ### Memory
 
@@ -187,7 +189,7 @@ While an answer is due, the Objective is waiting, not idle.
 
 A work Session sees only its own work. It doesn't get the Tag's open Objectives, and it can't
 read the Tag's other Sessions or Objectives. Its own history comes from its native session, and
-it can reread its own earlier turns with `read_session` and `read_turn`, so the Tag's
+it can reread its own earlier turns with `read_session`, `read_turn`, and `read_trace`, so the Tag's
 instruction has to carry everything else it needs. Information passes between work
 Sessions only through the conversation.
 

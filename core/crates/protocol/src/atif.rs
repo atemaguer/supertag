@@ -319,6 +319,30 @@ mod tests {
     }
 
     #[test]
+    fn the_traces_the_other_adapters_write_validate() {
+        // What each adapter's own trace test expects its converter to produce.
+        for (fixture, steps) in [
+            (
+                include_str!(
+                    "../../../../harnesses/claude-code/fixtures/claude-trace-shapes.atif.json"
+                ),
+                5,
+            ),
+            (
+                include_str!("../../../../harnesses/opencode/fixtures/opencode-trace.atif.json"),
+                3,
+            ),
+            (
+                include_str!("../../../../harnesses/cursor/fixtures/cursor-trace.atif.json"),
+                3,
+            ),
+        ] {
+            let trace: Value = serde_json::from_str(fixture).unwrap();
+            assert_eq!(validate(&trace), Ok(steps));
+        }
+    }
+
+    #[test]
     fn step_ids_count_from_one_without_gaps() {
         assert!(refused(|d| d["steps"][0]["step_id"] = json!(0)).contains("counting from 1"));
         assert!(refused(|d| d["steps"][1]["step_id"] = json!(3)).contains("`step_id` must be 2"));

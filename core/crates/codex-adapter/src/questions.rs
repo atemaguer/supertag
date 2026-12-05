@@ -29,8 +29,8 @@ pub(crate) const CHILD_QUESTIONS: &str = "work-session-ask-v1";
 pub(crate) const ARTIFACT_ACQUIRE_SUFFIX: &str = "+artifact-acquire-v1";
 pub(crate) const ARTIFACT_ATTACH_SUFFIX: &str = "+artifact-attach-v1";
 pub(crate) const ARTIFACT_CAPTURE_SUFFIX: &str = "+artifact-capture-v1";
-pub(crate) const TAG_SESSIONS_SUFFIX: &str = "+tag-sessions-v2";
-pub(crate) const OWN_SESSION_SUFFIX: &str = "+own-session-v1";
+pub(crate) const TAG_SESSIONS_SUFFIX: &str = "+tag-sessions-v3";
+pub(crate) const OWN_SESSION_SUFFIX: &str = "+own-session-v2";
 pub(crate) const SCHEDULE_SUFFIX: &str = "+schedule-v1";
 pub(crate) const CLOSE_SESSION_SUFFIX: &str = "+close-session-v3";
 pub(crate) const QUIET_SUFFIX: &str = "+quiet-v1";
@@ -53,9 +53,9 @@ pub(crate) struct Tools {
     pub(crate) capture_artifact: bool,
     pub(crate) acquire_artifacts: bool,
     pub(crate) attach_artifacts: bool,
-    /// `list_sessions`, `search_sessions`, `read_session`, `read_turn`, `list_objectives`, and
-    /// `read_objective` for a root turn; `read_session` and `read_turn` of its own Session for a
-    /// Work Session's own Task.
+    /// `list_sessions`, `search_sessions`, `read_session`, `read_turn`, `read_trace`,
+    /// `list_objectives`, and `read_objective` for a root turn; `read_session`, `read_turn`, and
+    /// `read_trace` of its own Session for a Work Session's own Task.
     pub(crate) tag_sessions: crate::tag_sessions::Reads,
     /// `schedule` and `cancel_schedule`, for a root turn.
     pub(crate) schedule: bool,

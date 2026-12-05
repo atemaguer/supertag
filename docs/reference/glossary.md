@@ -198,6 +198,7 @@ whole system rather than another first-class resource.
 - <a id="trace"></a>**trace** — the detailed account of one Task Attempt: the harness's reasoning and each tool call with
   its input and output, stored outside the harness as its own records and as one ATIF document.
   The organization keeps traces in the Control Plane's database, on a Volume, or on Worker Hosts.
+  Operators print one with `supertag task trace`, and a Tag reads one with `read_trace`.
   See [Turn traces](control-plane.md#turn-traces).
 - <a id="git-delivery"></a>**git delivery** — the part of the Control Plane that talks to remote Workspaces' git servers: it
   reads each Session's source and opens review pull requests. Worklets push the changes. See

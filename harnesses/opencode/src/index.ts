@@ -526,6 +526,8 @@ export async function* runOpenCode(
   environment: Pick<ExecutionEnvironment, "spawn">,
   signal?: AbortSignal,
   recoverCompletion?: RecoverOpenCodeCompletion,
+  /** Receives each line OpenCode writes to standard output, as it arrives, before it is read. */
+  onRecord?: (line: string) => void,
 ): AsyncIterable<HarnessEvent> {
   const timeout = AbortSignal.timeout(request.timeoutMs);
   const cancellation = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -696,6 +698,7 @@ export async function* runOpenCode(
         pending = pending.slice(newline + 1);
         if (Buffer.byteLength(line) > MAX_LINE_BYTES)
           throw new Error("OpenCode event exceeds limit");
+        onRecord?.(line);
         const event = parse(line);
         if (event) yield event;
         newline = pending.indexOf("\n");
@@ -704,6 +707,7 @@ export async function* runOpenCode(
         throw new Error("OpenCode event exceeds limit");
     }
     if (pending.trim() && !reported) {
+      onRecord?.(pending);
       const event = parse(pending);
       if (event) yield event;
     }

@@ -93,14 +93,13 @@ These periods are fixed; there is no setting.
 A trace is the detailed account of one Task Attempt, one run of a harness for a Task: what the
 harness reasoned, each tool call with its input and output, and what it said. A Task's request,
 result, and events summarize the turn. The trace holds the detail, and stays after the Session's
-checkpoint is replaced or dropped. Claude Code and Codex turns keep a trace. OpenCode and Cursor
-turns keep none yet.
+checkpoint is replaced or dropped. Every built-in harness's turns keep a trace.
 
 A trace has two forms, and both are stored:
 
 | Form | What it is |
 | --- | --- |
-| Raw records | The harness's own session records for that Task Attempt, as JSON lines: Claude Code's transcript entries, Codex's rollout lines. They are the source of truth |
+| Raw records | The harness's own session records for that Task Attempt, as JSON lines; see [What each harness records](#what-each-harness-records). They are the source of truth |
 | Normalized trace | The same turn as one [ATIF](https://github.com/harbor-framework/harbor/blob/main/rfcs/0001-trajectory-format.md) v1.8 document, Harbor's Agent Trajectory Interchange Format. It names its Tag, Session, Task, and Task Attempt in `extra.supertag`, and holds a subagent's steps as an embedded trajectory |
 
 It reaches the store in four steps, each of which knows only the next one's input:
@@ -123,6 +122,20 @@ It reaches the store in four steps, each of which knows only the next one's inpu
 An adapter that dies leaves no normalized trace. The raw records shipped so far are still stored,
 and the trace says its normalized form is absent.
 
+#### What each harness records
+
+| Harness | Raw records, written while the turn runs | What the normalized trace lacks |
+| --- | --- | --- |
+| Claude Code | Each transcript entry, one file per transcript: the turn's own and each subagent's | Reasoning that Claude Code kept only a signature of; images, which are named, not kept |
+| Codex | Each line the turn adds to a rollout, one file per thread | Encrypted reasoning; a rollout does not mark where one model response ends, so steps are inferred |
+| OpenCode | `events.jsonl`: each event of `opencode run --format json`. When OpenCode stops, `export.jsonl`: `opencode export` of the turn's Session, as a line with the Session's `info` and one line per message | A subagent's own steps: only the `task` call and its result. Without an export, as after a cancelled turn, also the request and the reasoning |
+| Cursor | `events.jsonl`: each event of the Cursor SDK's run stream, whole | A subagent's own steps; tokens per step, because Cursor reports them once for the turn |
+
+Each normalized trace maps one model response to one agent step, with its reasoning, its tool
+calls, and each call's output. Claude Code and Codex embed a subagent's steps as a subagent
+trajectory. Records a harness writes for its own bookkeeping, such as titles, snapshots, and
+status lines, are in the raw records only.
+
 #### Where traces are kept
 
 One setting on the Control Plane chooses the store for the whole organization: `traces` in the
@@ -131,9 +144,9 @@ One setting on the Control Plane chooses the store for the whole organization: `
 
 | `traces` | Segments are | Who can read them back |
 | --- | --- | --- |
-| `database` (default) | Rows in the Control Plane's own database, SQLite or PostgreSQL. The Worker uploads each through a call the Control Plane accepts only under the Task Attempt's live lease, at most 768 KiB per call, so a larger normalized trace is several rows | Any operator |
-| `{volume: NAME}` | Objects on that [Volume](resource-model.md#volumes), under `tags/<SHA-256 of TAG>/sessions/<SHA-256 of SESSION>/traces/<TASK ATTEMPT>/`, as `raw/<FILE>.<SEGMENT>.jsonl` and `trace.atif.json`. The Worker writes them itself: with presigned requests for an S3 Volume, through its host's own mapping for a file Volume. The Control Plane sees no content | Any operator for an S3 Volume; for a file Volume, an operator on a machine that has its directory |
-| `host` | Files under the same path in the artifact storage of the Worker Host that ran the turn, readable only by its owner, beside its checkpoints | An operator on that machine |
+| `database` (default) | Rows in the Control Plane's own database, SQLite or PostgreSQL. The Worker uploads each through a call the Control Plane accepts only under the Task Attempt's live lease, at most 768 KiB per call, so a larger normalized trace is several rows | Any operator; a Tag's turn on any Worker Host |
+| `{volume: NAME}` | Objects on that [Volume](resource-model.md#volumes), under `tags/<SHA-256 of TAG>/sessions/<SHA-256 of SESSION>/traces/<TASK ATTEMPT>/`, as `raw/<FILE>.<SEGMENT>.jsonl` and `trace.atif.json`. The Worker writes them itself: with presigned requests for an S3 Volume, through its host's own mapping for a file Volume. The Control Plane sees no content | For an S3 Volume, any operator and a Tag's turn on any Worker Host, each with a presigned read; for a file Volume, an operator on a machine that has its directory and a Tag's turn on a Worker Host that maps it |
+| `host` | Files under the same path in the artifact storage of the Worker Host that ran the turn, readable only by its owner, beside its checkpoints | An operator on that machine; a Tag's turn that runs on that Worker Host |
 
 The database store is a deliberate exception to the rule that the Control Plane stores no
 files, for traces only. It needs no setup and every host's traces are readable from anywhere.
@@ -167,8 +180,16 @@ supertag task trace TASK --attempt ATTEMPT_ID
 
 The command reads through the store, so it is the same for every store. For traces kept on a
 Worker Host, run it on that machine; add `--host-storage DIRECTORY` when the host is not one of
-this machine's local services. Elsewhere it names the host that holds the trace. Operators only:
-no Tag tool reads traces yet.
+this machine's local services. Elsewhere it names the host that holds the trace.
+
+A Tag reads a trace with its `read_trace` tool; see
+[Reading a turn's trace](coordination.md#reading-a-turns-trace). It reads the normalized form
+only, by step range, of the turns `read_turn` lets it read. The Worker Host that runs the reading
+turn fetches the trace through the same store interface. The Control Plane decides whether the
+turn may read it, from the Task's Session and never from the trace, and then serves the bytes
+from its database, signs one read of an S3 Volume's object, or names the Worker Host that holds
+the files. It accepts the call only under the reading Task Attempt's live lease. No tool reads a
+trace for a person who is not an operator yet.
 
 Traces need protocol 8.7 on the Worker Host and the Control Plane.
 

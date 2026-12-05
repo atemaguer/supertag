@@ -23,6 +23,7 @@ import {
   type Task,
   TaskEventKind,
   TaskState,
+  TRACE_DIRECTORY,
   TURN_GUIDANCE,
   tagPortfolio,
   webAccessNote,
@@ -44,8 +45,10 @@ import {
   runOpenCode,
   shortenActivity,
 } from "../index.js";
+import { eventSession, leaveTrace, recordEvent } from "../trace.js";
 import {
-  exportOpenCodeCompletion,
+  exportedCompletion,
+  exportOpenCodeSession,
   MAX_RESULT_BYTES,
   NATIVE_INSPECTION_TIMEOUT_MS,
 } from "./completion.js";
@@ -407,19 +410,33 @@ export async function nativeRequest(
   ]
     .filter(Boolean)
     .join("\n\n");
+  // One export serves both the recovered completion and the turn's trace.
+  const exports = new Map<string, Promise<string>>();
+  const exportSession = (sessionId: string, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    let exported = exports.get(sessionId);
+    if (!exported) {
+      exported = (async () => {
+        // The original runner is reaped. Export needs its Session database, but no provider key.
+        if (fileKey !== undefined) await revokeStagedAuth(scratch);
+        return exportOpenCodeSession(
+          executable,
+          scratch,
+          environmentWithoutCredentials,
+          sessionId,
+          signal,
+        );
+      })();
+      exports.set(sessionId, exported);
+    }
+    return exported;
+  };
   return {
     secrets,
+    /** `opencode export` of a Session, once its runner has stopped. */
+    exportSession,
     async recoverCompletion(sessionId: string, signal: AbortSignal) {
-      signal.throwIfAborted();
-      // The original runner is reaped. Export needs its Session database, but no provider key.
-      if (fileKey !== undefined) await revokeStagedAuth(scratch);
-      return exportOpenCodeCompletion(
-        executable,
-        scratch,
-        environmentWithoutCredentials,
-        sessionId,
-        signal,
-      );
+      return exportedCompletion(await exportSession(sessionId, signal), sessionId);
     },
     forTools(tools: readonly OpenCodeMcpTool[]): OpenCodeRunRequest {
       return {
@@ -541,8 +558,17 @@ export async function runAdapter(
   let started = false;
   // Values a failure reason must not carry; filled as the run learns them.
   const secrets: string[] = [bootstrap.token];
+  // Where the Worker asked for this Task Attempt's trace, if it keeps one, and what the trace
+  // is made from once OpenCode has stopped.
+  const traceDirectory = (configuration.environment ?? process.env)[TRACE_DIRECTORY] || undefined;
+  const traced: {
+    session?: string;
+    model?: string;
+    export?: (sessionId: string, signal: AbortSignal) => Promise<string>;
+  } = {};
   try {
     const { model, skills } = taskModel(run, configuration);
+    traced.model = model;
     const cancellation = AbortSignal.any([signal, AbortSignal.timeout(configuration.timeoutMs)]);
     cancellation.throwIfAborted();
     const memory = await openCodeMemory(
@@ -565,6 +591,7 @@ export async function runAdapter(
       skills,
     );
     secrets.push(...native.secrets);
+    traced.export = native.exportSession;
     const coordination = await startCoordination(bridge, run, {
       taskId: task.taskId,
       tagId: task.tagId,
@@ -612,10 +639,23 @@ export async function runAdapter(
       let bytes = 0;
       let sequence = 0n;
       const parts: string[] = [];
-      for await (const event of runOpenCode(request, runtime, cancellation, (sessionId, signal) => {
-        active = false;
-        return native.recoverCompletion(sessionId, signal);
-      })) {
+      for await (const event of runOpenCode(
+        request,
+        runtime,
+        cancellation,
+        (sessionId, signal) => {
+          active = false;
+          return native.recoverCompletion(sessionId, signal);
+        },
+        // Each event OpenCode emits goes to the Attempt's trace as it arrives.
+        traceDirectory
+          ? (line: string) => {
+              const session = eventSession(line);
+              if (session) traced.session ??= session;
+              recordEvent(traceDirectory, redact(line, secrets));
+            }
+          : undefined,
+      )) {
         if (event.type === "progress.updated") {
           // A tool call ends the message before it: the Tag's answer is what it writes after
           // its last tool call, and each earlier text was already its own message.
@@ -670,6 +710,34 @@ export async function runAdapter(
     if (error instanceof ExecutionCleanupError) throw error;
     const result = failureResult(error, signal.aborted, started, secrets);
     outcome = { succeeded: false, result, waitingApprovalIds: [] };
+  }
+  if (traceDirectory && started) {
+    // OpenCode has stopped, whatever the outcome. A turn never fails because its trace could
+    // not be left.
+    let snapshot: string | undefined;
+    try {
+      if (traced.session && traced.export && !signal.aborted)
+        snapshot = await traced.export(
+          traced.session,
+          AbortSignal.any([signal, AbortSignal.timeout(NATIVE_INSPECTION_TIMEOUT_MS)]),
+        );
+    } catch {
+      // Without an export, the trace is made from the events alone.
+    }
+    try {
+      leaveTrace(traceDirectory, snapshot, {
+        attempt: {
+          tagId: task.tagId,
+          sessionId: task.sessionId,
+          taskId: task.taskId,
+          attemptId: run.attemptId,
+        },
+        ...(traced.model ? { model: traced.model } : {}),
+        redact: (value) => redactCredentialShapes(redact(value, secrets)),
+      });
+    } catch {
+      process.stderr.write("OpenCode adapter left no normalized trace of this turn\n");
+    }
   }
   await receipt(() => client.complete(outcome, options()));
 }

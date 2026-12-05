@@ -218,6 +218,13 @@ const schemas = {
     limit: z.number().int().min(1).max(100).optional(),
     after: z.number().int().nonnegative().safe().optional(),
   }),
+  read_trace: z.strictObject({
+    taskId: tagId,
+    limit: z.number().int().min(1).max(50).optional(),
+    after: z.number().int().nonnegative().safe().optional(),
+    attemptId: tagId.optional(),
+    trajectoryId: tagId.optional(),
+  }),
   list_objectives: z.strictObject({ limit: sessionLimit, offset }),
   read_objective: z.strictObject({ objectiveId: tagId.optional() }),
   schedule: z
@@ -1589,8 +1596,8 @@ export function registerCoordinationTools(
       "read_turn",
       {
         description: allReads
-          ? `Read what happened during one finished turn of a Session you may see, this one included: the messages the Tag wrote, its activity (commands, edits), and its progress, in order. Pass a taskId from read_session, search_sessions or the recap, and nextAfter as after for the next page. ${history}`
-          : `Read what happened during one finished turn of this Work Session: the messages you wrote, your activity (commands, edits), and your progress, in order. Pass a taskId from read_session or the recap, and nextAfter as after for the next page. ${history}`,
+          ? `Read what happened during one finished turn of a Session you may see, this one included: the messages the Tag wrote, its activity (commands, edits), and its progress, in order, and whether the turn has a trace for read_trace. Pass a taskId from read_session, search_sessions or the recap, and nextAfter as after for the next page. ${history}`
+          : `Read what happened during one finished turn of this Work Session: the messages you wrote, your activity (commands, edits), and your progress, in order, and whether the turn has a trace for read_trace. Pass a taskId from read_session or the recap, and nextAfter as after for the next page. ${history}`,
         inputSchema: schemas.read_turn,
         _meta: meta,
       },
@@ -1615,9 +1622,73 @@ export function registerCoordinationTools(
               text: safeText(event.text),
             })),
             ...(page.nextAfter === undefined ? {} : { nextAfter: Number(page.nextAfter) }),
+            ...(page.trace
+              ? {
+                  trace: {
+                    attemptId: safeText(page.trace.attemptId),
+                    readable: page.trace.normalized,
+                    stepCount: page.trace.stepCount,
+                  },
+                }
+              : {}),
           });
         } catch (error) {
           return refusal(error, "The turn could not be read.");
+        }
+      },
+    );
+    tools.push("read_trace");
+    server.registerTool(
+      "read_trace",
+      {
+        description: `Read the trace of one finished turn of ${allReads ? "a Session you may see, this one included" : "this Work Session"}: what its harness reasoned, each tool call with its input and output, and what it said, as numbered steps. read_turn says whether a turn has a trace and how many steps. Pass nextAfter as after for the next steps. Long text is cut and marked; to read more of one step, pass the number before it as after with limit 1. trajectoryId reads a subagent the response lists. ${history}`,
+        inputSchema: schemas.read_trace,
+        _meta: meta,
+      },
+      async ({ taskId, limit, after, attemptId, trajectoryId }, tool) => {
+        try {
+          const page = await call(tool.signal, (config) =>
+            tagSessions.readTrace(
+              {
+                taskId,
+                limit: limit ?? 0,
+                after: after ?? 0,
+                attemptId: attemptId ?? "",
+                trajectoryId: trajectoryId ?? "",
+              },
+              config,
+            ),
+          );
+          return untrusted({
+            sessionId: safeText(page.sessionId),
+            attemptId: safeText(page.attemptId),
+            ...(page.harness ? { harness: safeText(page.harness) } : {}),
+            format: safeText(page.schemaVersion),
+            stepCount: page.stepCount,
+            // Each step is the trace's own JSON; one that does not parse is shown as text.
+            steps: page.steps.map((step) => {
+              try {
+                return JSON.parse(step, (_key, value: unknown) =>
+                  typeof value === "string" ? safeText(value) : value,
+                ) as unknown;
+              } catch {
+                return safeText(step);
+              }
+            }),
+            ...(page.nextAfter === undefined ? {} : { nextAfter: page.nextAfter }),
+            ...(page.cuts.length ? { cuts: page.cuts.map(safeText) } : {}),
+            ...(page.subagents.length
+              ? {
+                  subagents: page.subagents.map((subagent) => ({
+                    trajectoryId: safeText(subagent.trajectoryId),
+                    stepCount: subagent.stepCount,
+                  })),
+                }
+              : {}),
+            ...(page.unreadable ? { unreadable: safeText(page.unreadable) } : {}),
+          });
+        } catch (error) {
+          return refusal(error, "The trace could not be read.");
         }
       },
     );

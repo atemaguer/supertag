@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- Tags can read the full trace of an earlier turn with the new `read_trace` tool: its reasoning, tool calls and their output, by step range, under the same rules as `read_turn`. `read_turn` says when a turn has a trace. OpenCode and Cursor turns now keep traces too, and the Claude Code and Codex traces hold more (Codex calls made inside `exec`, Claude Code API errors and subagent links). The protocol is 8.8.
+
 ### Changed
 
 - A Task Attempt interrupted before SuperTag heard how it ended, such as by a Control Plane restart, now runs again as a new Task Attempt a minute after its lease lapsed when its Worker Host confirmed it stopped and it recorded no reply, message, delivery, or other effect, instead of being marked failed; it is still marked failed when running it again could repeat something.

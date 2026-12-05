@@ -24,6 +24,7 @@ import {
   redactCursorExactSecrets,
   stripCursorControls,
 } from "./protocol.js";
+import { recordEvent } from "./trace.js";
 import { parseWorkspaceResult } from "./workspace-frames.js";
 
 interface StartFrame {
@@ -46,6 +47,8 @@ interface StartFrame {
     readonly splitTools?: readonly CursorSplitToolDefinition[];
     readonly allowNativeWebSearch?: true;
     readonly localCommandTool?: CursorSplitToolDefinition;
+    /** The Task Attempt's trace directory, when the Worker keeps a trace of it. */
+    readonly traceDirectory?: string;
   };
 }
 
@@ -382,6 +385,12 @@ async function runCursorSdk(
   // Custom call_ids streamed as running that have not yet reached a terminal event.
   const unfinished = new Set<string>();
   for await (const sdkEvent of run.stream()) {
+    // The Attempt's trace gets each event whole, as it arrives. What goes to the Worker for
+    // the conversation stays the stripped copy below.
+    if (request.traceDirectory)
+      recordEvent(request.traceDirectory, sdkEvent, (line) =>
+        redactCursorExactSecrets(line, runnerSecrets(key, request)),
+      );
     const event = safeEvent(sdkEvent);
     if (event) emitFrame({ type: "event", event });
     // @cursor/sdk 1.0.37's mcpToolCall converter in dist/esm/464.js emits

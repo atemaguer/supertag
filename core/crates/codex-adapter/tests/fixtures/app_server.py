@@ -73,6 +73,8 @@ if root.joinpath("tag-sessions-mode").exists():
         ("search_sessions", {"query": "release"}),
         ("read_session", {"sessionId": "conversation/earlier", "before": 9}),
         ("read_turn", {"taskId": "earlier-task", "after": 2}),
+        ("read_trace", {"taskId": "earlier-task", "limit": 51}),
+        ("read_trace", {"taskId": "earlier-task", "after": 6, "limit": 1}),
         ("list_objectives", {}),
         ("read_objective", {"objectiveId": "docs"}),
     ])
