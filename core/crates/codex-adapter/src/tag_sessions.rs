@@ -82,6 +82,7 @@ impl Call {
             Call::SearchSessions(_) => "search_sessions",
             Call::ReadSession(_) => "read_session",
             Call::ReadTurn(_) => "read_turn",
+            Call::ReadTrace(_) => "read_trace",
             Call::ListObjectives(_) => "list_objectives",
             Call::ReadObjective(_) => "read_objective",
         }
