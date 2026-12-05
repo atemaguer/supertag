@@ -1118,8 +1118,10 @@ pub async fn configured(
         .flat_map(|host| host.session_branches.clone())
         .collect();
     // Hosts of a remote Control Plane land their Sessions here with their Operator Token.
-    let mut remote_landings: BTreeMap<(String, String), crate::delivery_branches::Repositories> =
-        BTreeMap::new();
+    let mut remote_landings: BTreeMap<
+        (String, Option<PathBuf>, String),
+        crate::delivery_branches::Repositories,
+    > = BTreeMap::new();
     for host in &config.hosts {
         if let (Some(url), Some(token)) = (&host.control_plane, &host.operator_token)
             && !host.session_branches.is_empty()
@@ -1128,7 +1130,7 @@ pub async fn configured(
                 .read(&environment)
                 .with_context(|| format!("read host {}'s operator-token", host.name))?;
             remote_landings
-                .entry((url.clone(), token))
+                .entry((url.clone(), host.control_plane_ca.clone(), token))
                 .or_default()
                 .extend(host.session_branches.clone());
         }
@@ -1247,6 +1249,7 @@ pub async fn configured(
             if !session_branches.is_empty() {
                 importer = Some(tokio::spawn(crate::delivery_branches::follow(
                     endpoint.clone(),
+                    None,
                     credentials.operator.clone(),
                     directory.clone(),
                     session_branches,
@@ -1254,9 +1257,10 @@ pub async fn configured(
                 )));
             }
         }
-        for ((url, token), branches) in std::mem::take(&mut remote_landings) {
+        for ((url, server_ca, token), branches) in std::mem::take(&mut remote_landings) {
             importers.push(tokio::spawn(crate::delivery_branches::follow(
                 url,
+                server_ca,
                 token,
                 directory.clone(),
                 branches,

@@ -1583,7 +1583,7 @@ impl Store {
         let _wake = self.hint_after_commit();
         let (mut transaction, _) = self.write().await?;
         let now = self.execution_now_ms();
-        crate::objectives::objective_sweep_in(&mut transaction, now).await?;
+        crate::objectives::task_objective_sweep_in(&mut transaction, &input.task_id, now).await?;
         let row = owned(
             &mut transaction,
             host,
@@ -1920,7 +1920,8 @@ impl Store {
         .await?;
         let mut state = task_row(&row)?.state();
         if state == TaskState::Running {
-            crate::objectives::objective_sweep_in(&mut transaction, now).await?;
+            crate::objectives::task_objective_sweep_in(&mut transaction, &input.task_id, now)
+                .await?;
             state = task_in(&mut transaction, &input.task_id).await?.state();
         }
         if state == TaskState::Running && !lease_is_live(&row, now)? {
@@ -2035,7 +2036,7 @@ impl Store {
         ) {
             crate::mailbox::task_ended_in(&mut transaction, &task.task_id, now).await?;
         }
-        crate::objectives::objective_sweep_in(&mut transaction, now).await?;
+        crate::objectives::task_objective_sweep_in(&mut transaction, &task.task_id, now).await?;
         if state == TaskState::Running {
             supertag_protocol::crash_point("control-plane.finish", "before-commit");
         }

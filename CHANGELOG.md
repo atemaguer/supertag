@@ -37,8 +37,13 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- The Control Plane no longer rewrites every open Objective on each Task Attempt's lease renewal, start, and finish: it reconciles only that Task's Objective, and writes an Objective only when its limits or status changed. Every renewal used to take the global write order once per open Objective and publish a watch notice for each, which on a busy deployment slowed every call to several seconds and let leases lapse.
 - A work Session's commit that SuperTag makes is titled after the work Session, with the Task's result as its body, instead of after the result's first sentence, such as "I stopped where you asked.".
 - A Task Attempt removes the harness adapter directories a killed Worker left in its slot, such as `adapter-attempt-XXXXXX` with a database a Task started.
+
+### Fixed
+
+- The supervisor now trusts a host's `control-plane-ca` when it lands that host's Work Sessions on a remote Control Plane, so closed Work Sessions land without `SUPERTAG_SERVER_CA_FILE`.
 
 ## [0.3.29] - 2026-12-05
 

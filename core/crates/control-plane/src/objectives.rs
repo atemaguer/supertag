@@ -1870,6 +1870,11 @@ pub(crate) async fn reconcile_in(
         None,
         None,
     );
+    let previous = (
+        record.limits.state.clone(),
+        record.value.status,
+        record.value.revision,
+    );
     record.limits.state = decision.state;
     if decision.stop_reason.is_some() {
         cancel_open_in(tx, objective_id, None).await?;
@@ -1884,7 +1889,14 @@ pub(crate) async fn reconcile_in(
         .reported_spend
         .as_ref()
         .map(|entry| entry.spend.amount_minor);
-    save_in(tx, &record).await?;
+    // Most reconciles observe nothing new: writing the row anyway took the write order and
+    // published a watch notice for every open Objective on every lease renewal.
+    if limits::limit_state_changed(&previous.0, &record.limits.state)
+        || record.value.status != previous.1
+        || record.value.revision != previous.2
+    {
+        save_in(tx, &record).await?;
+    }
     for notice in limits::notices_to_deliver(&record.limits) {
         internal_turn_in(tx, &record, &notice.key, &notice.message, "notice", now_ms).await?;
         // A person in the Objective's home thread learns of every limit event: the
@@ -1926,6 +1938,25 @@ pub(crate) async fn limit_notice_applies_in(
         && limits::limit_events(&record.limits)
             .iter()
             .any(|event| event.key == limit_key))
+}
+
+/// Reconciles only the Objective `task_id` belongs to, if any: the one whose limits this Task's
+/// own execution can change. Hot paths (starting, renewing and finishing an Attempt) use it;
+/// every other Objective's due limits are swept after claims and by the periodic pass.
+pub(crate) async fn task_objective_sweep_in(
+    tx: &mut Transaction<'_, Any>,
+    task_id: &str,
+    now_ms: i64,
+) -> Result<()> {
+    let id: Option<String> =
+        sqlx::query_scalar("SELECT objective_id FROM supertag_v2_objective_tasks WHERE task_id=$1")
+            .bind(task_id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    if let Some(id) = id {
+        reconcile_in(tx, &id, now_ms).await?;
+    }
+    Ok(())
 }
 
 pub(crate) async fn objective_sweep_in(tx: &mut Transaction<'_, Any>, now_ms: i64) -> Result<()> {
