@@ -29,13 +29,18 @@ const ALREADY_SAID_MESSAGES: i64 = 20;
 const ALREADY_SAID_BYTES: usize = 32 * 1024;
 /// How long the operator Inbox shows a Task that was not redelivered.
 pub(crate) const NOT_REDELIVERED_SHOWN_MS: i64 = 7 * 24 * 60 * 60 * 1000;
-/// How long after an uncertain Task Attempt's lease lapsed SuperTag waits before it records one
-/// as failed on its own (see [`settle_stopped_uncertain_in`]).
+/// How long after an uncertain Task Attempt's lease lapsed SuperTag waits before it settles one
+/// on its own (see [`settle_stopped_uncertain_in`]).
 pub(crate) const AUTO_RESOLVE_GRACE_MS: i64 = 60_000;
 /// Who an automatic decision is recorded as, in the decision and in the audit log.
 pub(crate) const AUTOMATIC_PRINCIPAL: &str = "control-plane";
-/// The result of a Task whose uncertain Attempt SuperTag recorded as failed on its own.
-const AUTO_FAILED_RESULT: &str = "Execution was interrupted before SuperTag heard how it ended, so the outcome is unknown. Its Worker Host confirmed it stopped, and it had sent no reply or message, delivered no changes, and published nothing, so SuperTag recorded it as failed and let the Session's next turn run. Anything it changed outside SuperTag, such as files or commands, is not undone. Send the request again to run it.";
+/// The result of a Task whose uncertain Attempt SuperTag recorded as failed on its own, given why
+/// it did not run it again.
+fn auto_failed_result(reason: &str) -> String {
+    format!(
+        "Execution was interrupted before SuperTag heard how it ended, so the outcome is unknown. Its Worker Host confirmed it stopped, and it had sent no reply or message, delivered no changes, and published nothing, but SuperTag did not run it again because {reason}, so it recorded it as failed and let the Session's next turn run. Anything it changed outside SuperTag, such as files or commands, is not undone. Send the request again to run it."
+    )
+}
 
 /// The result a reclaimed Attempt's Task records when it is not redelivered and has none, as
 /// TypeScript's `InterruptedExecutionOutcomeUnknown` failure says, with why it was not retried.
@@ -1153,7 +1158,7 @@ pub(crate) fn host_confirmed_stop(row: &AnyRow) -> Result<bool> {
     )
 }
 
-/// When SuperTag records the uncertain Attempt in `row` as failed on its own, or `None` when a
+/// When SuperTag settles the uncertain Attempt in `row` on its own, or `None` when a
 /// person must decide: its host confirmed it stopped, and `held`, whether the Task recorded an
 /// effect (see [`held_for_person_in`]), is false.
 pub(crate) fn auto_resolve_at(row: &AnyRow, held: bool) -> Result<Option<i64>> {
@@ -1167,12 +1172,14 @@ pub(crate) fn auto_resolve_at(row: &AnyRow, held: bool) -> Result<Option<i64>> {
     ))
 }
 
-/// Records as failed each uncertain Task Attempt whose host confirmed it stopped, once
+/// Settles each uncertain Task Attempt whose host confirmed it stopped, once
 /// [`AUTO_RESOLVE_GRACE_MS`] passed since its lease lapsed, when the Task recorded nothing a
-/// person must judge (see [`held_for_person_in`]). The decision is recorded and audited as
-/// [`AUTOMATIC_PRINCIPAL`], the Task's result says why, and the Session's next turn may run.
-/// Every other uncertain Attempt waits for a person. Failing runs nothing again, so it cannot
-/// repeat an effect.
+/// person must judge (see [`held_for_person_in`]), such as one a Control Plane restart
+/// interrupted. The Task runs again as a new Attempt, as a reclaimed one does (see
+/// [`settle_lost_attempt_in`]); when repeating it could do something twice (see
+/// [`not_redelivered_in`]) it fails instead, its result saying why, and the Session's next turn
+/// may run. The decision is recorded and audited as [`AUTOMATIC_PRINCIPAL`]. Every other
+/// uncertain Attempt waits for a person.
 pub(super) async fn settle_stopped_uncertain_in(
     transaction: &mut Transaction<'_, Any>,
     now: i64,
@@ -1202,16 +1209,23 @@ pub(super) async fn settle_stopped_uncertain_in(
             continue;
         }
         let evidence = format!(
-            "Recorded as failed by SuperTag {} s after the lease lapsed: the Worker Host confirmed execution stopped, and the Task recorded no reply, message, delivery, artifact, or other effect.",
+            "Decided by SuperTag {} s after the lease lapsed: the Worker Host confirmed execution stopped, and the Task recorded no reply, message, delivery, artifact, or other effect.",
             AUTO_RESOLVE_GRACE_MS / 1000
         );
-        sqlx::query("INSERT INTO supertag_v2_attempt_resolutions (attempt_id, task_id, operator_principal, operation_id, decision, evidence, confirmed_stopped, resolved_at_ms) VALUES ($1,$2,$3,$4,$5,$6,1,$7)")
-            .bind(&attempt_id).bind(&task.task_id).bind(AUTOMATIC_PRINCIPAL).bind(&attempt_id)
-            .bind(AttemptDecision::Failed as i64).bind(&evidence).bind(now)
-            .execute(&mut **transaction).await?;
-        sqlx::query("UPDATE supertag_v2_tasks SET state=$1, result=COALESCE(result,$2), cleanup_pending=0, cleanup_observed=1 WHERE task_id=$3 AND state=$4")
-            .bind(TaskState::Failed as i64).bind(AUTO_FAILED_RESULT).bind(&task.task_id).bind(TaskState::Uncertain as i64)
-            .execute(&mut **transaction).await?;
+        // Run it again as a new Attempt, as a reclaimed one, unless repeating it could do
+        // something twice; then it fails saying why.
+        settle_lost_attempt_in(
+            transaction,
+            &task,
+            &attempt_id,
+            TaskState::Failed,
+            AUTOMATIC_PRINCIPAL,
+            &evidence,
+            true,
+            auto_failed_result,
+            now,
+        )
+        .await?;
         crate::audit::insert_in(
             transaction,
             None,

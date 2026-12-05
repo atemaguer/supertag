@@ -195,7 +195,9 @@ names it, and one of the host's slots stays taken until you decide. The Task's S
 later turn until then, so a person's next messages to that Tag wait. In the desktop app and the
 terminal UI the turn says **Interrupted: needs attention** with **Retry** and **Mark failed**,
 which work once the host confirmed the turn stopped. When it also recorded no reply, message, or
-other effect, SuperTag marks it failed on its own a minute after its lease lapsed. Otherwise check
+other effect, SuperTag runs it again on its own a minute after its lease lapsed, so a Control
+Plane restart loses no work; it marks it failed instead when running it again could repeat
+something, such as a command that could reach the network. Otherwise check
 what the Task Attempt did, then record a decision:
 
 ```sh

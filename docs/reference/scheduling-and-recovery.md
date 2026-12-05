@@ -125,8 +125,8 @@ whether the work finished or changed anything outside SuperTag:
 - Otherwise, and always for a Task Attempt that used a remote sandbox, the
   Task Attempt is **uncertain**. It appears in the operator inbox as `task-attention`, whatever
   started it: a conversation turn, an Objective's turn, or a Work Session's. It also appears in
-  `supertag metrics` under recovery. An uncertain Task Attempt is never redelivered; a person
-  decides, or SuperTag records it as failed when it can [settle it alone](#settled-automatically).
+  `supertag metrics` under recovery. A person decides, or SuperTag runs it again or records it
+  as failed when it can [settle it alone](#settled-automatically).
 
 ### Redelivery
 
@@ -214,8 +214,8 @@ below); otherwise only an operator may run it again.
 
 #### Settled automatically
 
-SuperTag records an uncertain Task Attempt as failed on its own, 60 seconds after its lease lapsed,
-when both hold:
+SuperTag settles an uncertain Task Attempt on its own, 60 seconds after its lease lapsed, when both
+hold. A Task Attempt a Control Plane restart interrupted is the common case.
 
 1. Its Worker Host confirmed that execution stopped and reported no cleanup failure. The host's
    late report that the Task Attempt ended counts. The Task Attempts of a removed
@@ -226,10 +226,13 @@ when both hold:
    artifact; no message to another Tag or a Team; and no Work Session, Schedule, question, commit
    review, or note it started.
 
-The decision is recorded and audited as `control-plane`, and the Task's result says that the
-outcome is unknown and that anything the Task Attempt changed outside SuperTag, such as files or
-commands, is not undone. Failing runs nothing again, so it cannot repeat an effect, and the
-Session's next turn runs. Every other uncertain Task Attempt, including one whose host never
+The Task then runs again as a new Task Attempt, keeping its ID, exactly as a
+[redelivery](#redelivery) does, with its backoff and its limit of three Task Attempts. When a
+redelivery would be refused, for example because the Task Attempt could run commands that reach
+the network, SuperTag records it as failed instead: the Task's result says that the outcome is
+unknown, why it did not run again, and that anything the Task Attempt changed outside SuperTag,
+such as files or commands, is not undone, and the Session's next turn runs. The decision is
+recorded and audited as `control-plane`. Every other uncertain Task Attempt, including one whose host never
 confirmed it stopped, waits for a person. Until then its inbox item says why, or when SuperTag will
 settle it.
 
@@ -256,8 +259,9 @@ A Task Attempt that ends, is cancelled, or is resolved frees its host slot. On a
 
 ## Automatic retries
 
-SuperTag runs a Task again on its own in two cases: a [redelivery](#redelivery) after its Worklet
-reclaimed a lost Task Attempt, and a Task Attempt of a removed
+SuperTag runs a Task again on its own in three cases: a [redelivery](#redelivery) after its Worklet
+reclaimed a lost Task Attempt, an uncertain Task Attempt it
+[settles automatically](#settled-automatically), and a Task Attempt of a removed
 [ephemeral host](#ephemeral-hosts) that is safe to repeat. Claude Code retries retryable API errors
 itself, such as overload, server, and connection errors, inside the same request before it produces
 output, and SuperTag records each retry as Task progress. Rate and usage limits end the Task
