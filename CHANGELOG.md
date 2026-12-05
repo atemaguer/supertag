@@ -16,6 +16,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- A running Task Attempt now survives its Worker Host losing contact with the Control Plane for up to 5 minutes, such as when a hosted Control Plane's connections drop: the harness keeps running and the Task Attempt resumes once back in touch, instead of being stopped and marked uncertain after 30 seconds. `partition-grace-seconds` on the control-plane service in `supertag.yaml` changes the grace.
 - `supertag get tasks` and `supertag get objectives` no longer fail or stop silently on large pages. A page holds fewer items when more would not fit in one response, and its `next_cursor` names the next page. Objective pages now carry completion summaries and hold up to 100 Objectives; `--cursor` replaces `--after-id`. `supertag status` counts every open Objective, not only the first 12, and `supertag task events` prints every event, not only the first 32.
 - `supertag describe task` and `supertag task trace` no longer time out against a distant Control Plane: reading a Task runs its database reads together instead of one after another. `task trace` reads up to eight segments at a time and allows large segments more time.
 

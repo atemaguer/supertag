@@ -37,7 +37,7 @@ use supertag_protocol::redaction::{
 use supertag_protocol::{
     MAX_CHECKPOINT_BYTES, MAX_MESSAGE_BYTES, authenticated_request, matches_bearer,
     v2::{
-        AdapterBootstrap, AppendEventRequest, AppliedExecutionLimits, Assignment,
+        AdapterBootstrap, AppendEventRequest, AppliedExecutionLimits, Assignment, AttemptAuthority,
         ConfirmExecutionLimitsResponse, ExecutionLimits, GetAttemptCapabilitiesRequest,
         GetAttemptHistoryRequest, HarnessAttachRequest, HarnessCompleteRequest,
         HarnessCompleteResponse, HarnessKind, HarnessPublishRequest, HarnessPublishTextRequest,
@@ -45,7 +45,7 @@ use supertag_protocol::{
         HarnessTakeLiveInputRequest, HarnessUsageRequest, InspectAttemptRequest, LiveInput,
         ObjectiveSignal, ReportAppliedLimitsRequest, ReportAttemptUsageRequest,
         ReportAttemptUsageResponse, ReportedCostLimit, ResolvedSkill, SessionCheckpoint,
-        TakeInputResponse, TaskEvent, TaskEventKind, TaskState,
+        TakeInputResponse, Task, TaskEvent, TaskEventKind, TaskState,
         harness_server::{Harness, HarnessServer},
     },
     validate_checkpoint_reference,
@@ -1677,12 +1677,50 @@ async fn monitor(
 }
 
 async fn monitor_authority(bridge: &Bridge, valid_until: &mut Instant) -> Result<()> {
-    const POLL: Duration = Duration::from_millis(250);
     const INSPECT_TIMEOUT: Duration = Duration::from_secs(2);
     // The Worklet can still be waiting for the Control Plane after a short local timeout.
     // Give a renewal time to finish before asking the Worklet to send another one.
     const RENEW_TIMEOUT: Duration = Duration::from_secs(15);
     let lease = &bridge.lease;
+    hold_authority(
+        AuthorityCalls {
+            renew: || lease.renew(RENEW_TIMEOUT),
+            inspect: || lease.inspect(INSPECT_TIMEOUT),
+            renewed: |task: &Task| bridge.revoke_tools(&task.revoked_actions),
+            observed: |deadline| bridge.inputs.set_deadline(deadline),
+        },
+        (bridge.task_id(), bridge.assignment.attempt_id.as_str()),
+        valid_until,
+    )
+    .await
+}
+
+/// How [`hold_authority`] reaches the Control Plane and tells the bridge what it learned.
+struct AuthorityCalls<R, I, N, O> {
+    renew: R,
+    inspect: I,
+    /// A renewal returned the Task: apply the actions it revoked.
+    renewed: N,
+    /// The Attempt still holds its lease until this instant.
+    observed: O,
+}
+
+/// Keeps the Attempt `(task_id, attempt_id)`'s authority until the Control Plane ends it or it
+/// lapses at `valid_until`, which each renewal moves. While the Control Plane is out of reach,
+/// renewals and checks fail as retryable and are repeated, and the harness keeps running: the
+/// lease the Control Plane granted includes its partition grace. Returns only an error.
+async fn hold_authority<R, RF, I, IF>(
+    calls: AuthorityCalls<R, I, impl Fn(&Task), impl Fn(Instant)>,
+    (task_id, attempt_id): (&str, &str),
+    valid_until: &mut Instant,
+) -> Result<()>
+where
+    R: Fn() -> RF,
+    RF: std::future::Future<Output = Result<AttemptAuthority, Status>>,
+    I: Fn() -> IF,
+    IF: std::future::Future<Output = Result<Task, Status>>,
+{
+    const POLL: Duration = Duration::from_millis(250);
     let mut poll_at = Instant::now();
     let mut renew_at = renewal_time(*valid_until);
     loop {
@@ -1690,7 +1728,7 @@ async fn monitor_authority(bridge: &Bridge, valid_until: &mut Instant) -> Result
         let sent = Instant::now();
         ensure!(sent < *valid_until, "execution authority expired");
         let observed = if sent >= renew_at {
-            let renewed = time::timeout_at(*valid_until, lease.renew(RENEW_TIMEOUT))
+            let renewed = time::timeout_at(*valid_until, (calls.renew)())
                 .await
                 .context("execution authority expired during renewal")?;
             ensure!(
@@ -1709,7 +1747,7 @@ async fn monitor_authority(bridge: &Bridge, valid_until: &mut Instant) -> Result
                     *valid_until = deadline;
                     renew_at = renewal_time(deadline);
                     let task = authority.task.context("execution authority has no Task")?;
-                    bridge.revoke_tools(&task.revoked_actions);
+                    (calls.renewed)(&task);
                     Ok(task)
                 }
                 Err(error) => {
@@ -1718,20 +1756,19 @@ async fn monitor_authority(bridge: &Bridge, valid_until: &mut Instant) -> Result
                 }
             }
         } else {
-            time::timeout_at(*valid_until, lease.inspect(INSPECT_TIMEOUT))
+            time::timeout_at(*valid_until, (calls.inspect)())
                 .await
                 .context("execution authority expired during inspection")?
         };
         match observed {
             Ok(task) => {
                 ensure!(
-                    task.task_id == bridge.task_id()
-                        && task.attempt_id.as_deref()
-                            == Some(bridge.assignment.attempt_id.as_str())
+                    task.task_id == task_id
+                        && task.attempt_id.as_deref() == Some(attempt_id)
                         && task.state() == TaskState::Running,
                     "Control Plane ended the Task Attempt"
                 );
-                bridge.inputs.set_deadline(*valid_until);
+                (calls.observed)(*valid_until);
             }
             Err(error) if crate::retryable(&error) => {}
             Err(error) => return Err(error.into()),
@@ -1787,6 +1824,128 @@ fn bounded(mut text: String, limit: usize) -> String {
         text.truncate(end);
     }
     text
+}
+
+#[cfg(test)]
+mod partition_tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    const GRANTED: Duration = Duration::from_secs(330);
+
+    fn running() -> Task {
+        Task {
+            task_id: "task".into(),
+            attempt_id: Some("attempt".into()),
+            state: TaskState::Running as i32,
+            ..Task::default()
+        }
+    }
+
+    /// Holds the Attempt's authority for `run` of simulated time while the Control Plane is out
+    /// of reach from 10 seconds to 130 seconds, then answers as `after`. Returns how the hold
+    /// ended, if it did, and how many renewals were answered after the partition.
+    async fn partitioned(
+        after: fn() -> Result<AttemptAuthority, Status>,
+        run: Duration,
+    ) -> (Option<anyhow::Error>, usize) {
+        let start = Instant::now();
+        let out_of_reach = move || {
+            let elapsed = start.elapsed();
+            elapsed >= Duration::from_secs(10) && elapsed < Duration::from_secs(130)
+        };
+        let answered = Arc::new(Mutex::new(0));
+        let counted = answered.clone();
+        let mut valid_until = start + GRANTED;
+        let hold = hold_authority(
+            AuthorityCalls {
+                renew: move || {
+                    let counted = counted.clone();
+                    async move {
+                        if out_of_reach() {
+                            return Err(Status::unavailable("Control Plane unreachable"));
+                        }
+                        if start.elapsed() >= Duration::from_secs(130) {
+                            *counted.lock().unwrap() += 1;
+                            return after();
+                        }
+                        Ok(AttemptAuthority {
+                            task: Some(running()),
+                            valid_for_ms: GRANTED.as_millis() as u64,
+                        })
+                    }
+                },
+                inspect: move || async move {
+                    if out_of_reach() {
+                        Err(Status::unavailable("Control Plane unreachable"))
+                    } else {
+                        Ok(running())
+                    }
+                },
+                renewed: |_: &Task| {},
+                observed: |_| {},
+            },
+            ("task", "attempt"),
+            &mut valid_until,
+        );
+        let ended = tokio::select! {
+            result = hold => Some(result.unwrap_err()),
+            () = time::sleep(run) => None,
+        };
+        let answered = *answered.lock().unwrap();
+        (ended, answered)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_two_minute_partition_keeps_the_attempt_when_its_lease_was_not_taken() {
+        let (ended, renewed) = partitioned(
+            || {
+                Ok(AttemptAuthority {
+                    task: Some(running()),
+                    valid_for_ms: GRANTED.as_millis() as u64,
+                })
+            },
+            Duration::from_secs(600),
+        )
+        .await;
+        assert!(ended.is_none(), "the hold ended: {ended:?}");
+        assert!(renewed > 0, "no renewal was answered after the partition");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_attempt_stops_when_its_lease_went_elsewhere_during_the_partition() {
+        let (ended, _) = partitioned(
+            || Err(Status::permission_denied("the Attempt is not this host's")),
+            Duration::from_secs(600),
+        )
+        .await;
+        let ended = ended.expect("the hold ended");
+        let status = ended
+            .downcast_ref::<Status>()
+            .expect("the Control Plane's answer");
+        assert_eq!(status.code(), tonic::Code::PermissionDenied);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_attempt_stops_when_the_control_plane_settled_it() {
+        let (ended, _) = partitioned(
+            || {
+                Ok(AttemptAuthority {
+                    task: Some(Task {
+                        state: TaskState::Uncertain as i32,
+                        ..running()
+                    }),
+                    valid_for_ms: 0,
+                })
+            },
+            Duration::from_secs(600),
+        )
+        .await;
+        assert!(
+            format!("{:#}", ended.expect("the hold ended")).contains("ended execution authority")
+        );
+    }
 }
 
 #[cfg(test)]
