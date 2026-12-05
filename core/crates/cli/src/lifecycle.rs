@@ -584,6 +584,19 @@ pub async fn up(options: Background) -> Result<()> {
         "Follow the logs with supertag logs -f, list services with supertag ps, and stop with supertag down."
     );
     retire_removed_hosts(&state, config).await;
+    // The healthy services keep running and the supervisor keeps retrying the others, but the
+    // start this command asked for did not fully happen.
+    let failing: Vec<&str> = status
+        .services
+        .iter()
+        .filter(|service| service.kind == HOST && service.failing.is_some())
+        .map(|service| service.name.as_str())
+        .collect();
+    ensure!(
+        failing.is_empty(),
+        "Worklet {} did not become ready; the other services keep running, and SuperTag starts it again with a growing delay",
+        crate::terminal::text(&failing.join(", "))
+    );
     Ok(())
 }
 
@@ -763,10 +776,10 @@ fn summary(state: &Path, status: &SupervisorStatus) {
                 .as_deref()
                 .unwrap_or("unknown Control Plane")
         );
-        // `up` still succeeds: the other services run, and the supervisor retries this one.
+        // The other services run, and the supervisor retries this one.
         if let Some(reason) = &service.failing {
             outln!(
-                "  Not ready yet: {}. SuperTag starts it again with a growing delay; check supertag ps.",
+                "  Not ready: {}. SuperTag starts it again with a growing delay; check supertag ps.",
                 crate::terminal::text(reason)
             );
         }

@@ -346,6 +346,52 @@ fn first_line(child: &mut Child) -> Result<String> {
     Ok(receive.recv_timeout(WAIT)?)
 }
 
+/// A Worklet that does not become ready fails `up`, which names it, while the other Worker Host
+/// keeps running and the supervisor retries the failing one.
+#[test]
+fn up_names_a_worklet_that_did_not_become_ready_and_keeps_the_others_running() -> Result<()> {
+    let machine = Machine::new()?;
+    // The Worklet refuses a Skill catalog that is a symlink when it starts.
+    let skills = machine.home.join("skills");
+    fs::create_dir_all(&skills)?;
+    let linked = machine.home.join("linked-skills");
+    std::os::unix::fs::symlink(&skills, &linked)?;
+    fs::create_dir_all(&machine.state)?;
+    fs::set_permissions(&machine.state, fs::Permissions::from_mode(0o700))?;
+    write_yaml(
+        &machine.state.join("supertag.yaml"),
+        &json!({
+            "services": {
+                "control-plane": {"type": "control-plane", "ports": ["127.0.0.1:0"]},
+                "builder": {"type": "host", "adapter": ADAPTER},
+                "broken": {"type": "host", "adapter": ADAPTER, "skills": linked},
+            },
+        }),
+    )?;
+    let output = machine.run(&["up"])?;
+    let (stdout, stderr) = (
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    ensure!(
+        !output.status.success(),
+        "up succeeded with a broken Worklet: {stdout}{stderr}"
+    );
+    assert!(
+        stderr.contains("Worklet broken did not become ready"),
+        "{stdout}{stderr}"
+    );
+    assert!(!stderr.contains("builder"), "{stderr}");
+    let ps = machine.ps()?;
+    let builder = service(&ps, "builder")?;
+    assert_eq!(builder["state"], "running", "{ps}");
+    assert!(alive(builder["pid"].as_u64().context("builder pid")? as u32));
+    assert_eq!(service(&ps, "broken")?["state"], "failing", "{ps}");
+    let running = pids(&ps);
+    machine.ok(&["down", "--force"])?;
+    wait_gone(&running)
+}
+
 #[test]
 fn configured_services_restart_on_change_render_config_and_refuse_unknown_names() -> Result<()> {
     let machine = Machine::new()?;

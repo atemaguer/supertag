@@ -18,7 +18,7 @@ within the pre-1.0 compatibility policy described in
 
 - `supertag up` onto a newer build waits for running Task Attempts to finish before it restarts the local services, as `supertag update --wait` does; `--force` restarts at once.
 
-- A Worklet that misses its readiness no longer stops `supertag up`'s other Worker Hosts: it retries with a doubling delay, `supertag ps` shows it as `failing` with the reason, and `supertag up` reports it instead of failing.
+- A Worklet that misses its readiness no longer stops `supertag up`'s other Worker Hosts: it retries with a doubling delay, `supertag ps` shows it as `failing` with the reason, and `supertag up` reports it and exits with an error naming it while the other Worker Hosts keep running.
 
 ### Added
 
