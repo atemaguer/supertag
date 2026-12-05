@@ -206,10 +206,12 @@ TypeScript and Python bindings are checked in; [`sdks/`](../../sdks/README.md) s
 ## Upgrade
 
 Update the CLI with `supertag update`. It installs the latest published release the way the
-installer script does, from the same `SHA256SUMS`, archive, and layout:
+installer script does, from the same `SHA256SUMS`, archive, and layout. The latest release is
+the one GitHub marks Latest, read from GitHub's API, so `supertag update` sees a new release as
+soon as it is published:
 
 ```text
-Downloading SuperTag 0.3.28 for darwin-arm64 from https://github.com/atemaguer/supertag/releases/latest/download...
+Downloading SuperTag 0.3.28 for darwin-arm64 from https://github.com/atemaguer/supertag/releases/download/v0.3.28...
 Updated SuperTag: 0.3.7 → 0.3.28 at /Users/you/.local/bin/supertag.
 Restarting the local services on SuperTag 0.3.28.
 ```

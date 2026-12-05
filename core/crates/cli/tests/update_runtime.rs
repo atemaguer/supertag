@@ -94,6 +94,25 @@ fn release_of(directory: &Path, version: &str, broken: bool) -> Result<Vec<(Stri
     Ok(digests)
 }
 
+/// Publish `version` under `download/vVERSION` and name it in `latest.json`, as GitHub's
+/// `releases/latest` API names the latest release.
+fn latest(releases: &Path, version: &str) -> Result<Vec<(String, String)>> {
+    latest_of(releases, version, false)
+}
+
+fn latest_of(releases: &Path, version: &str, broken: bool) -> Result<Vec<(String, String)>> {
+    let digests = release_of(
+        &releases.join(format!("download/v{version}")),
+        version,
+        broken,
+    )?;
+    fs::write(
+        releases.join("latest.json"),
+        serde_json::to_vec(&json!({"tag_name": format!("v{version}"), "draft": false}))?,
+    )?;
+    Ok(digests)
+}
+
 /// Serve `root` over loopback HTTP at `/releases/...`.
 fn serve(root: PathBuf) -> Result<String> {
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
@@ -260,7 +279,10 @@ impl Drop for Machine {
 #[test]
 fn update_installs_the_latest_release_beside_the_running_one() -> Result<()> {
     let machine = Machine::new()?;
-    let digests = release(&machine.releases.join("latest/download"), NEXT)?;
+    let digests = latest(&machine.releases, NEXT)?;
+    // GitHub's `releases/latest/download` cache still serves the previous release minutes after
+    // a new one is marked Latest; update follows the latest release's tag, not that cache.
+    release(&machine.releases.join("latest/download"), CURRENT)?;
 
     let check = machine.ok(&["update", "--check"])?;
     assert!(
@@ -324,7 +346,7 @@ fn update_installs_the_latest_release_beside_the_running_one() -> Result<()> {
 #[test]
 fn update_reports_a_current_install_and_refuses_what_it_cannot_install() -> Result<()> {
     let machine = Machine::new()?;
-    release(&machine.releases.join("latest/download"), CURRENT)?;
+    latest(&machine.releases, CURRENT)?;
     let current = machine.ok(&["update"])?;
     assert!(
         current.contains(&format!("SuperTag {CURRENT} is the latest release.")),
@@ -403,7 +425,7 @@ fn attempts(machine: &Machine) -> Result<u64> {
 #[test]
 fn update_restarts_idle_local_services_and_leaves_busy_ones_running() -> Result<()> {
     let machine = Machine::new()?;
-    release(&machine.releases.join("latest/download"), NEXT)?;
+    latest(&machine.releases, NEXT)?;
     let state = machine.state();
     fs::create_dir_all(&state)?;
     fs::set_permissions(&state, fs::Permissions::from_mode(0o700))?;
@@ -511,7 +533,7 @@ fn idle_services(machine: &Machine) -> Result<PathBuf> {
 #[test]
 fn update_switches_only_to_a_release_that_passes_its_verification() -> Result<()> {
     let machine = Machine::new()?;
-    release(&machine.releases.join("latest/download"), NEXT)?;
+    latest(&machine.releases, NEXT)?;
     let before = machine.linked()?;
     let refused = machine.fails(
         &machine.bin.join("supertag"),
@@ -536,7 +558,7 @@ fn update_switches_only_to_a_release_that_passes_its_verification() -> Result<()
 fn update_goes_back_to_the_previous_release_and_database_when_the_new_one_does_not_start()
 -> Result<()> {
     let machine = Machine::new()?;
-    release_of(&machine.releases.join("latest/download"), NEXT, true)?;
+    latest_of(&machine.releases, NEXT, true)?;
     let state = idle_services(&machine)?;
     let before = machine.linked()?;
     let database = fs::read(state.join("runtime.sqlite3"))?;
