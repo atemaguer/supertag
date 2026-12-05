@@ -219,7 +219,10 @@ pub(crate) async fn for_task(pool: &sqlx::Pool<Any>, task_id: &str) -> Result<Ve
     let mut found = Vec::with_capacity(rows.len());
     for row in &rows {
         let attempt_id: String = row.try_get("attempt_id")?;
-        found.push(trace(row, by_attempt.remove(&attempt_id).unwrap_or_default())?);
+        found.push(trace(
+            row,
+            by_attempt.remove(&attempt_id).unwrap_or_default(),
+        )?);
     }
     Ok(found)
 }
