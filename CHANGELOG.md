@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Changed
+
+- A Task Attempt interrupted before SuperTag heard how it ended, such as by a Control Plane restart, now runs again as a new Task Attempt a minute after its lease lapsed when its Worker Host confirmed it stopped and it recorded no reply, message, delivery, or other effect, instead of being marked failed; it is still marked failed when running it again could repeat something.
+
 ### Fixed
 
 - `supertag up` and `supertag update --wait` now wait for Task Attempts running on a Worker Host on this machine that serves another Control Plane, even while a local Control Plane runs.

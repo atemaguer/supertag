@@ -872,8 +872,9 @@ export type InboxUncertainAttempt = Message<"supertag.runtime.v2.InboxUncertainA
   executionReport?: TaskExecutionReport | undefined;
 
   /**
-   * When SuperTag will record it as failed on its own: its host confirmed it stopped and it
-   * recorded no effect a person must judge. Zero when a person must decide.
+   * When SuperTag will settle it on its own, running it again when that cannot repeat anything:
+   * its host confirmed it stopped and it recorded no effect a person must judge. Zero when a
+   * person must decide.
    *
    * @generated from field: int64 auto_resolve_at_ms = 5;
    */

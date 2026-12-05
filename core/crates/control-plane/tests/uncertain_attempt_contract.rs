@@ -1,8 +1,8 @@
 //! An uncertain Task Attempt of any Task blocks its Session's later turns, so the operator Inbox
 //! shows it, a conversation turn included, with what it blocks and what its host confirmed. Its
-//! owner may decide about it once the host confirmed execution stopped, and SuperTag records it
-//! as failed on its own when the host confirmed it stopped and it recorded no effect. On SQLite
-//! and PostgreSQL.
+//! owner may decide about it once the host confirmed execution stopped, and SuperTag runs it
+//! again on its own when the host confirmed it stopped and it recorded no effect, so a Control
+//! Plane restart mid-Attempt loses no work. On SQLite and PostgreSQL.
 mod support;
 
 use std::sync::{
@@ -63,7 +63,22 @@ async fn enroll_client(store: &Store, name: &str, tags: &[&str]) {
         .unwrap();
 }
 
+/// Opens the Control Plane's store at `url`, on the fixture's clock.
+async fn open(url: &str, clock: &Arc<AtomicI64>) -> Store {
+    let observed = clock.clone();
+    Store::open(url)
+        .await
+        .unwrap()
+        .with_execution_clock(move || observed.load(Ordering::SeqCst))
+}
+
 impl Fixture {
+    /// Restarts the Control Plane: closes its store and opens the database again.
+    async fn restart(&mut self, url: &str) {
+        self.store.close().await;
+        self.store = open(url, &self.clock).await;
+    }
+
     fn at(&self, ms: i64) {
         self.clock.store(BASE + ms, Ordering::SeqCst);
     }
@@ -196,11 +211,7 @@ impl Fixture {
 
 async fn contract(url: &str) {
     let clock = Arc::new(AtomicI64::new(BASE));
-    let observed = clock.clone();
-    let store = Store::open(url)
-        .await
-        .unwrap()
-        .with_execution_clock(move || observed.load(Ordering::SeqCst));
+    let store = open(url, &clock).await;
     sqlx::any::install_default_drivers();
     let pool = AnyPool::connect(url).await.unwrap();
     let host = support::register_host(&store, "laptop").await;
@@ -209,16 +220,18 @@ async fn contract(url: &str) {
     }
     enroll_client(&store, "ada", &["worker", "helper"]).await;
     enroll_client(&store, "mallory", &["worker", "helper"]).await;
-    let f = Fixture {
+    let mut f = Fixture {
         store,
         host,
         clock,
         pool,
     };
 
-    // A conversation turn whose lease lapsed is uncertain; the person's next message waits.
+    // The Control Plane restarts mid-Attempt, so it never hears how the turn ended: once its
+    // lease lapsed it is uncertain, and the person's next message waits.
     let first = f.say_to(ADA, "worker", "Check CI").await;
     let attempt = f.running(&first.task_id).await;
+    f.restart(url).await;
     f.at(LEASE);
     assert_eq!(f.store.sweep_expired_attempts().await.unwrap(), 1);
     assert_eq!(f.state(&first.task_id).await, TaskState::Uncertain);
@@ -265,8 +278,8 @@ async fn contract(url: &str) {
         Err(StoreError::FailedPrecondition(_))
     ));
 
-    // The host's late Finish confirms it stopped. It recorded no effect, so SuperTag records it
-    // as failed once the grace period after the lease passed.
+    // The host's late Finish confirms it stopped. It recorded no effect, so SuperTag runs it
+    // again as a new Attempt once the grace period after the lease passed.
     f.finish_late(&attempt).await;
     let uncertain = f
         .item(OPERATOR, &first.task_id)
@@ -283,16 +296,9 @@ async fn contract(url: &str) {
     assert_eq!(f.state(&first.task_id).await, TaskState::Uncertain);
     f.at(LEASE + GRACE);
     assert_eq!(f.store.sweep_expired_attempts().await.unwrap(), 1);
-    let failed = f.store.get_task(&first.task_id).await.unwrap();
-    assert_eq!(failed.state(), TaskState::Failed);
-    assert!(
-        failed
-            .result
-            .as_deref()
-            .unwrap()
-            .contains("outcome is unknown"),
-        "{failed:?}"
-    );
+    let requeued = f.store.get_task(&first.task_id).await.unwrap();
+    assert_eq!(requeued.state(), TaskState::Queued, "{requeued:?}");
+    assert!(requeued.result.is_none(), "{requeued:?}");
     let resolution = f
         .store
         .get_attempt_resolution(&f.host, &attempt)
@@ -300,7 +306,7 @@ async fn contract(url: &str) {
         .unwrap()
         .unwrap();
     assert!(resolution.automatic, "{resolution:?}");
-    assert_eq!(resolution.decision(), AttemptDecision::Failed);
+    assert_eq!(resolution.decision(), AttemptDecision::Retry);
     let audited =
         sqlx::query("SELECT actor, action FROM supertag_v2_audit_entries WHERE target=$1")
             .bind(format!("Task/{}", first.task_id))
@@ -316,7 +322,27 @@ async fn contract(url: &str) {
             .await,
         Err(StoreError::Conflict(_))
     ));
-    // The queue moves on.
+    // After the redelivery backoff the same Task runs again, as a new Attempt, and completes;
+    // then the queue moves on.
+    f.at(LEASE + GRACE + 5_000);
+    let again = f.running(&first.task_id).await;
+    assert_ne!(again.attempt_id, attempt.attempt_id);
+    let done = f
+        .store
+        .finish_task(
+            &f.host,
+            &FinishTaskRequest {
+                task_id: again.task_id.clone(),
+                attempt_id: again.attempt_id.clone(),
+                lease_token: again.lease_token.clone(),
+                succeeded: true,
+                result: "CI is green.".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(done.state(), TaskState::Succeeded, "{done:?}");
     let claimed = f.claim().await.unwrap();
     assert_eq!(claimed.task.unwrap().task_id, next.task_id);
     f.store.cancel_task(&next.task_id).await.unwrap();
@@ -337,6 +363,7 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
+    f.restart(url).await;
     f.at(at + LEASE);
     f.store.sweep_expired_attempts().await.unwrap();
     let after = f.say_to(ADA, "helper", "Thanks").await;
