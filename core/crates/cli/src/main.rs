@@ -2936,9 +2936,21 @@ mod tests {
                 .starts_with(&format!("could not listen on {named}: ")),
             "{taken}"
         );
-        held.remove(0);
-        let again = super::listen_on_lasting(named).await.unwrap();
-        assert_eq!(again.local_addr().unwrap(), named);
+        // A released port is free to anyone, and tests running beside this one take lasting
+        // ports too, so one of them may claim it first: release each in turn until one is
+        // listened on again as named.
+        let mut last = None;
+        while !held.is_empty() {
+            let named = held.remove(0).local_addr().unwrap();
+            match super::listen_on_lasting(named).await {
+                Ok(again) => {
+                    assert_eq!(again.local_addr().unwrap(), named);
+                    return;
+                }
+                Err(error) => last = Some(error),
+            }
+        }
+        panic!("no released port was listened on again: {last:?}");
     }
 
     #[test]
