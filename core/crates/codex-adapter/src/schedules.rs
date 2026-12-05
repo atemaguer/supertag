@@ -1,8 +1,6 @@
 //! `schedule` and `cancel_schedule` as Codex tools: a root turn asks to be woken later in its
 //! own Session, once or on a recurrence. A Schedule takes effect only when the turn succeeds.
-use std::time::Duration;
-
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use supertag_protocol::{
@@ -12,7 +10,7 @@ use supertag_protocol::{
         Schedule, harness_schedules_client::HarnessSchedulesClient,
     },
 };
-use tonic::{Code, Response, Status, transport::Channel};
+use tonic::{Response, Status, transport::Channel};
 
 use crate::coordination::response;
 
@@ -175,35 +173,12 @@ pub(crate) struct Client {
 }
 
 /// A refusal carries the Control Plane's reason; other failures fail the call.
+/// Sends the identical request within the tool call's budget; see
+/// [`crate::coordination::confirm`].
 async fn confirm<T>(
-    mut call: impl AsyncFnMut() -> Result<Response<T>, Status>,
-) -> Result<std::result::Result<T, String>> {
-    for retry in 0..3 {
-        match call().await {
-            Ok(response) => return Ok(Ok(response.into_inner())),
-            Err(status)
-                if retry < 2
-                    && matches!(status.code(), Code::Unavailable | Code::DeadlineExceeded) =>
-            {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            Err(status)
-                if matches!(
-                    status.code(),
-                    Code::PermissionDenied
-                        | Code::Unauthenticated
-                        | Code::FailedPrecondition
-                        | Code::AlreadyExists
-                        | Code::InvalidArgument
-                        | Code::NotFound
-                ) =>
-            {
-                return Ok(Err(status.message().to_owned()));
-            }
-            Err(_) => break,
-        }
-    }
-    bail!("could not confirm the Schedule")
+    call: impl AsyncFnMut() -> Result<Response<T>, Status>,
+) -> Result<std::result::Result<T, crate::coordination::Failure>> {
+    Ok(crate::coordination::confirm(crate::coordination::CALL_BUDGET, call).await)
 }
 
 impl Client {
@@ -250,10 +225,27 @@ impl Client {
         };
         Ok(match result {
             Ok(text) => response(crate::auth::redact(text, secrets), true),
-            Err(reason) => response(
-                crate::auth::redact(format!("Refused: {reason}"), secrets),
-                false,
-            ),
+            Err(failure) => {
+                let (tool, unknown) = match call {
+                    Call::Create(_) => (
+                        "schedule",
+                        crate::coordination::retry_same(
+                            "schedule",
+                            "scheduled the turn",
+                            "note, at, every and timeZone",
+                        ),
+                    ),
+                    Call::Cancel(_) => (
+                        "cancel_schedule",
+                        crate::coordination::retry_same(
+                            "cancel_schedule",
+                            "cancelled the Schedule",
+                            "scheduleId",
+                        ),
+                    ),
+                };
+                crate::coordination::failed(tool, failure, &unknown, secrets)
+            }
         })
     }
 }

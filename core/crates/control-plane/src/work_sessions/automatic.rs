@@ -1,4 +1,5 @@
-//! An approval resumes the exact child under its original starter's pool.
+//! An approval resumes the exact child under its original starter's pool, while the grants the
+//! decision was made under still hold.
 use super::*;
 use crate::store::{current_work_policy_in, next_order, task_in};
 
@@ -37,7 +38,7 @@ pub(crate) async fn continue_in(
     ))
     .await;
     match current {
-        Ok(current) if continuation::require_unchanged_authority(source, &current).is_ok() => {}
+        Ok(current) if continuation::same_grants(source, &current) => {}
         Ok(_)
         | Err(
             StoreError::PermissionDenied

@@ -31,7 +31,7 @@ dies.
 | Delivered git branches and pull requests | Yes, in the git remote |
 | The Control Plane's catalog, Tasks, and results | Yes, in its database: PostgreSQL, or a local SQLite file that commits durably through a write-ahead log (`-wal` and `-shm` files beside it, owner-only like the database) |
 | Session checkpoints, which let a later Task resume the harness session | Yes, on the Worker Host that wrote them, until dropped; see [Session checkpoints](../reference/control-plane.md#session-checkpoints) |
-| Traces of Claude Code and Codex turns: the reasoning and tool calls behind each result | Yes: in the Control Plane's database by default, or on the Volume or Worker Hosts the organization chose, per that store's durability; see [Turn traces](../reference/control-plane.md#turn-traces) |
+| Traces of turns: the reasoning and tool calls behind each result | Yes: in the Control Plane's database by default, or on the Volume or Worker Hosts the organization chose, per that store's durability; see [Turn traces](../reference/control-plane.md#turn-traces) |
 | A harness's own memory, such as Claude Code's auto-memory | Only on a Tag's Volume, per the Volume's durability; otherwise on the Worker Host that ran the turn, while its disk lasts; see [Memory](../reference/coordination.md#memory) |
 
 ## Compared with Docker

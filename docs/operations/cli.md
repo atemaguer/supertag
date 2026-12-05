@@ -306,7 +306,10 @@ supertag watch objective flaky-tests
 ```
 
 `get task` without an ID lists the Tasks you may see, newest first, 20 at a time; `--tag` and `--session`
-narrow it, and `--cursor` with the `next_cursor` it returns reads the next page.
+narrow it, and `--cursor` with the `next_cursor` it returns reads the next page. A page holds
+fewer than `--limit` Tasks when more would not fit in one response, and still names the next
+page. Each Task carries `accepted_at_ms`, `claimed_at_ms`, `started_at_ms`, and `finished_at_ms`;
+`get task ID` adds each Task Attempt under `attempts`, with its times and `reported_cost`.
 
 `watch` streams change notices and reconnects from its last resume token. `watch objective ID`
 follows one Objective as a timeline until it closes. `supertag metrics` prints counts of Tasks,

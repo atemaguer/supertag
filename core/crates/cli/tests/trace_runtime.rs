@@ -2,7 +2,9 @@
 //! leaves its harness's records and the normalized trace in the Attempt's trace directory; the
 //! Worker ships them while the turn runs and when it ends, with credentials hidden and long
 //! texts cut; and an operator prints them with `supertag task trace`. A turn keeps its trace
-//! when its checkpoint is too big to keep, and its harness's records when its adapter dies.
+//! when its checkpoint is too big to keep, and its harness's records when its adapter dies. A
+//! later turn of the same Tag reads an earlier turn's trace by step range, as `read_trace` does,
+//! from the Worker Host it runs on.
 #![cfg(feature = "test-fixtures")]
 
 #[path = "../../../test-support/prerequisites.rs"]
@@ -243,6 +245,93 @@ async fn assert_trace(deployment: &Deployment, task: &Task, extra: &[&str]) -> R
     Ok(())
 }
 
+/// What a later turn of the Tag on the Worker Host in `state` gets from `read_trace` for
+/// `asked` (`TASK [AFTER [LIMIT]]`), with what `read_turn` said of the turn's trace.
+async fn read_trace(deployment: &mut Deployment, state: &Path, asked: &str) -> Result<Value> {
+    let reading = deployment
+        .turn(state, &format!("read trace {asked}"))
+        .await?;
+    ensure!(
+        reading.state() == TaskState::Succeeded,
+        "{:?}",
+        reading.result
+    );
+    Ok(serde_json::from_str(reading.result())?)
+}
+
+/// A Tag reads the fixture adapter's turn back by step range: the same steps an operator
+/// prints, bounded.
+async fn assert_read_trace(deployment: &mut Deployment, state: &Path, task: &Task) -> Result<()> {
+    let page = read_trace(deployment, state, &task.task_id).await?;
+    // `read_turn` says the turn has a trace and how many steps.
+    assert_eq!(
+        page["turn"],
+        json!({"attemptId": task.attempt_id(), "normalized": true, "stepCount": 2})
+    );
+    let read = &page["read"];
+    assert_eq!(
+        (
+            &read["attemptId"],
+            &read["harness"],
+            &read["format"],
+            &read["stepCount"]
+        ),
+        (
+            &json!(task.attempt_id()),
+            &json!(""),
+            &json!("ATIF-v1.8"),
+            &json!(2)
+        ),
+        "{read}"
+    );
+    assert_eq!(
+        (&read["nextAfter"], &read["unreadable"]),
+        (&Value::Null, &json!(""))
+    );
+    let steps = read["steps"].as_array().context("steps")?;
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0]["message"], task.prompt);
+    assert_eq!(
+        steps[1]["tool_calls"][0]["arguments"]["command"],
+        "git clone https://[REDACTED]@example.test/notes.git"
+    );
+    // Among other steps a tool's output is cut to 2,000 characters, and the response says how
+    // to read more of it.
+    // The fixture adapter reports a long text as its length and its two ends.
+    let output = &steps[1]["observation"]["results"][0]["content"];
+    assert_eq!(output["start"], "token [REDACTED]\nxxxxxxxxxxxxxxxxxxxxxxx");
+    assert!(
+        output["end"].as_str().is_some_and(
+            |end| end.contains("x\n[truncated: 2000 of 26") && end.ends_with(" characters]")
+        ) && output["chars"].as_u64().is_some_and(|chars| chars < 2_100),
+        "{output}"
+    );
+    assert_eq!(
+        read["cuts"],
+        json!(["Step 2: tool output cut; read more of it with after 1 and limit 1."])
+    );
+    // Read alone, the step keeps 64,000 characters of it. A range is the steps after a number.
+    let alone = read_trace(deployment, state, &format!("{} 1 1", task.task_id)).await?;
+    let steps = alone["read"]["steps"].as_array().context("one step")?;
+    assert_eq!((steps.len(), &steps[0]["step_id"]), (1, &json!(2)));
+    let output = &steps[0]["observation"]["results"][0]["content"];
+    assert!(
+        output["end"]
+            .as_str()
+            .is_some_and(|end| end.contains("x\n[truncated: 64000 of 26"))
+            && output["chars"].as_u64().is_some_and(|chars| chars > 64_000),
+        "{output}"
+    );
+    assert_eq!(
+        alone["read"]["cuts"],
+        json!(["Step 2: tool output cut; read_trace returns no more of it."])
+    );
+    let first = read_trace(deployment, state, &format!("{} 0 1", task.task_id)).await?;
+    assert_eq!(first["read"]["nextAfter"], 1);
+    assert_eq!(first["read"]["steps"][0]["step_id"], 1);
+    Ok(())
+}
+
 database_tests! {
     #[tokio::test]
     a_turn_keeps_its_trace_whatever_became_of_its_checkpoint_or_its_adapter;
@@ -294,6 +383,14 @@ async fn a_turn_keeps_its_trace_whatever_became_of_its_checkpoint_or_its_adapter
     assert!(!described.to_string().contains("example.test"));
     // The trace directory is the Worker's scratch: nothing of it is left on the host.
     assert!(!host.join("traces").join(slow.attempt_id()).exists());
+    // A later turn of the Tag reads it by step range, from the database store.
+    assert_read_trace(&mut deployment, &host, &slow).await?;
+    // A turn that is not the Tag's to see, as one that does not exist, has no trace to read.
+    let unknown = read_trace(&mut deployment, &host, "no-such-task").await?;
+    assert_eq!(
+        (&unknown["turn"], &unknown["read"]["refused"]),
+        (&Value::Null, &json!("Turn not found or not visible"))
+    );
 
     // A turn whose checkpoint is too big to keep still stores its trace.
     let oversized = deployment.turn(&host, "draft the oversized notes").await?;
@@ -334,7 +431,21 @@ async fn a_turn_keeps_its_trace_whatever_became_of_its_checkpoint_or_its_adapter
         "{}",
         &raw[..80]
     );
-    // Each Attempt has its own trace: four turns, four traces, none replaced.
+    // A Tag is told the trace has no normalized form: the harness's own records are not parsed
+    // for it.
+    let unparsed = read_trace(&mut deployment, &host, &crashed.task_id).await?;
+    assert_eq!(
+        unparsed["turn"],
+        json!({"attemptId": crashed.attempt_id(), "normalized": false, "stepCount": 0})
+    );
+    assert_eq!(unparsed["read"]["steps"], json!([]));
+    assert!(
+        unparsed["read"]["unreadable"]
+            .as_str()
+            .is_some_and(|why| why.contains("has no normalized form")),
+        "{unparsed}"
+    );
+    // Each Attempt has its own trace: none is replaced by a later turn's.
     for task in [&slow, &oversized, &next] {
         let listed = deployment
             .printed(&["describe", "task", &task.task_id, "--output", "json"])
@@ -389,6 +500,20 @@ async fn traces_kept_on_the_worker_host_are_read_where_the_host_is() -> Result<(
         &["--host-storage", storage.to_str().context("storage path")?],
     )
     .await?;
+    // A later turn of the Tag on the holder host reads it; on another Worker Host it is told
+    // which host holds the trace, and that it cannot be read from there.
+    assert_read_trace(&mut deployment, &host, &task).await?;
+    let other = directory.path().join("other-host");
+    let away = read_trace(&mut deployment, &other, &task.task_id).await?;
+    assert_eq!(away["turn"]["stepCount"], 2);
+    assert_eq!(away["read"]["steps"], json!([]));
+    assert_eq!(
+        away["read"]["unreadable"],
+        format!(
+            "Worker Host {} holds this trace in its artifact storage, and this turn runs on another Worker Host, so it cannot be read from here.",
+            trace.holder_host_id
+        )
+    );
     // Elsewhere, the command says which host holds it.
     let elsewhere = deployment.cli(&["task", "trace", &task.task_id]).await?;
     let stderr = String::from_utf8_lossy(&elsewhere.stderr);

@@ -47,13 +47,16 @@ to you.
 
 A Tag that needs a decision asks and ends its turn. `supertag get inbox-item` lists its
 question; answer it with `supertag question answer TASK_ID TEXT`. The answer becomes the owner's next
-turn. You can also reply in the Objective's home thread.
+turn. You can also reply in the Objective's home thread. The question stays open until you answer it,
+the owner asks a new one in its place, the owner reports the Objective's status, or the Objective
+closes. Your other messages, work Session reports, and pausing don't close it.
 
 A Tag with a **Sponsor**, the User accountable for it, can also ask that person from its inbox
 Session or a conversation with someone else. A personal Tag's Sponsor is its owner; an operator
 names one for any other Tag with `supertag tag put TAG --sponsor USER`. The question appears in
 the Sponsor's inbox with no Objective ID. The Sponsor or an operator can answer with the same
-command. A newer Task in that Session closes an unanswered question.
+command. The question stays open until it is answered or the Tag asks a new one in that
+Session; the Session's other turns don't close it.
 
 Make any resource change before answering. For example, if the repair needs more budget, run
 `supertag objective set-limits service-operations --budget-minor 1500`, then answer “Raised the

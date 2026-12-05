@@ -9,10 +9,36 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- Tags can read the full trace of an earlier turn with the new `read_trace` tool: its reasoning, tool calls and their output, by step range, under the same rules as `read_turn`. `read_turn` says when a turn has a trace. OpenCode and Cursor turns now keep traces too, and the Claude Code and Codex traces hold more (Codex calls made inside `exec`, Claude Code API errors and subagent links). The protocol is 8.8.
+- Tasks, Task Attempts, events, and Objectives show when they happened. `supertag get task` shows when each Task was accepted, claimed, started, and finished. `supertag describe task` also shows each Task Attempt's times and reported cost (`unknown` when none was reported). `supertag task events` shows when each event was recorded. `supertag get objective` shows when each Objective was created, last updated, and closed.
+
+### Fixed
+
+- `supertag get tasks` and `supertag get objectives` no longer fail or stop silently on large pages. A page holds fewer items when more would not fit in one response, and its `next_cursor` names the next page. Objective pages now carry completion summaries and hold up to 100 Objectives; `--cursor` replaces `--after-id`. `supertag status` counts every open Objective, not only the first 12, and `supertag task events` prints every event, not only the first 32.
+- `supertag describe task` and `supertag task trace` no longer time out against a distant Control Plane: reading a Task runs its database reads together instead of one after another. `task trace` reads up to eight segments at a time and allows large segments more time.
+
 ### Changed
 
 - The terminal UI names the services `supertag up` will start, such as the Control Plane, Gateway and each Worker Host, when it starts this machine's stopped services or tries again after they did not start.
+- A coordination tool the Control Plane refuses, such as `start_session` or an answer sent to an Objective, now returns the Control Plane's reason (`start_session was refused: ...`) instead of "could not be confirmed". A call that gets no answer stops after about 12 seconds and says its outcome is unknown, and calling it again with the same arguments in the same turn returns the first call's result, such as the work Session it started, instead of starting a second one. Codex Tags' coordination tools do the same; before, a Codex turn failed outright when a coordination call got no answer.
+- In a local Workspace, the checkout of an Objective's conversation can read `origin/BRANCH`, the branch its Workspace follows, as it is now, and `origin/supertag/session/HASH` for each of its work Sessions' latest delivery, so the owner can `git diff` what it integrates. Other turns outside work Sessions get `origin/BRANCH` too.
+- `continue_session` now works after the Workspace's branch moved or the Tag's Role or instructions changed: the next turn runs under the continuing turn's current permissions, as a new Work Session would. Only the Work Session's harness and Workspace stay fixed, and a continued Work Session keeps working on the base its delivery was made on. An approval still resumes only while the permissions it was decided under hold, compared on grants alone.
+- A Work Session's report now carries up to 16,000 characters of its result with an explicit `[truncated: N more characters]` marker, why its Worker Host failed it, its delivered commit, branch, and changed-file count, and how its landing stands.
+- A report or Objective landing notice whose turn failed, such as at a usage limit, is no longer lost: the next turn of the same Session carries it until a turn that carried it succeeds.
+- Closing a Work Session to land it is now a standing decision: after a conflict or failed check, the follow-up's fix merges again by itself without a report turn or a second close, and the Objective's owner hears once, when it lands or waits for a person. Discarding cancels a queued or running follow-up and records the discard time; `supertag up` no longer merges a discarded Work Session's follow-up.
+- Closing a Work Session, or its Objective, now cancels its queued Tasks, and a landing after its Objective closed starts no follow-up that could never run.
+- Listing Work Sessions with a parent Tag and no parent Session shows the Tag's open Work Sessions, the same ones `open_work_sessions` counts, and the limit refusal lists every one it counts. `read_objective` shows each Work Session's close and landing.
+
 - A Task Attempt interrupted before SuperTag heard how it ended, such as by a Control Plane restart, now runs again as a new Task Attempt a minute after its lease lapsed when its Worker Host confirmed it stopped and it recorded no reply, message, delivery, or other effect, instead of being marked failed; it is still marked failed when running it again could repeat something.
+- Every turn of an Objective's conversation now has the same coordination tools, whatever delivered it: a landing or other notice, a resume, an idle wake, an answer, or a work Session's report can call `ask`, `ask_tag` and `report_objective`, start, continue and close work Sessions, and schedule. Before, a notice turn could neither ask nor report the Objective's status, so the turn that learned the last change landed could not complete the Objective.
+- An Objective's question now stays open until it is answered, replaced by the owner's next `ask`, superseded by `report_objective`, or the Objective closes. Before, any later turn of its conversation, such as a message, a work Session's report or a resume after a pause, silently closed it. Every later turn's context repeats the open question. An approval request of an Objective's conversation likewise waits until it is decided or the Objective closes. While a question or approval request waits, a later owner turn that ends with nothing running gets no idle wake. A question to a Tag's Sponsor likewise stays open until it is answered or the Tag's next question in that Session replaces it.
+
+### Fixed
+
+- A work Session's commit that SuperTag makes is titled after the work Session, with the Task's result as its body, instead of after the result's first sentence, such as "I stopped where you asked.".
+- A Task Attempt removes the harness adapter directories a killed Worker left in its slot, such as `adapter-attempt-XXXXXX` with a database a Task started.
 
 ## [0.3.29] - 2026-12-05
 

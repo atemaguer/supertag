@@ -71,3 +71,14 @@ export {
   skillFrontmatter,
 } from "./skills.js";
 export { startTaskMcpHttp, type TaskMcpHttpServer } from "./task-mcp-http.js";
+export {
+  ATIF_SCHEMA_VERSION,
+  appendRawRecords,
+  TRACE_DIRECTORY,
+  type TraceAttempt,
+  type TraceResult,
+  type TraceStep,
+  type TraceToolCall,
+  type Trajectory,
+  writeTrace,
+} from "./trace.js";

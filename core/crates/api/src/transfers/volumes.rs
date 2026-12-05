@@ -140,6 +140,36 @@ impl ApiTransfers {
         }
     }
 
+    /// Signs the read of a trace object an S3 Volume holds: a presigned GET of exactly that
+    /// object, whose bytes the reader checks. Any other store's object is left as it is.
+    pub(crate) async fn sign_trace_object(
+        &self,
+        found: &mut StoredTraceObject,
+    ) -> Result<(), Status> {
+        if let (Some(volume), Some(object)) = (&found.volume, &found.object)
+            && let Some(signer) = self
+                .signers
+                .signer(&volume.volume_id, &volume.source)
+                .await?
+        {
+            let blob = BlobReference {
+                sha256: object.sha256.clone(),
+                byte_length: object.byte_length,
+            };
+            found.presigned = Some(
+                signer
+                    .presign_get(&found.key, &blob, PRESIGNED_LIFETIME)
+                    .map_err(|_| {
+                        Status::failed_precondition(format!(
+                            "Volume {}: the object could not be signed",
+                            volume.volume_id
+                        ))
+                    })?,
+            );
+        }
+        Ok(())
+    }
+
     pub fn with_volume_signers(mut self, signers: VolumeSigners) -> Self {
         self.signers = signers;
         self
@@ -333,28 +363,7 @@ impl artifact_volumes_server::ArtifactVolumes for ApiTransfers {
             })
             .await?
             .into_inner();
-        // An S3 Volume's segment is read with a presigned GET; the reader checks its bytes.
-        if let (Some(volume), Some(object)) = (&found.volume, &found.object)
-            && let Some(signer) = self
-                .signers
-                .signer(&volume.volume_id, &volume.source)
-                .await?
-        {
-            let blob = BlobReference {
-                sha256: object.sha256.clone(),
-                byte_length: object.byte_length,
-            };
-            found.presigned = Some(
-                signer
-                    .presign_get(&found.key, &blob, PRESIGNED_LIFETIME)
-                    .map_err(|_| {
-                        Status::failed_precondition(format!(
-                            "Volume {}: the object could not be signed",
-                            volume.volume_id
-                        ))
-                    })?,
-            );
-        }
+        self.sign_trace_object(&mut found).await?;
         Ok(Response::new(found))
     }
     async fn delete_trace(

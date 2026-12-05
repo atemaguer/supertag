@@ -1,9 +1,10 @@
 //! Task Attempt traces for operators: what `describe task` shows of each, and `task trace`,
 //! which prints one. A trace is read through the trace store (`supertag_worker_host::traces`),
 //! so the command is the same wherever the organization keeps traces.
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, bail};
+use futures_util::StreamExt;
 use serde_json::{Value, json};
 use supertag_protocol::{
     MAX_MESSAGE_BYTES,
@@ -63,8 +64,11 @@ impl OperatorCatalog {
             .max_encoding_message_size(MAX_MESSAGE_BYTES)
     }
 
-    fn signed<T>(&self, message: T) -> Result<tonic::Request<T>, Status> {
-        request(message, &self.token).map_err(|_| Status::internal("invalid operator request"))
+    fn signed<T>(&self, message: T, bytes: u64) -> Result<tonic::Request<T>, Status> {
+        let mut signed = request(message, &self.token)
+            .map_err(|_| Status::internal("invalid operator request"))?;
+        signed.set_timeout(deadline(bytes));
+        Ok(signed)
     }
 }
 
@@ -87,12 +91,19 @@ impl Catalog for OperatorCatalog {
     async fn find(&self, object: &TraceObject, part: u32) -> Result<StoredTraceObject, Status> {
         Ok(self
             .client()
-            .get_trace_object(self.signed(GetTraceObjectRequest {
-                attempt_id: self.trace.attempt_id.clone(),
-                name: object.name.clone(),
-                segment: object.segment,
-                part,
-            })?)
+            .get_trace_object(
+                self.signed(
+                    GetTraceObjectRequest {
+                        attempt_id: self.trace.attempt_id.clone(),
+                        name: object.name.clone(),
+                        segment: object.segment,
+                        part,
+                    },
+                    object
+                        .byte_length
+                        .min(supertag_protocol::traces::MAX_SEGMENT_BYTES as u64),
+                )?,
+            )
             .await?
             .into_inner())
     }
@@ -104,13 +115,26 @@ impl Catalog for OperatorCatalog {
     async fn forget(&self) -> Result<DeleteTraceResponse, Status> {
         Ok(self
             .client()
-            .delete_trace(self.signed(DeleteTraceRequest {
-                attempt_id: self.trace.attempt_id.clone(),
-            })?)
+            .delete_trace(self.signed(
+                DeleteTraceRequest {
+                    attempt_id: self.trace.attempt_id.clone(),
+                },
+                0,
+            )?)
             .await?
             .into_inner())
     }
 }
+
+/// How long one trace call may take: ten seconds, and one more for each 64 KiB it carries, so a
+/// large segment over a slow link is not cut off the way a small call's deadline would cut it.
+fn deadline(bytes: u64) -> Duration {
+    Duration::from_secs(10 + bytes / (64 * 1024))
+}
+
+/// How many segments `task trace` reads at once. Each is a call, so on a distant Control Plane
+/// a trace of many segments takes their round trips divided by this.
+const CONCURRENT_SEGMENTS: usize = 8;
 
 /// The store that holds `trace`, for an operator on this machine. `host_storage` is the artifact
 /// storage of a Worker Host here; without it, the local services' host of the holder's name is
@@ -179,13 +203,21 @@ pub(crate) async fn print(
         );
     }
     let store = open(channel, &token, trace.clone(), host_storage)?;
-    for object in store
+    let objects: Vec<TraceObject> = store
         .list()
         .await?
-        .iter()
+        .into_iter()
         .filter(|object| (object.name == NORMALIZED) != raw)
-    {
-        let bytes = store.get(object).await?.with_context(|| {
+        .collect();
+    // Read ahead, print in order.
+    let mut segments = futures_util::stream::iter(objects.iter())
+        .map(|object| {
+            let store = &store;
+            async move { (object, store.get(object).await) }
+        })
+        .buffered(CONCURRENT_SEGMENTS);
+    while let Some((object, bytes)) = segments.next().await {
+        let bytes = bytes?.with_context(|| {
             format!(
                 "segment {} of {} is missing from the trace store ({})",
                 object.segment,
@@ -204,6 +236,12 @@ pub(crate) async fn print(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_larger_segment_gets_a_longer_deadline() {
+        assert_eq!(deadline(0), Duration::from_secs(10));
+        assert_eq!(deadline(768 * 1024), Duration::from_secs(22));
+    }
 
     #[test]
     fn describe_task_shows_where_a_trace_is_kept_and_how_much_never_its_content() {

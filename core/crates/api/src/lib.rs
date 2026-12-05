@@ -230,7 +230,7 @@ impl Api {
             self.work_sessions_service(),
             self.attempt_work_sessions_service(),
             self.attempt_mailbox_service(),
-            self.attempt_tag_sessions_service(),
+            transfers.attempt_tag_sessions_service(),
             self.schedules_service(),
             self.attempt_schedules_service(),
             self.memories_service(),

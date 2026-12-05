@@ -32,9 +32,9 @@ pub(crate) const MAX_REASON_CHARS: usize = 160;
 
 impl Store {
     /// The Task execution report of a Task's current Attempt, which `GetTask` adds to the Task,
-    /// as `principal` may read it. The host's failure detail can name paths and native output,
-    /// so only an operator reads it; a client, like a surface reply or a conversation, gets the
-    /// Task's fixed result alone.
+    /// as `principal` may read it. The host's failure detail can name
+    /// paths and native output, so only an operator reads it; a client, like a surface reply or
+    /// a conversation, gets the Task's fixed result alone. Its reads run together on the pool.
     pub async fn task_execution_report(
         &self,
         task: &Task,
@@ -46,15 +46,22 @@ impl Store {
             .fetch_optional(&self.pool)
             .await?
             .ok_or_else(|| StoreError::NotFound("Task was not found".into()))?;
-        let mut connection = self.pool.acquire().await?;
-        report_in(
-            &mut connection,
-            &row,
-            task,
-            self.execution_now_ms(),
-            principal,
-        )
-        .await
+        self.task_row_execution_report(&row, task, principal).await
+    }
+
+    /// [`Self::task_execution_report`] from the Task's row already read.
+    pub(crate) async fn task_row_execution_report(
+        &self,
+        row: &AnyRow,
+        task: &Task,
+        principal: &str,
+    ) -> Result<TaskExecutionReport> {
+        let mut report =
+            report_for(Reader::Pool(&self.pool), row, task, self.execution_now_ms()).await?;
+        if !principal.starts_with("operator:") {
+            report.failure_detail.clear();
+        }
+        Ok(report)
     }
 
     /// Records why the host could not confirm the current Attempt's cleanup. The host redacts
@@ -159,16 +166,30 @@ pub(crate) async fn report_in(
     now: i64,
     principal: &str,
 ) -> Result<TaskExecutionReport> {
-    let mut report = report_for(connection, row, task, now).await?;
+    let mut report = report_for(Reader::Connection(connection), row, task, now).await?;
     if !principal.starts_with("operator:") {
         report.failure_detail.clear();
     }
     Ok(report)
 }
 
+/// Where a report reads: one connection, such as a transaction's, or the pool, which runs the
+/// reads together.
+enum Reader<'a> {
+    Connection(&'a mut AnyConnection),
+    Pool(&'a sqlx::Pool<sqlx::Any>),
+}
+
+const RESOLVED_BY: &str =
+    "SELECT operator_principal FROM supertag_v2_attempt_resolutions WHERE attempt_id=$1";
+const LATEST_TOKENS: &str =
+    "SELECT * FROM supertag_v2_native_usage WHERE attempt_id=$1 ORDER BY sequence DESC LIMIT 1";
+const COST: &str =
+    "SELECT amount_minor, currency FROM supertag_v2_attempt_usage WHERE attempt_id=$1";
+
 /// The report for a Task row read by `GetTask`.
 async fn report_for(
-    connection: &mut AnyConnection,
+    reader: Reader<'_>,
     row: &AnyRow,
     task: &Task,
     now: i64,
@@ -213,23 +234,36 @@ async fn report_for(
     } else {
         AttemptCleanup::Unknown
     };
-    let resolved_by_operator: Option<String> = sqlx::query_scalar(
-        "SELECT operator_principal FROM supertag_v2_attempt_resolutions WHERE attempt_id=$1",
-    )
-    .bind(attempt_id)
-    .fetch_optional(&mut *connection)
-    .await?;
+    let (resolved_by_operator, tokens, cost): (Option<String>, _, _) = match reader {
+        Reader::Connection(connection) => (
+            sqlx::query_scalar(RESOLVED_BY)
+                .bind(attempt_id)
+                .fetch_optional(&mut *connection)
+                .await?,
+            sqlx::query(LATEST_TOKENS)
+                .bind(attempt_id)
+                .fetch_optional(&mut *connection)
+                .await?,
+            sqlx::query(COST)
+                .bind(attempt_id)
+                .fetch_optional(&mut *connection)
+                .await?,
+        ),
+        Reader::Pool(pool) => tokio::try_join!(
+            sqlx::query_scalar(RESOLVED_BY)
+                .bind(attempt_id)
+                .fetch_optional(pool),
+            sqlx::query(LATEST_TOKENS)
+                .bind(attempt_id)
+                .fetch_optional(pool),
+            sqlx::query(COST).bind(attempt_id).fetch_optional(pool),
+        )?,
+    };
     let observed = Observed {
-        tokens: sqlx::query("SELECT * FROM supertag_v2_native_usage WHERE attempt_id=$1 ORDER BY sequence DESC LIMIT 1")
-            .bind(attempt_id)
-            .fetch_optional(&mut *connection)
-            .await?
+        tokens: tokens
             .map(|row| usage_row(&row).and_then(|usage| effective_total(&usage)))
             .transpose()?,
-        cost: sqlx::query("SELECT amount_minor, currency FROM supertag_v2_attempt_usage WHERE attempt_id=$1")
-            .bind(attempt_id)
-            .fetch_optional(&mut *connection)
-            .await?
+        cost: cost
             .map(|row| -> Result<_> {
                 Ok(row
                     .try_get::<Option<i64>, _>("amount_minor")?

@@ -103,14 +103,29 @@ export function harnessClient(endpoint: string, token: string) {
  * execution authority, and stops this adapter when that authority ends; a dead Worker Host
  * closes the adapter's guardian pipe. Giving up sooner would fail an Attempt that its Worker
  * Host could still complete.
+ *
+ * A model's tool call has its own time budget, which the harness enforces. Such a caller passes
+ * `deadline` (epoch milliseconds): retrying stops there with `DeadlineExceeded`, so the tool can
+ * answer before its harness abandons it. Its call carries an operation ID, so calling it again
+ * returns the first result.
  */
-export async function receipt<T>(call: () => Promise<T>): Promise<T> {
+export async function receipt<T>(call: () => Promise<T>, deadline = Infinity): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await call();
     } catch (error) {
-      if (!retryable(ConnectError.from(error))) throw error;
-      await new Promise((resolve) => setTimeout(resolve, Math.min(50 * (attempt + 1), 1_000)));
+      const failure = ConnectError.from(error);
+      if (!retryable(failure)) throw error;
+      const pause = Math.min(50 * (attempt + 1), 1_000);
+      if (Date.now() + pause >= deadline)
+        throw new ConnectError(
+          "no answer within the tool call's time budget",
+          Code.DeadlineExceeded,
+          undefined,
+          undefined,
+          failure,
+        );
+      await new Promise((resolve) => setTimeout(resolve, pause));
     }
   }
 }

@@ -416,8 +416,9 @@ async fn scheduling_turn_in(
     Ok((task, attempt.clone()))
 }
 
-/// A root turn may schedule when its admitted actions include `schedule:create`: not a Work
-/// Session's Task, a report, or a Mailbox delivery.
+/// A turn may schedule when its admitted actions include `schedule:create`: a root turn, or any
+/// turn of an Objective's owner Session; never a Work Session's Task, a conversation's report, or
+/// a Mailbox delivery.
 pub(crate) async fn may_schedule_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<bool> {
     if !task
         .allowed_actions
@@ -429,9 +430,14 @@ pub(crate) async fn may_schedule_in(tx: &mut Transaction<'_, Any>, task: &Task) 
     {
         return Ok(false);
     }
+    // A Work Session report in a conversation schedules nothing; every turn of an Objective's
+    // owner Session may.
     Ok(crate::work_sessions::task_scope_in(tx, &task.task_id)
         .await?
-        .is_none())
+        .is_none()
+        || crate::objectives::owner_session_objective_in(tx, task)
+            .await?
+            .is_some())
 }
 
 /// The conversation's principal when the Session is a conversation's.

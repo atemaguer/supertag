@@ -32,7 +32,8 @@ Do not build one when Codex, Claude Code, Cursor, OpenCode, or OpenAI Agents fit
 4. Optionally leave the turn's trace in the directory `SUPERTAG_TRACE_DIRECTORY` names: append
    the agent's own records to `raw/NAME.jsonl` as they happen, and when it stops write
    `trace.atif.json`, one ATIF v1.8 document with this Task Attempt's steps only. The Worker
-   redacts, ships, and stores both; the adapter makes no call for it.
+   redacts, ships, and stores both; the adapter makes no call for it. A Tag's `read_trace`
+   reads only the ATIF document.
 5. End with `Harness.Complete`: `result`, `succeeded`, and a `checkpoint` if the agent can resume.
    A checkpoint over 8 MiB is not kept; the next turn starts from the recap.
 

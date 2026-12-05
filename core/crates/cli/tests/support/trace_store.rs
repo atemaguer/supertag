@@ -1,7 +1,8 @@
 //! The trace store's contract, against every backend: the Control Plane's database (SQLite or
 //! PostgreSQL), host storage, a file Volume, and an S3 Volume. One Task Attempt's segments are
 //! put, put again, listed, read back, and deleted through the same interface each time, with a
-//! real Control Plane behind it; only where the bytes end up differs.
+//! real Control Plane behind it; only where the bytes end up differs. A later turn of the same
+//! Tag then reads the normalized trace back through that interface, as `read_trace` does.
 use super::*;
 use std::sync::{Arc, Mutex};
 
@@ -117,12 +118,75 @@ impl Catalog for Fixture {
     }
 }
 
-/// What every backend must do, whichever it is.
+/// The Control Plane's record of a trace as a later turn of its Tag reads it for `read_trace`:
+/// with that turn's own Attempt credential, the normalized form only, and nothing written.
+struct Reader {
+    channel: supertag_protocol::negotiation::ProtocolChannel,
+    credential: String,
+    task_id: String,
+}
+
+impl Reader {
+    async fn found(&self, part: u32) -> Result<FindTagTraceResponse, tonic::Status> {
+        Ok(
+            attempt_tag_sessions_client::AttemptTagSessionsClient::new(self.channel.clone())
+                .max_decoding_message_size(supertag_protocol::MAX_MESSAGE_BYTES)
+                .find_trace(
+                    authenticated_request(
+                        FindTagTraceRequest {
+                            task_id: self.task_id.clone(),
+                            attempt_id: String::new(),
+                            part,
+                        },
+                        &self.credential,
+                        None,
+                    )
+                    .unwrap(),
+                )
+                .await?
+                .into_inner(),
+        )
+    }
+}
+
+#[tonic::async_trait]
+impl Catalog for Reader {
+    async fn record(&self, _: &TraceObject, _: (u32, u32), _: &[u8]) -> Result<(), tonic::Status> {
+        Err(tonic::Status::permission_denied("a reader writes nothing"))
+    }
+
+    async fn grant(&self, _: &TraceObject) -> Result<VolumeObjectGrant, tonic::Status> {
+        Err(tonic::Status::permission_denied("a reader writes nothing"))
+    }
+
+    async fn find(
+        &self,
+        object: &TraceObject,
+        part: u32,
+    ) -> Result<StoredTraceObject, tonic::Status> {
+        self.found(part)
+            .await?
+            .normalized
+            .filter(|normalized| normalized.object.as_ref() == Some(object))
+            .ok_or_else(|| tonic::Status::not_found("the trace has no such object to read"))
+    }
+
+    async fn list(&self) -> Result<Vec<TraceObject>, tonic::Status> {
+        Ok(self.found(0).await?.trace.unwrap_or_default().objects)
+    }
+
+    async fn forget(&self) -> Result<DeleteTraceResponse, tonic::Status> {
+        Err(tonic::Status::permission_denied("a reader deletes nothing"))
+    }
+}
+
+/// What every backend must do, whichever it is. `place` is where this host reaches the store.
 async fn contract(
     store: &dyn TraceStore,
     credentials: &Credentials,
     fixture: &Fixture,
     (backend, big): (TraceBackend, usize),
+    place: &dyn Fn() -> Place,
 ) -> Result<()> {
     // The normalized trace is one object on every backend, however big: here over what one
     // Control Plane call carries, which only the database store has to work around.
@@ -216,6 +280,57 @@ async fn contract(
     assert_eq!((record.step_count, record.objects.len()), (4, 4));
     assert_eq!(store.get(&listed[0]).await?.as_deref(), Some(files[0].2));
 
+    // A later turn of the same Tag reads the trace's normalized form through the same
+    // interface, whichever store holds it: the Control Plane decides, as it does for
+    // `read_turn`, and serves the bytes or says where they are. The harness's own records are
+    // not a Tag's to read, and nothing is while the reading turn is not running.
+    let (reading, credential) = turn(
+        credentials,
+        &fixture.channel,
+        fixture.generation,
+        "read",
+        None,
+    )
+    .await?;
+    let reader = || Reader {
+        channel: fixture.channel.clone(),
+        credential: credential.clone(),
+        task_id: fixture.attempt.task_id.clone(),
+    };
+    let found = reader().found(0).await?;
+    assert_eq!(found.session_id, "source");
+    let read = found.trace.context("the trace's record")?;
+    assert_eq!(
+        (read.attempt_id.as_str(), read.backend(), read.step_count),
+        (fixture.attempt.attempt_id.as_str(), backend, 4)
+    );
+    assert_eq!(read.objects, [listed[3].clone()]);
+    let as_tag = supertag_worker_host::traces::open(Box::new(reader()), place())?;
+    assert_eq!(
+        as_tag.get(&listed[3]).await?.as_deref(),
+        Some(normalized.as_bytes())
+    );
+    assert_eq!(as_tag.get(&listed[0]).await?, None);
+    assert_eq!(as_tag.list().await?, [listed[3].clone()]);
+    assert!(as_tag.put(&listed[3], normalized.as_bytes()).await.is_err());
+    assert!(as_tag.delete().await.is_err());
+    host.finish_task(credentials.host(
+        FinishTaskRequest {
+            task_id: reading.task_id.clone(),
+            attempt_id: reading.attempt_id.clone(),
+            lease_token: reading.lease_token.clone(),
+            succeeded: true,
+            result: "Read".into(),
+            ..Default::default()
+        },
+        fixture.generation,
+    ))
+    .await?;
+    assert!(
+        reader().found(0).await.is_err(),
+        "a finished turn reads no trace"
+    );
+
     // Deleting removes every segment and the record, and deleting again is no error.
     store.delete().await?;
     assert!(store.list().await?.is_empty());
@@ -300,6 +415,13 @@ async fn exercise(
         .map_err(anyhow::Error::msg)?
         .backend();
     let host_storage = root.join("host-artifacts");
+    let volumes = Arc::new(volume.map(|(_, mapped)| mapped).unwrap_or_default());
+    let place = || Place {
+        backend,
+        key_prefix: supertag_protocol::traces::key_prefix("writer", "source", &attempt.attempt_id),
+        volumes: volumes.clone(),
+        host_storage: Some(host_storage.clone()),
+    };
     let store = supertag_worker_host::traces::open(
         Box::new(Fixture {
             channel,
@@ -308,18 +430,16 @@ async fn exercise(
             generation: registered.generation,
             attempt: attempt.clone(),
         }),
-        Place {
-            backend,
-            key_prefix: supertag_protocol::traces::key_prefix(
-                "writer",
-                "source",
-                &attempt.attempt_id,
-            ),
-            volumes: Arc::new(volume.map(|(_, mapped)| mapped).unwrap_or_default()),
-            host_storage: Some(host_storage.clone()),
-        },
+        place(),
     )?;
-    contract(store.as_ref(), credentials, &fixture, (backend, big)).await?;
+    contract(
+        store.as_ref(),
+        credentials,
+        &fixture,
+        (backend, big),
+        &place,
+    )
+    .await?;
     // Host storage is the only backend that touches this host's artifact directory, and it
     // leaves nothing there once the trace is deleted.
     let left = walk(&host_storage);

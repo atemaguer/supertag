@@ -3,7 +3,9 @@ import { join } from "node:path";
 import { spawnOwnedProcess } from "@supertag/worker-sdk/internal/rust-harness";
 import type { OpenCodeCompletionPart } from "../index.js";
 
-const MAX_EXPORT_BYTES = 4 * 1024 * 1024;
+/** The largest export a completion is recovered from, and the largest one kept as a trace. */
+const MAX_COMPLETION_EXPORT_BYTES = 4 * 1024 * 1024;
+const MAX_EXPORT_BYTES = 64 * 1024 * 1024;
 export const MAX_RESULT_BYTES = 262_144;
 export const NATIVE_INSPECTION_TIMEOUT_MS = 15_000;
 
@@ -67,14 +69,24 @@ export function verifiedCompletionParts(
   return textParts;
 }
 
-/** Read exact Session evidence from disposable native state without invoking a provider. */
-export async function exportOpenCodeCompletion(
+/** The final text of an exported Session, when the export proves OpenCode completed it. */
+export function exportedCompletion(snapshot: string, sessionId: string) {
+  if (Buffer.byteLength(snapshot) > MAX_COMPLETION_EXPORT_BYTES)
+    throw new Error("OpenCode export exceeds its limit");
+  return verifiedCompletionParts(snapshot, sessionId);
+}
+
+/**
+ * `opencode export` of one Session, read from disposable native state without invoking a
+ * provider: the Session's `info` and every message with its parts, as one JSON document.
+ */
+export async function exportOpenCodeSession(
   executable: string,
   scratch: string,
   privateEnvironment: Readonly<Record<string, string>>,
   sessionId: string,
   signal: AbortSignal,
-) {
+): Promise<string> {
   signal.throwIfAborted();
   const cwd = await mkdtemp(join(scratch, "opencode-export-"));
   const process = await spawnOwnedProcess({
@@ -112,7 +124,7 @@ export async function exportOpenCodeCompletion(
     const status = await process.wait();
     signal.throwIfAborted();
     if (status.exitCode !== 0 || status.signal) throw new Error("OpenCode export failed");
-    return verifiedCompletionParts(chunks.join(""), sessionId);
+    return chunks.join("");
   } finally {
     process.kill();
     await process.wait();

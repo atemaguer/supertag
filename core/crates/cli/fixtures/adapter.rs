@@ -670,6 +670,9 @@ async fn main() -> Result<()> {
     }
     if checkpoints::enabled() {
         result = checkpoints::summary(&run)?;
+        if let Some(read) = checkpoints::read_trace(&bootstrap, &task).await? {
+            result = read;
+        }
     }
     if std::env::args().any(|arg| arg == "--artifact-acquisition-fixture") {
         result = artifact_acquisition::exercise(&bootstrap, &run).await?;

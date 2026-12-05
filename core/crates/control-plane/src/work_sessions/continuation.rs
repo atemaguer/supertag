@@ -1,4 +1,7 @@
-//! A later parent turn may continue settled work under the same accepted permissions.
+//! A later parent turn continues settled work under its own current authority, exactly as it
+//! starts work. Only the harness the Work Session started on, and the Workspace that holds its
+//! branch, stay fixed. An approval continuation is the exception: it resumes under the authority
+//! the decision was made for, so it checks that the grants still hold.
 use crate::AttemptAccess;
 use prost::Message;
 
@@ -11,43 +14,44 @@ fn encoded_set<M: Message>(items: &[M]) -> Vec<Vec<u8>> {
     values
 }
 
-/// Match authority, not capture time, direct instructions or resolved knowledge.
-/// Role and Permission Set identities/revisions remain significant, as in the
-/// original Work Session contract; a semantic policy digest is not sufficient.
-fn same_permissions(left: &Task, right: &Task) -> bool {
-    #[derive(PartialEq)]
-    struct Authority {
-        actions: Vec<String>,
-        approvals: Vec<Vec<u8>>,
-        roles: Vec<Vec<u8>>,
-        permission_sets: Vec<Vec<u8>>,
-        origin: Vec<u8>,
-    }
-    fn authority(task: &Task) -> Authority {
-        let mut actions = task.allowed_actions.clone();
-        actions.sort();
-        actions.dedup();
-        let snapshot = task.policy_snapshot.clone().unwrap_or_default();
-        let origin = snapshot
-            .origin
-            .map(|mut origin| {
-                origin.location_id.clear();
-                origin.location_revision = 0;
-                origin.connector_account_id.clear();
-                origin.origin_actions.sort();
-                origin.origin_actions.dedup();
-                origin.encode_to_vec()
-            })
-            .unwrap_or_default();
-        Authority {
-            actions,
-            approvals: encoded_set(&task.approval_rules),
-            roles: encoded_set(&snapshot.roles),
-            permission_sets: encoded_set(&snapshot.permission_sets),
-            origin,
-        }
-    }
-    left.tag_id == right.tag_id && authority(left) == authority(right)
+/// The grants an approval decision was made under: actions, approval rules, each Permission
+/// Set's approvers and permissions, the surface origin's actions, the runtime grants, the
+/// harness, and the Workspace. Never instructions, Role text, revisions, or base commits: an
+/// instruction-only Role revision or a branch that moved changes no grant.
+fn grants(task: &Task) -> impl PartialEq {
+    let mut actions = task.allowed_actions.clone();
+    actions.sort();
+    actions.dedup();
+    let snapshot = task.policy_snapshot.clone().unwrap_or_default();
+    let origin = snapshot.origin.map(|mut origin| {
+        origin.origin_actions.sort();
+        origin.origin_actions.dedup();
+        (origin.account_id, origin.scope, origin.origin_actions)
+    });
+    let mut permission_sets: Vec<_> = snapshot
+        .permission_sets
+        .into_iter()
+        .map(|set| {
+            let mut approvers = set.approvers;
+            approvers.sort();
+            approvers.dedup();
+            (set.set_id, approvers, encoded_set(&set.permissions))
+        })
+        .collect();
+    permission_sets.sort();
+    permission_sets.dedup();
+    (
+        task.tag_id.clone(),
+        actions,
+        encoded_set(&task.approval_rules),
+        permission_sets,
+        origin,
+        runtime_grants(task),
+        task.harness_kind,
+        task.workspace
+            .as_ref()
+            .map(|spec| spec.workspace_id.clone()),
+    )
 }
 
 type RuntimeGrants = (Vec<String>, Vec<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>);
@@ -81,22 +85,14 @@ fn runtime_grants(task: &Task) -> RuntimeGrants {
     )
 }
 
-pub(super) fn require_unchanged_authority(previous: &Task, next: &Task) -> Result<()> {
-    if !same_permissions(previous, next)
-        || previous.harness_kind != next.harness_kind
-        || previous.workspace != next.workspace
-        || runtime_grants(previous) != runtime_grants(next)
-    {
-        return Err(StoreError::FailedPrecondition(
-            "accepted permissions or execution configuration changed since the Work Session last ran".into(),
-        ));
-    }
-    Ok(())
+/// Whether an approval decided under `approved` still holds for `current`: the same grants.
+pub(super) fn same_grants(approved: &Task, current: &Task) -> bool {
+    grants(approved) == grants(current)
 }
 
-/// Ordinary root turns can continue work. A report can do so for its owner Objective, or, in the
-/// conversation that started the work, to answer the question its child asked; in both cases only
-/// while it is the latest report for that child Session.
+/// Every turn of an open Objective's owner Session, and every ordinary root turn, can continue
+/// work. A conversation's report can do so only to answer the question its child asked, while it
+/// is the latest report for that child Session.
 pub(crate) async fn may_continue_in(
     tx: &mut Transaction<'_, Any>,
     parent: &Task,
@@ -105,23 +101,15 @@ pub(crate) async fn may_continue_in(
     if reserved_session(&parent.session_id) || crate::mailbox::private_session(&parent.session_id) {
         return Ok(false);
     }
+    if crate::objectives::owner_session_objective_in(tx, parent)
+        .await?
+        .is_some()
+    {
+        return Ok(true);
+    }
     match scope {
         None => Ok(true),
         Some(scope) if scope.kind == REPORT => {
-            let count: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM supertag_v2_work_session_reports r
-                 JOIN supertag_v2_work_sessions w ON w.latest_task_id=r.child_task_id
-                 JOIN supertag_v2_objectives o ON o.objective_id=w.objective_id
-                 WHERE r.report_task_id=$1 AND o.owner_tag_id=$2 AND o.session_id=$3",
-            )
-            .bind(&scope.task_id)
-            .bind(&parent.tag_id)
-            .bind(&parent.session_id)
-            .fetch_one(&mut **tx)
-            .await?;
-            if count == 1 {
-                return Ok(true);
-            }
             // A question can be answered from what the person already said in this Session;
             // the report prompt asks the person only when it cannot.
             let asked: i64 = sqlx::query_scalar(
@@ -218,9 +206,14 @@ impl Store {
             ));
         }
         let scope = task_scope_in(&mut tx, &parent.task_id).await?;
-        if scope
-            .as_ref()
-            .is_some_and(|scope| scope.work_session_id != input.work_session_id)
+        // A conversation's report turn reaches only the Work Session it reports. Every turn of an
+        // Objective's owner Session, a report too, continues any of the Objective's Work Sessions.
+        let confined = match crate::objectives::owner_session_objective_in(&mut tx, &parent).await?
+        {
+            Some(_) => None,
+            None => scope.as_ref(),
+        };
+        if confined.is_some_and(|scope| scope.work_session_id != input.work_session_id)
             || !may_continue_in(&mut tx, &parent, scope.as_ref()).await?
         {
             return Err(StoreError::PermissionDenied);
@@ -303,7 +296,7 @@ impl Store {
                             == Some(&scope.task_id)
                     })
             });
-        if scope.is_some() && !objective_report {
+        if confined.is_some() && !objective_report {
             return Err(StoreError::PermissionDenied);
         }
         let report_state = match &report {
@@ -351,7 +344,20 @@ impl Store {
             insert_child_in(&mut tx, order, &parent, &input.work_session_id, &prompt).await?;
         // A Work Session keeps the harness it started on.
         crate::store::retarget_harness_in(&mut tx, &mut next, child.harness_kind()).await?;
-        require_unchanged_authority(&child, &next)?;
+        // Its branch lives in its Workspace: a Tag now on another Workspace starts anew there.
+        let workspace = |task: &Task| {
+            task.workspace
+                .as_ref()
+                .map(|spec| spec.workspace_id.clone())
+                .unwrap_or_default()
+        };
+        if workspace(&child) != workspace(&next) {
+            return Err(StoreError::FailedPrecondition(format!(
+                "this Work Session's work is in Workspace {:?}, and this Tag now works in {:?}; start a new Work Session",
+                workspace(&child),
+                workspace(&next)
+            )));
+        }
         let allocation = crate::budget_pool::child_in(
             &mut tx,
             &parent,
@@ -423,7 +429,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn same_tag_continuation_fences_runtime_grants_hidden_from_the_harness() {
+    fn approval_grants_fence_runtime_grants_but_not_provenance() {
         let historical = Task {
             tag_id: "lead".into(),
             allowed_actions: vec!["files:read".into()],
@@ -439,8 +445,7 @@ mod tests {
             }),
             ..Default::default()
         });
-        assert!(require_unchanged_authority(&historical, &later).is_ok());
-
+        assert!(same_grants(&historical, &later));
         let mut previous = later.clone();
         let runtime = previous
             .policy_snapshot
@@ -450,7 +455,7 @@ mod tests {
             .as_mut()
             .unwrap();
         runtime.objective_revision = Some(1);
-        assert!(require_unchanged_authority(&previous, &later).is_ok());
+        assert!(same_grants(&previous, &later));
         previous
             .policy_snapshot
             .as_mut()
@@ -460,15 +465,11 @@ mod tests {
             .unwrap()
             .actions
             .push("files:write".into());
-        assert!(same_permissions(&previous, &later));
-        assert!(matches!(
-            require_unchanged_authority(&previous, &later),
-            Err(StoreError::FailedPrecondition(_))
-        ));
+        assert!(!same_grants(&previous, &later));
     }
 
     #[test]
-    fn permission_equality_preserves_grants_approvers_and_roles_but_allows_context_refresh() {
+    fn approval_grants_ignore_instructions_role_text_revisions_and_base_commits() {
         let original = Task {
             tag_id: "lead".into(),
             instructions: "Original".into(),
@@ -477,8 +478,23 @@ mod tests {
                 action: "workstream:post".into(),
                 operator_ids: vec!["alice".into()],
             }],
+            workspace: Some(WorkspaceSpec {
+                workspace_id: "repo".into(),
+                base_ref: "main".into(),
+                base_commit: "1".repeat(40),
+                ..Default::default()
+            }),
             policy_snapshot: Some(TaskPolicySnapshot {
                 version: 1,
+                roles: vec![PolicyRoleSnapshot {
+                    assignment: None,
+                    role: Some(Role {
+                        role_id: "reviewer".into(),
+                        instructions: "Read carefully".into(),
+                        revision: 1,
+                        ..Default::default()
+                    }),
+                }],
                 permission_sets: vec![PermissionSet {
                     set_id: "read".into(),
                     revision: 1,
@@ -505,38 +521,27 @@ mod tests {
         };
         let mut refreshed = original.clone();
         refreshed.instructions = "More recent directions".into();
+        refreshed.workspace.as_mut().unwrap().base_commit = String::new();
         let snapshot = refreshed.policy_snapshot.as_mut().unwrap();
         snapshot.context_sets = vec![ContextSet {
             set_id: "knowledge".into(),
             revision: 4,
             ..Default::default()
         }];
+        let role = snapshot.roles[0].role.as_mut().unwrap();
+        role.instructions = "Read very carefully".into();
+        role.revision = 2;
+        snapshot.permission_sets[0].revision = 2;
         snapshot.origin.as_mut().unwrap().location_revision = 2;
-        assert!(same_permissions(&original, &refreshed));
+        assert!(same_grants(&original, &refreshed));
+
         let mut changed = original.clone();
         changed.approval_rules[0].operator_ids = vec!["mallory".into()];
-        assert!(!same_permissions(&original, &changed));
+        assert!(!same_grants(&original, &changed));
         let mut changed = original.clone();
         changed.policy_snapshot.as_mut().unwrap().permission_sets[0].permissions[0].resource =
             "production".into();
-        assert!(!same_permissions(&original, &changed));
-        let mut changed = original.clone();
-        changed.policy_snapshot.as_mut().unwrap().permission_sets[0].revision = 2;
-        assert!(!same_permissions(&original, &changed));
-        let mut changed = original.clone();
-        changed
-            .policy_snapshot
-            .as_mut()
-            .unwrap()
-            .roles
-            .push(PolicyRoleSnapshot {
-                assignment: Some(RoleAssignment {
-                    assignment_id: "new-role".into(),
-                    ..Default::default()
-                }),
-                role: None,
-            });
-        assert!(!same_permissions(&original, &changed));
+        assert!(!same_grants(&original, &changed));
         let mut changed = original.clone();
         changed
             .policy_snapshot
@@ -547,6 +552,12 @@ mod tests {
             .unwrap()
             .origin_actions
             .push("thread:read".into());
-        assert!(!same_permissions(&original, &changed));
+        assert!(!same_grants(&original, &changed));
+        let mut changed = original.clone();
+        changed.workspace.as_mut().unwrap().workspace_id = "other".into();
+        assert!(!same_grants(&original, &changed));
+        let mut changed = original.clone();
+        changed.harness_kind = HarnessKind::ClaudeCode as i32;
+        assert!(!same_grants(&original, &changed));
     }
 }

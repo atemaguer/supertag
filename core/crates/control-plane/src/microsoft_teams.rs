@@ -528,7 +528,8 @@ mod tests {
         let objectives = left
             .list_objectives("operator:local", &Default::default())
             .await
-            .unwrap();
+            .unwrap()
+            .objectives;
         assert_eq!(objectives.len(), 1);
         let objective = &objectives[0];
         assert_eq!(objective.starting_task_id, started.task_id);

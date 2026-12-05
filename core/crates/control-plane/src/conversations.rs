@@ -538,11 +538,15 @@ impl Store {
 
     pub(crate) async fn ensure_task_access(&self, principal: &str, task_id: &str) -> Result<()> {
         name("Task ID", task_id)?;
-        let mut tx = self.pool.begin().await?;
-        if !task_access_in(&mut tx, principal, task_id).await? {
+        // One read, outside a transaction: every Task-scoped call waits on it.
+        let owner: Option<String> =
+            sqlx::query_scalar("SELECT owner FROM supertag_v2_task_audience WHERE task_id=$1")
+                .bind(task_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        if !owner.is_some_and(|owner| crate::store::sees_owner(principal, &owner)) {
             return Err(StoreError::NotFound("Task was not found".into()));
         }
-        tx.commit().await?;
         Ok(())
     }
 
@@ -996,7 +1000,7 @@ async fn message_events_in(
     let mut read: std::collections::HashMap<String, Vec<TaskEvent>> = Default::default();
     for chunk in task_ids.chunks(ID_BATCH) {
         let sql = format!(
-            "SELECT e.task_id,e.sequence,e.text,e.kind FROM supertag_v2_task_events e
+            "SELECT e.task_id,e.sequence,e.text,e.kind,e.recorded_at_ms FROM supertag_v2_task_events e
              WHERE e.task_id IN ({}) AND (e.kind=$1 OR e.sequence=(
                  SELECT MAX(l.sequence) FROM supertag_v2_task_events l WHERE l.task_id=e.task_id AND l.kind<>$1 AND l.kind<>{}))
              ORDER BY e.task_id,e.sequence",
@@ -1015,6 +1019,7 @@ async fn message_events_in(
                     sequence: row.try_get::<i64, _>("sequence")? as u64,
                     text: row.try_get("text")?,
                     kind: row.try_get::<i64, _>("kind")? as i32,
+                    recorded_at_ms: row.try_get("recorded_at_ms")?,
                 });
         }
     }

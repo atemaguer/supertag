@@ -24,7 +24,9 @@ your repository  <──  branch supertag/session/HASH  <── delivery
    Session continue on the Session's own branch, on top of the earlier ones.
 4. After the harness finishes, the Worklet commits the changes, verifies them, and delivers a Git
    bundle and a patch. When the harness committed its whole change itself, the delivered commit
-   keeps the harness's message; otherwise its message is the first sentence of the Task's result. New files your `.gitignore` matches, and untracked caches such as
+   keeps the harness's message. Otherwise a work Session's commit is titled after the work
+   Session, with the Task's result as its body, and any other commit's message is the first
+   sentence of the Task's result. New files your `.gitignore` matches, and untracked caches such as
    `__pycache__/` and `node_modules/`, are left out; see
    [Worker Host reference](../reference/worker.md#workspaces).
 5. The delivery **lands**: the Worklet writes it into the repository its host maps as the branch
@@ -228,14 +230,17 @@ time, in order.
 
 When the check fails, nothing moves. The Session gets a follow-up Task that starts with your
 branch merged into its checkout and the end of the check's output in its prompt. Once that Task
-succeeds, the Session is merged and checked again. After three such follow-ups in a row, the
+succeeds, the Session is merged and checked again by itself: the Tag does not close it again. After three such follow-ups in a row, the
 Session gets no fourth: `supertag logs` says the merge waits for a person. Continue the Work
 Session with instructions, and its next delivery starts the count again.
 
 When the Session is a Work Session for an **Objective** (a goal its Tag works toward until it is
 met), the Objective's owner hears how its landing ended: once the Session merges, and when it
 stops and waits for a person. The news starts the owner's next turn, also when it reported
-itself blocked waiting for the merge.
+itself blocked waiting for the merge. A follow-up that fixes a conflict or a failed check sends
+the owner no report of its own. Discarding the Work Session cancels its follow-up and merges
+nothing. `read_objective` shows each Work Session's close and landing after its title, such as
+`[closed to land; landing: landed at commit SHA]`.
 
 Like `setup`, the check runs on your machine outside any harness sandbox, with only `PATH`,
 `HOME`, `USER`, `LOGNAME`, `SHELL`, and the locale variables from your environment. It runs the

@@ -3888,9 +3888,9 @@ Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --limit <LIMIT>
-          Most entries to return on one page [default: 20]
-      --after-id <AFTER_ID>
-          Continue after the last ID the previous page returned [default: ""]
+          Most Objectives to return on one page, up to 100. A page holds fewer when more would not fit in one response [default: 20]
+      --cursor <CURSOR>
+          Continue from the cursor the previous page returned [default: ""]
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
   -h, --help

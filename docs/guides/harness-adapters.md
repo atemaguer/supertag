@@ -71,7 +71,7 @@ cancelled or reaches its time limit, and it cleans up processes the adapter leav
 Further services on the same endpoint let an adapter ask the operator a question
 (`HarnessQuestions`), post to a Team's Workstream (`HarnessWorkstreams`), send Mailbox messages
 (`HarnessMailbox`), start, continue, or close work Sessions (`HarnessWorkSessions`), list, search, and
-read the Tag's other Sessions and Objectives or create an Objective a person asked for
+read the Tag's other Sessions and Objectives, read a range of a turn's trace (`ReadTrace`), or create an Objective a person asked for
 (`HarnessTagSessions`), set and cancel the Tag's [Schedules](../reference/coordination.md#schedules)
 (`HarnessSchedules`), capture artifacts (`HarnessArtifacts`), use MCP servers the Worker Host offers
 (`HarnessMcp`), and record external effects so a retry does not repeat them (`HarnessEffects`).
@@ -179,6 +179,8 @@ supertag describe task TASK_ID
   name first. The Worker ships the directory during the turn and when it ends, hides credentials,
   and cuts long texts; see [Turn traces](../reference/control-plane.md#turn-traces). It makes no
   call for this and needs none from you, so an adapter that crashes still leaves its raw records.
+  A Tag's `read_trace` tool reads only `trace.atif.json`, so a turn without one has no steps a
+  Tag can read.
 - When `Attach` brings no checkpoint, or one your agent cannot resume, start a fresh session with
   the `history` recap in its first message, marked as untrusted history. Never send the recap
   alongside a resumed session.
