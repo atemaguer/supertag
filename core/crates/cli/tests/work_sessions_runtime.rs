@@ -226,6 +226,7 @@ async fn private_harness_work_session_reports_once_after_service_restart(
         starter_task_id: Some(source.task_id.clone()),
         limit: 10,
         cursor: String::new(),
+        unlanded: false,
     };
     assert_eq!(
         work.list(authenticated_request(
@@ -554,6 +555,7 @@ async fn private_child_question_continues_once_and_keeps_both_parent_reports(
         starter_task_id: Some(parent.task_id.clone()),
         limit: 4,
         cursor: String::new(),
+        unlanded: false,
     };
     let first_page = work
         .list(authenticated_request(

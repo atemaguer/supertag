@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Fixed
+
+- A closed Work Session of a `merge` Workspace now lands even when `supertag up` missed its Task's change: the supervisor reconciles closed, unmerged Work Sessions at start and about once a minute.
+
 ### Changed
 
 - `supertag up` onto a newer build waits for running Task Attempts to finish before it restarts the local services, as `supertag update --wait` does; `--force` restarts at once.

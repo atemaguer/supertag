@@ -1228,6 +1228,8 @@ impl Store {
             ));
         }
         let now = self.execution_now_ms();
+        sqlx::query("INSERT INTO supertag_v2_local_landings (task_id, landed_commit, recorded_at_ms) VALUES ($1,$2,$3) ON CONFLICT (task_id) DO NOTHING")
+            .bind(&head).bind(&input.landed_commit).bind(now).execute(&mut *tx).await?;
         let reason: String = input
             .reason
             .trim()
