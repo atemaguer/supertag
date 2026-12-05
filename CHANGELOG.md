@@ -39,6 +39,10 @@ within the pre-1.0 compatibility policy described in
 - A work Session's commit that SuperTag makes is titled after the work Session, with the Task's result as its body, instead of after the result's first sentence, such as "I stopped where you asked.".
 - A Task Attempt removes the harness adapter directories a killed Worker left in its slot, such as `adapter-attempt-XXXXXX` with a database a Task started.
 
+### Fixed
+
+- The supervisor now trusts a host's `control-plane-ca` when it lands that host's Work Sessions on a remote Control Plane, so closed Work Sessions land without `SUPERTAG_SERVER_CA_FILE`.
+
 ## [0.3.29] - 2026-12-05
 
 ### Added

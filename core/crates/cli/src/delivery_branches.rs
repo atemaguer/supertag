@@ -74,6 +74,7 @@ const MERGE_INTERVAL: Duration = Duration::from_secs(3);
 /// delivery made while the supervisor was stopped is imported when it starts again.
 pub async fn follow(
     endpoint: String,
+    server_ca: Option<PathBuf>,
     token: String,
     directory: PathBuf,
     repositories: Repositories,
@@ -91,6 +92,7 @@ pub async fn follow(
         .then(|| {
             tokio::spawn(merge_loop(
                 endpoint.clone(),
+                server_ca.clone(),
                 token.clone(),
                 directory.clone(),
                 repositories.clone(),
@@ -106,8 +108,9 @@ pub async fn follow(
         let result: Result<()> = async {
             // The stream is long lived; each call on the channel sets its own deadline.
             let channel = crate::network::operator_channel(
-                &crate::network::endpoint_with_timeout(
-                    endpoint.clone(),
+                &dial(
+                    &endpoint,
+                    server_ca.as_ref(),
                     Duration::from_secs(u32::MAX as u64),
                 )
                 .await?,
@@ -306,6 +309,21 @@ async fn import_task(
     crate::local_landing::imported(&task, &branch, landing, pending, replace, log).await
 }
 
+/// The landing Control Plane's endpoint: `server_ca`, the landing hosts' `control-plane-ca`,
+/// replaces `SUPERTAG_SERVER_CA_FILE` when set, as it does for the hosts themselves.
+async fn dial(
+    endpoint: &str,
+    server_ca: Option<&PathBuf>,
+    timeout: Duration,
+) -> Result<supertag_transport::Target> {
+    let files = server_ca.map(|server_ca| crate::network::TlsFiles {
+        server_ca: Some(server_ca.clone()),
+        client_cert: std::env::var_os("SUPERTAG_CLIENT_CERT_FILE").map(PathBuf::from),
+        client_key: std::env::var_os("SUPERTAG_CLIENT_KEY_FILE").map(PathBuf::from),
+    });
+    crate::network::operator_endpoint(endpoint.into(), timeout, files.as_ref()).await
+}
+
 struct AbortOnDrop(tokio::task::JoinHandle<()>);
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
@@ -317,6 +335,7 @@ impl Drop for AbortOnDrop {
 /// Work Sessions at start and every [`RECONCILE_INTERVAL`].
 async fn merge_loop(
     endpoint: String,
+    server_ca: Option<PathBuf>,
     token: String,
     directory: PathBuf,
     repositories: Repositories,
@@ -368,8 +387,7 @@ async fn merge_loop(
         }
         let result: Result<bool> = async {
             let channel = crate::network::operator_channel(
-                &crate::network::endpoint_with_timeout(endpoint.clone(), Duration::from_secs(30))
-                    .await?,
+                &dial(&endpoint, server_ca.as_ref(), Duration::from_secs(30)).await?,
             )
             .await?;
             if reconciling
@@ -433,4 +451,60 @@ fn write_state(
             pending_merges: pending.clone(),
         })?,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tonic::transport::{Identity, Server, ServerTlsConfig};
+
+    /// A Control Plane whose certificate comes from a CA named only in the landing hosts'
+    /// `control-plane-ca` is reachable for landing, and is not without it.
+    #[tokio::test]
+    async fn landing_trusts_the_hosts_control_plane_ca() {
+        let directory = tempfile::tempdir().unwrap();
+        let authority_key = rcgen::KeyPair::generate().unwrap();
+        let mut authority = rcgen::CertificateParams::default();
+        authority.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let authority = authority.self_signed(&authority_key).unwrap();
+        let key = rcgen::KeyPair::generate().unwrap();
+        let leaf = rcgen::CertificateParams::new(vec!["localhost".into()])
+            .unwrap()
+            .signed_by(&key, &authority, &authority_key)
+            .unwrap();
+        let ca = directory.path().join("ca.pem");
+        std::fs::write(&ca, authority.pem()).unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (_, health) = tonic_health::server::health_reporter();
+        tokio::spawn(
+            Server::builder()
+                .tls_config(
+                    ServerTlsConfig::new()
+                        .identity(Identity::from_pem(leaf.pem(), key.serialize_pem())),
+                )
+                .unwrap()
+                .add_service(health)
+                .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
+        );
+        let url = format!("https://localhost:{port}");
+
+        let trusted = super::dial(&url, Some(&ca), Duration::from_secs(5))
+            .await
+            .unwrap();
+        trusted
+            .connect()
+            .await
+            .expect("control-plane-ca is trusted");
+        let untrusted = super::dial(&url, None, Duration::from_secs(5))
+            .await
+            .unwrap();
+        let error = untrusted
+            .connect()
+            .await
+            .expect_err("an unknown CA is refused");
+        assert!(format!("{error:?}").contains("UnknownIssuer"), "{error:?}");
+    }
 }
