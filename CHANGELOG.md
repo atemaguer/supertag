@@ -9,28 +9,25 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.29] - 2026-12-05
+
 ### Added
 
 - Every Claude Code and Codex Task Attempt now keeps a trace of its full turn (reasoning, tool calls and their output) outside the harness, as the harness's own records and as ATIF v1.8. The Worker stores it in segments while the turn runs, so a crash keeps what was written. `traces` on the control-plane service in `supertag.yaml` chooses the store: `database` (the default), `host`, or `{volume: NAME}`. `supertag describe task` shows each Task Attempt's trace, and `supertag task trace` prints one for an operator.
+- `supertag status` and the operator inbox warn about reusable Auth Keys and Operator Tokens that expire within 7 days, as `credential-expiry` items naming the command that renews each.
+- A host service's `control-plane-ca` in `supertag.yaml` names the CA its Worker Host trusts for the Control Plane, so a service restart no longer depends on `SUPERTAG_SERVER_CA_FILE`; `supertag deploy` prints a host service that uses it.
+- A Permission Set change that removes an action now refuses a running Task's native tool calls of it within about 5 seconds (`Permission Set changed; ACTION is no longer granted`, audited as a `tool_decision` event); additions still apply only to new Tasks. The protocol is 8.7.
 
 ### Fixed
 
 - A work Session's report turn outside an Objective is told which coordination tools it lacks and why.
-
 - `supertag update` finds the release GitHub marks Latest as soon as it is published, instead of reporting the previous release for minutes afterwards.
 - A closed Work Session of a `merge` Workspace now lands even when `supertag up` missed its Task's change: the supervisor reconciles closed, unmerged Work Sessions at start and about once a minute.
 
 ### Changed
 
 - `supertag up` onto a newer build waits for running Task Attempts to finish before it restarts the local services, as `supertag update --wait` does; `--force` restarts at once.
-
 - A Worklet that misses its readiness no longer stops `supertag up`'s other Worker Hosts: it retries with a doubling delay, `supertag ps` shows it as `failing` with the reason, and `supertag up` reports it and exits with an error naming it while the other Worker Hosts keep running.
-
-### Added
-
-- `supertag status` and the operator inbox warn about reusable Auth Keys and Operator Tokens that expire within 7 days, as `credential-expiry` items naming the command that renews each.
-- A host service's `control-plane-ca` in `supertag.yaml` names the CA its Worker Host trusts for the Control Plane, so a service restart no longer depends on `SUPERTAG_SERVER_CA_FILE`; `supertag deploy` prints a host service that uses it.
-- A Permission Set change that removes an action now refuses a running Task's native tool calls of it within about 5 seconds (`Permission Set changed; ACTION is no longer granted`, audited as a `tool_decision` event); additions still apply only to new Tasks. The protocol is 8.7.
 
 ## [0.3.28] - 2026-12-04
 
@@ -2288,7 +2285,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.28...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.29...HEAD
+[0.3.29]: https://github.com/atemaguer/supertag/compare/v0.3.28...v0.3.29
 [0.3.28]: https://github.com/atemaguer/supertag/compare/v0.3.27...v0.3.28
 [0.3.27]: https://github.com/atemaguer/supertag/compare/v0.3.26...v0.3.27
 [0.3.26]: https://github.com/atemaguer/supertag/compare/v0.3.25...v0.3.26
