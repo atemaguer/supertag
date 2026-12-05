@@ -312,7 +312,7 @@ pub(crate) async fn normalized_in(
 /// One object of the trace `record` is of: its bytes from the database store, or where a
 /// Volume or a Worker Host keeps them.
 async fn stored_in(
-    tx: &mut Transaction<'_, Any>,
+    connection: &mut sqlx::AnyConnection,
     record: &AnyRow,
     (name, segment, part): (&str, u32, u32),
 ) -> Result<StoredTraceObject> {
@@ -324,7 +324,7 @@ async fn stored_in(
     .bind(name)
     .bind(i64::from(segment))
     .bind(i64::from(part))
-    .fetch_optional(&mut **tx)
+    .fetch_optional(&mut *connection)
     .await?
     .ok_or_else(|| StoreError::NotFound("the trace has no such segment".into()))?;
     let found = object(&row)?;
@@ -338,7 +338,7 @@ async fn stored_in(
         Some(id) => Some(
             sqlx::query("SELECT volume_id,source,revision FROM supertag_v2_artifact_volumes WHERE volume_id=$1 AND deleted=0")
                 .bind(&id)
-                .fetch_optional(&mut **tx)
+                .fetch_optional(&mut *connection)
                 .await?
                 .map(|row| -> Result<ArtifactVolume> {
                     Ok(ArtifactVolume {
@@ -516,13 +516,20 @@ impl Store {
     ) -> Result<StoredTraceObject> {
         operator(principal)?;
         name("Attempt ID", &input.attempt_id)?;
-        let mut tx = self.pool.begin().await?;
+        // Reads only, outside a transaction: a trace is read one segment per call, so each
+        // call's round trips to the database add up over the trace.
+        let mut connection = self.pool.acquire().await?;
         let record = sqlx::query("SELECT * FROM supertag_v2_task_traces WHERE attempt_id=$1")
             .bind(&input.attempt_id)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut *connection)
             .await?
             .ok_or_else(|| StoreError::NotFound("the trace has no such segment".into()))?;
-        stored_in(&mut tx, &record, (&input.name, input.segment, input.part)).await
+        stored_in(
+            &mut connection,
+            &record,
+            (&input.name, input.segment, input.part),
+        )
+        .await
     }
 
     /// Deletes an Attempt's trace record and segments. A Volume's objects are queued for
