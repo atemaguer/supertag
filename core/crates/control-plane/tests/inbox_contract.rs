@@ -404,20 +404,20 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
+    // A newer turn does not retire the Objective's question: it waits until it is answered.
+    assert_eq!(list(&store, "stale").await.items.len(), 1);
+    store
+        .answer_question(
+            OPERATOR,
+            &AnswerQuestionRequest {
+                task_id: stale_attempt.task_id,
+                operation_id: "stale-answer".into(),
+                text: "Left".into(),
+            },
+        )
+        .await
+        .unwrap();
     assert!(list(&store, "stale").await.items.is_empty());
-    assert!(matches!(
-        store
-            .answer_question(
-                OPERATOR,
-                &AnswerQuestionRequest {
-                    task_id: stale_attempt.task_id,
-                    operation_id: "stale-answer".into(),
-                    text: "Left".into()
-                }
-            )
-            .await,
-        Err(StoreError::FailedPrecondition(_))
-    ));
     cancel(&store, "stale").await;
 
     let aborted = create(&store, "aborted").await;

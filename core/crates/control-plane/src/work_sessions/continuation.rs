@@ -94,9 +94,9 @@ pub(super) fn require_unchanged_authority(previous: &Task, next: &Task) -> Resul
     Ok(())
 }
 
-/// Ordinary root turns can continue work. A report can do so for its owner Objective, or, in the
-/// conversation that started the work, to answer the question its child asked; in both cases only
-/// while it is the latest report for that child Session.
+/// Every turn of an open Objective's owner Session, and every ordinary root turn, can continue
+/// work. A conversation's report can do so only to answer the question its child asked, while it
+/// is the latest report for that child Session.
 pub(crate) async fn may_continue_in(
     tx: &mut Transaction<'_, Any>,
     parent: &Task,
@@ -105,23 +105,15 @@ pub(crate) async fn may_continue_in(
     if reserved_session(&parent.session_id) || crate::mailbox::private_session(&parent.session_id) {
         return Ok(false);
     }
+    if crate::objectives::owner_session_objective_in(tx, parent)
+        .await?
+        .is_some()
+    {
+        return Ok(true);
+    }
     match scope {
         None => Ok(true),
         Some(scope) if scope.kind == REPORT => {
-            let count: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM supertag_v2_work_session_reports r
-                 JOIN supertag_v2_work_sessions w ON w.latest_task_id=r.child_task_id
-                 JOIN supertag_v2_objectives o ON o.objective_id=w.objective_id
-                 WHERE r.report_task_id=$1 AND o.owner_tag_id=$2 AND o.session_id=$3",
-            )
-            .bind(&scope.task_id)
-            .bind(&parent.tag_id)
-            .bind(&parent.session_id)
-            .fetch_one(&mut **tx)
-            .await?;
-            if count == 1 {
-                return Ok(true);
-            }
             // A question can be answered from what the person already said in this Session;
             // the report prompt asks the person only when it cannot.
             let asked: i64 = sqlx::query_scalar(

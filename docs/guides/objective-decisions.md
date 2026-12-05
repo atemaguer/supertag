@@ -47,7 +47,9 @@ to you.
 
 A Tag that needs a decision asks and ends its turn. `supertag get inbox-item` lists its
 question; answer it with `supertag question answer TASK_ID TEXT`. The answer becomes the owner's next
-turn. You can also reply in the Objective's home thread.
+turn. You can also reply in the Objective's home thread. The question stays open until you answer it,
+the owner asks a new one in its place, the owner reports the Objective's status, or the Objective
+closes. Your other messages, work Session reports, and pausing don't close it.
 
 A Tag with a **Sponsor**, the User accountable for it, can also ask that person from its inbox
 Session or a conversation with someone else. A personal Tag's Sponsor is its owner; an operator

@@ -1,6 +1,6 @@
 mod support;
 use sqlx::{Connection, Executor};
-use supertag_control_plane::{Store, StoreError};
+use supertag_control_plane::Store;
 use supertag_protocol::v2::*;
 use uuid::Uuid;
 const OP: &str = "operator:budget-question";
@@ -116,13 +116,15 @@ async fn contract(url: &str) {
                 )
                 .await
                 .unwrap();
-            assert!(
+            // A later turn leaves the Objective's question open.
+            assert_eq!(
                 store
                     .list_inbox_items(OP, &request)
                     .await
                     .unwrap()
                     .items
-                    .is_empty()
+                    .len(),
+                1
             );
         }
         let answer = AnswerQuestionRequest {
@@ -131,10 +133,7 @@ async fn contract(url: &str) {
             text: "Inspect the fixture release".into(),
         };
         if stale {
-            assert!(matches!(
-                store.answer_question(OP, &answer).await,
-                Err(StoreError::FailedPrecondition(_))
-            ));
+            store.answer_question(OP, &answer).await.unwrap();
         } else {
             let (one, two) = tokio::join!(
                 store.answer_question(OP, &answer),

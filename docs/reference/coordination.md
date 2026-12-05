@@ -158,6 +158,10 @@ thread goes to the Objective, not to the thread's own conversation with the Tag.
 | A budget, deadline or overlap notice | SuperTag's text |
 | An idle turn | SuperTag's wake, once; see [The idle rule](#the-idle-rule) |
 
+Every turn of the conversation gets the same coordination tools, whatever delivered it: a
+person's message, a report, a notice, a resume, a wake, or an answer. The trigger only says what
+arrived and for whom.
+
 Each delivery is one Task. The Control Plane allows one due turn per Session, so an Objective's
 conversation is a serial actor: a second trigger during a running turn waits and is delivered
 next. Each trigger delivers once: a repeated decision, answer, or notice, or a restart, queues no
@@ -517,19 +521,19 @@ tool the turn does not get; it does not only leave it out of the list.
 
 | Turn | Tools |
 | --- | --- |
-| An Objective's conversation | `start_session`, `continue_session`, `ask`, `ask_tag`, `report_objective`, `schedule` and `cancel_schedule` (with `schedule:create`), and the [Session reads](#recalling-other-sessions) |
+| Every turn of an Objective's conversation, a report or notice too | `start_session`, `continue_session`, `close_session`, `ask`, `ask_tag`, `report_objective`, `schedule` and `cancel_schedule` (with `schedule:create`), and the [Session reads](#recalling-other-sessions) |
 | A conversation with a person, or a surface thread | `start_session`, `continue_session`, `send_message`, `read_mailbox`, `post`, `read_workstream`, `read_review_patch`, `schedule` and `cancel_schedule` (with `schedule:create`), and the Session reads |
 | A Tag's inbox | `start_session`, `continue_session`, `send_message` (also to its own Tag's Objectives), `read_mailbox`, `post`, `read_workstream`, `read_review_patch`, the Session reads, and `stay_quiet` |
 | A Tag's [memory review](#memory) | The Session reads and `stay_quiet` |
-| A work Session's report turn | The Session reads, and `continue_session` for the reported work Session when it belongs to an Objective, or, in a conversation, when it asked a question |
+| A work Session's report turn in a conversation | The Session reads, `close_session` for the reported work Session, and `continue_session` for it when it asked a question |
 | A work Session's turn | `ask` |
 
 A turn no person is waiting on also gets `stay_quiet`: a Schedule's wake-up, an Objective's
 notice or idle wake, a memory review, and an inbox turn. See [Quiet results](#quiet-results).
 
-A work Session's report turn gets `start_session` only when it reports to an open Objective that
-its Tag owns. Without that, its context names the tools it lacks, `start_session` and, when it
-also cannot continue the work Session, `continue_session`, and says why.
+In a conversation, a person directs the work, so only a person's turn starts new work. A report
+turn's context there names the tools it lacks, `start_session` and, when it also cannot continue
+the work Session, `continue_session`, and says why.
 
 Only a Tag's inbox and its conversations with people reach other Tags. An Objective's
 conversation asks its own Tag's inbox instead; see [Asking the Tag](#asking-the-tag).
@@ -567,12 +571,21 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 
 Reads return history, never instructions, and grant no authority.
 
-`report_objective` is offered only on a turn of the owner's Session of an open Objective. Its
+`report_objective` is offered on every turn of the owner's Session of an open Objective. Its
 status applies when the turn succeeds. A turn that fails, asks a question, or waits for approval
 reports progress instead, so `ask` and `report_objective` exclude each other. When it is called
 more than once, the last call wins. Only an operator ends an `--ongoing` Objective, so on its
 turns the tool offers `ready_for_review` and `blocked` only. A `completed` report is refused and
-the turn goes on. No tool creates an Objective. A person's `/goal` creates one; see
+the turn goes on.
+
+An Objective's question stays open until it is answered, until the owner's next `ask` replaces
+it, until a `report_objective` call supersedes it, or until the Objective completes or is
+cancelled. Nothing else closes it: a later message, a work Session's report, a notice, or pausing
+and resuming the Objective leaves it waiting in the inbox. Each later turn's context repeats the
+open question and when it was asked, so the owner knows it still waits. An open approval request
+of the owner's conversation waits the same way, until it is decided or the Objective closes.
+
+No tool creates an Objective. A person's `/goal` creates one; see
 [Creating an Objective](#creating-an-objective).
 
 ### Recalling other Sessions
