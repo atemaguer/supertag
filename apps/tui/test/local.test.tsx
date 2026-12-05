@@ -53,7 +53,7 @@ case "$1" in
     if [ -f "$r/running" ]; then
       echo '{"protocol":"local-gateway.v2","running":true,"state_directory":"${state}","set_up":true,"machine_id":null,"url":"http://127.0.0.1:1","token":"t"}'
     elif [ -f "$r/setup" ]; then
-      echo '{"protocol":"local-gateway.v2","running":false,"state_directory":"${state}","set_up":true,"machine_id":null,"message":"No local Gateway is running."}'
+      echo '{"protocol":"local-gateway.v2","running":false,"state_directory":"${state}","set_up":true,"machine_id":null,"message":"No local Gateway is running.","services":["Control Plane","Gateway","Worker Host laptop"]}'
     else
       echo '{"protocol":"local-gateway.v2","running":false,"state_directory":"${state}","set_up":false,"machine_id":null,"message":"No local Gateway is running."}'
     fi ;;
@@ -133,7 +133,8 @@ test(
     const given = await launch(["setup"]);
     current = given;
     const screen = await render(given);
-    await screen.waitFor("Starting SuperTag…", ROUNDS);
+    const starting = await screen.waitFor("Starting SuperTag…", ROUNDS);
+    expect(starting).toContain("It starts: Control Plane, Gateway, Worker Host laptop");
     await screen.waitFor("Message lead", ROUNDS);
     expect(screen.frame()).not.toContain("Starting SuperTag…");
     expect(screen.frame()).toContain("Local · connected");
@@ -159,6 +160,8 @@ test(
     expect(failed).toContain("r try again");
     rmSync(path.join(given.root, "up-fails"));
     await screen.press("r");
+    // The retry names what supertag up starts before it connects.
+    await screen.waitFor("It starts: Control Plane, Gateway, Worker Host laptop", ROUNDS);
     await screen.waitFor("Message lead", ROUNDS);
     expect(given.calls().filter((call) => call.startsWith("up "))).toHaveLength(2);
     await screen.close();

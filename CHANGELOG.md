@@ -11,6 +11,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Changed
 
+- The terminal UI names the services `supertag up` will start, such as the Control Plane, Gateway and each Worker Host, when it starts this machine's stopped services or tries again after they did not start.
 - A Task Attempt interrupted before SuperTag heard how it ended, such as by a Control Plane restart, now runs again as a new Task Attempt a minute after its lease lapsed when its Worker Host confirmed it stopped and it recorded no reply, message, delivery, or other effect, instead of being marked failed; it is still marked failed when running it again could repeat something.
 
 ## [0.3.29] - 2026-12-05

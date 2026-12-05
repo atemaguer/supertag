@@ -116,7 +116,8 @@ There is no handover from the CLI: the terminal UI finds its own connection. In 
 
 Without `--gateway`, Local follows the desktop app's startup (`apps/desktop/src/startup.ts`,
 sharing `@supertag/client/node`'s `local-services.ts`): services that were set up but are
-stopped start with `supertag up --state-directory DIR` under "Starting SuperTag…", and a failed
+stopped start with `supertag up --state-directory DIR` under "Starting SuperTag…", which first
+names the services it starts from supertag.yaml (`__local-gateway` lists them), and a failed
 start shows what `up` printed (`r` tries again); a local Gateway of an older release is offered
 "Restart SuperTag with VERSION" (`supertag down`, then `supertag up`), confirmed first because
 its running Tasks are interrupted; when SuperTag is not set up, it says to run `supertag init` in
