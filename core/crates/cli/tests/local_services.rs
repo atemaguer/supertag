@@ -2481,7 +2481,7 @@ async fn concurrency_changes_without_a_restart(database: String) -> Result<()> {
     shared.supervisor.stop().await?;
     // A request no supervisor applied does not resize the next one away from its file.
     fs::write(
-        shared.state.join("concurrency-request.json"),
+        shared.state.join("services-request.json"),
         serde_json::to_vec(&serde_json::json!({
             "fingerprint": "stale",
             "hosts": {"shared": 4}
@@ -2494,7 +2494,7 @@ async fn concurrency_changes_without_a_restart(database: String) -> Result<()> {
     })
     .await?;
     assert_eq!(again.generation, ready.generation);
-    assert!(!shared.state.join("concurrency-request.json").exists());
+    assert!(!shared.state.join("services-request.json").exists());
     sleep(Duration::from_millis(500)).await;
     assert_eq!(host(&mut operator, &token, "shared").await?.capacity, 1);
     let status: Value = serde_json::from_slice(&fs::read(shared.state.join("supervisor.json"))?)?;

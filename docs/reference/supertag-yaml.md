@@ -118,7 +118,7 @@ that credential and ignore the key, so the key file can be deleted.
 
 | Command | Does |
 | --- | --- |
-| `supertag up` | Brings up every service. Restarts only changed services, after their running Task Attempts finish unless `--force` |
+| `supertag up` | Brings up every service: starts new ones, stops removed ones, leaves unchanged ones running, and restarts changed ones after their running Task Attempts finish unless `--force` |
 | `supertag up --foreground` | Runs the services in this terminal until interrupted |
 | `supertag down` | Drains hosts, waits for running Task Attempts, and stops every service; `--force` does not wait |
 | `supertag ps` | Lists services and their state |
@@ -267,7 +267,8 @@ token is redacted.
 The Worklet reports these labels when it connects, in addition to its automatic ones. `supertag up`
 checks them before starting any service: each must be a valid label, outside the reserved
 `mcp:`, `mcp-login:`, `volume-credential:`, and `volume:` prefixes, and a host takes at
-most 64. Changing a host's labels restarts its Worklet on the next `supertag up`.
+most 64. Changing a host's labels restarts that host's Worklet on the next `supertag up`, once its running
+Task Attempts finish.
 
 ### Host concurrency
 

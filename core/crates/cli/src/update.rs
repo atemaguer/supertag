@@ -845,7 +845,12 @@ async fn restart(
         return Ok(());
     }
     let waited = if wait {
-        wait_for_attempts(&state, installed).await
+        wait_for_attempts(&state, |attempts| {
+            format!(
+                "Task Attempts are running ({attempts}); the local services restart on SuperTag {installed} when they finish."
+            )
+        })
+        .await
     } else {
         attempts_running(&state).await.map(|attempts| {
             if attempts > 0 {
@@ -874,7 +879,10 @@ async fn restart(
 /// Wait until no Task Attempt runs on the local services in `state`, saying once what it waits
 /// for. `supertag update --wait` and `supertag up` onto a newer build restart only after it.
 /// Returns `true` when none runs.
-pub(crate) async fn wait_for_attempts(state: &Path, installed: &str) -> Result<bool> {
+pub(crate) async fn wait_for_attempts(
+    state: &Path,
+    announce: impl Fn(u64) -> String,
+) -> Result<bool> {
     let mut announced = false;
     loop {
         let attempts = attempts_running(state).await?;
@@ -882,9 +890,7 @@ pub(crate) async fn wait_for_attempts(state: &Path, installed: &str) -> Result<b
             return Ok(true);
         }
         if !announced {
-            outln!(
-                "Task Attempts are running ({attempts}); the local services restart on SuperTag {installed} when they finish."
-            );
+            outln!("{}", announce(attempts));
             announced = true;
         }
         tokio::time::sleep(attempt_poll()).await;
@@ -1093,15 +1099,22 @@ fn journal_attempts(state: &Path) -> Result<u64> {
         Err(error) => return Err(error.into()),
     };
     for host in hosts {
-        let slots = match fs::read_dir(host?.path().join("slots")) {
-            Ok(slots) => slots,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error.into()),
-        };
-        for slot in slots {
-            if slot?.path().join("attempt.json").exists() {
-                total += 1;
-            }
+        total += host_journal_attempts(&host?.path())?;
+    }
+    Ok(total)
+}
+
+/// Task Attempts one Worker Host's slot journal records as running.
+pub(crate) fn host_journal_attempts(host: &Path) -> Result<u64> {
+    let mut total = 0;
+    let slots = match fs::read_dir(host.join("slots")) {
+        Ok(slots) => slots,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error.into()),
+    };
+    for slot in slots {
+        if slot?.path().join("attempt.json").exists() {
+            total += 1;
         }
     }
     Ok(total)
