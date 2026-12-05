@@ -14,8 +14,6 @@ within the pre-1.0 compatibility policy described in
 - Tags can read the full trace of an earlier turn with the new `read_trace` tool: its reasoning, tool calls and their output, by step range, under the same rules as `read_turn`. `read_turn` says when a turn has a trace. OpenCode and Cursor turns now keep traces too, and the Claude Code and Codex traces hold more (Codex calls made inside `exec`, Claude Code API errors and subagent links). The protocol is 8.8.
 - Tasks, Task Attempts, events, and Objectives show when they happened. `supertag get task` shows when each Task was accepted, claimed, started, and finished. `supertag describe task` also shows each Task Attempt's times and reported cost (`unknown` when none was reported). `supertag task events` shows when each event was recorded. `supertag get objective` shows when each Objective was created, last updated, and closed.
 
-### Fixed
-
 - `supertag get tasks` and `supertag get objectives` no longer fail or stop silently on large pages. A page holds fewer items when more would not fit in one response, and its `next_cursor` names the next page. Objective pages now carry completion summaries and hold up to 100 Objectives; `--cursor` replaces `--after-id`. `supertag status` counts every open Objective, not only the first 12, and `supertag task events` prints every event, not only the first 32.
 - `supertag describe task` and `supertag task trace` no longer time out against a distant Control Plane: reading a Task runs its database reads together instead of one after another. `task trace` reads up to eight segments at a time and allows large segments more time.
 
@@ -36,6 +34,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- The Control Plane no longer rewrites every open Objective on each Task Attempt's lease renewal, start, and finish: it reconciles only that Task's Objective, and writes an Objective only when its limits or status changed. Every renewal used to take the global write order once per open Objective and publish a watch notice for each, which on a busy deployment slowed every call to several seconds and let leases lapse.
 - A work Session's commit that SuperTag makes is titled after the work Session, with the Task's result as its body, instead of after the result's first sentence, such as "I stopped where you asked.".
 - A Task Attempt removes the harness adapter directories a killed Worker left in its slot, such as `adapter-attempt-XXXXXX` with a database a Task started.
 

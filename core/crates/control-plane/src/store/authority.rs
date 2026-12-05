@@ -86,7 +86,7 @@ impl Store {
         let now = self.execution_now_ms();
         // A due Objective stop is a cancellation, even when its capped lease
         // expires at the same instant. Preserve its normal cleanup receipt path.
-        crate::objectives::objective_sweep_in(&mut transaction, now).await?;
+        crate::objectives::task_objective_sweep_in(&mut transaction, &input.task_id, now).await?;
         let row = owned(
             &mut transaction,
             host,
@@ -204,7 +204,7 @@ impl Store {
 
         // Persist Objective observations while the old Attempt identity is still
         // current, and apply any cancellation that was already due.
-        crate::objectives::objective_sweep_in(&mut transaction, now).await?;
+        crate::objectives::task_objective_sweep_in(&mut transaction, &input.task_id, now).await?;
         let row = sqlx::query("SELECT * FROM supertag_v2_tasks WHERE task_id = $1")
             .bind(&input.task_id)
             .fetch_optional(&mut *transaction)
