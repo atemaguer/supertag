@@ -89,6 +89,7 @@ impl Fixture {
                     setup: setup.map(str::to_owned),
                     merge_commit: None,
                     author: None,
+                    title: None,
                 },
                 &CancellationToken::new(),
             )

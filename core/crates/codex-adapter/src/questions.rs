@@ -420,15 +420,7 @@ impl Bridge {
             self.calls.len() < 32,
             "Codex exceeded its coordination tool call limit"
         );
-        let operation_id = format!(
-            "codex-{:x}",
-            Sha256::digest(serde_json::to_vec(&(
-                params["threadId"].as_str(),
-                params["turnId"].as_str(),
-                params["tool"].as_str(),
-                call_id
-            ))?)
-        );
+        let operation_id = operation_id(params)?;
         let result = match &arguments {
             Arguments::Acquire(acquisition)
                 if self.current.acquire_artifacts
@@ -468,6 +460,7 @@ impl Bridge {
                         crate::auth::redact(text.clone(), &self.secrets),
                         (&self.task_id, &self.attempt_id, &self.session_id),
                         &self.token,
+                        &self.secrets,
                     )
                     .await?;
                 self.asked |= reply["success"] == true;
@@ -845,9 +838,42 @@ pub(crate) fn validate_report(params: &Value) -> Result<ObjectiveReport> {
     })
 }
 
+/// The operation ID of one coordination request in a turn: the tool and its arguments, not
+/// Codex's call identity, so calling a tool again with the same arguments after an unknown
+/// outcome is the same request, and the Control Plane returns its first result.
+fn operation_id(params: &Value) -> Result<String> {
+    Ok(format!(
+        "codex-{:x}",
+        Sha256::digest(serde_json::to_vec(&(
+            params["threadId"].as_str(),
+            params["turnId"].as_str(),
+            params["tool"].as_str(),
+            &params["arguments"],
+        ))?)
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repeated_request_is_the_same_operation() -> Result<()> {
+        let params = |call: &str, title: &str| {
+            json!({"threadId":"thread","turnId":"turn","namespace":"supertag","tool":"start_session",
+                "callId":call,"arguments":{"title":title,"instruction":"Build it"}})
+        };
+        // Codex calls again with a new call identity after an unknown outcome.
+        assert_eq!(
+            operation_id(&params("call-1", "Build"))?,
+            operation_id(&params("call-2", "Build"))?
+        );
+        assert_ne!(
+            operation_id(&params("call-1", "Build"))?,
+            operation_id(&params("call-1", "Other"))?
+        );
+        Ok(())
+    }
 
     fn names(inventory: Inventory, reach: Reach) -> Vec<String> {
         tool_specs(inventory, reach)[0]["tools"]

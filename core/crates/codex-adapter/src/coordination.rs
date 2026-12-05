@@ -642,6 +642,8 @@ pub(crate) struct Client {
     work_sessions: HarnessWorkSessionsClient<Channel>,
     review_deliveries: BTreeMap<String, WorkspaceDeliveryReference>,
     pub(crate) pending: BTreeMap<PendingEffect, String>,
+    /// How long one call retries; see [`CALL_BUDGET`].
+    budget: Duration,
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -669,6 +671,7 @@ impl Client {
                 .max_decoding_message_size(MAX_MESSAGE_BYTES)
                 .max_encoding_message_size(MAX_MESSAGE_BYTES),
             pending: BTreeMap::new(),
+            budget: CALL_BUDGET,
         }
     }
 
@@ -695,7 +698,7 @@ impl Client {
             instruction: start.instruction,
             harness: start.harness,
         };
-        let receipt = confirm_reason(async || {
+        let receipt = confirm(self.budget, async || {
             self.work_sessions
                 .start(
                     crate::request(input.clone(), token)
@@ -703,15 +706,19 @@ impl Client {
                 )
                 .await
         })
-        .await?;
+        .await;
         let receipt = match receipt {
             Ok(receipt) => receipt,
             // At its limit, the Tag reads which Work Sessions are open and continues or closes
             // one; the turn goes on.
-            Err(Some(reason)) => {
-                return Ok(response(crate::auth::redact(reason, secrets), false));
+            Err(failure) => {
+                let unknown = retry_same(
+                    "start_session",
+                    "started the Work Session",
+                    "title, instruction and harness",
+                );
+                return Ok(failed("start_session", failure, &unknown, secrets));
             }
-            Err(None) => return Ok(refused()),
         };
         ensure!(
             receipt.parent_tag_id == tag
@@ -750,7 +757,7 @@ impl Client {
             work_session_id: work_session_id.to_owned(),
             discard,
         };
-        let receipt = confirm_reason(async || {
+        let receipt = confirm(self.budget, async || {
             self.work_sessions
                 .close(
                     crate::request(input.clone(), token)
@@ -758,15 +765,23 @@ impl Client {
                 )
                 .await
         })
-        .await?;
+        .await;
         let receipt = match receipt {
             Ok(receipt) => receipt,
-            Err(Some(reason)) => return Ok(response(crate::auth::redact(reason, secrets), false)),
-            Err(None) => {
+            Err(Failure::Refused(Code::NotFound, _)) => {
                 return Ok(response(
                     "That Work Session was not found among this Tag's Work Sessions you may see.",
                     false,
                 ));
+            }
+            // Closing a closed Work Session changes nothing, so the call is safe to repeat.
+            Err(failure) => {
+                let unknown = retry_same(
+                    "close_session",
+                    "closed the Work Session",
+                    "sessionId and discard",
+                );
+                return Ok(failed("close_session", failure, &unknown, secrets));
             }
         };
         ensure!(
@@ -801,7 +816,7 @@ impl Client {
             work_session_id: continuation.session_id.clone(),
             message,
         };
-        let result = confirm_reason(async || {
+        let result = confirm(self.budget, async || {
             self.work_sessions
                 .r#continue(
                     crate::request(input.clone(), token)
@@ -809,12 +824,18 @@ impl Client {
                 )
                 .await
         })
-        .await?;
+        .await;
         let receipt = match result {
             Ok(receipt) => receipt,
             // Reopening a closed Work Session at the limit lists the open ones.
-            Err(Some(reason)) => return Ok(response(crate::auth::redact(reason, secrets), false)),
-            Err(None) => return Ok(refused()),
+            Err(failure) => {
+                let unknown = retry_same(
+                    "continue_session",
+                    "continued the Work Session",
+                    "sessionId and message",
+                );
+                return Ok(failed("continue_session", failure, &unknown, secrets));
+            }
         };
         ensure!(
             receipt.work_session_id == input.work_session_id
@@ -843,12 +864,13 @@ impl Client {
         text: String,
         (task_id, attempt_id, session_id): (&str, &str, &str),
         token: &str,
+        secrets: &[String],
     ) -> Result<Value> {
         if !bounded_text(&text, 2000) {
             return Ok(refused());
         }
         let input = HarnessAskWorkSessionQuestionRequest { operation_id, text };
-        let result = confirm(async || {
+        let result = confirm(self.budget, async || {
             self.work_sessions
                 .ask(
                     crate::request(input.clone(), token)
@@ -856,9 +878,13 @@ impl Client {
                 )
                 .await
         })
-        .await?;
-        let Some(receipt) = result else {
-            return Ok(refused());
+        .await;
+        let receipt = match result {
+            Ok(receipt) => receipt,
+            Err(failure) => {
+                let unknown = retry_same("ask", "recorded the question", "text");
+                return Ok(failed("ask", failure, &unknown, secrets));
+            }
         };
         ensure!(
             receipt.task_id == task_id
@@ -892,7 +918,7 @@ impl Client {
             body: post.text.clone(),
             to_tag_ids: post.to.clone(),
         };
-        let result = confirm(async || {
+        let result = confirm(self.budget, async || {
             self.workstreams
                 .post(
                     crate::request(input.clone(), token)
@@ -900,9 +926,13 @@ impl Client {
                 )
                 .await
         })
-        .await?;
-        let Some(result) = result else {
-            return Ok(refused());
+        .await;
+        let result = match result {
+            Ok(result) => result,
+            Err(failure) => {
+                let unknown = retry_same("post", "posted", "text and to");
+                return Ok(failed("post", failure, &unknown, secrets));
+            }
         };
         match (result.post, result.approval) {
             (Some(posted), None) => {
@@ -971,7 +1001,7 @@ impl Client {
                 .map(|review| review.submission(secrets))
                 .transpose()?,
         };
-        let result = confirm_reason(async || {
+        let result = confirm(self.budget, async || {
             self.mailbox
                 .send_message(
                     crate::request(input.clone(), token)
@@ -979,13 +1009,19 @@ impl Client {
                 )
                 .await
         })
-        .await?;
+        .await;
         let result = match result {
             Ok(result) => result,
             // A recipient that does not accept the sender's messages, or a spent message limit:
             // the model can say so and go on.
-            Err(Some(reason)) => return Ok(response(crate::auth::redact(reason, secrets), false)),
-            Err(None) => return Ok(refused()),
+            Err(failure) => {
+                let unknown = retry_same(
+                    "send_message",
+                    "sent the message",
+                    "to, objective, text, review and type",
+                );
+                return Ok(failed("send_message", failure, &unknown, secrets));
+            }
         };
         match (result.message, result.approval, result.review) {
             (Some(sent), None, None) => {
@@ -1097,7 +1133,7 @@ impl Client {
             return Ok(refused());
         }
         let input = HarnessAskTagRequest { operation_id, text };
-        let result = confirm_reason(async || {
+        let result = confirm(self.budget, async || {
             self.mailbox
                 .ask_tag(
                     crate::request(input.clone(), token)
@@ -1105,12 +1141,14 @@ impl Client {
                 )
                 .await
         })
-        .await?;
+        .await;
         let receipt = match result {
             Ok(receipt) => receipt,
             // A spent ask limit or a closed Objective: the model can say so and go on.
-            Err(Some(reason)) => return Ok(response(crate::auth::redact(reason, secrets), false)),
-            Err(None) => return Ok(refused()),
+            Err(failure) => {
+                let unknown = retry_same("ask_tag", "asked", "text");
+                return Ok(failed("ask_tag", failure, &unknown, secrets));
+            }
         };
         ensure!(
             bounded_identity(&receipt.message_id),
@@ -1142,7 +1180,7 @@ impl Client {
             review_id: page.request_id.clone(),
             offset: page.offset,
         };
-        let Some(result) = confirm(async || {
+        let result = match confirm(self.budget, async || {
             self.mailbox
                 .read_review_patch(
                     crate::request(input.clone(), token)
@@ -1150,9 +1188,13 @@ impl Client {
                 )
                 .await
         })
-        .await?
-        else {
-            return Ok(refused());
+        .await
+        {
+            Ok(result) => result,
+            Err(failure) => {
+                let unknown = no_answer("read_review_patch");
+                return Ok(failed("read_review_patch", failure, &unknown, secrets));
+            }
         };
         let delivery = result
             .delivery
@@ -1209,7 +1251,7 @@ impl Client {
             limit: page.limit.unwrap_or(DEFAULT_LIMIT),
             cursor: page.cursor.clone(),
         };
-        let result = confirm(async || {
+        let result = confirm(self.budget, async || {
             self.workstreams
                 .read(
                     crate::request(input.clone(), token)
@@ -1217,9 +1259,13 @@ impl Client {
                 )
                 .await
         })
-        .await?;
-        let Some(result) = result else {
-            return Ok(refused());
+        .await;
+        let result = match result {
+            Ok(result) => result,
+            Err(failure) => {
+                let unknown = no_answer("read_workstream");
+                return Ok(failed("read_workstream", failure, &unknown, secrets));
+            }
         };
         let team = result
             .team
@@ -1251,7 +1297,7 @@ impl Client {
             limit: page.limit.unwrap_or(DEFAULT_LIMIT),
             cursor: page.cursor.clone(),
         };
-        let result = confirm(async || {
+        let result = confirm(self.budget, async || {
             self.mailbox
                 .read(
                     crate::request(input.clone(), token)
@@ -1259,9 +1305,13 @@ impl Client {
                 )
                 .await
         })
-        .await?;
-        let Some(result) = result else {
-            return Ok(refused());
+        .await;
+        let result = match result {
+            Ok(result) => result,
+            Err(failure) => {
+                let unknown = no_answer("read_mailbox");
+                return Ok(failed("read_mailbox", failure, &unknown, secrets));
+            }
         };
         ensure!(
             result
@@ -1359,83 +1409,292 @@ pub(crate) fn refused() -> Value {
     )
 }
 
-/// Like [`confirm`], but a failed precondition carries the Control Plane's reason, which the
-/// model can act on.
-async fn confirm_reason<T>(
-    mut call: impl AsyncFnMut() -> Result<Response<T>, Status>,
-) -> Result<std::result::Result<T, Option<String>>> {
-    for retry in 0..3 {
-        match call().await {
-            Ok(receipt) => return Ok(Ok(receipt.into_inner())),
-            Err(status)
-                if retry < 2
-                    && matches!(status.code(), Code::Unavailable | Code::DeadlineExceeded) =>
-            {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            // A refusal the model can act on comes back with its reason; an ownership or
-            // credential refusal stays opaque.
-            Err(status)
-                if matches!(
-                    status.code(),
-                    Code::FailedPrecondition
-                        | Code::InvalidArgument
-                        | Code::NotFound
-                        | Code::AlreadyExists
-                        | Code::ResourceExhausted
-                        | Code::OutOfRange
-                ) =>
-            {
-                return Ok(Err(Some(status.message().to_owned())));
-            }
-            Err(status)
-                if matches!(
-                    status.code(),
-                    Code::PermissionDenied | Code::Unauthenticated
-                ) =>
-            {
-                return Ok(Err(None));
-            }
-            Err(_) => break,
-        }
-    }
-    bail!("could not confirm the coordination receipt")
+/// How long one coordination tool call retries before it answers, as the TypeScript bridge's
+/// tools do, so the model hears about a slow Control Plane instead of waiting on it.
+pub(crate) const CALL_BUDGET: Duration = Duration::from_secs(12);
+
+/// Why a coordination call returned no receipt.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Failure {
+    /// The Control Plane refused it, with its status and reason.
+    Refused(Code, String),
+    /// No answer came, so the call may have taken effect.
+    Unknown,
 }
 
-async fn confirm<T>(
+/// Failures after which a call's outcome is unknown. Every other failure is a refusal.
+fn unknown_outcome(code: Code) -> bool {
+    matches!(
+        code,
+        Code::Cancelled
+            | Code::Unknown
+            | Code::DeadlineExceeded
+            | Code::Internal
+            | Code::Unavailable
+            | Code::DataLoss
+    )
+}
+
+/// A try that ran out of time or reached no Worker Host. Its gRPC server ends a call that
+/// outlives its deadline with `Cancelled` and "Timeout expired".
+fn lost_answer(status: &Status) -> bool {
+    matches!(status.code(), Code::Unavailable | Code::DeadlineExceeded)
+        || (status.code() == Code::Cancelled && status.message() == "Timeout expired")
+}
+
+/// Sends the identical request until it is answered, refused, or `budget` runs out. Each request
+/// carries its operation ID, so a repeat returns the first result.
+pub(crate) async fn confirm<T>(
+    budget: Duration,
     mut call: impl AsyncFnMut() -> Result<Response<T>, Status>,
-) -> Result<Option<T>> {
-    for retry in 0..3 {
-        match call().await {
-            Ok(receipt) => return Ok(Some(receipt.into_inner())),
-            Err(status)
-                if retry < 2
-                    && matches!(status.code(), Code::Unavailable | Code::DeadlineExceeded) =>
-            {
-                tokio::time::sleep(Duration::from_millis(50)).await;
+) -> std::result::Result<T, Failure> {
+    let deadline = tokio::time::Instant::now() + budget;
+    let mut attempt: u64 = 0;
+    loop {
+        let status = match tokio::time::timeout_at(deadline, call()).await {
+            Ok(Ok(receipt)) => return Ok(receipt.into_inner()),
+            Ok(Err(status)) => status,
+            Err(_) => return Err(Failure::Unknown),
+        };
+        if lost_answer(&status) {
+            attempt += 1;
+            let pause = Duration::from_millis((50 * attempt).min(1_000));
+            if tokio::time::Instant::now() + pause >= deadline {
+                return Err(Failure::Unknown);
             }
-            Err(status)
-                if matches!(
-                    status.code(),
-                    Code::PermissionDenied
-                        | Code::Unauthenticated
-                        | Code::FailedPrecondition
-                        | Code::AlreadyExists
-                        | Code::InvalidArgument
-                        | Code::NotFound
-                ) =>
-            {
-                return Ok(None);
-            }
-            Err(_) => break,
+            tokio::time::sleep(pause).await;
+            continue;
+        }
+        if unknown_outcome(status.code()) {
+            return Err(Failure::Unknown);
+        }
+        return Err(Failure::Refused(status.code(), status.message().to_owned()));
+    }
+}
+
+/// What a tool whose request carries a stable operation ID says after an unknown outcome.
+pub(crate) fn retry_same(tool: &str, what: &str, same: &str) -> String {
+    format!(
+        "{tool} got no answer from SuperTag, so whether it {what} is unknown. Call {tool} again with the same {same}: it is the same request, and returns the first call's result instead of repeating it."
+    )
+}
+
+/// What a read says when no answer came.
+pub(crate) fn no_answer(tool: &str) -> String {
+    format!("{tool} got no answer from SuperTag. Call it again.")
+}
+
+/// The tool's answer to `failure`: the Control Plane's reason for a refusal, or `unknown`.
+pub(crate) fn failed(tool: &str, failure: Failure, unknown: &str, secrets: &[String]) -> Value {
+    match failure {
+        Failure::Unknown => response(unknown, false),
+        Failure::Refused(code, reason) => {
+            let reason: String = reason
+                .chars()
+                .map(|ch| {
+                    if ch.is_control() && ch != '\n' && ch != '\t' {
+                        ' '
+                    } else {
+                        ch
+                    }
+                })
+                .take(2_000)
+                .collect();
+            let reason = reason.trim();
+            let reason = if reason.is_empty() {
+                format!("{code:?}")
+            } else {
+                reason.to_owned()
+            };
+            response(
+                crate::auth::redact(format!("{tool} was refused: {reason}"), secrets),
+                false,
+            )
         }
     }
-    bail!("could not confirm the coordination receipt")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+    use supertag_protocol::v2::{
+        WorkSession, WorkSessionQuestion,
+        harness_work_sessions_server::{HarnessWorkSessions, HarnessWorkSessionsServer},
+    };
+
+    /// A Worker Host whose answers a test chooses: it refuses some titles, and while unreachable
+    /// it loses every answer.
+    #[derive(Clone, Default)]
+    struct WorkerHost {
+        starts: Arc<Mutex<Vec<HarnessStartWorkSessionRequest>>>,
+        reachable: Arc<AtomicBool>,
+    }
+
+    #[tonic::async_trait]
+    impl HarnessWorkSessions for WorkerHost {
+        async fn start(
+            &self,
+            request: tonic::Request<HarnessStartWorkSessionRequest>,
+        ) -> Result<Response<WorkSession>, Status> {
+            let request = request.into_inner();
+            self.starts.lock().unwrap().push(request.clone());
+            match request.title.as_str() {
+                "At the limit" => Err(Status::failed_precondition(
+                    "This Tag has 8 of 8 Work Sessions open, its limit",
+                )),
+                "Not now" => Err(Status::permission_denied(
+                    "this turn may not start Work Sessions",
+                )),
+                _ if !self.reachable.load(Ordering::SeqCst) => {
+                    Err(Status::unavailable("synthetic response loss"))
+                }
+                _ => Ok(Response::new(WorkSession {
+                    work_session_id: "work/1".into(),
+                    title: request.title,
+                    starter_task_id: "task".into(),
+                    parent_session_id: "session".into(),
+                    parent_tag_id: "tag".into(),
+                    tag_id: "tag".into(),
+                    latest_task_id: "child-task".into(),
+                    latest_task_state: TaskState::Queued as i32,
+                    created_order: 1,
+                    ..Default::default()
+                })),
+            }
+        }
+
+        async fn r#continue(
+            &self,
+            _: tonic::Request<HarnessContinueWorkSessionRequest>,
+        ) -> Result<Response<WorkSession>, Status> {
+            Err(Status::failed_precondition("no question waiting"))
+        }
+
+        async fn ask(
+            &self,
+            _: tonic::Request<HarnessAskWorkSessionQuestionRequest>,
+        ) -> Result<Response<WorkSessionQuestion>, Status> {
+            Err(Status::unimplemented("ask"))
+        }
+
+        async fn close(
+            &self,
+            _: tonic::Request<HarnessCloseWorkSessionRequest>,
+        ) -> Result<Response<WorkSession>, Status> {
+            Err(Status::not_found("Work Session was not found"))
+        }
+    }
+
+    async fn client(host: WorkerHost) -> Result<Client> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(HarnessWorkSessionsServer::new(host))
+                .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
+        );
+        let channel =
+            tonic::transport::Endpoint::from_shared(format!("http://{address}"))?.connect_lazy();
+        let mut client = Client::new(channel);
+        client.budget = Duration::from_millis(400);
+        Ok(client)
+    }
+
+    fn text(reply: &Value) -> &str {
+        reply["contentItems"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn work_session_tools_pass_the_control_plane_refusal_through() -> Result<()> {
+        let mut client = client(WorkerHost::default()).await?;
+        let identity = ("task", "tag", "session");
+        for (title, refusal) in [
+            (
+                "At the limit",
+                "start_session was refused: This Tag has 8 of 8 Work Sessions open, its limit",
+            ),
+            (
+                "Not now",
+                "start_session was refused: this turn may not start Work Sessions",
+            ),
+        ] {
+            let start = StartSession {
+                title: title.into(),
+                instruction: "Build it".into(),
+                harness: None,
+            };
+            let reply = client
+                .start_session(&start, "op".into(), identity, "token", &[])
+                .await?;
+            assert_eq!(reply["success"], false);
+            assert_eq!(text(&reply), refusal);
+        }
+        let continuation = ContinueSession {
+            session_id: "work/1".into(),
+            message: "Go on".into(),
+        };
+        let reply = client
+            .continue_session(&continuation, "op2".into(), identity, "token", &[])
+            .await?;
+        assert_eq!(
+            text(&reply),
+            "continue_session was refused: no question waiting"
+        );
+        let reply = client
+            .close_session("work/2", false, "tag", "token", &[])
+            .await?;
+        assert_eq!(
+            text(&reply),
+            "That Work Session was not found among this Tag's Work Sessions you may see."
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_unknown_outcome_is_answered_and_the_same_request_replays() -> Result<()> {
+        let host = WorkerHost::default();
+        let mut client = client(host.clone()).await?;
+        let start = StartSession {
+            title: "Build it".into(),
+            instruction: "Build the thing".into(),
+            harness: None,
+        };
+        let identity = ("task", "tag", "session");
+        // The Worker Host loses every answer past the tool call's budget: the turn hears the
+        // outcome is unknown instead of failing.
+        let reply = client
+            .start_session(&start, "same".into(), identity, "token", &[])
+            .await?;
+        assert_eq!(reply["success"], false);
+        assert!(
+            text(&reply)
+                .contains("Call start_session again with the same title, instruction and harness"),
+            "{reply}"
+        );
+        let tries = host.starts.lock().unwrap().len();
+        assert!(tries > 1, "the same request is retried within the budget");
+        host.reachable.store(true, Ordering::SeqCst);
+        let reply = client
+            .start_session(&start, "same".into(), identity, "token", &[])
+            .await?;
+        assert_eq!(reply["success"], true, "{reply}");
+        assert!(text(&reply).contains("work/1"));
+        // Every try of both calls sent the one operation ID.
+        assert!(
+            host.starts
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|request| request.operation_id == "same")
+        );
+        Ok(())
+    }
 
     #[test]
     fn continuation_reports_steered_and_queued() {

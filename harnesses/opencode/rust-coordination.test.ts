@@ -698,7 +698,7 @@ it("schedules a follow-up in the turn's Session, redacts the note, and reports r
     expect(createSchedule).toHaveBeenNthCalledWith(
       1,
       {
-        operationId: "opencode-schedule-1",
+        operationId: expect.stringMatching(/^opencode-schedule-[0-9a-f]{64}$/),
         note: "Check PR 412 with [REDACTED]",
         at: "2h",
         every: "",
@@ -716,12 +716,12 @@ it("schedules a follow-up in the turn's Session, redacts the note, and reports r
     });
     expect(refused).toMatchObject({ isError: true });
     expect((refused.content as { text: string }[])[0]?.text).toBe(
-      "Refused: every must be at least one hour between occurrences",
+      "schedule was refused: every must be at least one hour between occurrences",
     );
     expect(createSchedule).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
-        operationId: "opencode-schedule-2",
+        operationId: expect.stringMatching(/^opencode-schedule-[0-9a-f]{64}$/),
         every: "*/5 * * * *",
         timeZone: "Europe/Berlin",
       }),
@@ -812,19 +812,18 @@ it("shows the open Work Sessions, passes the limit's refusal to the model, and c
       arguments: { title: "More", instruction: "Do more" },
     });
     expect(refused).toMatchObject({ isError: true });
-    expect(text(refused)).toBe(refusal);
-    // Every refusal the model can act on comes back with its reason; an ownership failure
-    // stays opaque.
+    expect(text(refused)).toBe(`start_session was refused: ${refusal}`);
+    // Every refusal comes back with the server's reason.
     const invalid = await client.callTool({
       name: "start_session",
       arguments: { title: "More", instruction: "Do more" },
     });
-    expect(text(invalid)).toBe("unknown Work Session harness");
+    expect(text(invalid)).toBe("start_session was refused: unknown Work Session harness");
     const opaque = await client.callTool({
       name: "start_session",
       arguments: { title: "More", instruction: "Do more" },
     });
-    expect(text(opaque)).toBe("The Work Session start could not be confirmed.");
+    expect(text(opaque)).toBe("start_session was refused: execution ownership does not match");
     expect(
       await client.callTool({
         name: "start_session",

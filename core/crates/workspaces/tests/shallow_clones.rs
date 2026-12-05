@@ -116,6 +116,7 @@ fn request(task: &str, head: Option<&str>, merge: Option<&str>) -> PrepareReques
         setup: None,
         merge_commit: merge.map(str::to_owned),
         author: None,
+        title: None,
     }
 }
 
