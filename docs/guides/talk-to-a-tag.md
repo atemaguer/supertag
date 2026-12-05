@@ -54,7 +54,8 @@ its lead; the form says when it reads and edits files only.
 To give `lead` an **Objective**, an outcome it owns, send `/goal` followed by the outcome and how
 to verify it. The message goes to the conversation like any other, and the Control Plane creates
 the Objective, answers with its ID, and starts its first turn. `supertag describe objective ID`
-shows its progress. To choose a Team or budget before starting, use `supertag objective create`.
+shows its progress. The Tag's inbox Session can message the Objective at any time, for example
+with an answer from another Tag, and that message runs as the Objective's next turn. To choose a Team or budget before starting, use `supertag objective create`.
 `/goal` works the same way in the desktop app, where selecting a Tag opens your conversation with
 it. A currency budget stops a Claude Code turn when it is spent; with other
 [harnesses](../concepts/workers.md) it stops the next turn.

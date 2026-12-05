@@ -128,8 +128,9 @@ pub(super) fn entry(objective_id: &str, row: &AnyRow) -> Result<String> {
 async fn answer_message_in(tx: &mut Transaction<'_, Any>, message_id: &str) -> Result<TagMessage> {
     let row = sqlx::query(
         "SELECT m.*,
-                (SELECT k.answer_task_id FROM supertag_v2_objective_asks k
-                 WHERE k.answer_message_id=m.message_id LIMIT 1) AS answer_task_id
+                (SELECT n.task_id FROM supertag_v2_objective_notices n
+                 WHERE n.objective_id=m.objective_id
+                   AND n.notice_key='answer:' || m.message_id) AS answer_task_id
          FROM supertag_v2_messages m WHERE m.message_id=$1",
     )
     .bind(message_id)
@@ -306,8 +307,8 @@ impl Store {
         })
     }
 
-    /// `send_message` with `objective`: an inbox turn answers one of its Tag's Objectives that
-    /// asked it. The answer settles every open ask of that Objective and runs as its next turn.
+    /// `send_message` with `objective`: an inbox turn messages one of its Tag's Objectives, asked or
+    /// not. The message settles every open ask of that Objective and runs as its next turn.
     pub(super) async fn answer_attempt_objective(
         &self,
         authority: &AttemptAccess,
@@ -344,13 +345,16 @@ impl Store {
             ));
         }
         let task = crate::store::task_row(&row)?;
-        // Only the Tag's inbox Session answers its Objectives.
+        // Only the Tag's inbox Session messages its Objectives.
         if !private_session(&task.session_id)
             || crate::work_sessions::task_kind_in(&mut tx, &task.task_id)
                 .await?
                 .is_some()
         {
-            return Err(StoreError::PermissionDenied);
+            return Err(StoreError::FailedPrecondition(
+                "only this Tag's inbox Session messages its Objectives; ask from the inbox Session"
+                    .into(),
+            ));
         }
         if let Some((prior, message_id)) = messages::operation_in(
             &mut tx,
@@ -384,11 +388,6 @@ impl Store {
         if owner.as_deref() != Some(task.tag_id.as_str()) {
             return Err(StoreError::NotFound(format!(
                 "this Tag owns no Objective {objective_id}"
-            )));
-        }
-        if !waiting_in(&mut tx, objective_id).await? {
-            return Err(StoreError::FailedPrecondition(format!(
-                "Objective {objective_id} has asked nothing that waits for an answer"
             )));
         }
         let kind = match MessageKind::try_from(input.kind) {

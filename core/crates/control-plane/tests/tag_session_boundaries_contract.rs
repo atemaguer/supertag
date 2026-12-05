@@ -187,13 +187,14 @@ async fn contract(url: &str) {
             .await,
         Err(StoreError::PermissionDenied)
     ));
-    // Only the inbox Session answers an Objective.
-    assert!(matches!(
-        store
-            .send_attempt_tag_message(&access, &answer("self", "goal", "Answering myself"))
-            .await,
-        Err(StoreError::PermissionDenied)
-    ));
+    // Only the inbox Session messages an Objective, and the refusal says so.
+    match store
+        .send_attempt_tag_message(&access, &answer("self", "goal", "Answering myself"))
+        .await
+    {
+        Err(StoreError::FailedPrecondition(reason)) => assert!(reason.contains("inbox Session")),
+        other => panic!("{other:?}"),
+    }
 
     // It asks its own Tag instead. Asking does not end the turn, and a replay is the same ask.
     let ask = AskAttemptTagRequest {
@@ -275,13 +276,15 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     assert!(replayed.duplicate);
-    // Nothing else waits for an answer, and another Tag's Objective is not this inbox's to answer.
-    assert!(matches!(
-        store
-            .send_attempt_tag_message(&inbox_access, &answer("again", "goal", "More"))
-            .await,
-        Err(StoreError::FailedPrecondition(_))
-    ));
+    // The inbox messages its Objective again with nothing asked; that runs as a later turn.
+    // Another Tag's Objective is not this inbox's to message.
+    let unprompted = store
+        .send_attempt_tag_message(&inbox_access, &answer("again", "goal", "More context"))
+        .await
+        .unwrap();
+    assert!(!unprompted.duplicate);
+    let unprompted_turn = unprompted.message.unwrap().task_id;
+    assert!(unprompted_turn.is_some());
     assert!(matches!(
         store
             .send_attempt_tag_message(&inbox_access, &answer("missing", "absent", "Hello"))
@@ -330,6 +333,10 @@ async fn contract(url: &str) {
         "{hits:?}"
     );
     finish(&store, &host, &next_attempt).await;
+    let (later, later_attempt) = start(&store, &host, &objective.session_id).await;
+    assert!(later.prompt.contains("More context"), "{}", later.prompt);
+    assert_eq!(Some(later.task_id.clone()), unprompted_turn);
+    finish(&store, &host, &later_attempt).await;
     // With the answer in and nothing asked, the next quiet turn is idle again.
     let idle = store.get_objective(OPERATOR, "goal").await.unwrap();
     assert!(idle.idle_since_ms.is_some());
@@ -368,6 +375,14 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
+    // A conversation Session never messages an Objective, and the refusal says why.
+    match store
+        .send_attempt_tag_message(&person_access, &answer("person-objective", "goal", "Hi"))
+        .await
+    {
+        Err(StoreError::FailedPrecondition(reason)) => assert!(reason.contains("inbox Session")),
+        other => panic!("{other:?}"),
+    }
     assert!(matches!(
         store
             .ask_attempt_tag(

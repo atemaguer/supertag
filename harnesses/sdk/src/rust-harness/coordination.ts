@@ -1232,7 +1232,7 @@ export function registerCoordinationTools(
       },
     );
   }
-  // The inbox Session's answer to one of its Tag's Objectives: text only, and it runs as the
+  // The inbox Session's message to one of its Tag's Objectives, asked or not: text only, and it runs as the
   // Objective's next turn.
   const answerObjective = async (
     objective: string,
@@ -1265,8 +1265,10 @@ export function registerCoordinationTools(
           JSON.stringify({ status: "answered", messageId: message.messageId, duplicate }),
         );
     } catch (error) {
+      // Show the Control Plane's refusal; only a mismatched receipt stays unconfirmed.
       const failure = ConnectError.from(error);
-      if (ACTIONABLE.includes(failure.code)) return response(safeText(failure.rawMessage), true);
+      if (ACTIONABLE.includes(failure.code) || failure.code === Code.PermissionDenied)
+        return response(safeText(failure.rawMessage), true);
     }
     return response("The answer could not be confirmed.", true);
   };

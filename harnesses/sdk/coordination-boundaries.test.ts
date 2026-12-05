@@ -1,3 +1,4 @@
+import { Code, ConnectError } from "@connectrpc/connect";
 import { expect, it } from "vitest";
 import type { harnessClient } from "./src/rust-harness/client.js";
 import { registerCoordinationTools } from "./src/rust-harness/coordination.js";
@@ -16,7 +17,10 @@ type Handler = (
 }>;
 
 /** The tools a turn with these capabilities registers, and the requests its calls send. */
-function register(coordination: Partial<NonNullable<HarnessRun["coordination"]>>) {
+function register(
+  coordination: Partial<NonNullable<HarnessRun["coordination"]>>,
+  sendMessage?: (input: Record<string, unknown>) => Promise<unknown>,
+) {
   const registered = new Map<string, { spec: { inputSchema: unknown }; handler: Handler }>();
   const requests: { method: string; input: Record<string, unknown> }[] = [];
   const server = {
@@ -31,6 +35,7 @@ function register(coordination: Partial<NonNullable<HarnessRun["coordination"]>>
     },
     async sendMessage(input: Record<string, unknown>) {
       requests.push({ method: "sendMessage", input });
+      if (sendMessage) return sendMessage(input);
       return {
         duplicate: false,
         wakeDeferred: "",
@@ -146,4 +151,21 @@ it("keeps a person conversation's reach to other Tags", () => {
   });
   expect(conversation.tools).toEqual(expect.arrayContaining(["send_message", "read_mailbox"]));
   expect(conversation.tools).not.toContain("ask_tag");
+});
+
+it("shows the Control Plane's refusal of a message to an Objective", async () => {
+  const text = async (failure: () => Promise<unknown>) => {
+    const send = register({ maySendTagMessage: true }, failure).registered.get("send_message");
+    const result = await call(send?.handler, { objective: "goal", text: "Context." });
+    expect(result?.isError).toBe(true);
+    return result?.content[0]?.text;
+  };
+  const reason =
+    "only this Tag's inbox Session messages its Objectives; ask from the inbox Session";
+  for (const code of [Code.FailedPrecondition, Code.PermissionDenied])
+    expect(await text(() => Promise.reject(new ConnectError(reason, code)))).toBe(reason);
+  // Only a receipt that does not match what was sent stays unconfirmed.
+  expect(await text(async () => ({ message: { messageId: "m", text: "Other." } }))).toBe(
+    "The answer could not be confirmed.",
+  );
 });

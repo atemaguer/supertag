@@ -252,8 +252,9 @@ Tag. When it needs something from another Tag, it asks its own Tag's inbox Sessi
   replaces `to`, and takes no `type` or `review`.
 - The answer becomes the Objective's next turn, like a work Session report. One answer answers
   every open question that Objective asked.
-- Only the inbox Session sends to an Objective, and only to one of its own Tag's Objectives that
-  has an unanswered question.
+- Only the inbox Session sends to an Objective, and only to one of its own Tag's Objectives. It
+  needs no open question: an unprompted message also runs as the Objective's next turn. Any other
+  Session is refused with "only this Tag's inbox Session messages its Objectives".
 - A turn that asked and has nothing else running ends waiting: the
   [idle rule](#the-idle-rule) does not fire while an answer is due. An answer stays due until the
   inbox Session answers.
@@ -550,7 +551,7 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 | `ask` | `text` (up to 16,000 characters; 2,000 in a work Session) | Ends the Task waiting on a person's answer |
 | `report_objective` | `status` (`ready_for_review`, `completed`, or `blocked`; not `completed` for an ongoing Objective), `summary` (up to 16,000 characters) | When the turn ends, sets the Objective's status; the summary becomes the turn's result, and the Objective records it with the Session's delivered commit and branch |
 | `ask_tag` | `text` (up to 8,000 characters) | Asks the Objective's own Tag; the inbox answer is the Objective's next turn. See [Asking the Tag](#asking-the-tag) |
-| `send_message` | `to`, `text` (up to 8,000 characters), optional `type` and commit review; or, in an inbox turn, `objective` and `text` | Delivers a message to another Tag's Mailbox, or answers one of the Tag's Objectives |
+| `send_message` | `to`, `text` (up to 8,000 characters), optional `type` and commit review; or, in an inbox turn, `objective` and `text` | Delivers a message to another Tag's Mailbox, or messages one of the Tag's Objectives |
 | `read_mailbox` | optional `limit` (1–16), `cursor` | Reads the Tag's Mailbox |
 | `post` | `text` (up to 16,384 characters), optional `to` (up to 20 Tags) | Posts to the Team's Workstream |
 | `read_workstream` | `afterSequence` or `cursor`, `limit` (1–16, default 16) | Reads the Team's Workstream |
@@ -972,7 +973,7 @@ waiting when a turn starts is handled together in that one turn.
 - `send_message {to, text, type?}` is allowed from a Tag's conversations with people and its own
   inbox turns. An Objective's conversation cannot send: it asks its own Tag with `ask_tag`. A work
   Session cannot send: its result reaches the Session that started it.
-- An inbox turn answers its Tag's Objective with `send_message {objective, text}`; see
+- An inbox turn messages its Tag's Objective, asked or not, with `send_message {objective, text}`; see
   [Asking the Tag](#asking-the-tag).
 - A Tag may message another when they share a Team, or when the recipient accepts messages from
   it. A grant is exactly that: "this recipient accepts messages from this sender". Operators set

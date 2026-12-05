@@ -143,8 +143,9 @@ of `to`:
 ```
 
 The answer becomes the Objective's next turn. Only the inbox turn sends to an Objective, and only
-to one of its own Tag's Objectives with an unanswered question. While an answer is due, the
-Objective waits instead of going idle.
+to one of its own Tag's Objectives. It needs no question to answer: a message the inbox sends
+unprompted, such as news from `backend`, also runs as the Objective's next turn. While an answer
+is due, the Objective waits instead of going idle.
 
 ## Request a commit review
 

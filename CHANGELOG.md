@@ -11,6 +11,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Changed
 
+- A Tag's inbox Session can message any of its own Objectives at any time, not only to answer a question, and the Claude Code harness shows the Control Plane's refusal reason instead of "The answer could not be confirmed."
 - A Task Attempt interrupted before SuperTag heard how it ended, such as by a Control Plane restart, now runs again as a new Task Attempt a minute after its lease lapsed when its Worker Host confirmed it stopped and it recorded no reply, message, delivery, or other effect, instead of being marked failed; it is still marked failed when running it again could repeat something.
 
 ## [0.3.29] - 2026-12-05
