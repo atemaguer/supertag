@@ -129,7 +129,7 @@ pub const CAPABILITIES: &[&str] = &[
 /// The line the Control Plane writes to standard error as it starts migrating an existing database.
 pub const MIGRATING: &str = "Migrating the database schema from version";
 
-pub const SCHEMA_VERSION: i64 = 142;
+pub const SCHEMA_VERSION: i64 = 143;
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
@@ -399,6 +399,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0140_tool_decision_events.sql"),
                 include_str!("../migrations/sqlite/0141_local_landings.sql"),
                 include_str!("../migrations/sqlite/0142_task_traces.sql"),
+                include_str!("../migrations/sqlite/0143_owed_turns.sql"),
             ]
         } else {
             [
@@ -546,6 +547,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0140_tool_decision_events.sql"),
                 include_str!("../migrations/postgresql/0141_local_landings.sql"),
                 include_str!("../migrations/postgresql/0142_task_traces.sql"),
+                include_str!("../migrations/postgresql/0143_owed_turns.sql"),
             ]
         };
         if version < SCHEMA_VERSION {
@@ -1396,13 +1398,15 @@ impl Store {
                                 "Attempt differs from its execution selection receipt",
                             ));
                         }
+                        let mut joined =
+                            crate::inputs::joined_in(&mut transaction, &task.task_id, &attempt_id)
+                                .await?;
+                        joined.extend(
+                            crate::work_sessions::reports::carried_in(&mut transaction, &task)
+                                .await?,
+                        );
                         Some(Assignment {
-                            joined: crate::inputs::joined_in(
-                                &mut transaction,
-                                &task.task_id,
-                                &attempt_id,
-                            )
-                            .await?,
+                            joined,
                             native_memory: crate::native_memory::grant_in(&mut transaction, &task)
                                 .await?,
                             volume: crate::artifact_volumes::assigned_in(
@@ -1464,11 +1468,13 @@ impl Store {
         crate::workspace_landings::with_author_in(&mut transaction, &mut task).await?;
         // The claimed Task binds the input it was admitted for.
         crate::session_inputs::bind_own_in(&mut transaction, &id, now).await?;
-        let joined =
+        let mut joined =
             crate::inputs::join_at_claim_in(&mut transaction, &task, &attempt, now).await?;
         // Posts held for this person's thread arrive before the Tag answers them.
         crate::attention::claimed_in(&mut transaction, &task, now).await?;
         crate::reply_progress::claimed_in(&mut transaction, &task, !joined.is_empty()).await?;
+        // A report or landing notice whose turn failed arrives with this one.
+        joined.extend(crate::work_sessions::reports::carried_in(&mut transaction, &task).await?);
         sqlx::query("INSERT INTO supertag_v2_claims (principal, operation_id, task_id, attempt_id, lease_token, workspace_scope, harness_kind, context_scope, execution_profile, attempt_execution, gateway_workspace_scope, claimed_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
             .bind(&host.principal).bind(operation_id).bind(&id).bind(&attempt).bind(&lease).bind(workspace_scope).bind(harness as i64).bind(context_scope).bind(profile_bytes).bind(attempt_execution).bind(gateway_workspace_scope).bind(now).execute(&mut *transaction).await?;
         let native_memory = crate::native_memory::grant_in(&mut transaction, &task).await?;

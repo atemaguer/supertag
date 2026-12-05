@@ -277,22 +277,137 @@ pub(crate) async fn finish_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Res
     }
     insert_in(tx, task, remote, delivery, landing_mode, target).await?;
     // A turn that finishes after its Work Session was reported done lands it then.
-    if let Some(workspace_land::Mode::Merge(_)) = mode {
-        let done: Option<i64> = sqlx::query_scalar("SELECT close_reason FROM supertag_v2_work_sessions WHERE work_session_id=$1 AND closed_at_ms IS NOT NULL")
-            .bind(&task.session_id).fetch_optional(&mut **tx).await?;
-        if done.is_some_and(|reason| {
-            [
-                WorkSessionCloseReason::Tag,
-                WorkSessionCloseReason::Operator,
-                WorkSessionCloseReason::ObjectiveClosed,
-            ]
-            .iter()
-            .any(|done| *done as i64 == reason)
-        }) {
-            session_done_in(tx, &task.session_id).await?;
-        }
+    if let Some(workspace_land::Mode::Merge(_)) = mode
+        && closed_to_land_in(tx, &task.session_id).await?
+    {
+        session_done_in(tx, &task.session_id).await?;
     }
     Ok(())
+}
+
+/// Whether the Work Session was closed to land: by its Tag, an operator, or its Objective. The
+/// close is a standing decision: its Workspace merges it, again after each landing follow-up
+/// delivers, until it lands or waits for a person.
+pub(crate) async fn closed_to_land_in(
+    tx: &mut Transaction<'_, Any>,
+    work_session_id: &str,
+) -> Result<bool> {
+    let reason: Option<i64> = sqlx::query_scalar(
+        "SELECT close_reason FROM supertag_v2_work_sessions WHERE work_session_id=$1 AND closed_at_ms IS NOT NULL",
+    )
+    .bind(work_session_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(reason.is_some_and(|reason| {
+        [
+            WorkSessionCloseReason::Tag,
+            WorkSessionCloseReason::Operator,
+            WorkSessionCloseReason::ObjectiveClosed,
+        ]
+        .iter()
+        .any(|done| *done as i64 == reason)
+    }))
+}
+
+/// How a Work Session's landing stands, in words: a follow-up at work, the merge queued, being
+/// checked, landed, or waiting for a person. `None` when it was not closed to land and has no
+/// landing record.
+pub(crate) async fn landing_state_in(
+    tx: &mut Transaction<'_, Any>,
+    tag_id: &str,
+    work_session_id: &str,
+) -> Result<Option<String>> {
+    if discarded_in(tx, work_session_id).await? {
+        return Ok(Some("discarded; nothing of it lands".into()));
+    }
+    // A landing follow-up still at work.
+    let latest = sqlx::query(
+        "SELECT t.task_id,t.state,t.workspace_merge_commit,
+                CASE WHEN f.task_id IS NULL THEN 0 ELSE 1 END AS check_failure
+         FROM supertag_v2_work_session_tasks k JOIN supertag_v2_tasks t ON t.task_id=k.task_id
+         LEFT JOIN supertag_v2_landing_check_failures f ON f.task_id=t.task_id
+         WHERE k.work_session_id=$1 AND k.kind=1 ORDER BY t.accepted_order DESC LIMIT 1",
+    )
+    .bind(work_session_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some(latest) = &latest {
+        let state =
+            TaskState::try_from(latest.try_get::<i64, _>("state")? as i32).unwrap_or_default();
+        let merging = !latest
+            .try_get::<Option<String>, _>("workspace_merge_commit")?
+            .unwrap_or_default()
+            .is_empty();
+        if merging
+            && matches!(
+                state,
+                TaskState::Queued | TaskState::Claimed | TaskState::Running | TaskState::Uncertain
+            )
+        {
+            let id: String = latest.try_get("task_id")?;
+            return Ok(Some(if latest.try_get::<i64, _>("check_failure")? != 0 {
+                let failures: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM supertag_v2_landing_check_failures WHERE work_session_id=$1",
+                )
+                .bind(work_session_id)
+                .fetch_one(&mut **tx)
+                .await?;
+                format!(
+                    "its merge failed the Workspace's check ({failures} of {MAX_CHECK_FOLLOW_UPS} follow-ups); follow-up Task {id} fixes it, then it merges again by itself"
+                )
+            } else {
+                format!(
+                    "its merge conflicted; follow-up Task {id} resolves it, then it merges again by itself"
+                )
+            }));
+        }
+    }
+    // A remote Workspace's latest merge.
+    let rows = sqlx::query("SELECT payload FROM supertag_v2_workspace_landings WHERE tag_id=$1 AND session_id=$2 ORDER BY created_order DESC LIMIT 20")
+        .bind(tag_id).bind(work_session_id).fetch_all(&mut **tx).await?;
+    for row in rows {
+        let landing = decode(&row)?;
+        if landing.mode() != WorkspaceLandingMode::Merge {
+            continue;
+        }
+        let target = &landing.target;
+        let text = match landing.state() {
+            WorkspaceLandingState::Superseded => continue,
+            WorkspaceLandingState::Queued => format!("queued to merge into {target}"),
+            WorkspaceLandingState::Claimed => {
+                format!("merging into {target} and running the Workspace's check")
+            }
+            WorkspaceLandingState::Landed => {
+                format!("landed: {target} names commit {}", landing.landed_commit)
+            }
+            WorkspaceLandingState::Conflict if landing.follow_up_task_id.is_some() => format!(
+                "conflicted with {target}; follow-up Task {} resolved it or is resolving it",
+                landing.follow_up_task_id.as_deref().unwrap_or_default()
+            ),
+            _ => format!("waits for a person: {}", landing.reason),
+        };
+        return Ok(Some(text));
+    }
+    // A local Workspace's merge, as `supertag up` recorded it.
+    let local: Option<String> = sqlx::query_scalar(
+        "SELECT l.landed_commit FROM supertag_v2_local_landings l JOIN supertag_v2_tasks t ON t.task_id=l.task_id
+         WHERE t.tag_id=$1 AND t.session_id=$2 ORDER BY l.recorded_at_ms DESC, t.accepted_order DESC LIMIT 1",
+    )
+    .bind(tag_id)
+    .bind(work_session_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some(commit) = local {
+        return Ok(Some(if commit.is_empty() {
+            "waits for a person".into()
+        } else {
+            format!("landed at commit {commit}")
+        }));
+    }
+    if closed_to_land_in(tx, work_session_id).await? {
+        return Ok(Some("closed to land; waiting to merge".into()));
+    }
+    Ok(None)
 }
 
 /// Whether the Work Session was discarded: nothing of it lands, and no follow-up runs for it.
@@ -458,6 +573,18 @@ async fn follow_up_in(
     if discarded_in(tx, &session).await? {
         return Ok(Err("its Work Session was discarded".into()));
     }
+    // A closed Objective's Tasks never run: a follow-up for one would wait forever.
+    let objective_status: Option<i64> = sqlx::query_scalar(
+        "SELECT o.status FROM supertag_v2_objectives o JOIN supertag_v2_work_sessions w ON w.objective_id=o.objective_id WHERE w.work_session_id=$1",
+    )
+    .bind(&session)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if objective_status.is_some_and(|status| {
+        status == ObjectiveStatus::Completed as i64 || status == ObjectiveStatus::Cancelled as i64
+    }) {
+        return Ok(Err("its Objective closed".into()));
+    }
     if check_failure.is_some() {
         // Check follow-ups since the Session's last Task of any other kind.
         let in_a_row: i64 = sqlx::query_scalar(
@@ -593,7 +720,13 @@ async fn notify_objective_in(
     .bind(key)
     .fetch_optional(&mut **tx)
     .await?;
-    Ok(before.is_none() && after.is_some())
+    let created = before.is_none() && after.is_some();
+    if created && let Some(notice) = after {
+        // Delivered when a turn that carries it succeeds, like a report.
+        let notice = task_in(tx, &notice).await?;
+        crate::work_sessions::reports::owe_in(tx, &notice).await?;
+    }
+    Ok(created)
 }
 
 fn landed_news(session: &str, title: &str, target: &str, commit: &str) -> String {

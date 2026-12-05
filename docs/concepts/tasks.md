@@ -206,9 +206,9 @@ question to the person, and the conversation lists the work Sessions still waiti
 answers, a later conversation Task passes the answer on with `continue_session`. That starts the
 work Session's next Task, which resumes the work Session's own native session. The answer is the
 Tag's relay of what the person said, so it grants nothing. The next Task runs under the continuing
-conversation Task's permissions and counts against its limits. If the conversation's permissions
-changed since the work Session last ran, the Tag starts a new work Session instead. Only the
-the Tag that owns a work Session can relay to it. A stopped work Session starts its next Task
+conversation Task's current permissions, as a new work Session would, and counts against its
+limits. Only the harness the work Session started on and the Workspace that holds its branch stay
+fixed. Only the Tag that owns a work Session can relay to it. A stopped work Session starts its next Task
 after its report turn has run.
 
 When a work Session's Task calls an action that needs approval, the call doesn't run. The Task

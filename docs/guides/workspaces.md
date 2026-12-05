@@ -228,14 +228,17 @@ time, in order.
 
 When the check fails, nothing moves. The Session gets a follow-up Task that starts with your
 branch merged into its checkout and the end of the check's output in its prompt. Once that Task
-succeeds, the Session is merged and checked again. After three such follow-ups in a row, the
+succeeds, the Session is merged and checked again by itself: the Tag does not close it again. After three such follow-ups in a row, the
 Session gets no fourth: `supertag logs` says the merge waits for a person. Continue the Work
 Session with instructions, and its next delivery starts the count again.
 
 When the Session is a Work Session for an **Objective** (a goal its Tag works toward until it is
 met), the Objective's owner hears how its landing ended: once the Session merges, and when it
 stops and waits for a person. The news starts the owner's next turn, also when it reported
-itself blocked waiting for the merge.
+itself blocked waiting for the merge. A follow-up that fixes a conflict or a failed check sends
+the owner no report of its own. Discarding the Work Session cancels its follow-up and merges
+nothing. `read_objective` shows each Work Session's close and landing after its title, such as
+`[closed to land; landing: landed at commit SHA]`.
 
 Like `setup`, the check runs on your machine outside any harness sandbox, with only `PATH`,
 `HOME`, `USER`, `LOGNAME`, `SHELL`, and the locale variables from your environment. It runs the

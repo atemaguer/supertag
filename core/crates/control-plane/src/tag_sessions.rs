@@ -1199,17 +1199,21 @@ impl Store {
             now_ms,
         )
         .await?;
-        tx.commit().await?;
         // No Task prompts, results, or failure text. Each Session's delivery stays: it names the
-        // branch and commit that hold the Tag's delivered work, which its checkout lacks.
-        let sessions = overview
-            .sessions
-            .into_iter()
-            .map(|session| ObjectiveSessionView {
-                failure: None,
-                ..session
-            })
-            .collect();
+        // branch and commit that hold the Tag's delivered work, which its checkout lacks. A Work
+        // Session's close and landing are said after its title.
+        let mut sessions = Vec::with_capacity(overview.sessions.len());
+        for mut session in overview.sessions {
+            session.failure = None;
+            if let Some(standing) =
+                crate::work_sessions::standing_in(&mut tx, &session.tag_id, &session.session_id)
+                    .await?
+            {
+                session.title = format!("{} [{standing}]", session.title);
+            }
+            sessions.push(session);
+        }
+        tx.commit().await?;
         Ok(TagObjectiveView {
             objective: overview.objective,
             pool: overview.pool,

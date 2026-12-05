@@ -11,6 +11,13 @@ within the pre-1.0 compatibility policy described in
 
 ### Changed
 
+- `continue_session` now works after the Workspace's branch moved or the Tag's Role or instructions changed: the next turn runs under the continuing turn's current permissions, as a new Work Session would. Only the Work Session's harness and Workspace stay fixed, and a continued Work Session keeps working on the base its delivery was made on. An approval still resumes only while the permissions it was decided under hold, compared on grants alone.
+- A Work Session's report now carries up to 16,000 characters of its result with an explicit `[truncated: N more characters]` marker, why its Worker Host failed it, its delivered commit, branch, and changed-file count, and how its landing stands.
+- A report or Objective landing notice whose turn failed, such as at a usage limit, is no longer lost: the next turn of the same Session carries it until a turn that carried it succeeds.
+- Closing a Work Session to land it is now a standing decision: after a conflict or failed check, the follow-up's fix merges again by itself without a report turn or a second close, and the Objective's owner hears once, when it lands or waits for a person. Discarding cancels a queued or running follow-up and records the discard time; `supertag up` no longer merges a discarded Work Session's follow-up.
+- Closing a Work Session, or its Objective, now cancels its queued Tasks, and a landing after its Objective closed starts no follow-up that could never run.
+- Listing Work Sessions with a parent Tag and no parent Session shows the Tag's open Work Sessions, the same ones `open_work_sessions` counts, and the limit refusal lists every one it counts. `read_objective` shows each Work Session's close and landing.
+
 - A Task Attempt interrupted before SuperTag heard how it ended, such as by a Control Plane restart, now runs again as a new Task Attempt a minute after its lease lapsed when its Worker Host confirmed it stopped and it recorded no reply, message, delivery, or other effect, instead of being marked failed; it is still marked failed when running it again could repeat something.
 
 ## [0.3.29] - 2026-12-05
