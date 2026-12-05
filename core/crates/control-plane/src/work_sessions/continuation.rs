@@ -12,8 +12,10 @@ fn encoded_set<M: Message>(items: &[M]) -> Vec<Vec<u8>> {
 }
 
 /// Match authority, not capture time, direct instructions or resolved knowledge.
-/// Role and Permission Set identities/revisions remain significant, as in the
-/// original Work Session contract; a semantic policy digest is not sufficient.
+/// Permission Set identities/revisions remain significant; a semantic policy digest is not
+/// sufficient. A Role counts by its identity, status, Permission and Context Set IDs and execution
+/// settings: a revision that only rewrites its name, purpose or instructions keeps the authority,
+/// and the continued turn runs with the current instructions.
 fn same_permissions(left: &Task, right: &Task) -> bool {
     #[derive(PartialEq)]
     struct Authority {
@@ -42,12 +44,36 @@ fn same_permissions(left: &Task, right: &Task) -> bool {
         Authority {
             actions,
             approvals: encoded_set(&task.approval_rules),
-            roles: encoded_set(&snapshot.roles),
+            roles: encoded_set(
+                &snapshot
+                    .roles
+                    .iter()
+                    .map(role_authority)
+                    .collect::<Vec<_>>(),
+            ),
             permission_sets: encoded_set(&snapshot.permission_sets),
             origin,
         }
     }
     left.tag_id == right.tag_id && authority(left) == authority(right)
+}
+
+fn role_authority(snapshot: &PolicyRoleSnapshot) -> PolicyRoleSnapshot {
+    let mut snapshot = snapshot.clone();
+    if let Some(assignment) = snapshot.assignment.as_mut() {
+        assignment.revision = 0;
+    }
+    if let Some(role) = snapshot.role.as_mut() {
+        role.name.clear();
+        role.purpose.clear();
+        role.instructions.clear();
+        role.revision = 0;
+        role.permission_set_ids.sort();
+        role.permission_set_ids.dedup();
+        role.context_set_ids.sort();
+        role.context_set_ids.dedup();
+    }
+    snapshot
 }
 
 type RuntimeGrants = (Vec<String>, Vec<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>);
@@ -548,5 +574,67 @@ mod tests {
             .origin_actions
             .push("thread:read".into());
         assert!(!same_permissions(&original, &changed));
+    }
+
+    #[test]
+    fn instruction_only_role_revision_keeps_authority_but_grants_and_execution_do_not() {
+        let role = |instructions: &str, revision: u64| PolicyRoleSnapshot {
+            assignment: Some(RoleAssignment {
+                assignment_id: "lead-role".into(),
+                role_id: "lead".into(),
+                tag_id: "lead".into(),
+                revision: 1,
+                ..Default::default()
+            }),
+            role: Some(Role {
+                role_id: "lead".into(),
+                purpose: "Own changes".into(),
+                instructions: instructions.into(),
+                permission_set_ids: vec!["read".into()],
+                context_set_ids: vec!["knowledge".into()],
+                revision,
+                execution: Some(PolicyExecutionSettings {
+                    harness: Some("claude-code".into()),
+                    models: vec!["opus".into()],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+        };
+        let original = Task {
+            tag_id: "lead".into(),
+            policy_snapshot: Some(TaskPolicySnapshot {
+                roles: vec![role("Original", 1)],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut revised = original.clone();
+        let mut next = role("Newer rules", 2);
+        next.role.as_mut().unwrap().purpose = "Own and land changes".into();
+        revised.policy_snapshot.as_mut().unwrap().roles = vec![next];
+        assert!(require_unchanged_authority(&original, &revised).is_ok());
+
+        let change = |edit: fn(&mut Role)| {
+            let mut changed = revised.clone();
+            edit(
+                changed.policy_snapshot.as_mut().unwrap().roles[0]
+                    .role
+                    .as_mut()
+                    .unwrap(),
+            );
+            matches!(
+                require_unchanged_authority(&original, &changed),
+                Err(StoreError::FailedPrecondition(_))
+            )
+        };
+        assert!(change(|role| role.permission_set_ids.push("write".into())));
+        assert!(change(|role| role.context_set_ids = vec!["other".into()]));
+        assert!(change(|role| {
+            role.execution.as_mut().unwrap().harness = Some("codex".into())
+        }));
+        assert!(change(
+            |role| role.execution.as_mut().unwrap().models = vec!["sonnet".into()]
+        ));
     }
 }

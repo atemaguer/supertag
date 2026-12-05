@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+- Work Sessions can be continued after a Role revision that changes only its purpose or instructions; the continued turn uses the new instructions.
+
 ## [0.3.29] - 2026-12-05
 
 ### Added

@@ -1287,7 +1287,10 @@ latest.
 
 A work Session does not continue when the Tag's permissions changed while it waited, or when too
 little of its budget is left. The conversation then gets a notice in SuperTag's words, and the
-Session waits on nothing. After a permission change, start a new work Session.
+Session waits on nothing. After a permission change, start a new work Session. A Role revision
+that changes only the Role's name, purpose or instructions is not a permission change, and the
+continued Task uses the current instructions; a change to the Role's Permission Sets, Context Sets
+or execution settings (harness, models, efforts) is.
 
 ### Deciding
 
