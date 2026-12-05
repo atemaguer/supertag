@@ -584,6 +584,7 @@ cancelled. Nothing else closes it: a later message, a work Session's report, a n
 and resuming the Objective leaves it waiting in the inbox. Each later turn's context repeats the
 open question and when it was asked, so the owner knows it still waits. An open approval request
 of the owner's conversation waits the same way, until it is decided or the Objective closes.
+While either waits, a turn that ends with nothing running gets no idle wake.
 
 No tool creates an Objective. A person's `/goal` creates one; see
 [Creating an Objective](#creating-an-objective).
@@ -1395,8 +1396,9 @@ A Tag with a [Sponsor](resource-model.md#sponsors), the User accountable for it,
 person outside an Objective. A personal Tag's owner is its Sponsor, and an operator may name one
 for any other Tag. The Tag's inbox Session, or a conversation with someone other than the
 Sponsor, may call `ask`. The question appears in the Sponsor's inbox. The Sponsor or an operator
-answers with `supertag question answer TASK_ID "answer"`. A newer Task in the same Session
-closes the unanswered question. A Tag with no Sponsor has no one to ask this way; an Objective's
+answers with `supertag question answer TASK_ID "answer"`. The question stays open until it is
+answered or the Tag's next `ask` in the same Session replaces it; the Session's later turns
+don't close it, and each one's context repeats it. A Tag with no Sponsor has no one to ask this way; an Objective's
 question still goes to its home thread and the operator inbox.
 
 | Kind | Appears when |

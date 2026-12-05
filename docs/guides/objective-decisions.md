@@ -55,7 +55,8 @@ A Tag with a **Sponsor**, the User accountable for it, can also ask that person 
 Session or a conversation with someone else. A personal Tag's Sponsor is its owner; an operator
 names one for any other Tag with `supertag tag put TAG --sponsor USER`. The question appears in
 the Sponsor's inbox with no Objective ID. The Sponsor or an operator can answer with the same
-command. A newer Task in that Session closes an unanswered question.
+command. The question stays open until it is answered or the Tag asks a new one in that
+Session; the Session's other turns don't close it.
 
 Make any resource change before answering. For example, if the repair needs more budget, run
 `supertag objective set-limits service-operations --budget-minor 1500`, then answer “Raised the

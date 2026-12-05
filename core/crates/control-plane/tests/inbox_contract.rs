@@ -797,13 +797,32 @@ async fn personal_question_contract(store: &Store, url: &str, host: &HostAuthori
         .execute(&mut db)
         .await
         .unwrap();
+    // A newer turn of the Session leaves the question open, and is told it still waits.
     assert!(
         page("user:alice")
             .await
             .items
             .iter()
-            .all(|item| item.task_id != next.task_id)
+            .any(|item| item.task_id == next.task_id)
     );
+    let newer_attempt = claim(store, host, &newer.task_id).await;
+    start(store, host, &newer_attempt).await;
+    let access = supertag_control_plane::AttemptAccess::new(host, &newer_attempt);
+    let capabilities = store.attempt_capabilities(&access).await.unwrap();
+    assert!(
+        capabilities.delivery_note.contains("One more decision?"),
+        "{}",
+        capabilities.delivery_note
+    );
+    // Its own question replaces the earlier one.
+    store
+        .ask_question(&access, &ask("A replacing decision?"))
+        .await
+        .unwrap();
+    finish(store, host, &newer_attempt).await;
+    let items = page("user:alice").await.items;
+    assert!(items.iter().all(|item| item.task_id != next.task_id));
+    assert!(items.iter().any(|item| item.task_id == newer.task_id));
     assert!(matches!(
         store
             .answer_question(
@@ -817,9 +836,6 @@ async fn personal_question_contract(store: &Store, url: &str, host: &HostAuthori
             .await,
         Err(StoreError::FailedPrecondition(_))
     ));
-    let newer_attempt = claim(store, host, &newer.task_id).await;
-    start(store, host, &newer_attempt).await;
-    finish(store, host, &newer_attempt).await;
     let own = store
         .send_message(
             OPERATOR,

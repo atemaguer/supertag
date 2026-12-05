@@ -1592,8 +1592,10 @@ pub(crate) async fn objective_finish_in(
         return Err(StoreError::PermissionDenied);
     }
     if signal == ObjectiveSignal::Progress {
-        if crate::inbox::open_question_in(tx, &id).await?.is_some()
-            || crate::approvals::task_waits_in(tx, &task.task_id).await?
+        if crate::inbox::open_question_in(tx, &task.tag_id, &task.session_id)
+            .await?
+            .is_some()
+            || crate::approvals::session_waits_in(tx, &task.tag_id, &task.session_id).await?
             || crate::work_sessions::reports::parent_has_pending_in(
                 tx,
                 &task.tag_id,
