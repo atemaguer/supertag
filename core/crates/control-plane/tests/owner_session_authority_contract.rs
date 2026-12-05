@@ -245,7 +245,7 @@ async fn contract(url: &str) {
     full_authority(&store, &host, &first).await;
     ask(&store, &host, &first, "Which design?").await;
     finish(&store, &host, &first, ObjectiveSignal::Progress, None).await;
-    assert_eq!(questions(&store).await, [first.task_id.clone()]);
+    assert_eq!(questions(&store).await, [first.task_id.as_str()]);
 
     // An operator's message does not retire it, and its turn is told it still waits.
     let message = store
@@ -261,7 +261,7 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    assert_eq!(questions(&store).await, [first.task_id.clone()]);
+    assert_eq!(questions(&store).await, [first.task_id.as_str()]);
     let turn = start(&store, &host, &message.task_id).await;
     let caps = full_authority(&store, &host, &turn).await;
     assert!(caps.delivery_note.contains("Which design?"), "{caps:?}");
@@ -279,7 +279,7 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     finish(&store, &host, &turn, ObjectiveSignal::Progress, None).await;
-    assert_eq!(questions(&store).await, [first.task_id.clone()]);
+    assert_eq!(questions(&store).await, [first.task_id.as_str()]);
 
     // A Work Session's report turn has the same tools and does not retire the question either.
     let child = start(&store, &host, &work.latest_task_id).await;
@@ -294,7 +294,7 @@ async fn contract(url: &str) {
     let caps = full_authority(&store, &host, &reported).await;
     assert!(caps.delivery_note.contains("Which design?"));
     finish(&store, &host, &reported, ObjectiveSignal::Progress, None).await;
-    assert_eq!(questions(&store).await, [first.task_id.clone()]);
+    assert_eq!(questions(&store).await, [first.task_id.as_str()]);
 
     // Pausing and resuming keep it; the resume turn has the same tools.
     for (action, operation) in [("pause", "pause-1"), ("resume", "resume-1")] {
@@ -308,12 +308,12 @@ async fn contract(url: &str) {
         } else {
             store.resume_objective(OPERATOR, &input).await.unwrap();
         }
-        assert_eq!(questions(&store).await, [first.task_id.clone()]);
+        assert_eq!(questions(&store).await, [first.task_id.as_str()]);
     }
     let resumed = start(&store, &host, &queued(url, &session).await).await;
     full_authority(&store, &host, &resumed).await;
     finish(&store, &host, &resumed, ObjectiveSignal::Progress, None).await;
-    assert_eq!(questions(&store).await, [first.task_id.clone()]);
+    assert_eq!(questions(&store).await, [first.task_id.as_str()]);
 
     // The answer closes it, and its turn asks again.
     let answered = answer(&store, &first.task_id, "answer-1").await.unwrap();
@@ -323,7 +323,7 @@ async fn contract(url: &str) {
     assert!(!caps.delivery_note.contains("Which design?"));
     ask(&store, &host, &answer_turn, "Which release?").await;
     finish(&store, &host, &answer_turn, ObjectiveSignal::Progress, None).await;
-    assert_eq!(questions(&store).await, [answer_turn.task_id.clone()]);
+    assert_eq!(questions(&store).await, [answer_turn.task_id.as_str()]);
 
     // A landing notice turn has the same tools: its question replaces the one before.
     assert!(
@@ -338,7 +338,7 @@ async fn contract(url: &str) {
     assert!(caps.delivery_note.contains("Which release?"));
     ask(&store, &host, &notice, "Release now?").await;
     finish(&store, &host, &notice, ObjectiveSignal::Progress, None).await;
-    assert_eq!(questions(&store).await, [notice.task_id.clone()]);
+    assert_eq!(questions(&store).await, [notice.task_id.as_str()]);
     assert!(matches!(
         answer(&store, &answer_turn.task_id, "answer-replaced").await,
         Err(StoreError::FailedPrecondition(_))
