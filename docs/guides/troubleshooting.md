@@ -37,8 +37,9 @@ starts again after 1 second, then after waits that double up to a minute while i
 A host that `ps` shows as `failing` has a Worklet that did not become ready within 90 seconds,
 such as one that can't reach its Control Plane. The other hosts keep running their Task Attempts,
 and the supervisor starts the failing one again after 1 second, then after waits that double up
-to a minute. `supertag up` still succeeds and prints `Not ready yet` with the reason under that
-host; `supertag ps` repeats it under the host's row, and `supertag logs NAME` has each retry.
+to a minute. When `supertag up` started the services, it prints `Not ready` with the reason under
+that host and exits with an error naming its Worklet; the other services keep running.
+`supertag ps` repeats the reason under the host's row, and `supertag logs NAME` has each retry.
 
 A host that `ps` shows as `fenced` stopped because another process registered it with the same
 credential, or it was revoked. The other services keep running. Stop that process, then run
