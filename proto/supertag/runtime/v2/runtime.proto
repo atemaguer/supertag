@@ -375,8 +375,9 @@ message InboxUncertainAttempt {
   uint32 blocked_tasks = 3;
   // The Task execution report of the Attempt, as the caller may read it.
   TaskExecutionReport execution_report = 4;
-  // When SuperTag will record it as failed on its own: its host confirmed it stopped and it
-  // recorded no effect a person must judge. Zero when a person must decide.
+  // When SuperTag will settle it on its own, running it again when that cannot repeat anything:
+  // its host confirmed it stopped and it recorded no effect a person must judge. Zero when a
+  // person must decide.
   int64 auto_resolve_at_ms = 5;
   // Why a person must decide, such as an effect the Attempt recorded. Empty when it is settled
   // automatically.

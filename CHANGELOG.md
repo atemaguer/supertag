@@ -9,6 +9,9 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Changed
+
+- A Task Attempt interrupted before SuperTag heard how it ended, such as by a Control Plane restart, now runs again as a new Task Attempt a minute after its lease lapsed when its Worker Host confirmed it stopped and it recorded no reply, message, delivery, or other effect, instead of being marked failed; it is still marked failed when running it again could repeat something.
 - Work Sessions can be continued after a Role revision that changes only its purpose or instructions; the continued turn uses the new instructions.
 
 ## [0.3.29] - 2026-12-05

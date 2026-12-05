@@ -280,7 +280,7 @@ export interface UncertainAttempt {
   cleanup: string;
   /** The execution report classifies every limited dimension of the Attempt. */
   complete: boolean;
-  /** When SuperTag records it as failed on its own; absent when a person must decide. */
+  /** When SuperTag settles it on its own, running it again when it can; absent when a person must decide. */
   autoResolveAtMs?: number;
   /** Why a person must decide, such as a message it already sent. */
   heldReason?: string;

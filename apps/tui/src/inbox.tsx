@@ -166,7 +166,7 @@ export function InboxView({
           </text>
           {uncertain.autoResolveAtMs ? (
             <text fg={color.muted}>
-              SuperTag marks it failed on its own at{" "}
+              SuperTag runs it again on its own at{" "}
               {new Date(uncertain.autoResolveAtMs).toLocaleTimeString()}.
             </text>
           ) : null}
