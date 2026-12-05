@@ -40,6 +40,8 @@ impl Record {
     fn changed(&mut self, now_ms: i64) {
         self.value.revision += 1;
         self.updated_at_ms = now_ms;
+        self.value.updated_at_ms = now_ms;
+        self.value.closed_at_ms = self.closed().then_some(now_ms);
     }
 
     fn set_summary(&mut self, summary: &str) {
@@ -270,6 +272,9 @@ fn record_row(row: &AnyRow) -> Result<Record> {
             created_by: row.try_get("created_by")?,
             notification_task_id: row.try_get("notification_task_id")?,
             idle_since_ms: row.try_get("idle_since_ms")?,
+            created_at_ms,
+            updated_at_ms: 0,
+            closed_at_ms: None,
         },
         limits: limits::ObjectiveLimits {
             status: domain_status(status),
@@ -290,6 +295,9 @@ fn record_row(row: &AnyRow) -> Result<Record> {
         record.value.completion_summary = record.completion_summary.clone();
         record.value.cancelled_at_ms = record.cancelled_at_ms;
         record.value.cancellation_reason = record.cancellation_reason.clone();
+        record.value.updated_at_ms = record.updated_at_ms;
+        // A closed Objective changes no more, so its last change is when it closed.
+        record.value.closed_at_ms = record.closed().then_some(record.updated_at_ms);
         record
     })
 }
@@ -723,7 +731,7 @@ impl Store {
         &self,
         principal: &str,
         input: &ListObjectivesRequest,
-    ) -> Result<Vec<Objective>> {
+    ) -> Result<ListObjectivesResponse> {
         actor(principal)?;
         let creator = if principal.starts_with("operator:") {
             ""
@@ -733,19 +741,38 @@ impl Store {
         if !input.after_id.is_empty() {
             name("Objective cursor", &input.after_id)?;
         }
-        // Outcomes may be 64 KiB; bound the complete gRPC response below one MiB.
-        let count = if input.limit == 0 {
-            12
-        } else {
-            input.limit.min(12)
-        } as i64;
-        // A completion summary may hold 256 KiB; Get and the overview carry it, a page does not.
-        sqlx::query("SELECT * FROM supertag_v2_objectives WHERE objective_id>$1 AND ($3='' OR created_by=$3) ORDER BY objective_id LIMIT $2")
-            .bind(&input.after_id).bind(count).bind(creator).fetch_all(&self.pool).await?.iter().map(|row| {
-                let mut value = record_row(row)?.value;
-                value.completion_summary = None;
-                Ok(value)
-            }).collect()
+        let count = match input.limit {
+            0 => 20,
+            limit => limit.min(100),
+        } as usize;
+        let rows = sqlx::query("SELECT * FROM supertag_v2_objectives WHERE objective_id>$1 AND ($3='' OR created_by=$3) ORDER BY objective_id LIMIT $2")
+            .bind(&input.after_id)
+            .bind(count as i64 + 1)
+            .bind(creator)
+            .fetch_all(&self.pool)
+            .await?;
+        // An outcome may hold 64 KiB and a completion summary 256 KiB, so a page stops before
+        // the response would outgrow one message, and its cursor says where the next one starts.
+        let mut page = ListObjectivesResponse::default();
+        let mut bytes = 0;
+        for row in rows.iter().take(count) {
+            let objective = record_row(row)?.value;
+            let entry =
+                1 + prost::length_delimiter_len(objective.encoded_len()) + objective.encoded_len();
+            if !page.objectives.is_empty() && bytes + entry > crate::store::PAGE_BYTES {
+                break;
+            }
+            bytes += entry;
+            page.objectives.push(objective);
+        }
+        if rows.len() > page.objectives.len() {
+            page.next_cursor = page
+                .objectives
+                .last()
+                .map(|objective| objective.objective_id.clone())
+                .unwrap_or_default();
+        }
+        Ok(page)
     }
 
     pub async fn set_objective_runtime_actions(
@@ -1939,12 +1966,11 @@ impl objectives_server::Objectives for ControlPlane {
         request: Request<ListObjectivesRequest>,
     ) -> std::result::Result<Response<ListObjectivesResponse>, Status> {
         let principal = self.actor(&request)?;
-        Ok(Response::new(ListObjectivesResponse {
-            objectives: self
-                .store
+        Ok(Response::new(
+            self.store
                 .list_objectives(&principal, &request.into_inner())
                 .await?,
-        }))
+        ))
     }
     async fn list_commit_reviews(
         &self,

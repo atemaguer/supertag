@@ -2105,6 +2105,8 @@ message ListTasksRequest {
 }
 
 message ListTasksResponse {
+  // A page holds fewer than `limit` Tasks when more would not fit in one response; `next_cursor`
+  // then continues after the last one.
   repeated Task tasks = 1;
   // Empty on the last page.
   string next_cursor = 2;
@@ -2356,6 +2358,32 @@ message Task {
   repeated string revoked_actions = 5500;
   // The trace of each Task Attempt that stored one, oldest first. Set only by GetTask.
   repeated TaskTrace traces = 5600;
+  // When the Task was accepted. Unset for a Task accepted before the Control Plane kept the time.
+  optional int64 accepted_at_ms = 5700;
+  // When a Worker Host first claimed it, and when its harness first started. Unset until then.
+  optional int64 claimed_at_ms = 5701;
+  optional int64 started_at_ms = 5702;
+  // When it ended: when it succeeded, or when the host reported the end of its last Attempt.
+  // Unset while it runs, and for a Task cancelled before any Attempt.
+  optional int64 finished_at_ms = 5703;
+  // Each Attempt, oldest first: when it ran and what it reported it cost. Set only by GetTask.
+  repeated TaskAttempt attempts = 5704;
+}
+
+// One Task Attempt: when it was claimed, started and ended, and the cost its harness reported.
+message TaskAttempt {
+  string attempt_id = 1;
+  // Unset for an Attempt claimed before the Control Plane kept the time.
+  optional int64 claimed_at_ms = 2;
+  // Unset until its harness starts.
+  optional int64 started_at_ms = 3;
+  // When its host reported its end; unset while it runs and for an Attempt whose host was lost.
+  optional int64 finished_at_ms = 4;
+  // The cost its harness reported, in minor units of `cost_currency`. Unset when unknown.
+  optional uint64 cost_amount_minor = 5;
+  optional string cost_currency = 6;
+  // The reported cost is an estimate rather than a provider's measurement.
+  bool cost_estimated = 7;
 }
 
 message ReportWaitingForHolderRequest {
@@ -3044,6 +3072,8 @@ message TaskEvent {
   uint64 sequence = 1;
   string text = 2;
   TaskEventKind kind = 3;
+  // When the Control Plane recorded it. Unset for an event recorded before it kept the time.
+  optional int64 recorded_at_ms = 4;
 }
 
 message FinishTaskRequest {
@@ -3614,6 +3644,11 @@ message Objective {
   // running and nothing asked. It stays working; only report_objective changes its status from a
   // turn, and new work clears this.
   optional int64 idle_since_ms = 7100;
+  int64 created_at_ms = 7300;
+  // When it last changed, and when it completed or was cancelled; `closed_at_ms` is unset while
+  // it is open.
+  int64 updated_at_ms = 7301;
+  optional int64 closed_at_ms = 7302;
 }
 
 // How often Tags may wake each other through messages; an unset value keeps the default. People's
@@ -3785,12 +3820,17 @@ message GetObjectiveRequest {
 }
 
 message ListObjectivesRequest {
+  // Most Objectives on one page, by ID: 20 when 0, at most 100.
   uint32 limit = 1;
+  // The `next_cursor` of the previous page; empty for the first page.
   string after_id = 2;
 }
 
 message ListObjectivesResponse {
+  // A page holds fewer than `limit` Objectives when more would not fit in one response.
   repeated Objective objectives = 1;
+  // Pass as `after_id` for the next page; empty on the last page.
+  string next_cursor = 2;
 }
 
 message ListObjectiveCommitReviewsRequest {

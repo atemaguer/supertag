@@ -189,28 +189,40 @@ pub(crate) async fn grant_in(
     ))
 }
 
-async fn objects_in(pool: &sqlx::Pool<Any>, attempt_id: &str) -> Result<Vec<TraceObject>> {
-    sqlx::query(COMPLETE)
-        .bind(attempt_id)
-        .fetch_all(pool)
-        .await?
-        .iter()
-        .map(object)
-        .collect()
-}
-
-/// The traces of the Task's Attempts, oldest first, each with its segments.
+/// The traces of the Task's Attempts, oldest first, each with its segments: two reads, whatever
+/// the number of Attempts.
 pub(crate) async fn for_task(pool: &sqlx::Pool<Any>, task_id: &str) -> Result<Vec<TaskTrace>> {
-    let rows = sqlx::query(
-        "SELECT * FROM supertag_v2_task_traces WHERE task_id=$1 ORDER BY created_at_ms,attempt_id",
-    )
-    .bind(task_id)
-    .fetch_all(pool)
-    .await?;
+    let (rows, objects) = tokio::try_join!(
+        sqlx::query(
+            "SELECT * FROM supertag_v2_task_traces WHERE task_id=$1 ORDER BY created_at_ms,attempt_id",
+        )
+        .bind(task_id)
+        .fetch_all(pool),
+        sqlx::query(
+            "SELECT o.attempt_id,o.name,o.segment,o.byte_length,o.sha256
+             FROM supertag_v2_task_trace_objects o
+             JOIN supertag_v2_task_traces t ON t.attempt_id=o.attempt_id
+             WHERE t.task_id=$1 GROUP BY o.attempt_id,o.name,o.segment,o.byte_length,o.sha256
+             HAVING COUNT(*)=MAX(o.parts) ORDER BY o.attempt_id,o.name,o.segment",
+        )
+        .bind(task_id)
+        .fetch_all(pool),
+    )?;
+    let mut by_attempt: std::collections::HashMap<String, Vec<TraceObject>> =
+        std::collections::HashMap::new();
+    for row in &objects {
+        by_attempt
+            .entry(row.try_get("attempt_id")?)
+            .or_default()
+            .push(object(row)?);
+    }
     let mut found = Vec::with_capacity(rows.len());
     for row in &rows {
         let attempt_id: String = row.try_get("attempt_id")?;
-        found.push(trace(row, objects_in(pool, &attempt_id).await?)?);
+        found.push(trace(
+            row,
+            by_attempt.remove(&attempt_id).unwrap_or_default(),
+        )?);
     }
     Ok(found)
 }

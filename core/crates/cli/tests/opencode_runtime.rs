@@ -366,6 +366,9 @@ impl Runtime {
             .into_inner();
         // Only GetTask computes the execution report; these cases compare Tasks other calls return.
         task.execution_report = None;
+        // Nor when it and its Attempts ran.
+        (task.claimed_at_ms, task.started_at_ms, task.finished_at_ms) = (None, None, None);
+        task.attempts.clear();
         Ok(task)
     }
     async fn wait_text(&mut self, id: &str, text: &str) -> Result<Task> {

@@ -324,6 +324,7 @@ impl Harness for HarnessFixture {
             sequence: event.sequence,
             text: event.text.clone(),
             kind: event.kind,
+            recorded_at_ms: None,
         };
         observed.events.push(event);
         Ok(Response::new(result))
@@ -747,6 +748,7 @@ impl HarnessTagSessions for HarnessFixture {
                 sequence: 3,
                 text: format!("tag-turn-receipt {KEY}"),
                 kind: TaskEventKind::Activity as i32,
+                recorded_at_ms: None,
             }],
             next_after: None,
             trace: Some(TagTurnTrace {
