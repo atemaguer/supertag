@@ -162,6 +162,7 @@ fn request(task: &str, head: Option<&str>) -> PrepareRequest {
         setup: None,
         merge_commit: None,
         author: None,
+        title: None,
     }
 }
 

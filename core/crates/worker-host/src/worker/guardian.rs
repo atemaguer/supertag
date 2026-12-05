@@ -9,10 +9,10 @@ use std::{
             process::CommandExt,
         },
     },
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -109,14 +109,24 @@ pub fn guard_adapter(adapter: &Path, args: &[OsString]) -> Result<()> {
         })
         .context("start Worklet lifeline watcher")?;
 
-    // The Attempt's disposable state lives in the Worker Host's private state directory.
-    let mut scratch = std::env::var_os(crate::worker::adapter::HOST_STATE_DIRECTORY)
+    // The Attempt's disposable state lives in the Worker Host's private state directory. This
+    // guardian locks it for its life, so the next guardian there can tell what one that was
+    // killed left behind, and removes it.
+    let parent = std::env::var_os(crate::worker::adapter::HOST_STATE_DIRECTORY);
+    if let Some(parent) = &parent {
+        remove_orphaned_adapter_state(Path::new(parent), SystemTime::now());
+    }
+    let mut scratch = parent
         .map(|parent| {
             tempfile::Builder::new()
-                .prefix("adapter-attempt-")
+                .prefix(ADAPTER_STATE_PREFIX)
                 .permissions(std::fs::Permissions::from_mode(0o700))
                 .tempdir_in(parent)
         })
+        .transpose()?;
+    let _held = scratch
+        .as_ref()
+        .map(|directory| lock_adapter_state(directory.path()))
         .transpose()?;
     // Track the adapter's processes before any of them can start.
     let mut descendants = Descendants::new(group).context("track adapter descendants")?;
@@ -207,6 +217,111 @@ pub fn guard_adapter(adapter: &Path, args: &[OsString]) -> Result<()> {
     Ok(())
 }
 
+/// Each adapter's disposable state directory in the Worker Host's state directory is named
+/// with this prefix.
+const ADAPTER_STATE_PREFIX: &str = "adapter-attempt-";
+/// How old an unlocked adapter state directory is before it counts as left behind: a guardian
+/// locks its own just after making it.
+const ORPHANED_STATE_AGE: Duration = Duration::from_secs(10 * 60);
+
+/// Locks the adapter state directory at `path` for as long as the returned file stays open: for
+/// this guardian's life, whose children do not inherit it. The lock ends with the process, so a
+/// guardian that was killed holds none.
+fn lock_adapter_state(path: &Path) -> Result<std::fs::File> {
+    let directory = open_directory(path).context("open adapter Attempt state")?;
+    ensure!(
+        try_lock(&directory)?,
+        "adapter Attempt state is already locked"
+    );
+    Ok(directory)
+}
+
+fn open_directory(path: &Path) -> io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)
+}
+
+/// Takes `file`'s exclusive lock without waiting: false while another process holds it.
+fn try_lock(file: &std::fs::File) -> io::Result<bool> {
+    // SAFETY: flock takes a valid open descriptor and only changes its lock.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        return Ok(true);
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::EWOULDBLOCK) => Ok(false),
+        _ => Err(error),
+    }
+}
+
+/// Removes the adapter state directories in `parent` that no running guardian holds and that are
+/// older than [`ORPHANED_STATE_AGE`]: what an adapter whose guardian was killed, or whose cleanup
+/// failed, left behind, such as a database a Task started. Best effort; returns what it removed.
+pub(crate) fn remove_orphaned_adapter_state(parent: &Path, now: SystemTime) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return Vec::new();
+    };
+    let mut removed = Vec::new();
+    for entry in entries.flatten() {
+        if !entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(ADAPTER_STATE_PREFIX))
+        {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let old = metadata
+            .modified()
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age >= ORPHANED_STATE_AGE);
+        if !metadata.is_dir() || !old {
+            continue;
+        }
+        // Held while it is removed, so no guardian can start using it meanwhile.
+        let Ok(directory) = open_directory(&path) else {
+            continue;
+        };
+        if !try_lock(&directory).unwrap_or(false) {
+            continue;
+        }
+        if remove_tree(&path).is_ok() {
+            removed.push(path);
+        }
+    }
+    removed
+}
+
+/// Removes `path` and everything in it, first letting its owner write directories a tool made
+/// read-only, such as a module cache.
+fn remove_tree(path: &Path) -> io::Result<()> {
+    if std::fs::remove_dir_all(path).is_ok() {
+        return Ok(());
+    }
+    fn writable(path: &Path) -> io::Result<()> {
+        let metadata = std::fs::symlink_metadata(path)?;
+        if metadata.is_dir() {
+            let mode = metadata.permissions().mode();
+            if mode & 0o700 != 0o700 {
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode | 0o700))?;
+            }
+            for entry in std::fs::read_dir(path)? {
+                writable(&entry?.path())?;
+            }
+        }
+        Ok(())
+    }
+    writable(path)?;
+    std::fs::remove_dir_all(path)
+}
+
 fn stop_group(
     child: &mut Child,
     scratch: &mut Option<tempfile::TempDir>,
@@ -256,5 +371,42 @@ fn stop_adapter(child: &mut Child) -> io::Result<()> {
             return child.wait().map(|_| ());
         }
         std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removes_only_old_adapter_state_no_guardian_holds() -> Result<()> {
+        let parent = tempfile::tempdir()?;
+        let directory = |name: &str| -> Result<PathBuf> {
+            let path = parent.path().join(name);
+            std::fs::create_dir(&path)?;
+            Ok(path)
+        };
+        let orphan = directory("adapter-attempt-orphan")?;
+        // What a Task left: a database's data directory, and a tool's read-only cache.
+        std::fs::create_dir_all(orphan.join("claude-tmp/pg/base"))?;
+        std::fs::write(orphan.join("claude-tmp/pg/base/1"), "data")?;
+        let cache = orphan.join("home/go/pkg/mod");
+        std::fs::create_dir_all(&cache)?;
+        std::fs::write(cache.join("module"), "source")?;
+        std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o500))?;
+        let running = directory("adapter-attempt-running")?;
+        let _held = lock_adapter_state(&running)?;
+        let other = directory("workspaces")?;
+
+        // Just made, so its guardian may not have locked it yet.
+        assert!(remove_orphaned_adapter_state(parent.path(), SystemTime::now()).is_empty());
+        let later = SystemTime::now() + ORPHANED_STATE_AGE + Duration::from_secs(1);
+        assert_eq!(
+            remove_orphaned_adapter_state(parent.path(), later),
+            vec![orphan.clone()]
+        );
+        assert!(!orphan.exists());
+        assert!(running.is_dir() && other.is_dir());
+        Ok(())
     }
 }

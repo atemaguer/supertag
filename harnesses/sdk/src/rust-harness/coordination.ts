@@ -32,16 +32,26 @@ import type { AttemptScheduleResponse, Schedule } from "./gen/supertag/runtime/v
 import { TagSessionAudience } from "./gen/supertag/runtime/v2/tag_sessions_pb.js";
 import { redact } from "./redact.js";
 
-/** Refusals a model can act on, which a coordination tool returns with their reason. Others,
- * such as an ownership or transport failure, stay opaque. */
-const ACTIONABLE = [
-  Code.FailedPrecondition,
-  Code.InvalidArgument,
-  Code.NotFound,
-  Code.AlreadyExists,
-  Code.ResourceExhausted,
-  Code.OutOfRange,
+/** Failures after which a call's outcome is unknown: it may have taken effect. Every other
+ * failure is the server's refusal, and the tool returns the server's reason. */
+const UNKNOWN_OUTCOME = [
+  Code.Canceled,
+  Code.Unknown,
+  Code.DeadlineExceeded,
+  Code.Internal,
+  Code.Unavailable,
+  Code.DataLoss,
 ];
+
+/** How long one coordination tool call retries before it answers. It stays below every
+ * harness's own tool timeout (Claude Code's 16 seconds, the loopback MCP server's 15). */
+export const CALL_BUDGET_MS = 12_000;
+
+/** A stable operation ID for one request of this Task: calling the tool again with the same
+ * arguments, after an unknown outcome, returns the first call's result. */
+function operationKey(kind: string, request: unknown) {
+  return `claude-${kind}:${createHash("sha256").update(JSON.stringify(request)).digest("hex")}`;
+}
 
 /** The harness name a Work Session's `harness` argument uses, such as `claude-code`. */
 function harnessName(kind: HarnessKind | undefined): string | undefined {
@@ -509,7 +519,12 @@ export function registerCoordinationTools(
       Pick<HarnessRun, "mayCaptureArtifacts" | "mayAcquireArtifacts" | "mayMaterializeArtifacts">
     >,
   scope: CoordinationScope,
-  configuration: { questionOperationPrefix: string; meta?: Record<string, unknown> },
+  configuration: {
+    questionOperationPrefix: string;
+    meta?: Record<string, unknown>;
+    /** Overrides {@link CALL_BUDGET_MS}. */
+    callBudgetMs?: number;
+  },
 ) {
   const tools: string[] = [];
   const pending = new Map<string, string>();
@@ -519,18 +534,42 @@ export function registerCoordinationTools(
   let quiet: string | undefined;
   let writes = Promise.resolve();
   const meta = configuration.meta ?? {};
+  const budget = configuration.callBudgetMs ?? CALL_BUDGET_MS;
   const safeText = (text: string) => redact(text, scope.secrets);
+  /** Retries the identical request within the tool call's budget; artifact transfers, which
+   * set their own longer deadlines, pass `bounded` false. */
   function call<T>(
     toolSignal: AbortSignal,
     invoke: (configuration: ReturnType<typeof options> & { signal: AbortSignal }) => Promise<T>,
+    bounded = true,
   ) {
     const signal = AbortSignal.any([scope.signal, toolSignal]);
+    const deadline = bounded ? Date.now() + budget : Infinity;
     return receipt(() => {
       if (!scope.active() || signal.aborted)
         throw new ConnectError("Attempt closed", Code.Canceled);
-      return invoke({ ...options(), signal });
-    });
+      const base = options();
+      const left = Math.max(1, deadline - Date.now());
+      return invoke({
+        ...base,
+        signal,
+        ...(bounded ? { timeoutMs: Math.min(base.timeoutMs ?? left, left) } : {}),
+      });
+    }, deadline);
   }
+  /** The server's refusal with its reason, or `unknown` when the outcome is unknown. */
+  function failed(tool: string, error: unknown, unknown: string) {
+    const failure = ConnectError.from(error);
+    if (UNKNOWN_OUTCOME.includes(failure.code)) return response(unknown, true);
+    const reason = safeText(failure.rawMessage)
+      .replace(/[^\P{Cc}\n\t]+/gu, " ")
+      .trim()
+      .slice(0, 2_000);
+    return response(`${tool} was refused: ${reason || Code[failure.code]}`, true);
+  }
+  /** What a tool whose request carries a stable operation ID says after an unknown outcome. */
+  const retrySame = (tool: string, what: string, same: string) =>
+    `${tool} got no answer from SuperTag, so whether it ${what} is unknown. Call ${tool} again with the same ${same}: it is the same request, and returns the first call's result instead of repeating it.`;
   function write<T>(operation: () => Promise<T>): Promise<T> {
     // The SDK can dispatch tools concurrently. Order write receipts before
     // staging the final set of pending approvals.
@@ -577,8 +616,11 @@ export function registerCoordinationTools(
                 : undefined,
           };
           try {
-            const stored = await call(extra.signal, (configuration) =>
-              artifacts.capture(capture, { ...configuration, timeoutMs: 65_000 }),
+            const stored = await call(
+              extra.signal,
+              (configuration) =>
+                artifacts.capture(capture, { ...configuration, timeoutMs: 65_000 }),
+              false,
             );
             const summary = stored.summary;
             if (
@@ -596,8 +638,12 @@ export function registerCoordinationTools(
                 fileCount: summary.fileCount,
               }),
             );
-          } catch {
-            return response("Artifact capture could not be confirmed.", true);
+          } catch (error) {
+            return failed(
+              "capture_artifact",
+              error,
+              "capture_artifact got no answer from SuperTag, so whether it captured the files is unknown. Call capture_artifact again with the same operationId to get the first call's result.",
+            );
           }
         }),
     );
@@ -631,8 +677,8 @@ export function registerCoordinationTools(
             ),
           );
           return response(artifactJson(found));
-        } catch {
-          return response("Artifact discovery could not be confirmed.", true);
+        } catch (error) {
+          return failed("find_artifacts", error, "Artifact discovery could not be confirmed.");
         }
       },
     );
@@ -653,8 +699,8 @@ export function registerCoordinationTools(
           if (artifact.summary?.artifactId !== input.artifactId)
             return response("Artifact metadata could not be verified.", true);
           return response(artifactJson(artifact));
-        } catch {
-          return response("Artifact metadata could not be confirmed.", true);
+        } catch (error) {
+          return failed("inspect_artifact", error, "Artifact metadata could not be confirmed.");
         }
       },
     );
@@ -682,8 +728,10 @@ export function registerCoordinationTools(
             limit: input.limit ?? 0,
           };
           try {
-            const page = await call(extra.signal, (configuration) =>
-              artifacts.read(request, { ...configuration, timeoutMs: 120_000 }),
+            const page = await call(
+              extra.signal,
+              (configuration) => artifacts.read(request, { ...configuration, timeoutMs: 120_000 }),
+              false,
             );
             if (
               page.path !== input.path ||
@@ -701,8 +749,8 @@ export function registerCoordinationTools(
                 truncated: page.truncated,
               }),
             );
-          } catch {
-            return response("Artifact read could not be confirmed.", true);
+          } catch (error) {
+            return failed("read_artifact", error, "Artifact read could not be confirmed.");
           }
         }),
     );
@@ -727,8 +775,11 @@ export function registerCoordinationTools(
               return response("The selected artifact files are unavailable.", true);
             const request = { ...input, operationId: input.operationId ?? randomUUID() };
             try {
-              const attached = await call(extra.signal, (configuration) =>
-                artifacts.attach(request, { ...configuration, timeoutMs: 120_000 }),
+              const attached = await call(
+                extra.signal,
+                (configuration) =>
+                  artifacts.attach(request, { ...configuration, timeoutMs: 120_000 }),
+                false,
               );
               if (
                 attached.acquisition?.artifactId !== input.artifactId ||
@@ -743,8 +794,12 @@ export function registerCoordinationTools(
                   localPath: attached.localPath,
                 }),
               );
-            } catch {
-              return response("Artifact attachment could not be confirmed.", true);
+            } catch (error) {
+              return failed(
+                "attach_artifact",
+                error,
+                "Artifact attachment could not be confirmed.",
+              );
             }
           }),
       );
@@ -812,8 +867,10 @@ export function registerCoordinationTools(
               asked = true;
               return response(`This Attempt already recorded a different ${subject}.`, true);
             }
+            // The question's operation ID is fixed for this Attempt.
+            return failed("ask", error, retrySame("ask", "recorded the question", "text"));
           }
-          return response(`The ${subject} could not be confirmed.`, true);
+          return response(`The ${subject} could not be verified.`, true);
         }),
     );
   }
@@ -893,7 +950,7 @@ export function registerCoordinationTools(
             }).success
           )
             return response("Provide a valid Work Session request.", true);
-          const operationId = `claude-work-session:${randomUUID()}`;
+          const operationId = operationKey("work-session", [safeTitle, safeInstruction, harness]);
           try {
             const stored = await call(tool.signal, (config) =>
               workSessions.start(
@@ -919,13 +976,19 @@ export function registerCoordinationTools(
               );
             }
           } catch (error) {
-            // A refusal the model can act on, such as the Tag's Work Session limit, comes back
-            // with its reason; the turn goes on.
-            const failure = ConnectError.from(error);
-            if (ACTIONABLE.includes(failure.code))
-              return response(safeText(failure.rawMessage), true);
+            // A refusal, such as the Tag's Work Session limit, comes back with its reason; the
+            // turn goes on.
+            return failed(
+              "start_session",
+              error,
+              retrySame(
+                "start_session",
+                "started the Work Session",
+                "title, instruction and harness",
+              ),
+            );
           }
-          return response("The Work Session start could not be confirmed.", true);
+          return response("The Work Session start could not be verified.", true);
         }),
     );
   }
@@ -955,16 +1018,19 @@ export function registerCoordinationTools(
             )
               return response(JSON.stringify({ status: "closed", workSessionId: sessionId }));
           } catch (error) {
-            const failure = ConnectError.from(error);
-            if (failure.code === Code.FailedPrecondition)
-              return response(safeText(failure.rawMessage), true);
-            if ([Code.NotFound, Code.PermissionDenied].includes(failure.code))
+            if (ConnectError.from(error).code === Code.NotFound)
               return response(
                 "That Work Session was not found among this Tag's Work Sessions you may see.",
                 true,
               );
+            // Closing a closed Work Session changes nothing, so the call is safe to repeat.
+            return failed(
+              "close_session",
+              error,
+              retrySame("close_session", "closed the Work Session", "sessionId and discard"),
+            );
           }
-          return response("The Work Session close could not be confirmed.", true);
+          return response("The Work Session close could not be verified.", true);
         }),
     );
   }
@@ -991,7 +1057,7 @@ export function registerCoordinationTools(
             !schemas.continue_session.safeParse({ sessionId, message: safe }).success
           )
             return response("Provide a valid Work Session continuation.", true);
-          const operationId = `claude-work-continue:${randomUUID()}`;
+          const operationId = operationKey("work-continue", [sessionId, safe]);
           try {
             const stored = await call(tool.signal, (config) =>
               workSessions.continue(
@@ -1014,11 +1080,13 @@ export function registerCoordinationTools(
             }
           } catch (error) {
             // Reopening a closed Work Session at the limit lists the open ones.
-            const failure = ConnectError.from(error);
-            if (ACTIONABLE.includes(failure.code))
-              return response(safeText(failure.rawMessage), true);
+            return failed(
+              "continue_session",
+              error,
+              retrySame("continue_session", "continued the Work Session", "sessionId and message"),
+            );
           }
-          return response("The Work Session continuation could not be confirmed.", true);
+          return response("The Work Session continuation could not be verified.", true);
         }),
     );
   }
@@ -1096,8 +1164,10 @@ export function registerCoordinationTools(
                 return response("The Workstream approval was denied or expired.", true);
               }
             }
-          } catch {}
-          return response("The Workstream post could not be confirmed.", true);
+          } catch (error) {
+            return failed("post", error, retrySame("post", "posted", "text and to"));
+          }
+          return response("The Workstream post could not be verified.", true);
         }),
     );
     server.registerTool(
@@ -1137,8 +1207,10 @@ export function registerCoordinationTools(
               nextCursor: page.nextCursor,
             });
           }
-        } catch {}
-        return response("The Workstream could not be read.", true);
+        } catch (error) {
+          return failed("read_workstream", error, "The Workstream could not be read.");
+        }
+        return response("The Workstream could not be verified.", true);
       },
     );
   }
@@ -1183,8 +1255,10 @@ export function registerCoordinationTools(
               nextCursor: page.nextCursor,
             });
           }
-        } catch {}
-        return response("The Mailbox could not be read.", true);
+        } catch (error) {
+          return failed("read_mailbox", error, "The Mailbox could not be read.");
+        }
+        return response("The Mailbox could not be verified.", true);
       },
     );
     tools.push("read_review_patch");
@@ -1227,8 +1301,14 @@ export function registerCoordinationTools(
               });
             }
           }
-        } catch {}
-        return response("The commit review patch could not be confirmed.", true);
+        } catch (error) {
+          return failed(
+            "read_review_patch",
+            error,
+            "The commit review patch could not be confirmed.",
+          );
+        }
+        return response("The commit review patch could not be verified.", true);
       },
     );
   }
@@ -1245,7 +1325,7 @@ export function registerCoordinationTools(
       const { message, duplicate } = await call(signal, (config) =>
         mailbox.sendMessage(
           {
-            operationId: `claude-answer:${randomUUID()}`,
+            operationId: operationKey("answer", [objective, text, type ?? "note"]),
             recipientObjectiveId: objective,
             text,
             kind: messageKind(type),
@@ -1265,10 +1345,13 @@ export function registerCoordinationTools(
           JSON.stringify({ status: "answered", messageId: message.messageId, duplicate }),
         );
     } catch (error) {
-      const failure = ConnectError.from(error);
-      if (ACTIONABLE.includes(failure.code)) return response(safeText(failure.rawMessage), true);
+      return failed(
+        "send_message",
+        error,
+        retrySame("send_message", "sent the answer", "objective, text and type"),
+      );
     }
-    return response("The answer could not be confirmed.", true);
+    return response("The answer could not be verified.", true);
   };
   // An Objective's Session reaches no other Tag: it asks its own Tag's inbox Session, whose answer
   // runs as the Objective's next turn. Asking does not end the turn.
@@ -1291,7 +1374,7 @@ export function registerCoordinationTools(
             return response("Provide what this Objective needs in text.", true);
           try {
             const { messageId, duplicate, wakeDeferred } = await call(tool.signal, (config) =>
-              mailbox.askTag({ operationId: `claude-ask-tag:${randomUUID()}`, text: safe }, config),
+              mailbox.askTag({ operationId: operationKey("ask-tag", safe), text: safe }, config),
             );
             if (messageId && tagId.safeParse(messageId).success)
               return response(
@@ -1304,11 +1387,9 @@ export function registerCoordinationTools(
                 }),
               );
           } catch (error) {
-            const failure = ConnectError.from(error);
-            if (ACTIONABLE.includes(failure.code))
-              return response(safeText(failure.rawMessage), true);
+            return failed("ask_tag", error, retrySame("ask_tag", "asked", "text"));
           }
-          return response("The question to this Tag could not be confirmed.", true);
+          return response("The question to this Tag could not be verified.", true);
         }),
     );
   }
@@ -1349,7 +1430,7 @@ export function registerCoordinationTools(
           const key = JSON.stringify(["mailbox", to, safe, kind, type ?? "note"]);
           if (!pending.has(key) && pending.size >= MAX_PENDING_APPROVALS)
             return response("Finish this turn and wait for the pending approvals.", true);
-          const operationId = `claude-mailbox:${randomUUID()}`;
+          const operationId = operationKey("mailbox", key);
           try {
             const {
               message,
@@ -1452,13 +1533,15 @@ export function registerCoordinationTools(
               }
             }
           } catch (error) {
-            // A refusal the model can act on, such as a recipient that does not accept this
-            // Tag's messages, comes back with its reason; the turn goes on.
-            const failure = ConnectError.from(error);
-            if (ACTIONABLE.includes(failure.code))
-              return response(safeText(failure.rawMessage), true);
+            // A refusal, such as a recipient that does not accept this Tag's messages, comes
+            // back with its reason; the turn goes on.
+            return failed(
+              "send_message",
+              error,
+              retrySame("send_message", "sent the message", "to, text, review and type"),
+            );
           }
-          return response("The direct message could not be confirmed.", true);
+          return response("The direct message could not be verified.", true);
         }),
     );
   }
@@ -1466,18 +1549,6 @@ export function registerCoordinationTools(
   // rereads only its own Session.
   const allReads = run.coordination?.mayReadTagSessions ?? false;
   if (allReads || run.coordination?.mayReadOwnSession) {
-    const refusal = (error: unknown, fallback: string) => {
-      const failure = ConnectError.from(error);
-      return [
-        Code.PermissionDenied,
-        Code.FailedPrecondition,
-        Code.NotFound,
-        Code.InvalidArgument,
-        Code.AlreadyExists,
-      ].includes(failure.code)
-        ? response(`Refused: ${safeText(failure.rawMessage)}`, true)
-        : response(fallback, true);
-    };
     const location = (provider: string, scope: string) => ({
       ...(provider ? { provider: safeText(provider) } : {}),
       ...(scope ? { scope: safeText(scope) } : {}),
@@ -1513,7 +1584,7 @@ export function registerCoordinationTools(
             );
             return untrusted({ sessions: page.sessions.map(session) });
           } catch (error) {
-            return refusal(error, "The Tag's Sessions could not be listed.");
+            return failed("list_sessions", error, "The Tag's Sessions could not be listed.");
           }
         },
       );
@@ -1541,7 +1612,7 @@ export function registerCoordinationTools(
               })),
             });
           } catch (error) {
-            return refusal(error, "The Tag's Sessions could not be searched.");
+            return failed("search_sessions", error, "The Tag's Sessions could not be searched.");
           }
         },
       );
@@ -1580,7 +1651,7 @@ export function registerCoordinationTools(
             ...(page.nextBefore === undefined ? {} : { nextBefore: Number(page.nextBefore) }),
           });
         } catch (error) {
-          return refusal(error, "The Session could not be read.");
+          return failed("read_session", error, "The Session could not be read.");
         }
       },
     );
@@ -1617,7 +1688,7 @@ export function registerCoordinationTools(
             ...(page.nextAfter === undefined ? {} : { nextAfter: Number(page.nextAfter) }),
           });
         } catch (error) {
-          return refusal(error, "The turn could not be read.");
+          return failed("read_turn", error, "The turn could not be read.");
         }
       },
     );
@@ -1652,7 +1723,7 @@ export function registerCoordinationTools(
               total: page.total,
             });
           } catch (error) {
-            return refusal(error, "The Tag's Objectives could not be listed.");
+            return failed("list_objectives", error, "The Tag's Objectives could not be listed.");
           }
         },
       );
@@ -1724,7 +1795,7 @@ export function registerCoordinationTools(
               totalSessions: view.totalSessions,
             });
           } catch (error) {
-            return refusal(error, "The Objective could not be read.");
+            return failed("read_objective", error, "The Objective could not be read.");
           }
         },
       );
@@ -1733,19 +1804,6 @@ export function registerCoordinationTools(
   if (run.coordination?.maySchedule) {
     const zone = run.coordination.timeZone || "UTC";
     const now = localTime(BigInt(Date.now()), zone);
-    let scheduled = 0;
-    const refused = (error: unknown) => {
-      const failure = ConnectError.from(error);
-      return [
-        Code.PermissionDenied,
-        Code.FailedPrecondition,
-        Code.NotFound,
-        Code.InvalidArgument,
-        Code.AlreadyExists,
-      ].includes(failure.code)
-        ? response(`Refused: ${safeText(failure.rawMessage)}`, true)
-        : response("The Schedule could not be confirmed.", true);
-    };
     tools.push("schedule", "cancel_schedule");
     server.registerTool(
       "schedule",
@@ -1757,25 +1815,29 @@ export function registerCoordinationTools(
       ({ note, at, every, timeZone }, tool) =>
         write(async () => {
           if (asked) return response("This turn is waiting for an answer.", true);
-          // One operation per call, so a retried call replays its own receipt.
-          scheduled += 1;
-          const operationId = `${configuration.questionOperationPrefix}-schedule-${scheduled}`;
+          // One operation per request, so calling again after an unknown outcome replays it.
+          const request = {
+            note: trim(safeText(note)),
+            at: at ?? "",
+            every: every ?? "",
+            ...(timeZone === undefined ? {} : { timeZone }),
+          };
+          const operationId = `${configuration.questionOperationPrefix}-schedule-${createHash(
+            "sha256",
+          )
+            .update(JSON.stringify(request))
+            .digest("hex")}`;
           try {
             const result = await call(tool.signal, (config) =>
-              schedules.create(
-                {
-                  operationId,
-                  note: trim(safeText(note)),
-                  at: at ?? "",
-                  every: every ?? "",
-                  ...(timeZone === undefined ? {} : { timeZone }),
-                },
-                config,
-              ),
+              schedules.create({ operationId, ...request }, config),
             );
             return response(safeText(scheduleSummary(result, true)));
           } catch (error) {
-            return refused(error);
+            return failed(
+              "schedule",
+              error,
+              retrySame("schedule", "scheduled the turn", "note, at, every and timeZone"),
+            );
           }
         }),
     );
@@ -1795,7 +1857,11 @@ export function registerCoordinationTools(
             );
             return response(safeText(scheduleSummary(result, false)));
           } catch (error) {
-            return refused(error);
+            return failed(
+              "cancel_schedule",
+              error,
+              retrySame("cancel_schedule", "cancelled the Schedule", "scheduleId"),
+            );
           }
         }),
     );

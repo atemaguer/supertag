@@ -221,6 +221,12 @@ An Objective's turn starts work with `start_session {title, instruction, harness
 
 A work Session's result returns to the Objective's conversation as a turn. The owner reads it,
 then either accepts it in its reply or sends fixes with `continue_session {sessionId, message}`.
+In a local Workspace, the checkout of every turn but a work Session's can read with git what it
+integrates: `origin/BRANCH` is the branch the Workspace follows, as the source repository names it
+when the turn starts. In an Objective's conversation, `origin/supertag/session/HASH` is also each
+of its work Sessions' latest delivery that the Worker Host holds, so
+`git diff HEAD origin/supertag/session/HASH` shows one. The checkout's own commit, files, and
+changes stay as they were.
 In a conversation, a work Session's result returns the same way, and the Tag reports it to the
 person. When the work Session asked a question, the report turn may answer it with
 `continue_session` if what the person already said in that Session answers it; otherwise the Tag
@@ -526,6 +532,15 @@ tool the turn does not get; it does not only leave it out of the list.
 
 A turn no person is waiting on also gets `stay_quiet`: a Schedule's wake-up, an Objective's
 notice or idle wake, a memory review, and an inbox turn. See [Quiet results](#quiet-results).
+
+A refused call returns the Control Plane's reason, such as `start_session was refused: ...`, and
+the turn goes on. A call that gets no answer within about 12 seconds, such as while the Control
+Plane restarts, says its outcome is unknown. `start_session`, `continue_session`, `ask`,
+`ask_tag`, `send_message`, `post`, `schedule`, and `close_session` are safe to call again with the
+same arguments in the same turn: the same request is the same operation, so it returns the first
+call's result, such as the work Session the first call started, instead of repeating it. Calling
+`start_session` twice with the same title and instruction in one turn therefore starts one work
+Session.
 
 A work Session's report turn gets `start_session` only when it reports to an open Objective that
 its Tag owns. Without that, its context names the tools it lacks, `start_session` and, when it

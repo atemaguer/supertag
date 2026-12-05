@@ -176,7 +176,12 @@ STATE_DIRECTORY/
     attempt.json                            the journal entry; claim.json while a claim is held
     attempt-processes/, checkpoint.bin      what recovery reads: processes, staged checkpoint
     workspaces/                             the slot's checkouts
+    adapter-attempt-XXXXXX/                 the running harness adapter's disposable state
 ```
+
+The harness adapter's directory goes when its Task Attempt ends. When a Worker was killed before
+it could remove it, the next Task Attempt in that slot removes it: one older than 10 minutes that
+no running adapter holds.
 
 A slot whose recorded harness the host no longer runs, such as after the harness was removed
 from its host service, is stranded, as is a slot directory named after a harness by an earlier

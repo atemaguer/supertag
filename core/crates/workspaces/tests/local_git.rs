@@ -84,6 +84,7 @@ fn request(task: &str, attempt: &str, head: Option<String>) -> PrepareRequest {
         setup: None,
         merge_commit: None,
         author: None,
+        title: None,
     }
 }
 fn complete() -> FinalizeRequest {
@@ -827,6 +828,7 @@ fn setup_request(task: &str, attempt: &str, command: &str) -> PrepareRequest {
         setup: Some(command.into()),
         merge_commit: None,
         author: None,
+        title: None,
         session_id: task.into(),
         ..request(task, attempt, None)
     }

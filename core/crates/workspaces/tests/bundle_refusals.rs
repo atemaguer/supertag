@@ -163,6 +163,7 @@ async fn refused_from(
                 setup: None,
                 merge_commit: None,
                 author: None,
+                title: None,
             },
             &CancellationToken::new(),
         )
@@ -186,6 +187,7 @@ async fn delivery_bundle_refusals_import_nothing_and_borrow_nothing_from_the_hos
                 setup: None,
                 merge_commit: None,
                 author: None,
+                title: None,
             },
             &CancellationToken::new(),
         )
@@ -339,6 +341,7 @@ async fn delivery_bundle_refusals_import_nothing_and_borrow_nothing_from_the_hos
                 setup: None,
                 merge_commit: None,
                 author: None,
+                title: None,
             },
             &CancellationToken::new(),
         )
@@ -371,6 +374,7 @@ async fn incremental_delivery_bundles_build_on_a_start_commit_the_host_holds() {
                         setup: None,
                         merge_commit: None,
                         author: None,
+                        title: None,
                     },
                     &CancellationToken::new(),
                 )
