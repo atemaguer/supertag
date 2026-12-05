@@ -189,7 +189,7 @@ async function boundedEach<T>(
 
 type ProcRead =
   | { kind: "gone" }
-  | { kind: "unstable" }
+  | { kind: "unstable"; started: string[] }
   | {
       kind: "live";
       entry: ProcessEntry;
@@ -263,7 +263,7 @@ export function procInventory(
       again.group !== parsed.group ||
       again.session !== parsed.session
     )
-      return { kind: "unstable" };
+      return { kind: "unstable", started: [parsed.started, again.started] };
     const uncertain =
       unreadable &&
       sameUser &&
@@ -304,7 +304,13 @@ export function procInventory(
             if (read.kind === "unstable") read = await readOne(base, name, request, needle);
             if (read.kind === "gone") return;
             if (read.kind === "unstable") {
-              uncertain.add(Number(name));
+              // Like a readable one, a process that started before `since` cannot be ours.
+              const since = request.since;
+              if (
+                since === undefined ||
+                read.started.some((started) => BigInt(started) >= BigInt(since))
+              )
+                uncertain.add(Number(name));
               return;
             }
             entries.push(read.entry);
