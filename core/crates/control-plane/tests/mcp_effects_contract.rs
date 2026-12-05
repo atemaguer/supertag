@@ -440,10 +440,19 @@ async fn objective_effect(store: &Store, host: &HostAuthority) {
     finish(store, host, &first, vec![approval.approval_id.clone()]).await;
     let waiting = store.get_objective(OPERATOR, "release-goal").await.unwrap();
     assert!(waiting.idle_since_ms.is_none(), "{waiting:?}");
+    // A later turn of the owner Session leaves the approval waiting, so it ends without an idle
+    // wake, and the decision still continues the waiting turn.
+    let message = submit(store, &objective.session_id).await;
+    let later = start(store, host, 'a').await;
+    assert_eq!(later.task_id, message.task_id);
+    finish(store, host, &later, vec![]).await;
+    let waiting = store.get_objective(OPERATOR, "release-goal").await.unwrap();
+    assert!(waiting.idle_since_ms.is_none(), "{waiting:?}");
     decide(store, OPERATOR, &approval, true).await.unwrap();
 
     let resumed = start(store, host, 'a').await;
     assert_ne!(resumed.task_id, first.task_id);
+    assert_ne!(resumed.task_id, message.task_id);
     let continuation = store.get_task(&resumed.task_id).await.unwrap();
     assert_eq!(continuation.session_id, objective.session_id);
     let access = supertag_control_plane::AttemptAccess::new(host, &resumed);

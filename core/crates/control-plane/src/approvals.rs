@@ -669,6 +669,22 @@ pub(crate) async fn task_waits_in(tx: &mut Transaction<'_, Any>, task_id: &str) 
     Ok(count > 0)
 }
 
+/// Whether any turn of the Session still waits for approval decisions.
+pub(crate) async fn session_waits_in(
+    tx: &mut Transaction<'_, Any>,
+    tag_id: &str,
+    session_id: &str,
+) -> Result<bool> {
+    let tasks: Vec<String> = sqlx::query_scalar("SELECT DISTINCT w.task_id FROM supertag_v2_approval_waits w JOIN supertag_v2_tasks t ON t.task_id=w.task_id AND t.attempt_id=w.attempt_id WHERE t.tag_id=$1 AND t.session_id=$2 AND w.continuation_task_id IS NULL")
+        .bind(tag_id).bind(session_id).fetch_all(&mut **tx).await?;
+    for task in tasks {
+        if task_waits_in(tx, &task).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 async fn continue_in(tx: &mut Transaction<'_, Any>, task_id: &str, now: i64) -> Result<()> {
     if !task_waits_in(tx, task_id).await? {
         return Ok(());

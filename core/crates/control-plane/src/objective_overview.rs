@@ -255,9 +255,9 @@ async fn session_status(
         TaskState::Cancelled => ObjectiveSessionStatus::Cancelled,
         TaskState::Uncertain => ObjectiveSessionStatus::Uncertain,
         TaskState::Succeeded => {
-            // An Objective's question waits through the owner Session's later turns.
+            // A question waits through the Session's later turns.
             let asked: Option<String> = if let Some(question) =
-                crate::inbox::session_question_in(tx, tag_id, session_id).await?
+                crate::inbox::open_question_in(tx, tag_id, session_id).await?
             {
                 Some(question.text)
             } else {
@@ -267,7 +267,7 @@ async fn session_status(
             if let Some(text) = asked {
                 question = excerpt(&text, QUESTION_CHARS);
                 ObjectiveSessionStatus::Waiting
-            } else if crate::approvals::task_waits_in(tx, &task_id).await? {
+            } else if crate::approvals::session_waits_in(tx, tag_id, session_id).await? {
                 ObjectiveSessionStatus::Waiting
             } else {
                 ObjectiveSessionStatus::Succeeded
