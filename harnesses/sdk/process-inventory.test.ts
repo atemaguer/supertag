@@ -750,9 +750,13 @@ it.runIf(linuxUser)(
       await tracker.signalKnown("SIGKILL");
       await new Promise((resolve) => root.once("exit", resolve));
       const until = Date.now() + 5000;
-      while (!(await tracker.gone()) && Date.now() < until)
+      // Each gone() rescans the whole host; assert the scan the wait ended on, not a new one.
+      let gone = await tracker.gone();
+      while (!gone && Date.now() < until) {
         await new Promise((resolve) => setTimeout(resolve, 50));
-      await expect(tracker.gone()).resolves.toBe(true);
+        gone = await tracker.gone();
+      }
+      expect(gone).toBe(true);
       expect(() => process.kill(unrelated.pid ?? 0, 0)).not.toThrow();
     } finally {
       unrelated.kill("SIGKILL");
@@ -793,9 +797,13 @@ it.runIf(linuxUser)(
         expect(findByComm("pocsleep")).toEqual([orphan]);
         process.kill(orphan ?? 0, "SIGKILL");
         const until = Date.now() + 5000;
-        while (!(await tracker.gone()) && Date.now() < until)
+        // Each gone() rescans the whole host; assert the scan the wait ended on, not a new one.
+        let gone = await tracker.gone();
+        while (!gone && Date.now() < until) {
           await new Promise((resolve) => setTimeout(resolve, 50));
-        await expect(tracker.gone()).resolves.toBe(true);
+          gone = await tracker.gone();
+        }
+        expect(gone).toBe(true);
       } finally {
         for (const pid of findByComm("pocsleep")) process.kill(pid, "SIGKILL");
         await tracker.close();
