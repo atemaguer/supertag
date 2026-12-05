@@ -128,28 +128,41 @@ fn child_directory(parent: &File, name: &str, create: bool) -> Result<File> {
 }
 /// The segments of an object key the Control Plane derived: `tags/<sha256(tag)>/…/<sha256>`, at
 /// most 8 segments of letters, digits, `-` and `_`, ending with the object's own SHA-256, which a
-/// checkpoint suffixes with `.bin`.
+/// checkpoint suffixes with `.bin`. A segment of a Task Attempt's trace ends with its file's name
+/// and segment number instead (`<file>.<segment>.jsonl`), and its normalized trace is
+/// `trace.atif.json`; they are as immutable, since each is written once.
 pub fn key_parts<'a>(key: &'a str, blob: &BlobReference) -> Result<Vec<&'a str>> {
     let parts: Vec<&str> = key.split('/').collect();
     let (last, directories) = parts
         .split_last()
         .ok_or_else(|| anyhow::anyhow!("invalid Volume object key"))?;
+    let segment = |part: &str| {
+        !part.is_empty()
+            && part.len() <= 128
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    };
     ensure!(
         supertag_protocol::valid_sha256(&blob.sha256)
             && blob.byte_length <= MAX_VOLUME_OBJECT_BYTES
             && (3..=8).contains(&parts.len())
             && parts[0] == "tags"
-            && last.strip_suffix(".bin").unwrap_or(last) == blob.sha256
-            && directories.iter().all(|part| {
-                !part.is_empty()
-                    && part.len() <= 128
-                    && part
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-            }),
+            && (last.strip_suffix(".bin").unwrap_or(last) == blob.sha256 || trace_segment(last))
+            && directories.iter().all(|part| segment(part)),
         "invalid Volume object key"
     );
     Ok(parts)
+}
+/// Whether `name` is a trace segment's file name: letters, digits, `.`, `-`, and `_`, ending in
+/// `.jsonl` or `.atif.json`.
+fn trace_segment(name: &str) -> bool {
+    name.len() <= 128
+        && (name.ends_with(".jsonl") || name.ends_with(".atif.json"))
+        && name.starts_with(|first: char| first.is_ascii_alphanumeric())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
 }
 /// The directory holding `key`'s object and the object's own name, the key's last segment.
 fn parent(
@@ -455,6 +468,36 @@ mod tests {
         // Only an owned regular file is removed.
         std::fs::create_dir(volume.root.join(&key)).unwrap();
         assert!(volume.remove(&key, &blob).is_err());
+    }
+
+    #[test]
+    fn a_trace_segment_is_named_after_its_file_and_written_once() {
+        let (_temporary, volume, _, blob) = fixture();
+        let segment = "tags/x/sessions/y/traces/attempt-1/raw/main.0.jsonl";
+        assert_eq!(key_parts(segment, &blob).unwrap().len(), 8);
+        assert!(key_parts("tags/x/sessions/y/traces/attempt-1/trace.atif.json", &blob).is_ok());
+        volume.persist(segment, &blob, Some(BYTES), true).unwrap();
+        assert_eq!(std::fs::read(volume.root.join(segment)).unwrap(), BYTES);
+        let other = BlobReference {
+            sha256: format!("{:x}", Sha256::digest(b"another trace")),
+            byte_length: 13,
+        };
+        assert!(
+            volume
+                .persist(segment, &other, Some(b"another trace"), true)
+                .is_err()
+        );
+        volume.remove(segment, &blob).unwrap();
+        assert!(!volume.root.join(segment).exists());
+        for bad in [
+            "tags/x/sessions/y/traces/a/raw/../main.0.jsonl",
+            "tags/x/sessions/y/traces/a/raw/.0.jsonl",
+            "tags/x/sessions/y/traces/a/raw/main.0.json",
+            "tags/x/sessions/y/traces/a/raw/ma in.0.jsonl",
+            "tags/x/sessions/y/traces/a/b/raw/main.0.jsonl",
+        ] {
+            assert!(key_parts(bad, &blob).is_err(), "{bad}");
+        }
     }
 
     #[test]

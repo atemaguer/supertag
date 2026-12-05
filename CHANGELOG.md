@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- Every Claude Code and Codex Task Attempt now keeps a trace of its full turn (reasoning, tool calls and their output) outside the harness, as the harness's own records and as ATIF v1.8. The Worker stores it in segments while the turn runs, so a crash keeps what was written. `traces` on the control-plane service in `supertag.yaml` chooses the store: `database` (the default), `host`, or `{volume: NAME}`. `supertag describe task` shows each Task Attempt's trace, and `supertag task trace` prints one for an operator.
+
 ### Fixed
 
 - A work Session's report turn outside an Objective is told which coordination tools it lacks and why.

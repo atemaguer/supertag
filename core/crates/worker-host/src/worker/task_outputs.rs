@@ -475,6 +475,7 @@ mod tests {
             ..Default::default()
         };
         let attempt = Attempt {
+            trace_store: None,
             attempt_credential: String::new(),
             native_memory: None,
             task_id: "task".into(),

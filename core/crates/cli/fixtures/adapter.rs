@@ -969,6 +969,9 @@ async fn main() -> Result<()> {
             .coordination
             .as_ref()
             .is_some_and(|scope| scope.may_stay_quiet);
+    if checkpoints::enabled() {
+        checkpoints::leave_trace(&task, &run.attempt_id, &bootstrap.token).await?;
+    }
     harness
         .complete(authenticated_request(
             HarnessCompleteRequest {

@@ -51,6 +51,7 @@ import {
 } from "../progress.js";
 import { ClaudeLiveInput, claudeQuery, isClaudeFinalResult } from "../query.js";
 import { ClaudeSessionStore, readClaudeTranscripts } from "../session-store.js";
+import { claudeTrace, TRACE_DIRECTORY, writeTrace } from "../trace.js";
 import { claudeUsageTracker } from "../usage.js";
 import {
   captureCheckpoint,
@@ -746,6 +747,8 @@ export async function runAdapter(
   )
     throw new Error("Harness did not return the active owned Attempt");
   const environment = configuration.environment ?? process.env;
+  // Where the Worker asked for this Task Attempt's trace, if it keeps one.
+  const traceDirectory = environment[TRACE_DIRECTORY] || undefined;
   const secrets = [
     bootstrap.token,
     ...CREDENTIAL_KEYS.flatMap((key) => (environment[key] ? [environment[key]] : [])),
@@ -781,6 +784,13 @@ export async function runAdapter(
   let polling: Promise<void> | undefined;
   let stopPolling = false;
   let completionProposed = false;
+  // Writes the turn's normalized trace, once: set when the transcript store exists.
+  let keepTrace: (() => void) | undefined;
+  const takeTrace = () => {
+    const keep = keepTrace;
+    keepTrace = undefined;
+    return keep;
+  };
   let backgroundError: unknown;
   let phase = "configuration";
   // A command sandbox's temporary directory, private to this Task Attempt.
@@ -963,7 +973,31 @@ export async function runAdapter(
       },
       restored?.transcripts,
       [],
+      // Each entry this turn appends is written through to the Attempt's trace directory, which
+      // the Worker ships while the turn runs.
+      traceDirectory && join(traceDirectory, "raw"),
     );
+    keepTrace = () => {
+      if (!traceDirectory) return;
+      try {
+        const trace = claudeTrace(store.turn(), nativeSessionId);
+        if (trace)
+          writeTrace(
+            traceDirectory,
+            trace,
+            {
+              tagId: task.tagId,
+              sessionId: task.sessionId,
+              taskId: task.taskId,
+              attemptId: run.attemptId,
+            },
+            (value) => redact(value, secrets),
+          );
+      } catch {
+        // A turn never fails because its trace could not be written.
+        process.stderr.write("Claude adapter left no normalized trace of this turn\n");
+      }
+    };
     const usage = claudeUsageTracker();
     if (maxBudgetUsd !== undefined) {
       await receipt(() =>
@@ -1334,6 +1368,7 @@ export async function runAdapter(
       await coordination.objectiveReport(),
       quiet,
     );
+    takeTrace()?.();
     completionProposed = true;
     await receipt(() => client.complete(outcome, options()));
   } catch (error) {
@@ -1371,6 +1406,8 @@ export async function runAdapter(
           : wasStopped
             ? "Claude execution stopped. No checkpoint was accepted."
             : `Claude ${phase} failed${detail}. No checkpoint was accepted.`;
+    // What a failed or stopped turn did is kept too, once Claude Code has stopped.
+    takeTrace()?.();
     await receipt(() => client.complete({ succeeded: false, result: failure }, options()));
   } finally {
     clearTimeout(timeout);

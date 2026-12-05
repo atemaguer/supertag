@@ -10,6 +10,7 @@ mod schedules;
 mod tag_sessions;
 mod text;
 mod tools;
+mod trace;
 mod work_sessions;
 pub(crate) mod workspace;
 pub(crate) use workspace::RemoteWorkspace;
@@ -746,6 +747,8 @@ async fn run(
     let attempt_ends = Instant::now() + options.attempt_timeout;
     let execution_ends = sandbox_execution_ends.map_or(attempt_ends, |ends| ends.min(attempt_ends));
     let provider = start_provider_proxy(options).await?;
+    // The adapter and its harness leave the turn's trace in a directory the Worker ships.
+    let trace = trace::Trace::start(&bridge, options.state_directory);
     let result = supervise(
         options,
         &bridge,
@@ -759,10 +762,15 @@ async fn run(
                 .as_ref()
                 .map(NativeMemory::working_directory)
                 .as_deref(),
+            trace.as_ref().map(trace::Trace::directory),
         ),
         (&processes, &egress_environment, provider.as_ref()),
     )
     .await;
+    // Whatever became of the turn, what its harness recorded is stored.
+    if let Some(trace) = trace {
+        trace.finish().await;
+    }
     if let Some(provider) = provider {
         provider.stop().await;
     }
@@ -1258,7 +1266,12 @@ async fn supervise(
     bootstrap: AdapterBootstrap,
     (valid_until, execution_ends): (Instant, Instant),
     shutdown: &CancellationToken,
-    (workspace, output_directory, native_memory): (Option<&Path>, Option<&Path>, Option<&Path>),
+    (workspace, output_directory, native_memory, trace): (
+        Option<&Path>,
+        Option<&Path>,
+        Option<&Path>,
+        Option<&Path>,
+    ),
     (processes, egress_environment, provider): (
         &crate::worklet::journal::Processes,
         &[(String, std::ffi::OsString)],
@@ -1313,6 +1326,9 @@ async fn supervise(
     command.envs(egress_environment.iter().map(|(name, value)| (name, value)));
     if let Some(directory) = native_memory {
         command.env(crate::worker::native_memory::DIRECTORY, directory);
+    }
+    if let Some(directory) = trace {
+        command.env(supertag_protocol::traces::DIRECTORY, directory);
     }
     let state = options
         .state_directory

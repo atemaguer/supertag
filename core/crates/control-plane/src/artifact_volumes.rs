@@ -557,6 +557,7 @@ impl Store {
             VolumeObjectPurpose::AcquiredFile if access == VolumeAccess::Read => {
                 return self.grant_acquired_file(host, attempt, input).await;
             }
+            VolumeObjectPurpose::TraceObject if access == VolumeAccess::Write => {}
             _ => return Err(invalid("a Volume grant needs a purpose")),
         }
         let (mut tx, _) = self.write().await?;
@@ -570,6 +571,26 @@ impl Store {
         .await?;
         crate::artifact_captures::running(&row, self.execution_now_ms())?;
         let task = crate::store::task_row(&row)?;
+        if input.purpose() == VolumeObjectPurpose::TraceObject {
+            // A trace goes on the Volume the organization keeps traces on, not the Tag's.
+            let (id, key, blob) = crate::traces::grant_in(
+                &mut tx,
+                host,
+                &self.trace_store,
+                (&task, &attempt.attempt_id),
+                input,
+                self.execution_now_ms(),
+            )
+            .await?;
+            let volume = volume_in(&mut tx, &id).await?;
+            tx.commit().await?;
+            return Ok(VolumeObjectGrant {
+                volume: Some(volume),
+                key,
+                blob: Some(blob),
+                presigned: None,
+            });
+        }
         let id = tag_volume_in(&mut tx, &task.tag_id, None)
             .await?
             .ok_or_else(|| StoreError::FailedPrecondition("the Tag names no Volume".into()))?;
@@ -879,6 +900,28 @@ impl artifact_volume_directory_server::ArtifactVolumeDirectory for ControlPlane 
         Ok(Response::new(
             self.store
                 .delete_artifact_volume(&principal, request.get_ref())
+                .await?,
+        ))
+    }
+    async fn get_trace_object(
+        &self,
+        request: Request<GetTraceObjectRequest>,
+    ) -> std::result::Result<Response<StoredTraceObject>, Status> {
+        let principal = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .get_trace_object(&principal, request.get_ref())
+                .await?,
+        ))
+    }
+    async fn delete_trace(
+        &self,
+        request: Request<DeleteTraceRequest>,
+    ) -> std::result::Result<Response<DeleteTraceResponse>, Status> {
+        let principal = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .delete_trace(&principal, request.get_ref())
                 .await?,
         ))
     }

@@ -34,6 +34,7 @@ class VolumeObjectPurpose(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     VOLUME_OBJECT_PURPOSE_SESSION_CHECKPOINT: _ClassVar[VolumeObjectPurpose]
     VOLUME_OBJECT_PURPOSE_NATIVE_MEMORY_BLOB: _ClassVar[VolumeObjectPurpose]
     VOLUME_OBJECT_PURPOSE_ACQUIRED_FILE: _ClassVar[VolumeObjectPurpose]
+    VOLUME_OBJECT_PURPOSE_TRACE_OBJECT: _ClassVar[VolumeObjectPurpose]
 
 class VolumeAccess(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -55,6 +56,7 @@ VOLUME_OBJECT_PURPOSE_UNSPECIFIED: VolumeObjectPurpose
 VOLUME_OBJECT_PURPOSE_SESSION_CHECKPOINT: VolumeObjectPurpose
 VOLUME_OBJECT_PURPOSE_NATIVE_MEMORY_BLOB: VolumeObjectPurpose
 VOLUME_OBJECT_PURPOSE_ACQUIRED_FILE: VolumeObjectPurpose
+VOLUME_OBJECT_PURPOSE_TRACE_OBJECT: VolumeObjectPurpose
 VOLUME_ACCESS_UNSPECIFIED: VolumeAccess
 VOLUME_ACCESS_WRITE: VolumeAccess
 VOLUME_ACCESS_READ: VolumeAccess
@@ -351,6 +353,50 @@ class ArtifactDownload(_message.Message):
     chunk: bytes
     def __init__(self, file: _Optional[_Union[ArtifactFile, _Mapping]] = ..., chunk: _Optional[bytes] = ...) -> None: ...
 
+class GetTraceObjectRequest(_message.Message):
+    __slots__ = ("attempt_id", "name", "segment", "part")
+    ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    SEGMENT_FIELD_NUMBER: _ClassVar[int]
+    PART_FIELD_NUMBER: _ClassVar[int]
+    attempt_id: str
+    name: str
+    segment: int
+    part: int
+    def __init__(self, attempt_id: _Optional[str] = ..., name: _Optional[str] = ..., segment: _Optional[int] = ..., part: _Optional[int] = ...) -> None: ...
+
+class StoredTraceObject(_message.Message):
+    __slots__ = ("object", "backend", "content", "volume", "presigned", "key", "holder_host_id", "parts")
+    OBJECT_FIELD_NUMBER: _ClassVar[int]
+    BACKEND_FIELD_NUMBER: _ClassVar[int]
+    CONTENT_FIELD_NUMBER: _ClassVar[int]
+    VOLUME_FIELD_NUMBER: _ClassVar[int]
+    PRESIGNED_FIELD_NUMBER: _ClassVar[int]
+    KEY_FIELD_NUMBER: _ClassVar[int]
+    HOLDER_HOST_ID_FIELD_NUMBER: _ClassVar[int]
+    PARTS_FIELD_NUMBER: _ClassVar[int]
+    object: _runtime_pb2.TraceObject
+    backend: _runtime_pb2.TraceBackend
+    content: bytes
+    volume: ArtifactVolume
+    presigned: ArtifactVolumeUpload
+    key: str
+    holder_host_id: str
+    parts: int
+    def __init__(self, object: _Optional[_Union[_runtime_pb2.TraceObject, _Mapping]] = ..., backend: _Optional[_Union[_runtime_pb2.TraceBackend, str]] = ..., content: _Optional[bytes] = ..., volume: _Optional[_Union[ArtifactVolume, _Mapping]] = ..., presigned: _Optional[_Union[ArtifactVolumeUpload, _Mapping]] = ..., key: _Optional[str] = ..., holder_host_id: _Optional[str] = ..., parts: _Optional[int] = ...) -> None: ...
+
+class DeleteTraceRequest(_message.Message):
+    __slots__ = ("attempt_id",)
+    ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
+    attempt_id: str
+    def __init__(self, attempt_id: _Optional[str] = ...) -> None: ...
+
+class DeleteTraceResponse(_message.Message):
+    __slots__ = ("host_keys",)
+    HOST_KEYS_FIELD_NUMBER: _ClassVar[int]
+    host_keys: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, host_keys: _Optional[_Iterable[str]] = ...) -> None: ...
+
 class ArtifactVolume(_message.Message):
     __slots__ = ("volume_id", "source", "revision")
     VOLUME_ID_FIELD_NUMBER: _ClassVar[int]
@@ -440,20 +486,22 @@ class ArtifactVolumeCopy(_message.Message):
     def __init__(self, copy_id: _Optional[str] = ..., operation_id: _Optional[str] = ..., volume: _Optional[_Union[ArtifactVolume, _Mapping]] = ..., artifact_id: _Optional[str] = ..., file: _Optional[_Union[ArtifactFile, _Mapping]] = ..., storage_key: _Optional[str] = ..., state: _Optional[_Union[ArtifactVolumeCopyState, str]] = ..., created_at_ms: _Optional[int] = ..., verified_at_ms: _Optional[int] = ..., upload: _Optional[_Union[ArtifactVolumeUpload, _Mapping]] = ..., host_attested: _Optional[bool] = ...) -> None: ...
 
 class VolumeObjectGrantRequest(_message.Message):
-    __slots__ = ("attempt", "purpose", "access", "native_memory_blob", "acquisition_id", "path")
+    __slots__ = ("attempt", "purpose", "access", "native_memory_blob", "acquisition_id", "path", "trace_object")
     ATTEMPT_FIELD_NUMBER: _ClassVar[int]
     PURPOSE_FIELD_NUMBER: _ClassVar[int]
     ACCESS_FIELD_NUMBER: _ClassVar[int]
     NATIVE_MEMORY_BLOB_FIELD_NUMBER: _ClassVar[int]
     ACQUISITION_ID_FIELD_NUMBER: _ClassVar[int]
     PATH_FIELD_NUMBER: _ClassVar[int]
+    TRACE_OBJECT_FIELD_NUMBER: _ClassVar[int]
     attempt: _runtime_pb2.InspectAttemptRequest
     purpose: VolumeObjectPurpose
     access: VolumeAccess
     native_memory_blob: _runtime_pb2.BlobReference
     acquisition_id: str
     path: str
-    def __init__(self, attempt: _Optional[_Union[_runtime_pb2.InspectAttemptRequest, _Mapping]] = ..., purpose: _Optional[_Union[VolumeObjectPurpose, str]] = ..., access: _Optional[_Union[VolumeAccess, str]] = ..., native_memory_blob: _Optional[_Union[_runtime_pb2.BlobReference, _Mapping]] = ..., acquisition_id: _Optional[str] = ..., path: _Optional[str] = ...) -> None: ...
+    trace_object: _runtime_pb2.TraceObject
+    def __init__(self, attempt: _Optional[_Union[_runtime_pb2.InspectAttemptRequest, _Mapping]] = ..., purpose: _Optional[_Union[VolumeObjectPurpose, str]] = ..., access: _Optional[_Union[VolumeAccess, str]] = ..., native_memory_blob: _Optional[_Union[_runtime_pb2.BlobReference, _Mapping]] = ..., acquisition_id: _Optional[str] = ..., path: _Optional[str] = ..., trace_object: _Optional[_Union[_runtime_pb2.TraceObject, _Mapping]] = ...) -> None: ...
 
 class ListVolumeGarbageRequest(_message.Message):
     __slots__ = ("volume_id", "source", "limit")

@@ -110,6 +110,8 @@ pub struct Store {
     pub(crate) live: Arc<crate::conversations::Live>,
     /// The zone Schedules read times in when a request names none.
     pub(crate) time_zone: chrono_tz::Tz,
+    /// Where the organization keeps traces; see [`crate::traces`].
+    pub(crate) trace_store: supertag_protocol::v2::TraceStore,
 }
 
 /// The named capabilities `GetServerInfo` reports, in name order: what clients may rely on
@@ -127,7 +129,7 @@ pub const CAPABILITIES: &[&str] = &[
 /// The line the Control Plane writes to standard error as it starts migrating an existing database.
 pub const MIGRATING: &str = "Migrating the database schema from version";
 
-pub const SCHEMA_VERSION: i64 = 141;
+pub const SCHEMA_VERSION: i64 = 142;
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
@@ -396,6 +398,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0139_empty_landing_claims.sql"),
                 include_str!("../migrations/sqlite/0140_tool_decision_events.sql"),
                 include_str!("../migrations/sqlite/0141_local_landings.sql"),
+                include_str!("../migrations/sqlite/0142_task_traces.sql"),
             ]
         } else {
             [
@@ -542,6 +545,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0139_empty_landing_claims.sql"),
                 include_str!("../migrations/postgresql/0140_tool_decision_events.sql"),
                 include_str!("../migrations/postgresql/0141_local_landings.sql"),
+                include_str!("../migrations/postgresql/0142_task_traces.sql"),
             ]
         };
         if version < SCHEMA_VERSION {
@@ -587,6 +591,10 @@ impl Store {
                 (!sqlite).then_some(listen).flatten(),
             ))),
             time_zone: crate::schedules::default_zone(),
+            trace_store: supertag_protocol::v2::TraceStore {
+                backend: supertag_protocol::v2::TraceBackend::Database.into(),
+                volume_id: String::new(),
+            },
         })
     }
 
@@ -1100,6 +1108,7 @@ impl Store {
         task.workspace_mount_writes =
             crate::workspace_mounts::writes_for(&self.pool, task_id).await?;
         task.network_logs = crate::network_logs::logs_for(&self.pool, task_id).await?;
+        task.traces = crate::traces::for_task(&self.pool, task_id).await?;
         Ok(task)
     }
 
@@ -1402,6 +1411,7 @@ impl Store {
                             )
                             .await?,
                             redelivery: authority::redelivery_in(&mut transaction, &id).await?,
+                            trace_store: Some(self.trace_store.clone()),
                             task: Some(task),
                             attempt_id,
                             lease_token: prior.try_get("lease_token")?,
@@ -1470,6 +1480,7 @@ impl Store {
             native_memory,
             volume,
             redelivery,
+            trace_store: Some(self.trace_store.clone()),
             task: Some(task),
             attempt_id: attempt,
             lease_token: lease,
@@ -2888,6 +2899,7 @@ pub(crate) fn task_row(row: &AnyRow) -> Result<Task> {
         execution_report: None,
         quiet: row.try_get::<i64, _>("quiet")? != 0,
         network_logs: vec![],
+        traces: vec![],
     })
 }
 

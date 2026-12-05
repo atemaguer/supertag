@@ -171,6 +171,7 @@ mod tests {
             attempt_token: "host-token".into(),
             harness: supertag_protocol::v2::HarnessKind::Unspecified,
             assignment: Assignment {
+                trace_store: None,
                 native_memory: None,
                 task: Some(Task {
                     task_id: "review-task".into(),

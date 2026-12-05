@@ -81,6 +81,10 @@ enum Service {
         /// Service logging; only `audit` is configurable.
         #[serde(default)]
         logging: Option<Logging>,
+        /// Where the organization keeps Task Attempt traces: `database`, `host`, or
+        /// `{volume: NAME}`.
+        #[serde(default)]
+        traces: Option<Traces>,
         /// The IANA time zone Schedules read times in when they name none, such as
         /// `Europe/Berlin`; the machine's zone when unset.
         #[serde(default, rename = "time-zone")]
@@ -161,6 +165,27 @@ struct NetworkCredential {
 struct Logging {
     #[serde(default)]
     audit: Option<String>,
+}
+/// `traces`: `database` or `host`, or `{volume: NAME}` for a registered Volume.
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Traces {
+    Named(String),
+    Volume { volume: String },
+}
+impl Traces {
+    /// The Control Plane's `--traces` value.
+    fn setting(&self) -> Result<String> {
+        let setting = match self {
+            Self::Named(name) if name == "database" || name == "host" => name.clone(),
+            Self::Named(name) => {
+                bail!("traces must be database, host, or {{volume: NAME}}, not {name:?}")
+            }
+            Self::Volume { volume } => format!("volume={volume}"),
+        };
+        supertag_protocol::traces::parse_store(&setting).map_err(anyhow::Error::msg)?;
+        Ok(setting)
+    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -307,6 +332,8 @@ pub struct Plane {
     pub notify: Notifications,
     /// The Control Plane's `--audit-log`: `stderr` or an absolute file path.
     pub audit_log: Option<String>,
+    /// The Control Plane's `--traces`, when set: `database`, `host`, or `volume=NAME`.
+    pub traces: Option<String>,
     pub database: Option<Database>,
     /// The Control Plane's time zone for Schedules, when set.
     pub time_zone: Option<String>,
@@ -531,6 +558,7 @@ pub(crate) fn parse(
             notify,
             database,
             logging,
+            traces,
             time_zone,
         } = service
         {
@@ -651,6 +679,7 @@ pub(crate) fn parse(
             plane = Some(Plane {
                 listen,
                 audit_log,
+                traces: traces.as_ref().map(Traces::setting).transpose()?,
                 provision: sources,
                 notify: Notifications {
                     destinations,
@@ -1699,6 +1728,35 @@ secrets:
             audit_log("/var/log/audit.jsonl").as_deref(),
             Some("/var/log/audit.jsonl")
         );
+    }
+    #[test]
+    fn traces_go_to_the_database_a_host_or_a_named_volume() {
+        let traces = |value: &str| {
+            parse(
+                format!("services:\n  control-plane: {{type: control-plane, traces: {value}}}\n")
+                    .as_bytes(),
+                Path::new("/trusted"),
+                |_| None,
+            )
+            .map(|config| config.plane.unwrap().traces)
+        };
+        assert_eq!(traces("database").unwrap().as_deref(), Some("database"));
+        assert_eq!(traces("host").unwrap().as_deref(), Some("host"));
+        assert_eq!(
+            traces("{volume: vault}").unwrap().as_deref(),
+            Some("volume=vault")
+        );
+        for invalid in ["s3", "{volume: Not Valid}", "{bucket: x}", "volume=vault"] {
+            assert!(traces(invalid).is_err(), "{invalid}");
+        }
+        // Unset, the Control Plane's own default applies: its database.
+        let unset = parse(
+            b"services:\n  control-plane: {type: control-plane}\n",
+            Path::new("/trusted"),
+            |_| None,
+        )
+        .unwrap();
+        assert_eq!(unset.plane.unwrap().traces, None);
     }
     #[test]
     fn one_host_serves_several_harnesses_with_per_harness_settings() {

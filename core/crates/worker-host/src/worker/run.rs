@@ -744,6 +744,12 @@ impl Worker<'_> {
                     already_said: redelivery.already_said.clone(),
                 }
             }),
+            trace_store: attempt.trace_store.as_ref().map(|(backend, volume)| {
+                supertag_protocol::v2::TraceStore {
+                    backend: *backend,
+                    volume_id: volume.clone(),
+                }
+            }),
         };
         let sandbox_cancel = shutdown.child_token();
         let run = async {

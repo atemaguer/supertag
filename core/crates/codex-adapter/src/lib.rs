@@ -16,6 +16,7 @@ mod remote;
 mod schedules;
 mod skills;
 mod tag_sessions;
+mod trace;
 
 use std::{
     collections::BTreeMap,
@@ -421,6 +422,12 @@ async fn execute(
             )
         })
         .transpose()?;
+    // What the restored rollouts already hold is not this turn's: its trace starts after it.
+    let trace = trace::Capture::start(
+        &options.environment,
+        authentication.home(),
+        trace::lengths(authentication.home()),
+    );
     let baseline = match previous_checkpoint {
         Some(checkpoint) => checkpoint::usage_baseline(checkpoint)?,
         None => Some(([0, 0, 0], Some(0))),
@@ -524,6 +531,10 @@ async fn execute(
         child.kill().await.context("could not stop Codex process")?;
     }
     child.wait().await.context("could not reap Codex process")?;
+    // Whatever the outcome, and however big the thread, the turn leaves its trace.
+    if let Some(trace) = trace {
+        trace.finish(task, attempt_id, &secrets).await;
+    }
     // Whatever the outcome, the Worker Host decides what of the turn's memory to keep.
     if let Some(directory) = &native_memory {
         native_memory::copy_out(authentication.home(), directory, consolidate)?;

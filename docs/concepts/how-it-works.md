@@ -142,6 +142,8 @@ Worklet verifies the commits and delivers them as a `supertag/session/...` branc
 branch into the repository a local Workspace maps, or pushes it to a remote Workspace's git
 server. Artifacts stay on the Worker Host that produced them or on a Volume. The Control Plane
 stores only their records and relays no files: other Tasks read artifacts from the host directly.
+The one thing it does store is each turn's [trace](../reference/control-plane.md#turn-traces),
+unless the organization keeps traces on a Volume or on its Worker Hosts.
 
 ## What survives a failure
 

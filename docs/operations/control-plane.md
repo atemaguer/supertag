@@ -32,7 +32,9 @@ environment or the `control-plane` service's `env_file` names another.
 The Control Plane creates and migrates its schema when it starts. It stores no files: Session
 checkpoints stay on the Worker Host that wrote them, artifacts on the Worker Host that produced
 them or a Volume, and Workspace deliveries in the Workspace's git remote or the host's
-repository. No file passes through the Control Plane.
+repository. No file passes through the Control Plane, with one exception: unless you choose
+another store, it keeps each turn's [trace](../reference/control-plane.md#turn-traces) in this
+database, so plan for the database to grow with the work, or set `traces` to a Volume.
 
 ### Listeners
 

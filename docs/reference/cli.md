@@ -2374,6 +2374,8 @@ Options:
           Private directory of git delivery, which reads remote Workspaces and opens review pull requests: scratch for each operation and remembered SSH host keys. Default: git-delivery in SUPERTAG_STATE_DIR or ~/.supertag. Workspace Credentials come from the credential vault there (SUPERTAG_CREDENTIAL_VAULT)
       --audit-log <stderr|PATH>
           Also write each committed audit entry as one JSON line to `stderr` or to this absolute file path, created owner-only. The database keeps every entry either way
+      --traces <database|host|volume=NAME>
+          Where the organization keeps the traces of its Task Attempts: `database` (this Control Plane's own database), `host` (the artifact storage of the Worker Host that ran the Attempt), or `volume=NAME` (a registered Volume) [default: database]
   -h, --help
           Print help
 ```
@@ -3154,6 +3156,7 @@ Commands:
   submit           Accept one turn of work in a Tag's Session
   cancel           Cancel a Task
   events           Read a page of recorded Task events
+  trace            Print the trace of a Task Attempt: what its harness reasoned, each tool call with its input and output, and what it said, as one ATIF document. Operators only
   usage            Read native token usage recorded for a Task Attempt
   input            Send a message to a running Task, with a queued fallback if it cannot take it
   resolve-attempt  Record an audited decision for a stopped, uncertain Task Attempt
@@ -3241,6 +3244,31 @@ Options:
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag task trace`
+
+```text
+Print the trace of a Task Attempt: what its harness reasoned, each tool call with its input and output, and what it said, as one ATIF document. Operators only
+
+Usage: supertag task trace [OPTIONS] <TASK_ID>
+
+Arguments:
+  <TASK_ID>  
+
+Options:
+      --attempt <ATTEMPT>
+          The Task Attempt whose trace to print. Default: the Task's latest that stored one
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --raw
+          Print the harness's own session records, as JSON lines, instead of the ATIF document
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --host-storage <DIRECTORY>
+          With traces kept on Worker Hosts: the artifact directory of the Worker Host that holds this one, on this machine. Default: the local services' host of that name
   -h, --help
           Print help
 ```

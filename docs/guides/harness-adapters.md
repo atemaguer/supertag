@@ -170,6 +170,15 @@ supertag describe task TASK_ID
   it, and the Session's next Task receives it when it runs on that host; on another host it starts
   fresh. A checkpoint over 8 MiB is not kept, and the turn still succeeds. Name your harness in
   the checkpoint's `harness` field.
+- If your agent keeps a transcript, leave the turn's trace in the directory
+  `SUPERTAG_TRACE_DIRECTORY` names, when it is set. Append your agent's own records to JSON
+  lines files under `raw/` as they happen (file names of letters, digits, `.`, `-`, and `_`,
+  ending in `.jsonl`), and never rewrite a line. When the agent stops, write `trace.atif.json`:
+  one ATIF v1.8 document with this Task Attempt's steps only, whose step IDs count from 1 and
+  whose every `source_call_id` names a tool call of its own step. Write it whole, under another
+  name first. The Worker ships the directory during the turn and when it ends, hides credentials,
+  and cuts long texts; see [Turn traces](../reference/control-plane.md#turn-traces). It makes no
+  call for this and needs none from you, so an adapter that crashes still leaves its raw records.
 - When `Attach` brings no checkpoint, or one your agent cannot resume, start a fresh session with
   the `history` recap in its first message, marked as untrusted history. Never send the recap
   alongside a resumed session.

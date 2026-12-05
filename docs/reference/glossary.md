@@ -195,6 +195,10 @@ whole system rather than another first-class resource.
 - <a id="redelivery"></a>**redelivery** — running a Task again as a new Task Attempt after its host reclaimed a lost one,
   when repeating it is safe; at most three Task Attempts per Task. See
   [Redelivery](scheduling-and-recovery.md#redelivery).
+- <a id="trace"></a>**trace** — the detailed account of one Task Attempt: the harness's reasoning and each tool call with
+  its input and output, stored outside the harness as its own records and as one ATIF document.
+  The organization keeps traces in the Control Plane's database, on a Volume, or on Worker Hosts.
+  See [Turn traces](control-plane.md#turn-traces).
 - <a id="git-delivery"></a>**git delivery** — the part of the Control Plane that talks to remote Workspaces' git servers: it
   reads each Session's source and opens review pull requests. Worklets push the changes. See
   [Landing](resource-model.md#landing).

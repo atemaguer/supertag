@@ -9,6 +9,7 @@ mod failures;
 mod local;
 pub mod memory;
 pub mod memory_stats;
+pub mod traces;
 mod worker;
 mod worklet;
 mod workspace_mounts;

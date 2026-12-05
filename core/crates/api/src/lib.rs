@@ -1047,6 +1047,26 @@ impl WorkerHost for Api {
         .await
     }
 
+    async fn put_trace_object(
+        &self,
+        request: Request<PutTraceObjectRequest>,
+    ) -> Result<Response<PutTraceObjectResponse>, Status> {
+        self.forward_host(request, true, |channel, request| async {
+            worker_host_client(channel).put_trace_object(request).await
+        })
+        .await
+    }
+
+    async fn close_trace(
+        &self,
+        request: Request<CloseTraceRequest>,
+    ) -> Result<Response<CloseTraceResponse>, Status> {
+        self.forward_host(request, true, |channel, request| async {
+            worker_host_client(channel).close_trace(request).await
+        })
+        .await
+    }
+
     async fn commit_checkpoint(
         &self,
         request: Request<CommitCheckpointRequest>,

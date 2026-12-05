@@ -402,7 +402,7 @@ async fn exercise(url: &str) {
         access: access as i32,
         acquisition_id: acquisition.acquisition_id.clone(),
         path: path.into(),
-        native_memory_blob: None,
+        ..Default::default()
     };
     let file = store
         .grant_volume_object(&host, &acquired("a.txt", VolumeAccess::Read))

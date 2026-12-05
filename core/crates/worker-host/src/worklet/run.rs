@@ -2099,6 +2099,20 @@ impl Serve for Serving<'_> {
                         .map(|grant| encoded(&grant)),
                     None,
                 ),
+                HostCall::PutTraceObject(Proto(put)) => (
+                    transfers
+                        .put_trace_object(put)
+                        .await
+                        .map(|response| encoded(&response)),
+                    None,
+                ),
+                HostCall::CloseTrace(Proto(close)) => (
+                    transfers
+                        .close_trace(close)
+                        .await
+                        .map(|response| encoded(&response)),
+                    None,
+                ),
                 HostCall::AuthorizeArtifactTransfer(Proto(authorize)) => (
                     storage
                         .held_transfers

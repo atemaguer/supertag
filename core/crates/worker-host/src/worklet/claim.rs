@@ -105,6 +105,9 @@ impl Attempt {
                 interrupted_attempts: redelivery.interrupted_attempts,
                 already_said: redelivery.already_said,
             }),
+            trace_store: assignment
+                .trace_store
+                .map(|store| (store.backend, store.volume_id)),
         })
     }
 }

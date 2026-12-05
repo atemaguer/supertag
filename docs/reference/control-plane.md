@@ -40,7 +40,9 @@ The Control Plane owns:
 - scheduling, leases, recovery decisions, cancellation, and reconciliation; and
 - events and audit history.
 
-It stores no files. Session checkpoints stay on the Worker Host whose Worklet wrote them, and the Control
+It stores no files, with one exception: by default it keeps the [trace](#turn-traces) of each
+turn in its database, and a setting moves traces to a Volume or to Worker Hosts instead.
+Session checkpoints stay on the Worker Host whose Worklet wrote them, and the Control
 Plane records only which host holds each one. Artifact and Workspace delivery bytes stay on the
 Worker Host that produced them, and no file passes through the Control Plane. Other Worklets
 read artifacts from that host directly or from a Volume, and read deliveries from their Session
@@ -85,6 +87,90 @@ minutes by the Worklet of a Worker Host that maps a file Volume.
 A Worklet deletes a checkpoint file when a newer one replaces it, when the Control Plane no
 longer names it (checked at start and every hour), and when it has not been written for 14 days.
 These periods are fixed; there is no setting.
+
+### Turn traces
+
+A trace is the detailed account of one Task Attempt, one run of a harness for a Task: what the
+harness reasoned, each tool call with its input and output, and what it said. A Task's request,
+result, and events summarize the turn. The trace holds the detail, and stays after the Session's
+checkpoint is replaced or dropped. Claude Code and Codex turns keep a trace. OpenCode and Cursor
+turns keep none yet.
+
+A trace has two forms, and both are stored:
+
+| Form | What it is |
+| --- | --- |
+| Raw records | The harness's own session records for that Task Attempt, as JSON lines: Claude Code's transcript entries, Codex's rollout lines. They are the source of truth |
+| Normalized trace | The same turn as one [ATIF](https://github.com/harbor-framework/harbor/blob/main/rfcs/0001-trajectory-format.md) v1.8 document, Harbor's Agent Trajectory Interchange Format. It names its Tag, Session, Task, and Task Attempt in `extra.supertag`, and holds a subagent's steps as an embedded trajectory |
+
+It reaches the store in four steps, each of which knows only the next one's input:
+
+1. **Capture.** The Worker (the process that runs one Task Attempt) gives the harness adapter a
+   trace directory. While the turn runs, the harness's records land there as append-only files
+   under `raw/`. When the harness stops, the adapter writes `trace.atif.json` beside them.
+2. **Ship.** About every 30 seconds, and once more when the Task Attempt ends, the Worker takes
+   each raw file's new whole lines as that file's next segment. It does so whatever the outcome:
+   success, failure, cancellation, a time limit, or an adapter that died. A segment holds at most
+   768 KiB, and a file is its segments joined in order. The normalized trace is stored once,
+   whole, when the harness stops; one over 32 MiB is not kept, and its raw records are.
+3. **Redact and cut.** Before a record leaves the host, the Worker hides credentials in every
+   string of it: the ones a text gives away by its shape, such as a password in a URL, and the
+   values of the secrets the Worker Host knows. It then cuts every text over 256 KiB, such as a
+   long tool output, which then ends with `[SuperTag truncated this text: it was N bytes]`.
+   The Worker reads no harness's format to do this.
+4. **Store.** The segments go to the organization's trace store.
+
+An adapter that dies leaves no normalized trace. The raw records shipped so far are still stored,
+and the trace says its normalized form is absent.
+
+#### Where traces are kept
+
+One setting on the Control Plane chooses the store for the whole organization: `traces` in the
+`control-plane` service of [`supertag.yaml`](supertag-yaml.md), or `--traces` on
+`supertag control-plane`.
+
+| `traces` | Segments are | Who can read them back |
+| --- | --- | --- |
+| `database` (default) | Rows in the Control Plane's own database, SQLite or PostgreSQL. The Worker uploads each through a call the Control Plane accepts only under the Task Attempt's live lease, at most 768 KiB per call, so a larger normalized trace is several rows | Any operator |
+| `{volume: NAME}` | Objects on that [Volume](resource-model.md#volumes), under `tags/<SHA-256 of TAG>/sessions/<SHA-256 of SESSION>/traces/<TASK ATTEMPT>/`, as `raw/<FILE>.<SEGMENT>.jsonl` and `trace.atif.json`. The Worker writes them itself: with presigned requests for an S3 Volume, through its host's own mapping for a file Volume. The Control Plane sees no content | Any operator for an S3 Volume; for a file Volume, an operator on a machine that has its directory |
+| `host` | Files under the same path in the artifact storage of the Worker Host that ran the turn, readable only by its owner, beside its checkpoints | An operator on that machine |
+
+The database store is a deliberate exception to the rule that the Control Plane stores no
+files, for traces only. It needs no setup and every host's traces are readable from anywhere.
+Its cost is database growth, so move traces to a Volume when that matters. With a file Volume,
+only a Worker Host that maps the Volume can store a trace; a turn on another host keeps none.
+
+Whatever the store, the Control Plane keeps one record per Task Attempt: the store, each
+object's name, size, and SHA-256, whether the normalized form exists, its format version and
+step count, and when the trace began and closed. A trace stays in the store it began in when the
+setting changes.
+
+| Rule | When |
+| --- | --- |
+| A trace does not depend on the checkpoint | A turn whose checkpoint is over 8 MiB, or is not kept, still stores its trace |
+| Each Task Attempt has its own trace | A Task that ran again has one trace per Task Attempt; none replaces another |
+| A segment is written once | The same bytes again are accepted; other bytes under the same name and number are refused |
+| Only a live lease writes | A Worker whose Task Attempt finished, or whose host lost its lease, stores nothing more |
+| A trace never fails a turn | When a segment cannot be stored, the turn goes on, the next pass tries again, and the Worker Host's log says why |
+| Traces are kept | Nothing deletes a trace on its own yet |
+
+#### Read a trace
+
+`supertag describe task TASK` lists the trace of each Task Attempt under `traces`: its store,
+sizes, step count, and whether it has a normalized form. To print one:
+
+```sh
+supertag task trace TASK                 # the normalized trace of the latest Task Attempt
+supertag task trace TASK --raw           # the harness's own records, as JSON lines
+supertag task trace TASK --attempt ATTEMPT_ID
+```
+
+The command reads through the store, so it is the same for every store. For traces kept on a
+Worker Host, run it on that machine; add `--host-storage DIRECTORY` when the host is not one of
+this machine's local services. Elsewhere it names the host that holds the trace. Operators only:
+no Tag tool reads traces yet.
+
+Traces need protocol 8.7 on the Worker Host and the Control Plane.
 
 The Gateway forwards client calls to the Control Plane, and a running Task Attempt's data calls
 under its Task Attempt credential when the Control Plane names it as the data endpoint

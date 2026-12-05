@@ -54,6 +54,7 @@ mod tags;
 mod task_artifact_inputs;
 mod tasks;
 mod teams;
+mod traces;
 mod tui;
 mod update;
 mod users;
@@ -424,6 +425,15 @@ enum Command {
         /// file path, created owner-only. The database keeps every entry either way.
         #[arg(long, value_name = "stderr|PATH")]
         audit_log: Option<String>,
+        /// Where the organization keeps the traces of its Task Attempts: `database` (this
+        /// Control Plane's own database), `host` (the artifact storage of the Worker Host that
+        /// ran the Attempt), or `volume=NAME` (a registered Volume).
+        #[arg(
+            long,
+            value_name = "database|host|volume=NAME",
+            default_value = "database"
+        )]
+        traces: String,
     },
     /// Run a Gateway: the endpoint clients and operators connect to, which forwards their calls to
     /// the Control Plane, and collaboration surface webhooks and connections, reply delivery, and
@@ -985,6 +995,7 @@ async fn run(command: Command) -> Result<()> {
             websocket_forward,
             git_delivery_directory,
             audit_log,
+            traces,
         } => {
             control_plane(
                 listen,
@@ -993,6 +1004,8 @@ async fn run(command: Command) -> Result<()> {
                 ControlPlaneOptions {
                     git_delivery: git_delivery_directory,
                     audit_log,
+                    traces: supertag_protocol::traces::parse_store(&traces)
+                        .map_err(anyhow::Error::msg)?,
                 },
             )
             .await?
@@ -1152,6 +1165,8 @@ struct ControlPlaneOptions {
     git_delivery: Option<PathBuf>,
     /// `--audit-log`: also write each committed audit entry to `stderr` or this file.
     audit_log: Option<String>,
+    /// `--traces`: where the organization keeps traces.
+    traces: supertag_protocol::v2::TraceStore,
 }
 
 /// Runs the Control Plane: the state owner and its controllers, and in front of them the public
@@ -1182,6 +1197,7 @@ async fn control_plane(
     if let Some(audit_log) = &options.audit_log {
         plane = plane.with_audit_sink(supertag_control_plane::AuditSink::parse(audit_log)?);
     }
+    plane = plane.with_trace_store(options.traces.clone());
     // `time-zone` in supertag.yaml reaches the Control Plane as SUPERTAG_TIME_ZONE; refuse a zone
     // it does not know rather than reading Schedules in UTC.
     if let Some(zone) = nonempty_env("SUPERTAG_TIME_ZONE") {
@@ -2870,6 +2886,9 @@ fn task_json(task: &Task) -> serde_json::Value {
             })
         }),
         "execution_report": task.execution_report.as_ref().map(execution_report_json),
+        // The trace of each Task Attempt that stored one (what its harness reasoned, called, and
+        // said), oldest first: where it is kept and how much. `supertag task trace` prints one.
+        "traces": task.traces.iter().map(traces::describe).collect::<Vec<_>>(),
     })
 }
 
