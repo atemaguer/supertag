@@ -1759,7 +1759,7 @@ export function registerCoordinationTools(
             ...(page.unreadable ? { unreadable: safeText(page.unreadable) } : {}),
           });
         } catch (error) {
-          return refusal(error, "The trace could not be read.");
+          return failed("read_trace", error, "The trace could not be read.");
         }
       },
     );
