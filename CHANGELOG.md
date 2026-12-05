@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Fixed
+
+- The supervisor now trusts a host's `control-plane-ca` when it lands that host's Work Sessions on a remote Control Plane, so closed Work Sessions land without `SUPERTAG_SERVER_CA_FILE`.
+
 ## [0.3.29] - 2026-12-05
 
 ### Added

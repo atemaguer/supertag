@@ -78,8 +78,8 @@ secrets:
   build-1-key: { file: ~/build-1.key }
 ```
 
-`control-plane-ca` names the certificate authority that issued the Control Plane's certificate;
-leave it out when a public CA issued it. `workspaces` maps each Workspace name to a Git repository on this machine. Add
+`control-plane-ca` names the certificate authority that issued the Control Plane's certificate,
+for the host and for landing its Sessions; leave it out when a public CA issued it. `workspaces` maps each Workspace name to a Git repository on this machine. Add
 `environment: local-vm` to run Cursor and OpenCode Tasks in containers. See
 [Run Worker Hosts](workers.md) for every option.
 
