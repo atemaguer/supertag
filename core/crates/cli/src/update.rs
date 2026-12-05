@@ -28,8 +28,12 @@ use crate::{
     local, local_config,
 };
 
-/// Where releases are published: `latest/download/NAME` and `download/vVERSION/NAME`.
+/// Where releases are published: `download/vVERSION/NAME`.
 const RELEASES: &str = "https://github.com/atemaguer/supertag/releases";
+/// GitHub's latest release: the newest published release that is neither a draft nor a
+/// prerelease, or the one marked Latest. `releases/latest/download/NAME` answers from a cache
+/// that can lag a new release by minutes, so the latest release's tag is read here first.
+const LATEST_RELEASE: &str = "https://api.github.com/repos/atemaguer/supertag/releases/latest";
 const INSTALL_SCRIPT: &str = "curl -fsSL https://supertag.sh/install | sh";
 const RECEIPT: &str = ".supertag-install.json";
 const RECEIPT_FORMAT: &str = "supertag-native-install-v1";
@@ -118,7 +122,7 @@ pub async fn run(args: UpdateArgs) -> Result<()> {
             Ordering::Greater => {}
         }
     }
-    let base = release_url(requested.as_deref())?;
+    let base = release_url(&release.version)?;
     outln!(
         "Downloading SuperTag {} for {platform} from {base}...",
         release.version
@@ -288,7 +292,21 @@ fn translated() -> bool {
 }
 
 /// The directory holding a release's assets.
-pub(crate) fn release_url(version: Option<&str>) -> Result<String> {
+pub(crate) fn release_url(version: &str) -> Result<String> {
+    Ok(format!("{}/download/v{version}", releases_base()?))
+}
+
+/// Where GitHub answers which release is the latest; a test build reads `latest.json` beside
+/// its releases.
+fn latest_url() -> Result<String> {
+    #[cfg(feature = "test-fixtures")]
+    if std::env::var_os("SUPERTAG_RELEASES_URL").is_some() {
+        return Ok(format!("{}/latest.json", releases_base()?));
+    }
+    Ok(LATEST_RELEASE.to_owned())
+}
+
+fn releases_base() -> Result<String> {
     let base = RELEASES;
     // A test build reads releases from a local server instead.
     #[cfg(feature = "test-fixtures")]
@@ -305,10 +323,7 @@ pub(crate) fn release_url(version: Option<&str>) -> Result<String> {
         }
         None => base,
     };
-    Ok(match version {
-        None => format!("{base}/latest/download"),
-        Some(version) => format!("{base}/download/v{version}"),
-    })
+    Ok(base.to_owned())
 }
 
 /// https:, or http: to a loopback address, as a test server is.
@@ -344,13 +359,56 @@ pub(crate) fn client() -> Result<reqwest::Client> {
         .context("set up the HTTPS client")
 }
 
+/// The version of GitHub's latest release, from its `tag_name`.
+async fn latest_version(client: &reqwest::Client) -> Result<String> {
+    let url = latest_url()?;
+    let response = client
+        .get(&url)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .header(reqwest::header::CACHE_CONTROL, "no-cache")
+        .send()
+        .await
+        .with_context(|| format!("could not reach {url}; check your network connection"))?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        bail!("there is no published SuperTag release at {url}");
+    }
+    ensure!(
+        response.status().is_success(),
+        "could not read the latest release from {url}: HTTP {}",
+        response.status()
+    );
+    let body = response
+        .bytes()
+        .await
+        .with_context(|| format!("could not download {url}; check your network connection"))?;
+    ensure!(
+        body.len() as u64 <= MAX_SUMS_BYTES,
+        "{url} is larger than a release description"
+    );
+    tag_version(&body).with_context(|| format!("{url} names no release tag"))
+}
+
+/// `0.3.27` from a release's JSON with `"tag_name": "v0.3.27"`.
+fn tag_version(body: &[u8]) -> Result<String> {
+    #[derive(serde::Deserialize)]
+    struct Latest {
+        tag_name: String,
+    }
+    let latest: Latest = serde_json::from_slice(body)?;
+    normalized(&latest.tag_name)
+}
+
 /// Read `SHA256SUMS` from the latest release or the named one, and find this platform's build.
 async fn find_release(
     client: &reqwest::Client,
     version: Option<&str>,
     platform: &str,
 ) -> Result<Release> {
-    let base = release_url(version)?;
+    let version = match version {
+        Some(version) => version.to_owned(),
+        None => latest_version(client).await?,
+    };
+    let base = release_url(&version)?;
     let url = format!("{base}/SHA256SUMS");
     let mut response = client
         .get(&url)
@@ -358,10 +416,7 @@ async fn find_release(
         .await
         .with_context(|| format!("could not reach {url}; check your network connection"))?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
-        match version {
-            Some(version) => bail!("there is no SuperTag release {version} at {base}"),
-            None => bail!("there is no published SuperTag release at {base}"),
-        }
+        bail!("there is no SuperTag release {version} at {base}");
     }
     ensure!(
         response.status().is_success(),
@@ -381,19 +436,12 @@ async fn find_release(
         );
     }
     let sums = String::from_utf8(sums).with_context(|| format!("{url} is not text"))?;
-    let release = listed(&sums, platform, version).with_context(|| {
-        format!(
-            "the release at {base} has no {}build for {platform}",
-            version.map_or_else(String::new, |version| format!("{version} "))
-        )
-    })?;
-    normalized(&release.version).context("the release lists an invalid version")?;
-    Ok(release)
+    listed(&sums, platform, &version)
+        .with_context(|| format!("the release at {base} has no {version} build for {platform}"))
 }
 
-/// The first `<sha256>  supertag-<version>-<platform>-complete.tar.gz` line, as `install.sh`
-/// reads it: of `version` when one is named.
-fn listed(sums: &str, platform: &str, version: Option<&str>) -> Option<Release> {
+/// The `<sha256>  supertag-<version>-<platform>-complete.tar.gz` line, as `install.sh` reads it.
+fn listed(sums: &str, platform: &str, version: &str) -> Option<Release> {
     let suffix = format!("-{platform}-complete.tar.gz");
     sums.lines().find_map(|line| {
         let fields: Vec<&str> = line.split_whitespace().collect();
@@ -409,7 +457,7 @@ fn listed(sums: &str, platform: &str, version: Option<&str>) -> Option<Release> 
             return None;
         }
         let found = name.strip_prefix("supertag-")?.strip_suffix(&suffix)?;
-        (!found.is_empty() && version.is_none_or(|version| version == found)).then(|| Release {
+        (version == found).then(|| Release {
             version: found.to_owned(),
             sha256: sha256.to_owned(),
         })
@@ -1102,14 +1150,27 @@ mod tests {
             version: version.into(),
             sha256: SHA.into(),
         };
-        assert_eq!(listed(&sums, "darwin-arm64", None), Some(release("0.3.6")));
         assert_eq!(
-            listed(&sums, "linux-amd64", Some("0.3.6")),
+            listed(&sums, "darwin-arm64", "0.3.6"),
             Some(release("0.3.6"))
         );
-        assert_eq!(listed(&sums, "linux-amd64", Some("0.3.5")), None);
-        assert_eq!(listed(&sums, "darwin-amd64", None), None);
-        assert_eq!(listed(&sums, "linux-arm64", None), None);
+        assert_eq!(
+            listed(&sums, "linux-amd64", "0.3.6"),
+            Some(release("0.3.6"))
+        );
+        assert_eq!(listed(&sums, "linux-amd64", "0.3.5"), None);
+        assert_eq!(listed(&sums, "darwin-amd64", "0.3.6"), None);
+        assert_eq!(listed(&sums, "linux-arm64", "0.3.6"), None);
+    }
+
+    #[test]
+    fn the_latest_release_is_the_tag_github_names_latest() -> Result<()> {
+        let body =
+            br#"{"tag_name":"v0.3.27","name":"SuperTag 0.3.27","draft":false,"prerelease":false}"#;
+        assert_eq!(tag_version(body)?, "0.3.27");
+        assert!(tag_version(br#"{"tag_name":"v0.3.27; rm -rf /"}"#).is_err());
+        assert!(tag_version(br#"{"message":"Not Found"}"#).is_err());
+        Ok(())
     }
 
     #[test]

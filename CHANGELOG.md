@@ -11,6 +11,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- `supertag update` finds the release GitHub marks Latest as soon as it is published, instead of reporting the previous release for minutes afterwards.
 - A closed Work Session of a `merge` Workspace now lands even when `supertag up` missed its Task's change: the supervisor reconciles closed, unmerged Work Sessions at start and about once a minute.
 
 ### Changed
