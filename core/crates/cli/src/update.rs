@@ -25,7 +25,7 @@ use supertag_protocol::v2::{ListHostsRequest, operator_client::OperatorClient};
 
 use crate::{
     lifecycle::{self, Supervisor},
-    local, local_config,
+    local_config,
 };
 
 /// Where releases are published: `download/vVERSION/NAME`.
@@ -896,7 +896,7 @@ pub(crate) async fn wait_for_attempts(state: &Path, installed: &str) -> Result<b
 async fn attempts_running(state: &Path) -> Result<u64> {
     match running_attempts(state).await {
         Ok(attempts) => Ok(attempts),
-        Err(_) => journal_attempts(state),
+        Err(_) => journal_attempts(state, None),
     }
 }
 
@@ -1047,13 +1047,19 @@ fn restore_database(state: &Path, backup: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Task Attempts running on this machine's Worker Hosts: as the local Control Plane counts them,
-/// or, when the hosts serve a remote Control Plane, from their journals.
+/// Task Attempts running on this machine's Worker Hosts: those serving the local Control Plane as
+/// it counts them, plus, from their journals, those serving another Control Plane, which the
+/// local one does not see.
 async fn running_attempts(state: &Path) -> Result<u64> {
-    if supertag_local_state::control_plane(state)?.is_none() {
-        return journal_attempts(state);
-    }
-    let (url, token) = local::connection(state)?;
+    let Some(local) = supertag_local_state::control_plane(state)? else {
+        return journal_attempts(state, None);
+    };
+    Ok(local_attempts(local.url.clone(), local.token).await?
+        + journal_attempts(state, Some(&local.url))?)
+}
+
+/// Task Attempts the local Control Plane counts on its Worker Hosts.
+async fn local_attempts(url: String, token: String) -> Result<u64> {
     let endpoint = crate::network::endpoint(url).await?;
     let mut client = OperatorClient::new(crate::network::operator_channel(&endpoint).await?);
     let mut total = 0;
@@ -1084,8 +1090,10 @@ async fn running_attempts(state: &Path) -> Result<u64> {
 }
 
 /// Task Attempts the local hosts' journals hold: each Worker slot keeps `attempt.json` while it
-/// runs one (and `claim.json` while it waits for work).
-fn journal_attempts(state: &Path) -> Result<u64> {
+/// runs one (and `claim.json` while it waits for work). With `local`, hosts enrolled with that
+/// Control Plane are left out, since it counts their Attempts itself; journals alone are not used
+/// for them because a slot's journal outlives a host that stopped mid-Attempt until it starts again.
+fn journal_attempts(state: &Path, local: Option<&str>) -> Result<u64> {
     let mut total = 0;
     let hosts = match fs::read_dir(state.join("hosts")) {
         Ok(hosts) => hosts,
@@ -1093,7 +1101,16 @@ fn journal_attempts(state: &Path) -> Result<u64> {
         Err(error) => return Err(error.into()),
     };
     for host in hosts {
-        let slots = match fs::read_dir(host?.path().join("slots")) {
+        let host = host?.path();
+        if let Some(local) = local
+            && crate::removed_hosts::enrolled_control_plane(&host)
+                .ok()
+                .flatten()
+                .is_some_and(|enrolled| crate::removed_hosts::same_origin(local, &enrolled))
+        {
+            continue;
+        }
+        let slots = match fs::read_dir(host.join("slots")) {
             Ok(slots) => slots,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error.into()),
@@ -1114,7 +1131,7 @@ mod tests {
     #[test]
     fn host_journals_count_only_slots_running_an_attempt() -> Result<()> {
         let state = tempfile::tempdir()?;
-        assert_eq!(journal_attempts(state.path())?, 0);
+        assert_eq!(journal_attempts(state.path(), None)?, 0);
         for (host, slot, file) in [
             ("laptop", "0", "attempt.json"),
             ("laptop", "1", "claim.json"),
@@ -1130,7 +1147,44 @@ mod tests {
             fs::write(directory.join(file), "{}")?;
         }
         fs::create_dir_all(state.path().join("hosts/idle/slots/0"))?;
-        assert_eq!(journal_attempts(state.path())?, 2);
+        assert_eq!(journal_attempts(state.path(), None)?, 2);
+        Ok(())
+    }
+
+    /// The 2026-12-05 case: `laptop` serves a remote Control Plane while `~/.supertag` also runs
+    /// a local one. Its running Attempt counts; the local Control Plane counts its own hosts, so
+    /// their journals are left out even when one holds an Attempt.
+    #[test]
+    fn counts_attempts_on_hosts_serving_another_control_plane() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt as _;
+        const LOCAL: &str = "https://127.0.0.1:7443";
+        let state = tempfile::tempdir()?;
+        for (host, control_plane) in [
+            ("local", LOCAL),
+            ("laptop", "https://control-plane.example"),
+        ] {
+            let directory = state.path().join("hosts").join(host);
+            fs::create_dir_all(directory.join("slots/0"))?;
+            fs::write(directory.join("slots/0/attempt.json"), "{}")?;
+            let enrollment = directory.join("enrollment.json");
+            fs::write(
+                &enrollment,
+                serde_json::json!({
+                    "control_plane": format!("{control_plane}/"),
+                    "role": "host",
+                    "name": host,
+                    "operation_id": "o",
+                    "token": "secret",
+                    "revision": 1,
+                })
+                .to_string(),
+            )?;
+            fs::set_permissions(&enrollment, fs::Permissions::from_mode(0o600))?;
+        }
+        assert_eq!(journal_attempts(state.path(), Some(LOCAL))?, 1);
+        fs::remove_file(state.path().join("hosts/laptop/slots/0/attempt.json"))?;
+        assert_eq!(journal_attempts(state.path(), Some(LOCAL))?, 0);
+        assert_eq!(journal_attempts(state.path(), None)?, 1);
         Ok(())
     }
 

@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Fixed
+
+- `supertag up` and `supertag update --wait` now wait for Task Attempts running on a Worker Host on this machine that serves another Control Plane, even while a local Control Plane runs.
+
 ## [0.3.29] - 2026-12-05
 
 ### Added

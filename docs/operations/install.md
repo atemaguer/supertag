@@ -268,7 +268,8 @@ Migrated the database schema from version 82 to 83.
 While Task Attempts run on this machine, `up` first waits for them to finish, as
 `supertag update --wait` does, and says so: `Task Attempts are running (1); the local services
 restart on SuperTag 0.3.29 when they finish.` It counts them through the old Control Plane, or
-from the Worker Hosts' journals when that Control Plane speaks another protocol. Press Ctrl-C to
+from the Worker Hosts' journals when that Control Plane speaks another protocol. Task Attempts on a
+Worker Host here that serves another Control Plane count too, from its journal. Press Ctrl-C to
 leave the old services running, or pass `--force` to restart without waiting.
 
 When the old services speak the same protocol, `up` then drains their Worker Hosts, as

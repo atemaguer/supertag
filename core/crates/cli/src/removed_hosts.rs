@@ -49,7 +49,12 @@ fn enrollment(directory: &Path) -> Result<Option<Enrollment>> {
     }))
 }
 
-fn same_origin(left: &str, right: &str) -> bool {
+/// The Control Plane a host's state directory enrolled with, if it enrolled.
+pub(crate) fn enrolled_control_plane(directory: &Path) -> Result<Option<String>> {
+    Ok(enrollment(directory)?.map(|enrolled| enrolled.control_plane))
+}
+
+pub(crate) fn same_origin(left: &str, right: &str) -> bool {
     left.trim_end_matches('/') == right.trim_end_matches('/')
 }
 
