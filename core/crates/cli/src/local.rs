@@ -19,7 +19,7 @@ use crate::{
     lifecycle::{self, ServiceStatus},
     local_config::{Environment, surfaces::Surface},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use supertag_local_state::{
     CREDENTIALS, Credentials, ENDPOINT, GATEWAY_ENDPOINT, STATE_LOCK, loopback_address,
 };
@@ -1089,63 +1089,37 @@ pub async fn configured(
     remove_endpoint(&directory)?;
     // A crashed supervisor leaves its status behind; it must not describe a reused PID.
     lifecycle::forget(&directory)?;
-    // A request a previous supervisor never applied would resize this one away from the file
+    // A request a previous supervisor never applied would change this one away from the file
     // it starts with.
-    lifecycle::clear_concurrency_request(&directory)?;
+    lifecycle::clear_services_request(&directory)?;
     let executable = std::env::current_exe()?;
     let environment = Arc::new(config.environment);
     let mut base = Children::new(&directory)?;
     let logs = base.logs.clone();
     let fingerprint = config.digest.clone();
-    let shape = config.shape.clone();
+    let plane_digest = config.plane_digest.clone();
+    let mut host_digests = config.host_digests.clone();
+    let path = config.path.clone();
     let instance = config.name.clone();
     let mut announced: Option<String> = None;
     let mut hosts = Vec::new();
-    let mut importer = None;
-    let mut importers = Vec::new();
+    let mut followers = Vec::new();
     let mut updater = None;
     let updates = config.updates.clone();
-    let session_branches: crate::delivery_branches::Repositories = config
-        .hosts
-        .iter()
-        .filter(|host| host.control_plane.is_none())
-        .flat_map(|host| host.session_branches.clone())
-        .collect();
-    // Hosts of a remote Control Plane land their Sessions here with their Operator Token.
-    let mut remote_landings: BTreeMap<
-        (String, Option<PathBuf>, String),
-        crate::delivery_branches::Repositories,
-    > = BTreeMap::new();
-    for host in &config.hosts {
-        if let (Some(url), Some(token)) = (&host.control_plane, &host.operator_token)
-            && !host.session_branches.is_empty()
-        {
-            let token = token
-                .read(&environment)
-                .with_context(|| format!("read host {}'s operator-token", host.name))?;
-            remote_landings
-                .entry((url.clone(), host.control_plane_ca.clone(), token))
-                .or_default()
-                .extend(host.session_branches.clone());
-        }
-    }
-    // One follower keeps one resume token in the state directory.
-    ensure!(
-        remote_landings.len() + usize::from(!session_branches.is_empty()) <= 1,
-        "this machine lands Sessions for one Control Plane: its hosts' land settings name more than one, or a remote one beside the local one"
-    );
+    // Checked before anything starts.
+    landings(&config.hosts, &environment)?;
     let remote_workspaces: Vec<String> = config
         .hosts
         .iter()
         .flat_map(|host| host.remote_workspaces.clone())
         .collect();
     tokio::pin!(shutdown);
+    let credentials = config
+        .plane
+        .as_ref()
+        .map(|_| load_or_create_credentials(&directory))
+        .transpose()?;
     let startup = async {
-        let credentials = config
-            .plane
-            .as_ref()
-            .map(|_| load_or_create_credentials(&directory))
-            .transpose()?;
         let endpoint = if let Some(plane) = config.plane {
             // An enrolled installation pins its Control Plane origin. Reuse an initially selected
             // random loopback port on restart instead of silently retargeting credentials.
@@ -1195,70 +1169,19 @@ pub async fn configured(
         // Before any host registers or takes work: a Codex CLI that cannot run Tasks, or a
         // configured model its provider does not offer, stops startup here. Every host's checks
         // run together, so they fit within `up`'s readiness wait however many hosts there are.
-        let checks = futures_util::future::join_all(config.hosts.iter().map(async |definition| {
-            let host = crate::harness_checks::host_harnesses(definition)?;
-            crate::harness_checks::check_host(&host, &environment).await
-        }))
-        .await;
-        let mut host_notes: Vec<Vec<String>> = Vec::new();
-        for checked in checks {
-            host_notes.push(checked?);
-        }
-        for (definition, notes) in config.hosts.into_iter().zip(host_notes) {
-            let target = definition
-                .control_plane
-                .clone()
-                .or_else(|| endpoint.clone())
-                .context("host Control Plane is unavailable")?;
-            for note in notes {
-                note_line(&logs, &definition.name, &note)?;
-            }
-            let host_directory = directory.join("hosts").join(&definition.name);
-            enroll_configured(
-                &definition,
-                &environment,
-                &target,
-                &host_directory,
-                credentials
-                    .as_ref()
-                    .filter(|_| definition.control_plane.is_none()),
-            )
-            .await?;
-            let index = hosts.len();
-            hosts.push(ManagedHost::new(
-                logs.clone(),
-                definition,
-                environment.clone(),
-                target,
-                host_directory,
-            ));
-            // A Worklet that misses its readiness does not stop the others: it starts again
-            // with a growing delay, and status reports why it is not running.
-            hosts[index].start_or_retry(&executable).await;
-        }
+        let services = HostServices {
+            executable: &executable,
+            directory: &directory,
+            logs: &logs,
+            endpoint: endpoint.as_deref(),
+            credentials: credentials.as_ref(),
+        };
+        let definitions = config.hosts;
+        followers = services.followers(&definitions, &environment)?;
+        hosts = services.start(definitions, &environment).await?;
         if let (Some(endpoint), Some(credentials)) = (&endpoint, &credentials) {
             undrain(&directory, endpoint, &credentials.operator).await?;
             warn_missing_workspaces(endpoint, &credentials.operator, &remote_workspaces).await;
-            if !session_branches.is_empty() {
-                importer = Some(tokio::spawn(crate::delivery_branches::follow(
-                    endpoint.clone(),
-                    None,
-                    credentials.operator.clone(),
-                    directory.clone(),
-                    session_branches,
-                    supervisor_log,
-                )));
-            }
-        }
-        for ((url, server_ca, token), branches) in std::mem::take(&mut remote_landings) {
-            importers.push(tokio::spawn(crate::delivery_branches::follow(
-                url,
-                server_ca,
-                token,
-                directory.clone(),
-                branches,
-                supervisor_log,
-            )));
         }
         if let Some(updates) = &updates {
             updater = Some(tokio::spawn(crate::update::follow_releases(
@@ -1280,7 +1203,10 @@ pub async fn configured(
         Ok::<_, anyhow::Error>(())
     };
     let started = tokio::select! {result=startup=>result.map(|()|true),_=&mut shutdown=>Ok(false)};
-    let status = |base: &Children, hosts: &[ManagedHost], fingerprint: &str| {
+    let status = |base: &Children,
+                  hosts: &[ManagedHost],
+                  fingerprint: &str,
+                  host_digests: &BTreeMap<String, String>| {
         let mut services = announced
             .as_deref()
             .map(|endpoint| base.base_status(endpoint))
@@ -1306,7 +1232,8 @@ pub async fn configured(
         lifecycle::record(
             &directory,
             fingerprint,
-            &shape,
+            &plane_digest,
+            host_digests,
             &instance,
             announced.as_deref(),
             services,
@@ -1314,12 +1241,24 @@ pub async fn configured(
     };
     let result = match started.and_then(|started| {
         if started {
-            status(&base, &hosts, &fingerprint)?;
+            status(&base, &hosts, &fingerprint, &host_digests)?;
         }
         Ok(started)
     }) {
         Ok(true) => {
-            tokio::select! {result=wait_configured(&mut base,&mut hosts,&executable,&directory,fingerprint.clone(),&status)=>result,_=&mut shutdown=>Ok(())}
+            let services = HostServices {
+                executable: &executable,
+                directory: &directory,
+                logs: &logs,
+                endpoint: announced.as_deref(),
+                credentials: credentials.as_ref(),
+            };
+            let running = Running {
+                fingerprint: fingerprint.clone(),
+                host_digests: &mut host_digests,
+                followers: &mut followers,
+            };
+            tokio::select! {result=wait_configured(&mut base,&mut hosts,&services,&path,running,&status)=>result,_=&mut shutdown=>Ok(())}
         }
         Ok(false) => Ok(()),
         Err(error) => Err(error),
@@ -1327,11 +1266,8 @@ pub async fn configured(
     if let Some(updater) = updater.take() {
         updater.abort();
     }
-    if let Some(importer) = importer.take() {
-        importer.abort();
-    }
-    for importer in importers.drain(..) {
-        importer.abort();
+    for follower in followers.drain(..) {
+        follower.abort();
     }
     let mut failures = Vec::new();
     let mut stops = tokio::task::JoinSet::new();
@@ -1545,34 +1481,35 @@ fn join_key_name(host: &str) -> String {
 }
 async fn wait_configured(
     base: &mut Children,
-    hosts: &mut [ManagedHost],
-    executable: &Path,
-    directory: &Path,
-    mut fingerprint: String,
-    status: &impl Fn(&Children, &[ManagedHost], &str) -> Result<()>,
+    hosts: &mut Vec<ManagedHost>,
+    services: &HostServices<'_>,
+    path: &Path,
+    running: Running<'_>,
+    status: &impl Fn(&Children, &[ManagedHost], &str, &BTreeMap<String, String>) -> Result<()>,
 ) -> Result<()> {
+    let Running {
+        mut fingerprint,
+        host_digests,
+        followers,
+    } = running;
     loop {
         let mut restarted = false;
-        // `supertag up` asks for a different `concurrency` when nothing else changed.
-        if let Some(request) = lifecycle::take_concurrency_request(directory) {
-            for host in hosts.iter_mut() {
-                if let Some(&concurrency) = request.hosts.get(&host.definition.name)
-                    && concurrency != host.definition.concurrency
-                    && (1..=crate::local_config::MAX_CONCURRENCY).contains(&concurrency)
-                {
-                    note_line(
-                        &host.logs,
-                        &host.definition.name,
-                        &format!(
-                            "concurrency changes from {} to {concurrency} without a restart",
-                            host.definition.concurrency
-                        ),
-                    )?;
-                    host.resize(concurrency)
-                        .with_context(|| format!("Worker Host {}", host.definition.name))?;
+        // `supertag up` asks to start, stop, restart or resize hosts when only they changed.
+        if let Some(request) = lifecycle::take_services_request(services.directory) {
+            match crate::local_config::load(Some(path.to_owned()), services.directory)
+                .and_then(|config| config.context("supertag.yaml disappeared"))
+            {
+                Ok(config) => {
+                    services
+                        .reconfigure(hosts, config, &request.restart, followers)
+                        .await?;
+                    fingerprint = request.fingerprint;
+                    *host_digests = request.host_digests;
                 }
+                Err(error) => supervisor_log(&format!(
+                    "could not apply the changed supertag.yaml; run supertag up --force to restart: {error:#}"
+                )),
             }
-            fingerprint = request.fingerprint;
             restarted = true;
         }
         for (name, service) in [
@@ -1586,12 +1523,252 @@ async fn wait_configured(
             }
         }
         for host in hosts.iter_mut() {
-            restarted |= supervise_host(host, executable).await?;
+            restarted |= supervise_host(host, services.executable).await?;
         }
         if restarted {
-            status(base, hosts, &fingerprint)?;
+            status(base, hosts, &fingerprint, host_digests)?;
         }
         time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// What a running supervisor changes when `supertag up` asks it to.
+struct Running<'a> {
+    fingerprint: String,
+    host_digests: &'a mut BTreeMap<String, String>,
+    followers: &'a mut Vec<tokio::task::JoinHandle<()>>,
+}
+
+/// Where the supervisor starts Worker Hosts: at startup, and when `supertag up` adds or
+/// changes one.
+struct HostServices<'a> {
+    executable: &'a Path,
+    directory: &'a Path,
+    logs: &'a Logs,
+    endpoint: Option<&'a str>,
+    credentials: Option<&'a Credentials>,
+}
+
+/// The repositories this machine lands Sessions into: the local Control Plane's, and those of
+/// each remote one, which its hosts land with their Operator Token.
+type Landings = (
+    crate::delivery_branches::Repositories,
+    BTreeMap<(String, Option<PathBuf>, String), crate::delivery_branches::Repositories>,
+);
+
+fn landings(
+    definitions: &[crate::local_config::Host],
+    environment: &Environment,
+) -> Result<Landings> {
+    let local: crate::delivery_branches::Repositories = definitions
+        .iter()
+        .filter(|host| host.control_plane.is_none())
+        .flat_map(|host| host.session_branches.clone())
+        .collect();
+    let mut remote: BTreeMap<_, crate::delivery_branches::Repositories> = BTreeMap::new();
+    for host in definitions {
+        if let (Some(url), Some(token)) = (&host.control_plane, &host.operator_token)
+            && !host.session_branches.is_empty()
+        {
+            let token = token
+                .read(environment)
+                .with_context(|| format!("read host {}'s operator-token", host.name))?;
+            remote
+                .entry((url.clone(), host.control_plane_ca.clone(), token))
+                .or_default()
+                .extend(host.session_branches.clone());
+        }
+    }
+    // One follower keeps one resume token in the state directory.
+    ensure!(
+        remote.len() + usize::from(!local.is_empty()) <= 1,
+        "this machine lands Sessions for one Control Plane: its hosts' land settings name more than one, or a remote one beside the local one"
+    );
+    Ok((local, remote))
+}
+
+impl HostServices<'_> {
+    /// Follow the Control Plane whose Sessions the hosts land here.
+    fn followers(
+        &self,
+        definitions: &[crate::local_config::Host],
+        environment: &Environment,
+    ) -> Result<Vec<tokio::task::JoinHandle<()>>> {
+        let (local, remote) = landings(definitions, environment)?;
+        let mut followers = Vec::new();
+        if let (Some(endpoint), Some(credentials)) = (self.endpoint, self.credentials)
+            && !local.is_empty()
+        {
+            followers.push(tokio::spawn(crate::delivery_branches::follow(
+                endpoint.to_owned(),
+                None,
+                credentials.operator.clone(),
+                self.directory.to_owned(),
+                local,
+                supervisor_log,
+            )));
+        }
+        for ((url, server_ca, token), branches) in remote {
+            followers.push(tokio::spawn(crate::delivery_branches::follow(
+                url,
+                server_ca,
+                token,
+                self.directory.to_owned(),
+                branches,
+                supervisor_log,
+            )));
+        }
+        Ok(followers)
+    }
+
+    /// Check, enroll and start these hosts. Before any host registers or takes work: a Codex
+    /// CLI that cannot run Tasks, or a configured model its provider does not offer, stops the
+    /// start here. Every host's checks run together, so they fit within `up`'s readiness wait
+    /// however many hosts there are.
+    async fn start(
+        &self,
+        definitions: Vec<crate::local_config::Host>,
+        environment: &Arc<Environment>,
+    ) -> Result<Vec<ManagedHost>> {
+        let checks = futures_util::future::join_all(definitions.iter().map(async |definition| {
+            let host = crate::harness_checks::host_harnesses(definition)?;
+            crate::harness_checks::check_host(&host, environment).await
+        }))
+        .await;
+        let mut host_notes: Vec<Vec<String>> = Vec::new();
+        for checked in checks {
+            host_notes.push(checked?);
+        }
+        let mut hosts = Vec::new();
+        for (definition, notes) in definitions.into_iter().zip(host_notes) {
+            let target = definition
+                .control_plane
+                .clone()
+                .or_else(|| self.endpoint.map(str::to_owned))
+                .context("host Control Plane is unavailable")?;
+            for note in notes {
+                note_line(self.logs, &definition.name, &note)?;
+            }
+            let host_directory = self.directory.join("hosts").join(&definition.name);
+            enroll_configured(
+                &definition,
+                environment,
+                &target,
+                &host_directory,
+                self.credentials
+                    .filter(|_| definition.control_plane.is_none()),
+            )
+            .await?;
+            let mut host = ManagedHost::new(
+                self.logs.clone(),
+                definition,
+                environment.clone(),
+                target,
+                host_directory,
+            );
+            // A Worklet that misses its readiness does not stop the others: it starts again
+            // with a growing delay, and status reports why it is not running.
+            host.start_or_retry(self.executable).await;
+            hosts.push(host);
+        }
+        Ok(hosts)
+    }
+
+    /// Bring the running hosts to `config`, whose Control Plane and Gateway settings did not
+    /// change: stop the hosts it no longer names and those in `restart`, start those it adds
+    /// and the restarted ones with their new settings, and resize the others in place. The
+    /// unchanged hosts keep running their Task Attempts; `supertag up` drained the others first.
+    async fn reconfigure(
+        &self,
+        hosts: &mut Vec<ManagedHost>,
+        config: crate::local_config::Config,
+        restart: &BTreeSet<String>,
+        followers: &mut Vec<tokio::task::JoinHandle<()>>,
+    ) -> Result<()> {
+        let environment = Arc::new(config.environment);
+        let named: BTreeSet<&str> = config.hosts.iter().map(|host| host.name.as_str()).collect();
+        let mut kept = Vec::new();
+        for mut host in std::mem::take(hosts) {
+            let name = host.definition.name.clone();
+            if named.contains(name.as_str()) && !restart.contains(&name) {
+                kept.push(host);
+                continue;
+            }
+            let line = if named.contains(name.as_str()) {
+                "settings changed, so the Worklet restarts"
+            } else {
+                "supertag.yaml no longer names this host, so the Worklet stops"
+            };
+            let _ = note_line(self.logs, &name, line);
+            if let Some(mut service) = host.service.take()
+                && let Err(error) =
+                    stop_child(&mut service.process, &format!("Worklet {name}")).await
+            {
+                supervisor_log(&format!("could not stop Worklet {name}: {error:#}"));
+            }
+        }
+        let mut added = Vec::new();
+        for definition in &config.hosts {
+            match kept
+                .iter_mut()
+                .find(|host| host.definition.name == definition.name)
+            {
+                Some(host) if host.definition.concurrency != definition.concurrency => {
+                    let _ = note_line(
+                        &host.logs,
+                        &definition.name,
+                        &format!(
+                            "concurrency changes from {} to {} without a restart",
+                            host.definition.concurrency, definition.concurrency
+                        ),
+                    );
+                    if let Err(error) = host.resize(definition.concurrency) {
+                        supervisor_log(&format!(
+                            "could not resize Worker Host {}: {error:#}",
+                            definition.name
+                        ));
+                    }
+                }
+                Some(_) => {}
+                None => added.push(definition.clone()),
+            }
+        }
+        // The landing followers follow the hosts' settings as they are now.
+        match self.followers(&config.hosts, &environment) {
+            Ok(started) => {
+                for follower in followers.drain(..) {
+                    follower.abort();
+                }
+                *followers = started;
+            }
+            Err(error) => supervisor_log(&format!(
+                "kept landing Sessions with the earlier settings: {error:#}"
+            )),
+        }
+        // One host that cannot start, such as one whose harness check fails, leaves the others.
+        for definition in added {
+            let name = definition.name.clone();
+            match self.start(vec![definition], &environment).await {
+                Ok(started) => kept.extend(started),
+                Err(error) => {
+                    let line = format!("Worker Host {name} did not start: {error:#}");
+                    supervisor_log(&line);
+                    let _ = note_line(self.logs, &name, &line);
+                }
+            }
+        }
+        // Keep the file's order, as a fresh start does.
+        kept.sort_by_key(|host| {
+            config
+                .hosts
+                .iter()
+                .position(|definition| definition.name == host.definition.name)
+        });
+        *hosts = kept;
+        if let (Some(endpoint), Some(credentials)) = (self.endpoint, self.credentials) {
+            undrain(self.directory, endpoint, &credentials.operator).await?;
+        }
+        Ok(())
     }
 }
 
