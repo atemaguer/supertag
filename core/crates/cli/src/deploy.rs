@@ -3,8 +3,8 @@
 //!
 //! This file is the part that is the same on every deployment target. It reads
 //! `supertag-deploy.yaml`, validates it with the rules `supertag check deployment` applies,
-//! creates the secrets that are missing (and never replaces one), issues the Control Plane's
-//! certificate, rolls the image out, waits for health, runs `supertag verify deployment`'s
+//! creates the secrets that are missing (and never replaces one), on a self-hosted target issues
+//! the Control Plane's certificate, rolls the image out, waits for health, runs `supertag verify deployment`'s
 //! checks, and prints what to run next. Where the services run and where their secrets are kept
 //! are behind the two interfaces in `deploy/target.rs`; `deploy/modal.rs` is the one
 //! implementation.
@@ -63,11 +63,13 @@ const TLS_VARIABLES: [&str; 3] = [
 const STORED_DATABASE: &str = "postgresql://held-by-the-secret-store.invalid/supertag";
 const STORED: &str = "held-by-the-secret-store";
 const MAX_SECRET_BYTES: u64 = 1024 * 1024;
+/// Why `--renew-certificate` does nothing on a target whose edge ends TLS.
+const PLATFORM_RENEW: &str = "tls.mode is platform: the platform's edge holds the certificate and renews it, so there is nothing to renew; run `supertag deploy` without --renew-certificate";
 
 #[derive(Args)]
 #[command(
     args_conflicts_with_subcommands = true,
-    after_help = "Reads supertag-deploy.yaml from the current directory; `supertag deploy init TARGET` writes one. The file holds no secret. The first deploy generates the admin Operator Token and the Gateway's credential straight into the target's secret store, issues the Control Plane's certificate, and writes the public CA certificate beside the configuration. It asks for SUPERTAG_DATABASE_URL, or reads it from the environment, when the store does not hold it yet. Later deploys change no secret. In CI, give the target's own credentials (Modal: MODAL_TOKEN_ID and MODAL_TOKEN_SECRET) and optionally SUPERTAG_OPERATOR_TOKEN, without which only the checks that need no credential run."
+    after_help = "Reads supertag-deploy.yaml from the current directory; `supertag deploy init TARGET` writes one. The file holds no secret. The first deploy generates the admin Operator Token and the Gateway's credential straight into the target's secret store. Hosted targets (Modal) end TLS at the platform's edge with its public certificate, so clients use the printed https:// URL with no CA file. It asks for SUPERTAG_DATABASE_URL, or reads it from the environment, when the store does not hold it yet. Later deploys change no secret. In CI, give the target's own credentials (Modal: MODAL_TOKEN_ID and MODAL_TOKEN_SECRET) and optionally SUPERTAG_OPERATOR_TOKEN, without which only the checks that need no credential run."
 )]
 pub struct DeployArgs {
     #[command(subcommand)]
@@ -77,13 +79,14 @@ pub struct DeployArgs {
     /// Fail instead of prompting when a required secret is not stored yet.
     #[arg(long)]
     non_interactive: bool,
-    /// Issue a new certificate authority and certificate (or publish the provided files
-    /// again), replacing the stored ones. Every client and Worker Host then needs the new CA
-    /// file.
+    /// Self-hosted targets only: issue a new certificate authority and certificate (or publish
+    /// the provided files again), replacing the stored ones. Every client and Worker Host then
+    /// needs the new CA file.
     #[arg(long)]
     renew_certificate: bool,
     /// Print what a deploy would do and stop: the image by digest, the endpoint, each secret
-    /// and the certificate it would create or keep, and what would roll out. Creates nothing.
+    /// it would create or keep, what happens to the certificate, and what would roll out.
+    /// Creates nothing.
     #[arg(long)]
     dry_run: bool,
     /// How long to wait for the deployment to become healthy.
@@ -118,8 +121,8 @@ enum DeployCommand {
         non_interactive: bool,
     },
     /// Report what the target runs now: whether it is deployed, its endpoint and health, the
-    /// running SuperTag release, the names of its secrets, and whether the committed CA file
-    /// belongs to the deployed certificate.
+    /// running SuperTag release, the names of its secrets, and its TLS mode; with a CA file,
+    /// whether that file belongs to the deployed certificate.
     ///
     /// The target is asked each time; this machine's files are only compared with it. Prints
     /// JSON, and fails only when the target cannot be asked.
@@ -294,13 +297,15 @@ fn secret_of(name: &str) -> Result<String> {
         DATABASE_URL => DATABASE.to_owned(),
         _ if GATEWAY_CREDENTIALS.contains(&name) => GATEWAY.to_owned(),
         _ if TLS_VARIABLES.contains(&name) || name.ends_with("_PEM") => bail!(
-            "{name} is the Control Plane's TLS material, which deploy publishes; renew it with `supertag deploy --renew-certificate`"
+            "{name} is the Control Plane's TLS material, which deploy manages from the tls section of supertag-deploy.yaml"
         ),
         _ if holders.iter().any(|(_, holder)| holder.is_variable(name)) => bail!(
             "{name} holds the credentials `supertag deploy secret push` uploads; store a credential on this machine and push"
         ),
-        _ if matches!(name, "SUPERTAG_STATE_DIR" | "SUPERTAG_CREDENTIAL_VAULT")
-            || name.starts_with("SUPERTAG_MODAL_")
+        _ if matches!(
+            name,
+            "SUPERTAG_STATE_DIR" | "SUPERTAG_CREDENTIAL_VAULT" | "SUPERTAG_TLS_MODE"
+        ) || name.starts_with("SUPERTAG_MODAL_")
             || deployment::TLS_KEYS.contains(&name) =>
         {
             bail!(
@@ -678,7 +683,30 @@ fn ensure_tls(
 ) -> Result<Certificate> {
     let ca_file = config.ca_file(directory);
     let publish = renew || !stored.contains(TLS);
-    match config.tls.mode {
+    match config.tls_mode() {
+        TlsMode::Platform => {
+            ensure!(!renew, "{}", PLATFORM_RENEW);
+            // An earlier `generated` or `provided` mode left a certificate and key, which
+            // nothing reads any more: no private key stays where no service needs it.
+            if stored.contains(TLS) {
+                store.delete(TLS)?;
+                errln!(
+                    "Deleted the secret {TLS}: the platform's edge ends TLS, so the services hold no certificate."
+                );
+            }
+            let leftover = Config::generated_ca_file(directory);
+            if leftover.exists() {
+                errln!(
+                    "{} belonged to an earlier generated certificate; clients and Worker Hosts no longer need it, so remove it and every control-plane-ca or --server-ca-file that names it.",
+                    leftover.display()
+                );
+            }
+            Ok(Certificate {
+                ca_file: None,
+                names: None,
+                issued_now: false,
+            })
+        }
         TlsMode::Generated => {
             let ca_file = ca_file.context("a generated certificate has a CA file")?;
             if !publish {
@@ -835,7 +863,11 @@ async fn deploy(
 
     // 3. The Control Plane's certificate.
     let mut certificate = ensure_tls(&config, &directory, target, store, &stored, renew)?;
-    stored.insert(TLS.to_owned());
+    if config.tls_mode() == TlsMode::Platform {
+        stored.remove(TLS);
+    } else {
+        stored.insert(TLS.to_owned());
+    }
 
     // 4. Roll out, with every secret the plan names and every one set with `secret set`.
     let mut secrets: Vec<String> = stored
@@ -935,12 +967,20 @@ fn health_client(ca: Option<&str>) -> Result<reqwest::Client> {
         .user_agent(concat!("supertag/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(20));
-    // A private edge may present a certificate from the deployment's own authority.
+    // A private edge may present a certificate from the deployment's own authority; a
+    // platform's edge presents a public one, which the system's roots (and SSL_CERT_FILE) trust,
+    // as they do for the tunnel.
     if let Some(ca) = ca {
         client = client.add_root_certificate(
             reqwest::Certificate::from_pem(tls::blocks(ca).as_bytes())
                 .context("the CA file is not a PEM certificate")?,
         );
+    } else {
+        for certificate in rustls_native_certs::load_native_certs().certs {
+            if let Ok(certificate) = reqwest::Certificate::from_der(&certificate) {
+                client = client.add_root_certificate(certificate);
+            }
+        }
     }
     client.build().context("set up the HTTPS client")
 }
@@ -1008,8 +1048,13 @@ async fn verify(
             Err(error) if Instant::now() >= deadline => {
                 return Err(error).with_context(|| {
                     format!(
-                        "the deployment answers its health check, but {} could not be reached over SuperTag's TLS; if the certificate is not the one the CA file belongs to, run `supertag deploy --renew-certificate`. {}",
+                        "the deployment answers its health check, but {} could not be reached{}. {}",
                         endpoint.url,
+                        if files.server_ca.is_some() {
+                            " over SuperTag's TLS; if the certificate is not the one the CA file belongs to, run `supertag deploy --renew-certificate`"
+                        } else {
+                            ""
+                        },
                         target.troubleshooting()
                     )
                 });
@@ -1153,7 +1198,7 @@ mod tests {
             "env-supertag-notify-secret-ops"
         );
         for (name, message) in [
-            ("SUPERTAG_TLS_KEY_PEM", "--renew-certificate"),
+            ("SUPERTAG_TLS_KEY_PEM", "tls section"),
             ("SUPERTAG_GATEWAY_CREDENTIALS", "secret push"),
             ("SUPERTAG_CONTROL_PLANE_CREDENTIALS_2", "secret push"),
             ("SUPERTAG_STATE_DIR", "not a secret"),

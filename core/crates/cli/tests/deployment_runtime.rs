@@ -406,7 +406,7 @@ async fn deploys_and_verifies_split_roles(database: String) -> Result<()> {
     );
     let refused = fail(check("modal", &output)).await?;
     assert!(
-        refused.contains("set by the hosted entrypoint"),
+        refused.contains("names a TLS file, but the platform's edge ends TLS"),
         "{refused}"
     );
     let tampered = root.join("tampered");
@@ -869,8 +869,7 @@ async fn deploys_and_verifies_behind_an_http_only_edge(database: String) -> Resu
     let home = root.join("home");
     std::fs::create_dir(&home)?;
     let pki = Pki::authority(root, "deployment-ca").await?;
-    let control_leaf = pki.leaf("control-plane", "serverAuth").await?;
-    // The platform edge's own certificate; clients trust it through the same CA here, as they
+    // The platform edge's own certificate; clients trust it through SSL_CERT_FILE here, as they
     // would trust a platform's public certificate through the system roots.
     let edge_leaf = pki.leaf("edge", "serverAuth").await?;
     let ca = pki.ca().to_string_lossy().into_owned();
@@ -913,7 +912,12 @@ async fn deploys_and_verifies_behind_an_http_only_edge(database: String) -> Resu
     let cloudflare = root.join("cloudflare");
     let database_env = [("SUPERTAG_DATABASE_URL", setup_database.as_str())];
     let message = succeed(setup("cloudflare", &cloudflare, &database_env)).await?;
-    assert!(message.contains("https://127.0.0.1:3434"), "{message}");
+    assert!(
+        message.contains("http://127.0.0.1:3434")
+            && message.contains("with no CA file")
+            && !message.contains("SUPERTAG_SERVER_CA_FILE"),
+        "{message}"
+    );
     assert!(
         message.contains("supertag gateway credential export --directory"),
         "{message}"
@@ -963,8 +967,9 @@ async fn deploys_and_verifies_behind_an_http_only_edge(database: String) -> Resu
         );
     }
 
-    // The Control Plane from Cloudflare's file: native gRPC on loopback, and the tunnel
-    // listener, which is all the edge reaches.
+    // The Control Plane from Cloudflare's file, as the hosted image runs it behind the
+    // platform's TLS: native gRPC on loopback, and the tunnel listener, which is all the edge
+    // reaches.
     let state = root.join("control-state");
     std::fs::create_dir(&state)?;
     std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700))?;
@@ -983,8 +988,7 @@ async fn deploys_and_verifies_behind_an_http_only_edge(database: String) -> Resu
         .envs(&env_file(&cloudflare.join("control-plane.env"))?)
         .env("SUPERTAG_DATABASE_URL", &database)
         .env("SUPERTAG_STATE_DIR", &state)
-        .env("SUPERTAG_TLS_CERT_FILE", &control_leaf.cert)
-        .env("SUPERTAG_TLS_KEY_FILE", &control_leaf.key)
+        .env("SUPERTAG_TLS_MODE", "platform")
         .stdout(Stdio::piped())
         .stderr(std::fs::File::create(root.join("control-plane.log"))?);
     let mut control = control.spawn()?;
@@ -998,7 +1002,7 @@ async fn deploys_and_verifies_behind_an_http_only_edge(database: String) -> Resu
             .context("the Control Plane exited")?;
         Ok(line.trim().parse()?)
     };
-    let native = address().await?;
+    let _native = address().await?;
     let tunnel = address().await?;
     let edge = Edge::start(tunnel, &edge_leaf).await?;
     let public = format!("https://localhost:{}", edge.address.port());
@@ -1025,7 +1029,7 @@ async fn deploys_and_verifies_behind_an_http_only_edge(database: String) -> Resu
             env,
         )
     };
-    let trusted = [("SUPERTAG_SERVER_CA_FILE", ca.as_str())];
+    let trusted = [("SSL_CERT_FILE", ca.as_str())];
     let report = succeed(verify(&public, &trusted)).await?;
     assert!(
         report.contains("operator authentication passed")
@@ -1038,15 +1042,8 @@ async fn deploys_and_verifies_behind_an_http_only_edge(database: String) -> Resu
         &trusted,
     ))
     .await?;
-    // The platform hostname needs the deployment's own CA.
-    let refused = fail(verify(&public, &[])).await?;
-    assert!(refused.contains("SUPERTAG_SERVER_CA_FILE"), "{refused}");
-    // The same Control Plane still answers native gRPC on its loopback listener.
-    succeed(verify(
-        &format!("https://localhost:{}", native.port()),
-        &trusted,
-    ))
-    .await?;
+    // The edge's certificate must chain to a trusted root.
+    fail(verify(&public, &[])).await?;
     // A tunnel may sit under a path; this edge forwards upgrades on any path. A query is refused.
     succeed(verify(&format!("{public}/tunnel"), &trusted)).await?;
     let refused = fail(verify(&format!("{public}/?token=secret"), &trusted)).await?;

@@ -2,8 +2,8 @@
  * What the Worker in front of the SuperTag container forwards, and how it starts the
  * container. Kept apart from `index.ts` so it can be tested without the Workers runtime.
  *
- * The container accepts gRPC carried in a WebSocket on {@link TUNNEL_PORT}, with SuperTag's own
- * TLS running inside the tunnel, so this Worker sees only ciphertext and makes no
+ * Cloudflare's edge ends the public TLS. The container runs in `SUPERTAG_TLS_MODE=platform` and
+ * accepts gRPC carried directly in a WebSocket on {@link TUNNEL_PORT}; this Worker makes no
  * authentication decision. It forwards WebSocket upgrades unchanged, including any `Origin`
  * header, which the container refuses, and the plain health check. Nothing else reaches the
  * container.
@@ -34,8 +34,7 @@ export const PAIR_COMMAND = [ENTRYPOINT, "pair", "0.0.0.0:8080"];
 
 /**
  * Worker secrets and variables passed into the container: the settings from
- * `supertag setup deployment cloudflare`, the TLS PEM values the image entrypoint writes to
- * files, each service's credential document ({@link CREDENTIAL_DOCUMENT}), and the Gateway's
+ * `supertag setup deployment cloudflare`, each service's credential document ({@link CREDENTIAL_DOCUMENT}), and the Gateway's
  * connector settings ({@link CONTAINER_KEY_PREFIXES}). Anything else stays in the Worker.
  */
 export const CONTAINER_KEYS = [
@@ -51,12 +50,6 @@ export const CONTAINER_KEYS = [
   "VAULT_NAMESPACE",
   "SUPERTAG_VAULT_MOUNT",
   "SUPERTAG_VAULT_PATH_PREFIX",
-  "SUPERTAG_TLS_CERT_PEM",
-  "SUPERTAG_TLS_KEY_PEM",
-  "SUPERTAG_TLS_CLIENT_CA_PEM",
-  "SUPERTAG_SERVER_CA_PEM",
-  "SUPERTAG_CLIENT_CERT_PEM",
-  "SUPERTAG_CLIENT_KEY_PEM",
 ] as const;
 
 /**

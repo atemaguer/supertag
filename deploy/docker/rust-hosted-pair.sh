@@ -7,19 +7,17 @@
 # `--lark-state-directory /var/lib/supertag/lark`, `--slack-socket-mode --slack-state-directory
 # /var/lib/supertag/slack`, and `--notify webhook:HTTPS_URL`.
 #
-# The Control Plane accepts the platform's WebSocket tunnel on TUNNEL_ADDRESS (whose plain
-# GET /healthz serves the platform health check) and native gRPC on loopback only. It splices
-# every tunnel request for /gateway, unopened, to the Gateway's own tunnel listener on
-# 127.0.0.1:3437, so clients reach the Gateway at the same URL plus /gateway and the Gateway's
-# TLS ends inside it. The Gateway serves with the Control Plane's certificate and key, and
-# requires client certificates from the same client CA when one is set. It dials the Control
-# Plane's loopback listener as gateway:local with its enrolled credential (and a client
-# certificate when the Control Plane requires one), so that certificate must name both the
-# public host and IP 127.0.0.1. Each process is given only its own role's settings: the Gateway
-# is not given the database URL, the operator token, the bootstrap credentials, or the Control
-# Plane's credential document, and the Control Plane is not given the Gateway's credential,
-# surface settings, or credential document. Both run as the same user in one container, so they
-# share one trust boundary: either could read the other's files, including the TLS key.
+# The entrypoint runs both in SUPERTAG_TLS_MODE=platform: the platform's TLS ends at its edge,
+# and neither process holds a certificate. The Control Plane accepts the platform's WebSocket
+# tunnel on TUNNEL_ADDRESS (whose plain GET /healthz serves the platform health check) and
+# native gRPC on loopback only. It splices every tunnel request for /gateway, unopened, to the
+# Gateway's own tunnel listener on 127.0.0.1:3437, so clients reach the Gateway at the same URL
+# plus /gateway. The Gateway dials the Control Plane's loopback listener at http://127.0.0.1:3434
+# as gateway:local with its enrolled credential. Each process is given only its own role's
+# settings: the Gateway is not given the database URL, the operator token, the bootstrap
+# credentials, or the Control Plane's credential document, and the Control Plane is not given
+# the Gateway's credential, surface settings, or credential document. Both run as the same user
+# in one container, so they share one trust boundary: either could read the other's files.
 #
 # When either process exits, the other is stopped and this script exits non-zero; the caller
 # (tini on Cloudflare, the Modal function's supervisor) then ends the container so the platform
@@ -53,12 +51,11 @@ gateway_documents=$(env | sed -n \
 control_plane_documents=$(env | sed -n \
   -e 's/^\(SUPERTAG_CONTROL_PLANE_CREDENTIALS\)=.*/-u \1/p' \
   -e 's/^\(SUPERTAG_CONTROL_PLANE_CREDENTIALS_[0-9]*\)=.*/-u \1/p')
-# The Gateway's view: none of the Control Plane's credentials, but its server TLS settings, which
-# the Gateway serves /gateway with. A plain command (not a function), so a background Gateway's
+# The Gateway's view: none of the Control Plane's credentials. A plain command (not a function), so a background Gateway's
 # PID is the Gateway itself.
 as_gateway="env -u SUPERTAG_DATABASE_URL -u SUPERTAG_OPERATOR_TOKEN
   -u SUPERTAG_BOOTSTRAP_GATEWAY_CREDENTIAL -u SUPERTAG_BOOTSTRAP_HOST_TOKEN $control_plane_documents"
-# The Control Plane's view: no client identity, no Gateway credential, and no surface settings
+# The Control Plane's view: no Gateway credential, and no surface settings
 # or surface credential document, which only the Gateway reads. A line inside a multi-line value that looks like such a setting only adds an `-u` for a
 # name that is not set, which changes nothing.
 surface_settings=$(env | sed -n \
@@ -75,16 +72,15 @@ pause() {
 }
 
 # shellcheck disable=SC2086 # each -u NAME is two words
-env -u SUPERTAG_CLIENT_CERT_FILE -u SUPERTAG_CLIENT_KEY_FILE -u SUPERTAG_SERVER_CA_FILE \
-  -u SUPERTAG_GATEWAY_CREDENTIAL $surface_settings $gateway_documents \
+env -u SUPERTAG_GATEWAY_CREDENTIAL $surface_settings $gateway_documents \
   "$supertag" control-plane --listen 127.0.0.1:3434 --websocket-listen "$tunnel" \
   --websocket-forward /gateway=127.0.0.1:3437 &
 control=$!
 
 # A Gateway exits when it cannot reach the Control Plane at startup, so wait until the Control
-# Plane (which migrates its database first) answers health checks over the Gateway's own TLS.
+# Plane (which migrates its database first) answers health checks on loopback.
 deadline=$(($(date +%s) + 300))
-until [ "$stopping" = 1 ] || $as_gateway "$supertag" health --endpoint https://127.0.0.1:3434 \
+until [ "$stopping" = 1 ] || $as_gateway "$supertag" health --endpoint http://127.0.0.1:3434 \
   >/dev/null 2>&1; do
   if ! kill -0 "$control" 2>/dev/null; then
     echo "supertag-hosted-pair: the Control Plane exited during startup" >&2
@@ -101,7 +97,7 @@ until [ "$stopping" = 1 ] || $as_gateway "$supertag" health --endpoint https://1
 done
 if [ "$stopping" = 0 ]; then
   $as_gateway "$supertag" gateway --listen 127.0.0.1:3436 --websocket-listen 127.0.0.1:3437 \
-    --control-plane https://127.0.0.1:3434 \
+    --control-plane http://127.0.0.1:3434 \
     "$@" &
   gateway=$!
 fi

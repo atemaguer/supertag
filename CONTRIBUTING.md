@@ -260,9 +260,11 @@ What the command does not assume, and where that shows:
 - **A platform edge that terminates TLS.** `Endpoint` carries the `https://` URL clients use,
   and an optional plain health URL. Without one, the command goes straight to
   verification.
-- **That SuperTag issues the certificate.** `tls.mode: provided` publishes files the user issued.
-  A managed service that supplies its own certificate, secrets, and sign-in would add a `tls`
-  mode and return no secret store; its block may be only a name and a plan.
+- **Who holds the certificate.** A hosted target (`config.rs` `hosted`) allows only
+  `tls.mode: platform`: its edge holds a public certificate and the services hold none.
+  `generated` and `provided` are for a self-hosted target, which issues or publishes its own; no
+  such target exists yet. A managed service that also supplies its own secrets and sign-in would
+  return no secret store; its block may be only a name and a plan.
 
 The lifecycle commands sit on the same interfaces. `supertag deploy check` and `--dry-run` run
 `deploy/preflight.rs`, which asks the target and changes nothing; `supertag deploy status`
@@ -271,9 +273,8 @@ machine's files only compared with it. The subcommand names `logs` and `down` ar
 becomes a `Target` method, so do not use the names for anything else.
 
 Still specific to Modal, to generalize when a second target needs it: the hosted image is
-published for `linux/amd64` only; the `SUPERTAG_*_PEM` variables that carry the certificate are
-the hosted image entrypoint's contract, which Compose does not use; and the endpoint's host is
-checked against the certificate only after a rollout, when Modal reports it.
+published for `linux/amd64` only, and its entrypoint always runs the services in
+`SUPERTAG_TLS_MODE=platform`.
 
 ## Test your change
 

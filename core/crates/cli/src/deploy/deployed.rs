@@ -2,9 +2,10 @@
 //!
 //! Everything here is asked of the target or of the running Control Plane: whether a
 //! deployment exists, which secrets the store holds, whether the endpoint is healthy, and which
-//! SuperTag release answers. This machine's files are never the answer. The committed CA file
-//! is only compared with the deployment: it belongs to the deployed certificate when SuperTag's
-//! TLS handshake through the endpoint succeeds with it.
+//! SuperTag release answers. This machine's files are never the answer. On a self-hosted target
+//! the committed CA file is only compared with the deployment: it belongs to the deployed
+//! certificate when SuperTag's TLS handshake through the endpoint succeeds with it. On a hosted
+//! target the platform's edge holds a public certificate, and there is no CA file to compare.
 use std::{net::IpAddr, path::Path, time::Duration};
 
 use anyhow::Result;
@@ -19,7 +20,7 @@ use supertag_protocol::{
 
 use super::{
     certificate_names,
-    config::Config,
+    config::{Config, TlsMode},
     health_client, healthy, operator_token, store,
     target::{Endpoint, Target},
     tls, variable_of,
@@ -116,12 +117,20 @@ pub(super) async fn run(config: &Config, directory: &Path, target: &dyn Target) 
         "healthy": endpoint.is_some(),
         "secret_store": store.describe(),
         "secrets": secrets,
-        "certificate": {
+        "tls_mode": match config.tls_mode() {
+            TlsMode::Platform => "platform",
+            TlsMode::Generated => "generated",
+            TlsMode::Provided => "provided",
+        },
+    });
+    let platform = config.tls_mode() == TlsMode::Platform;
+    if !platform {
+        report["certificate"] = json!({
             "ca_file": ca_file,
             "ca_file_present": ca.is_some(),
             "matches_deployment": null,
-        },
-    });
+        });
+    }
     if let (None, Some(unhealthy)) = (endpoint, unhealthy) {
         report["health"] = unhealthy.into();
     }
@@ -188,12 +197,16 @@ pub(super) async fn run(config: &Config, directory: &Path, target: &dyn Target) 
                 }
             }
             Err(error) => {
-                // Only a refused certificate is a mismatch; any other failure leaves the
-                // question open.
-                if ca_file.is_some() && refused_certificate(&error) {
-                    report["certificate"]["matches_deployment"] = false.into();
+                if platform {
+                    report["connection_error"] = error.into();
+                } else {
+                    // Only a refused certificate is a mismatch; any other failure leaves the
+                    // question open.
+                    if ca_file.is_some() && refused_certificate(&error) {
+                        report["certificate"]["matches_deployment"] = false.into();
+                    }
+                    report["certificate"]["error"] = error.into();
                 }
-                report["certificate"]["error"] = error.into();
             }
         }
     }
