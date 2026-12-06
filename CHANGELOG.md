@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Changed
+
+- `supertag init` works outside a Git repository: it sets up the local Control Plane, Gateway, and Worker Host with no Workspace or lead Tag, and inside a repository it offers that repository's Workspace and a lead Tag, defaulting to yes. On a machine already set up, it no longer asks to keep or replace `supertag.yaml`: it adds only what is missing, such as a local Worker Host beside hosts of a shared Control Plane, this repository's Workspace, and a lead Tag, prints what it added, and leaves every other service as it is.
+
 ## [0.3.32] - 2026-12-06
 
 ### Added
