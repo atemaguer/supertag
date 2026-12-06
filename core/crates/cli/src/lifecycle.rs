@@ -519,7 +519,7 @@ pub async fn up(options: Background) -> Result<()> {
         }
         Supervisor::Starting => {
             bail!(
-                "SuperTag is starting in {}; wait for it, then run supertag up again",
+                "SuperTag is starting or stopping in {}; wait for it, then run supertag up again",
                 options.state.display()
             )
         }

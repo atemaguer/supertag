@@ -1899,3 +1899,72 @@ fn down_and_up_replace_services_from_an_older_release() -> Result<()> {
     assert!(machine.ok(&["ps"])?.contains("not running"));
     Ok(())
 }
+
+#[test]
+fn a_second_supervisor_refuses_to_run_beside_the_first() -> Result<()> {
+    let machine = Machine::new()?;
+    machine.configure(&[])?;
+    machine.ok(&["up"])?;
+    let before = machine.ps()?;
+    let host = service(&before, "laptop")?["pid"].clone();
+    // As a launchd agent starts it: the supervisor itself, not the `up` that checks first.
+    let refused = machine.fails(&["up", "--foreground"])?;
+    assert!(
+        refused.contains("SuperTag already runs in") && refused.contains("supertag down"),
+        "{refused}"
+    );
+    let after = machine.ps()?;
+    let laptop = service(&after, "laptop")?;
+    assert_eq!(laptop["pid"], host, "{after}");
+    assert_eq!(laptop["connected"], true, "{after}");
+    assert!(laptop["fenced"].is_null(), "{after}");
+    assert_eq!(pids(&after), pids(&before));
+    let running = pids(&after);
+    machine.ok(&["down", "--force"])?;
+    wait_gone(&running)
+}
+
+#[test]
+fn a_crashed_supervisor_frees_the_state_once_its_services_stop() -> Result<()> {
+    let machine = Machine::new()?;
+    machine.configure(&[])?;
+    machine.ok(&["up"])?;
+    let ps = machine.ps()?;
+    let supervisor = ps["supervisor"]["pid"].as_u64().context("supervisor pid")? as i32;
+    let old = pids(&ps);
+    // SAFETY: kill sends SIGKILL to the test's own supervisor process.
+    assert_eq!(unsafe { libc::kill(supervisor, libc::SIGKILL) }, 0);
+    // The next supervisor starts as soon as it may, and never while an old service runs.
+    let log = machine.home.join("foreground.log");
+    let mut next = machine
+        .command(&["up", "--foreground"])
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(&log)?)
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let ps = loop {
+        if let Ok(ps) = machine.ps()
+            && ps["supervisor"]["pid"].as_u64() == Some(u64::from(next.id()))
+            && service(&ps, "laptop").is_ok_and(|host| host["state"] == "running")
+        {
+            break ps;
+        }
+        ensure!(
+            next.try_wait()?.is_none(),
+            "the next supervisor exited: {}",
+            fs::read_to_string(&log)?
+        );
+        ensure!(
+            Instant::now() < deadline,
+            "the next supervisor never started: {}",
+            fs::read_to_string(&log)?
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(old.iter().all(|pid| !alive(*pid)), "{ps}");
+    let running = pids(&ps);
+    // SAFETY: kill sends SIGTERM to the test's own supervisor process.
+    unsafe { libc::kill(next.id() as i32, libc::SIGTERM) };
+    next.wait()?;
+    wait_gone(&running)
+}

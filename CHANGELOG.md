@@ -24,6 +24,7 @@ within the pre-1.0 compatibility policy described in
 - A Task Attempt no longer fails at its end with "Claude process cleanup is unconfirmed" because one process listing missed the Worker itself, as macOS `ps` can under heavy load: the inventory scans again up to three times before it reports the Worker unlisted. A long Work Session's whole turn used to be lost this way.
 - `supertag up` and `supertag update --wait` now wait for Task Attempts running on a Worker Host on this machine that serves another Control Plane, even while a local Control Plane runs.
 - `supertag up` no longer restarts every service when `supertag.yaml` changes. It starts added hosts, stops removed ones, and leaves unchanged services and their Task Attempts running. A changed host restarts once its running Task Attempts finish, and a changed Control Plane or Gateway restarts everything once none runs. `--force` still restarts at once.
+- A second supervisor, such as an older desktop app's service unit, no longer starts on a state directory while the first supervisor or the services it started still run, which registered the same Worker Hosts again and stopped the first one's Worklets. The services now hold the state directory's lock too, so a supervisor that crashed frees it once its services have exited, and `supertag up --foreground` beside a running supervisor exits saying to run `supertag up` or `supertag down`.
 
 ## [0.3.30] - 2026-12-05
 

@@ -34,6 +34,11 @@ To have SuperTag started again after a failure without you, set `restart: unless
 [Run as a service](../operations/cli.md#run-as-a-service). With it, a host whose Worklet exits
 starts again after 1 second, then after waits that double up to a minute while it keeps exiting.
 
+One state directory runs one supervisor. A second one, such as an older desktop app's service
+unit, exits with `SuperTag already runs in DIR (process PID)`; leave the running one, or stop it
+with `supertag down` and start the one you want. A supervisor that crashed leaves its services
+stopping on their own; the next one logs that it waits for them and starts when they have exited.
+
 A host that `ps` shows as `failing` has a Worklet that did not become ready within 90 seconds,
 such as one that can't reach its Control Plane. The other hosts keep running their Task Attempts,
 and the supervisor starts the failing one again after 1 second, then after waits that double up

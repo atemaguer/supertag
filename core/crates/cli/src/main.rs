@@ -703,6 +703,7 @@ enum Command {
 }
 
 fn main() -> std::process::ExitCode {
+    local::keep_supervisor_lock();
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) => usage_error(error),

@@ -73,6 +73,46 @@ const HOST_TLS_ENVIRONMENT: [&str; 3] = [
     "SUPERTAG_CLIENT_KEY_FILE",
 ];
 pub const LOCAL_SERVICE_LIFELINE: &str = "SUPERTAG_LOCAL_SERVICE_LIFELINE";
+/// Names the descriptor of the state lock a managed service inherits from its supervisor.
+pub const LOCAL_SERVICE_LOCK: &str = "SUPERTAG_LOCAL_SERVICE_LOCK";
+
+/// The state lock's descriptor while this process supervises, or -1. Every service it starts
+/// inherits the lock, so the state directory stays locked until the supervisor and every service
+/// it started have exited: a Worklet still stopping after its supervisor died keeps the next
+/// supervisor from registering its host beside it.
+static SUPERVISOR_LOCK: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+/// Clears [`SUPERVISOR_LOCK`] when supervision ends, however it ends.
+struct SupervisorLock;
+
+impl SupervisorLock {
+    fn hold(lock: &std::fs::File) -> Self {
+        use std::os::fd::AsRawFd as _;
+        SUPERVISOR_LOCK.store(lock.as_raw_fd(), std::sync::atomic::Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for SupervisorLock {
+    fn drop(&mut self) {
+        SUPERVISOR_LOCK.store(-1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// In a managed service, keep the inherited state lock open for this process's lifetime but out
+/// of every process it starts, such as a Worklet's harnesses. Runs first in `main`, before any
+/// thread starts.
+pub fn keep_supervisor_lock() {
+    let Some(fd) = std::env::var_os(LOCAL_SERVICE_LOCK)
+        .and_then(|value| value.to_str().and_then(|value| value.parse::<i32>().ok()))
+    else {
+        return;
+    };
+    // SAFETY: fcntl only sets close-on-exec on a descriptor number; an invalid one fails.
+    unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+    // SAFETY: called at the start of `main`, while this process has one thread.
+    unsafe { std::env::remove_var(LOCAL_SERVICE_LOCK) };
+}
 
 /// Where each managed process writes its timestamped log, and whether its lines also reach this
 /// supervisor's terminal, prefixed with the service, as `supertag up --foreground` shows them.
@@ -439,6 +479,20 @@ fn command(executable: &Path, mode: &str) -> Command {
         .stderr(Stdio::piped())
         .process_group(0)
         .kill_on_drop(true);
+    let lock = SUPERVISOR_LOCK.load(std::sync::atomic::Ordering::SeqCst);
+    if lock >= 0 {
+        command.env(LOCAL_SERVICE_LOCK, lock.to_string());
+        // SAFETY: the closure only clears close-on-exec with fcntl, which is async-signal-safe,
+        // so it is sound between fork and exec. The supervisor holds the descriptor open.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::fcntl(lock, libc::F_SETFD, 0) == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
     command
 }
 
@@ -1072,6 +1126,36 @@ fn loads_skills(kind: supertag_protocol::v2::HarnessKind) -> bool {
     )
 }
 
+/// Take the state directory's lock, which allows one supervisor per state directory. A running
+/// supervisor makes this one refuse; services a stopped supervisor left still stopping make it
+/// wait until they have exited.
+async fn lock_state(directory: &Path) -> Result<std::fs::File> {
+    let lock = open_private_file(&directory.join(STATE_LOCK), true)?;
+    match lock.try_lock() {
+        Ok(()) => return Ok(lock),
+        Err(std::fs::TryLockError::WouldBlock) => {}
+        Err(std::fs::TryLockError::Error(error)) => {
+            return Err(error).context("lock local state");
+        }
+    }
+    if let lifecycle::Supervisor::Running(status) = lifecycle::inspect(directory)? {
+        bail!(
+            "SuperTag already runs in {} (process {}), so this supervisor does not start beside it; run supertag up to apply supertag.yaml to it, or supertag down to stop it",
+            directory.display(),
+            status.pid
+        );
+    }
+    supervisor_log(
+        "Another supervisor or the services it started still run on this state directory, so SuperTag starts once they have stopped.",
+    );
+    let waiting = lock.try_clone()?;
+    tokio::task::spawn_blocking(move || waiting.lock())
+        .await
+        .context("wait for the local state lock")?
+        .context("lock local state")?;
+    Ok(lock)
+}
+
 /// Supervise explicitly configured services. Each named Host owns one credential and journal.
 pub async fn configured(
     config: crate::local_config::Config,
@@ -1084,8 +1168,8 @@ pub async fn configured(
         .mode(0o700)
         .create(&state)?;
     let directory = private_directory(&state)?;
-    let lock = open_private_file(&directory.join(STATE_LOCK), true)?;
-    lock.try_lock().context("local state is already in use")?;
+    let lock = lock_state(&directory).await?;
+    let _held = SupervisorLock::hold(&lock);
     remove_endpoint(&directory)?;
     // A crashed supervisor leaves its status behind; it must not describe a reused PID.
     lifecycle::forget(&directory)?;

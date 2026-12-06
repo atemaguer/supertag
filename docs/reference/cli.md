@@ -115,7 +115,7 @@ Start local services or configured Worker Hosts in the background and return whe
 
 With --foreground, supervise them in this terminal until interrupted. A service with restart: unless-stopped makes up install a per-user service unit (launchd on macOS, systemd on Linux) that runs the supervisor and starts it again after a failure or login.
 
-Running services are left alone when nothing changed. When only hosts changed, up starts the new ones, stops the removed ones, and restarts each changed one after its running Task Attempts finish; the other services keep running. A changed Control Plane, Gateway or file-wide setting restarts every service once no Task Attempt runs; so does another build of SuperTag, such as the release before an upgrade, which up stops and starts again with this CLI's executable.
+Running services are left alone when nothing changed. When only hosts changed, up starts the new ones, stops the removed ones, and restarts each changed one after its running Task Attempts finish; the other services keep running. A changed Control Plane, Gateway or file-wide setting restarts every service once no Task Attempt runs; so does another build of SuperTag, such as the release before an upgrade, which up stops and starts again with this CLI's executable. A state directory has one supervisor: `supertag up --foreground`, as a service unit runs it, refuses to start while another supervisor runs on the same state directory and says to run `supertag up` or `supertag down` instead. After a supervisor stops without stopping its services, such as when it crashed, the next one starts once those services have exited.
 
 Usage: supertag up [OPTIONS]
 
