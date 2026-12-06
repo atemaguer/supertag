@@ -16,6 +16,7 @@ within the pre-1.0 compatibility policy described in
 ### Changed
 
 - The CLI, Worker Hosts, and Gateways reach every Control Plane and Gateway by an `https://` URL (or `http://` on loopback), including one behind Cloudflare or Modal: each connection tries the WebSocket tunnel there first and otherwise speaks native gRPC. `wss://` and `ws://` URLs are no longer accepted. A new `SUPERTAG_TLS_MODE=platform` lets a Control Plane or Gateway behind a platform's public TLS run without a certificate of its own, and clients reach it without a CA file.
+- The Python SDK's `GatewayClient` and `GatewayClientSync` reach a Gateway behind Cloudflare or Modal at its `https://` URL, which may now carry a path: when the Gateway answers the WebSocket upgrade there, calls run through the tunnel, with the Gateway's own TLS inside it or, under `SUPERTAG_TLS_MODE=platform`, the platform's public TLS alone.
 - Deployments on Modal and Cloudflare now use the platform's public certificate: `supertag deploy` runs the services in `tls.mode: platform` (the only mode it allows there), prints `https://` endpoints, and gives Worker Hosts and the CLI no CA file. Its next run deletes the certificate an earlier deploy stored and names the old `supertag-deploy-ca.pem` to remove; remove `control-plane-ca` from Worker Hosts and save the CLI's connection again with `supertag connect URL --name NAME --replace`, which drops the old CA file. `supertag deploy status` reports `tls_mode`, and `--renew-certificate` is refused there.
 
 ### Fixed
