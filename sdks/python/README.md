@@ -95,8 +95,10 @@ such as `https://gateway.example.com/supertag`. Creating a client sends one WebS
 to the URL. When the Gateway answers with a tunnel, as one behind Cloudflare or Modal does,
 the client starts a thread that listens on a loopback port and carries each gRPC connection
 through its own tunnel; `close()` stops it. Any other answer means the URL serves gRPC itself,
-and the client connects to it directly. The client makes that choice once, when it is
-created. Pass a PEM `ca` for private TLS and a PEM certificate chain and key as
+and the client connects to it directly. The client picks direct gRPC or the tunnel once,
+when it is created, so creating one waits on the network: about 5 seconds to connect, and up
+to 30 seconds if the platform holds the upgrade. A client created while the Gateway was
+unreachable keeps using direct gRPC; create a new client after the Gateway comes back. Pass a PEM `ca` for private TLS and a PEM certificate chain and key as
 `identity=(cert, key)` if the Gateway requires mutual TLS. A client with a `ca` requires the
 Gateway's own TLS inside the tunnel and raises `ConnectionError` for a tunnel without it.
 The first call negotiates the
