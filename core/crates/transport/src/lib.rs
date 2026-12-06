@@ -75,6 +75,10 @@ pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
 /// How long a ping may go unanswered before the connection is treated as gone.
 pub const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long opening the TCP connection (and any proxy `CONNECT`) may take. The rest of a dial,
+/// the WebSocket upgrade a platform may hold while it starts a container, may take longer.
+pub const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
 /// What runs inside a WebSocket tunnel. A server picks one for every tunnel it accepts.
@@ -427,11 +431,23 @@ impl Dialer {
         })
     }
 
+    /// TCP to the service, or through the proxy. It gets [`TCP_CONNECT_TIMEOUT`] even when the
+    /// whole dial may take longer, so an unreachable address fails as promptly as before.
     async fn tcp(&self) -> io::Result<TcpStream> {
-        match &self.proxy {
-            Some(proxy) => proxy.connect(&self.host, self.port).await,
-            None => proxy::open(&self.host, self.port).await,
-        }
+        let connect = async {
+            match &self.proxy {
+                Some(proxy) => proxy.connect(&self.host, self.port).await,
+                None => proxy::open(&self.host, self.port).await,
+            }
+        };
+        tokio::time::timeout(TCP_CONNECT_TIMEOUT, connect)
+            .await
+            .unwrap_or_else(|_| {
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("connection timed out after {TCP_CONNECT_TIMEOUT:?}"),
+                ))
+            })
     }
 
     async fn open(self) -> io::Result<TokioIo<Dialed>> {
