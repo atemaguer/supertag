@@ -1106,7 +1106,7 @@ fn add_repository(
     };
     let by_hand = |reason: &str| {
         outln!(
-            "\nThis repository is not a Workspace of this machine yet, and {reason}, so supertag init leaves supertag.yaml alone. Add {name}: {} under a host's workspaces in {}, run supertag up, then create a Tag for it with supertag tag put {name} --workspace-id {name}.",
+            "\nThis repository is not a Workspace of this machine yet, and {reason}, so supertag init leaves supertag.yaml alone. Add {name}: {} under a host's workspaces in {}, run supertag up, then create a Tag for it with supertag tag put {name} --workspace {name}.",
             root.display(),
             path.display()
         );
