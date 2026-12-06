@@ -17,8 +17,7 @@ Plane's endpoint, the same URL Gateways and Worklets use:
 
 | URL scheme | Transport |
 | --- | --- |
-| `https://HOST[:PORT]` | Native gRPC over HTTP/2 with TLS |
-| `wss://HOST[:PORT][/PATH]` | gRPC inside a WebSocket tunnel; the Control Plane's TLS runs end to end inside it |
+| `https://HOST[:PORT][/PATH]` | gRPC over HTTP/2 with TLS, natively or inside a WebSocket tunnel; see [Control Plane API](control-plane-api.md#connect) |
 | `http://127.0.0.1:PORT` | Cleartext, loopback only |
 
 A connector presents a client certificate only when the Control Plane requires one from every

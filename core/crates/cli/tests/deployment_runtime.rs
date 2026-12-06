@@ -524,14 +524,12 @@ async fn deploys_and_verifies_split_roles(database: String) -> Result<()> {
     ))
     .await?;
     assert!(
-        refused
-            .contains("must be an https:// origin without credentials, path, query, or fragment"),
+        refused.contains("must be an https:// URL without credentials, query, or fragment"),
         "{refused}"
     );
-    let refused = fail(verify(&format!("{public_url}/path"), &trusted, &[])).await?;
+    let refused = fail(verify(&format!("{public_url}/#fragment"), &trusted, &[])).await?;
     assert!(
-        refused
-            .contains("must be an https:// origin without credentials, path, query, or fragment"),
+        refused.contains("must be an https:// URL without credentials, query, or fragment"),
         "{refused}"
     );
     let refused = fail(verify(&public_url, &trusted, &[])).await?;
@@ -1003,7 +1001,7 @@ async fn deploys_and_verifies_behind_an_http_only_edge(database: String) -> Resu
     let native = address().await?;
     let tunnel = address().await?;
     let edge = Edge::start(tunnel, &edge_leaf).await?;
-    let public = format!("wss://localhost:{}", edge.address.port());
+    let public = format!("https://localhost:{}", edge.address.port());
 
     // The platform health check: plain HTTP through the edge, without weakening the browser
     // rule.
@@ -1034,9 +1032,9 @@ async fn deploys_and_verifies_behind_an_http_only_edge(database: String) -> Resu
             && report.contains("Readiness: not ready"),
         "{report}"
     );
-    // Native gRPC does not cross an edge that forwards only to the tunnel listener.
+    // The removed wss:// form is refused.
     fail(verify(
-        &format!("https://localhost:{}", edge.address.port()),
+        &format!("wss://localhost:{}", edge.address.port()),
         &trusted,
     ))
     .await?;
@@ -1053,7 +1051,7 @@ async fn deploys_and_verifies_behind_an_http_only_edge(database: String) -> Resu
     succeed(verify(&format!("{public}/tunnel"), &trusted)).await?;
     let refused = fail(verify(&format!("{public}/?token=secret"), &trusted)).await?;
     assert!(
-        refused.contains("or a wss:// URL without credentials, query, or fragment"),
+        refused.contains("an https:// URL without credentials, query, or fragment"),
         "{refused}"
     );
     control.start_kill()?;

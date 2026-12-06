@@ -44,13 +44,13 @@ directories.
 | Platform | How clients reach the Control Plane | Guide |
 | --- | --- | --- |
 | Docker Compose on your own server | Native gRPC on a published port | [Below](#docker-compose) |
-| Cloudflare | The WebSocket tunnel, `wss://` | [Deploy on Cloudflare](deploy-cloudflare.md) |
-| Modal | The WebSocket tunnel, `wss://` | [Deploy on Modal](deploy-modal.md), with one command: `supertag deploy` |
+| Cloudflare | The WebSocket tunnel, at the `https://` URL | [Deploy on Cloudflare](deploy-cloudflare.md) |
+| Modal | The WebSocket tunnel, at the `https://` URL | [Deploy on Modal](deploy-modal.md), with one command: `supertag deploy` |
 
 Cloudflare and Modal terminate TLS at their edge and forward only HTTP/1.1. There the
 Control Plane carries gRPC inside a WebSocket, the **tunnel**, and runs its own TLS end to end
-inside it, so the platform sees only ciphertext. Clients use the `wss://` URL wherever this page
-shows `https://`.
+inside it, so the platform sees only ciphertext. Clients use the platform's `https://` URL, and
+each connection opens the tunnel there.
 
 ## 2. Prepare and check the configuration
 

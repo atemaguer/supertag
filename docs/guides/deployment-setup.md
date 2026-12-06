@@ -135,7 +135,7 @@ supertag verify deployment https://supertag.example.com \
   --env-file supertag-deployment/operator.env
 ```
 
-Use the `wss://` URL on Cloudflare and Modal. Set `SUPERTAG_SERVER_CA_FILE` for a
+Use the `https://` URL on Cloudflare and Modal too. Set `SUPERTAG_SERVER_CA_FILE` for a
 certificate from your own CA, and `SUPERTAG_CLIENT_CERT_FILE` and `SUPERTAG_CLIENT_KEY_FILE` when
 the Control Plane requires client certificates.
 

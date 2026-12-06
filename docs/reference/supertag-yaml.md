@@ -166,7 +166,7 @@ echoing secret values.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `type` | required | `host` |
-| `control-plane` | the file's `control-plane` service | A shared Control Plane's `https://` or `wss://` URL |
+| `control-plane` | the file's `control-plane` service | A shared Control Plane's `https://` URL, with a path when it sits under one |
 | `auth-key` | none | A secret name holding a host [Auth Key](resource-model.md#auth-keys). Only with a URL `control-plane`. Without it, `SUPERTAG_AUTH_KEY` |
 | `operator-token` | none | A secret name holding an [Operator Token](resource-model.md#operator-tokens) for the URL `control-plane`. With it, `supertag up` merges, checks, and pushes the host's Sessions as its Workspaces' `land` says, as it does for a host of the file's own Control Plane. A remote host's `land` that merges or pushes needs it |
 | `control-plane-ca` | none | A PEM file of the certificate authority the host trusts for its Control Plane, for a certificate from your own CA. The supervisor also uses it to land the host's Sessions on that Control Plane. Relative paths resolve from this file. Without it, `SUPERTAG_SERVER_CA_FILE` |

@@ -8,11 +8,11 @@ Control Plane in a Cloudflare Container behind a Worker, with external PostgreSQ
 [glossary](../reference/glossary.md) for other terms.
 
 A Worker forwards only HTTP to a Container, so the Control Plane carries its gRPC API inside a
-WebSocket, the **tunnel**, and runs SuperTag's own TLS end to end inside it. Clients use a
-`wss://` URL. Cloudflare sees only ciphertext.
+WebSocket, the **tunnel**, and runs SuperTag's own TLS end to end inside it. Clients use an
+`https://` URL; each connection opens the tunnel there. Cloudflare sees only ciphertext.
 
 ```text
-operators, Worker Hosts ── wss:// ──> Worker ──> Durable Object ──> Container, port 8080
+operators, Worker Hosts ── https:// ──> Worker ──> Durable Object ──> Container, port 8080
                                                                      Control Plane
                                                                      Gateway (optional), at /gateway
                                                                        │
@@ -128,7 +128,7 @@ with `426` and removes any request header that would choose another container po
 ```sh
 curl --fail https://supertag.YOUR-SUBDOMAIN.workers.dev/healthz
 export SUPERTAG_SERVER_CA_FILE=$PWD/ca.pem
-supertag verify deployment wss://supertag.YOUR-SUBDOMAIN.workers.dev \
+supertag verify deployment https://supertag.YOUR-SUBDOMAIN.workers.dev \
   --env-file supertag-deployment/operator.env
 ```
 
@@ -143,7 +143,7 @@ machine that owns the **harness** (the coding agent that does the work, such as 
 
 ```sh
 supertag auth-key create build-1 --role host --tag engineering \
-  --gateway wss://supertag.YOUR-SUBDOMAIN.workers.dev
+  --gateway https://supertag.YOUR-SUBDOMAIN.workers.dev
 ```
 
 Save the printed key as `build-1.key` (mode 0600) on the Worker Host, and copy `ca.pem` beside
@@ -153,7 +153,7 @@ it. There, write a `supertag.yaml` in the same directory and run `supertag up`:
 services:
   build-1:
     type: host
-    control-plane: wss://supertag.YOUR-SUBDOMAIN.workers.dev
+    control-plane: https://supertag.YOUR-SUBDOMAIN.workers.dev
     auth-key: join
     control-plane-ca: ./ca.pem
     harnesses: [codex]
@@ -192,7 +192,7 @@ start the Gateway without one.
 
 GitHub, Linear, Microsoft Teams, and Slack HTTP events need inbound webhooks, which this
 deployment cannot receive. For them, run a Gateway on a host that can receive webhooks (see
-[service deployment definitions](../../deploy/native/README.md)), enrolled with a gateway Auth Key (`supertag gateway enroll NAME`); it dials this Control Plane's `wss://`
+[service deployment definitions](../../deploy/native/README.md)), enrolled with a gateway Auth Key (`supertag gateway enroll NAME`); it dials this Control Plane's `https://`
 URL with its own credential.
 
 ```json
@@ -205,7 +205,7 @@ URL with its own credential.
 ## Check that it worked
 
 ```sh
-supertag verify deployment wss://supertag.YOUR-SUBDOMAIN.workers.dev \
+supertag verify deployment https://supertag.YOUR-SUBDOMAIN.workers.dev \
   --env-file supertag-deployment/operator.env --require-ready
 ```
 
@@ -228,7 +228,7 @@ With the Gateway connected to Lark, mention the Tag in the Lark chat and confirm
 - One container. Every Control Plane runs the controllers, so do not raise `max_instances`.
 - Session checkpoints, artifacts, and Workspace deliveries stay on the Worker Hosts that produced
   them, so a container restart loses none of them.
-- Native gRPC (`https://`) does not reach this deployment; clients use the `wss://` URL. The
+- Native gRPC does not reach this deployment; clients reach the tunnel at the `https://` URL. The
   CLI uses your CA when you save the Control Plane with `supertag connect --server-ca-file`;
   the desktop app trusts only the system roots, so it cannot connect to a
   certificate from your own CA.
@@ -254,7 +254,7 @@ which holds the credentials.
 - **`/healthz` returns `500 Failed to start container`.** Check the container logs in the
   Cloudflare dashboard. A missing secret or an unreachable database stops the Control Plane.
 - **Verification cannot reach the Control Plane over TLS.** Check `SUPERTAG_SERVER_CA_FILE` and
-  that the certificate names the host in the `wss://` URL.
+  that the certificate names the host in the `https://` URL.
 - **The container restarts repeatedly with the Gateway on.** The container exits when either
   service exits; check the Gateway's credential (`SUPERTAG_GATEWAY_CREDENTIAL` must match
   `SUPERTAG_BOOTSTRAP_GATEWAY_CREDENTIAL`), its connector settings, and that the certificate names

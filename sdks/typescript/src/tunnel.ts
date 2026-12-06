@@ -6,7 +6,9 @@ import { connect as tlsConnect } from "node:tls";
 // A `wss://` or `ws://` Gateway URL carries the same gRPC connection inside a WebSocket, for
 // platforms whose proxy forwards only HTTP/1.1. The tunnel is a byte pipe: SuperTag's own TLS,
 // with any client certificate, runs end to end inside it, so a proxy that terminates the outer
-// `wss://` TLS sees only ciphertext. This matches the Rust transport (core/crates/transport).
+// `wss://` TLS sees only ciphertext. The upgrade offers one subprotocol, `supertag.tls` when
+// SuperTag's TLS runs inside and `supertag.plain` when it does not, and the listener must pick
+// it. This matches the Rust transport (core/crates/transport).
 
 /** The largest WebSocket message either side sends or accepts. */
 export const TUNNEL_MAX_MESSAGE = 256 * 1024;
@@ -45,6 +47,9 @@ function headerHasToken(value: string | undefined, token: string): boolean {
   return (value ?? "").split(",").some((part) => part.trim().toLowerCase() === token);
 }
 
+/** What runs inside a tunnel: SuperTag's TLS, or gRPC itself. */
+export type TunnelSubprotocol = "supertag.tls" | "supertag.plain";
+
 /** Outer TLS for a `wss://` tunnel: the platform's edge certificate. */
 export interface OuterTls {
   readonly ca: ReadonlyArray<string | Buffer> | undefined;
@@ -58,6 +63,7 @@ export interface OuterTls {
  */
 export class TunnelSocket extends Duplex {
   readonly #url: URL;
+  readonly #subprotocol: TunnelSubprotocol;
   readonly #ping: number;
   #socket: Socket | undefined;
   #ready: Promise<void>;
@@ -69,9 +75,15 @@ export class TunnelSocket extends Duplex {
   #timer: NodeJS.Timeout | undefined;
   #closing = false;
 
-  constructor(url: URL, outer: OuterTls | undefined, ping = TUNNEL_PING_MS) {
+  constructor(
+    url: URL,
+    outer: OuterTls | undefined,
+    subprotocol: TunnelSubprotocol,
+    ping = TUNNEL_PING_MS,
+  ) {
     super({ allowHalfOpen: false });
     this.#url = url;
+    this.#subprotocol = subprotocol;
     this.#ping = ping;
     this.#ready = this.#dial(outer).catch((error: unknown) => {
       // No cause is attached: connect-node reads codes along the cause chain, and would report
@@ -123,7 +135,8 @@ export class TunnelSocket extends Duplex {
     // open a tunnel.
     socket.write(
       `GET ${url.pathname || "/"} HTTP/1.1\r\nHost: ${url.host}\r\nUpgrade: websocket\r\n` +
-        `Connection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+        `Connection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n` +
+        `Sec-WebSocket-Protocol: ${this.#subprotocol}\r\n\r\n`,
     );
     const { head, rest } = await new Promise<{ head: string; rest: Buffer }>((resolve, reject) => {
       let read = Buffer.alloc(0);
@@ -165,7 +178,8 @@ export class TunnelSocket extends Duplex {
       !/^HTTP\/1\.1 101(?: |$)/u.test(status) ||
       headers.get("upgrade")?.toLowerCase() !== "websocket" ||
       !headerHasToken(headers.get("connection"), "upgrade") ||
-      headers.get("sec-websocket-accept") !== accept
+      headers.get("sec-websocket-accept") !== accept ||
+      headers.get("sec-websocket-protocol") !== this.#subprotocol
     ) {
       throw failure(
         `the WebSocket tunnel upgrade was refused: ${status.replace(/^HTTP\/1\.1 /u, "").replace(/[^\x20-\x7e]/gu, "")}`,

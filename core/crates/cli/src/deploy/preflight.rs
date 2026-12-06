@@ -191,11 +191,7 @@ pub(super) async fn run(
                 preflight.problem(format!("{error:#}"));
             }
         }
-        let scheme = if target.capabilities().native_grpc {
-            "https://"
-        } else {
-            "wss://"
-        };
+        let scheme = "https://";
         match target.hosts() {
             Ok(hosts) if !hosts.is_empty() => preflight.line(
                 "endpoint",

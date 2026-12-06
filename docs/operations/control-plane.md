@@ -27,8 +27,8 @@ The `control-plane` service's `partition-grace-seconds` in `supertag.yaml`, or
 `SUPERTAG_PARTITION_GRACE_SECONDS` for a hosted Control Plane, changes that.
 
 A Gateway can carry the data calls of running [Task Attempts](../reference/glossary.md#task-attempt), such as their events and streamed
-text. Set `SUPERTAG_DATA_ENDPOINT` to that Gateway's URL (`https://`, `wss://`, or a loopback
-`http://` or `ws://`). The Control Plane refuses to start with any other form. It names the URL to
+text. Set `SUPERTAG_DATA_ENDPOINT` to that Gateway's URL (`https://`, or a loopback
+`http://`). The Control Plane refuses to start with any other form. It names the URL to
 each Worker Host when the host registers, and that host's Workers send every data call there and
 nowhere else. Every Worker Host must then reach the Gateway at that URL, with the same TLS trust it
 uses for the Control Plane. Without the variable, Workers send these calls to the Control Plane
@@ -47,13 +47,20 @@ database, so plan for the database to grow with the work, or set `traces` to a V
 | Flag | Serves |
 | --- | --- |
 | `--listen` | Native gRPC over HTTP/2. With TLS settings it requires TLS; without them it accepts only loopback clients |
-| `--websocket-listen` | The same gRPC carried in a WebSocket, for platforms that forward only HTTP/1.1. Clients use `wss://`, and the Control Plane's own TLS runs inside the tunnel. It also answers `GET /healthz` |
+| `--websocket-listen` | The same gRPC carried in a WebSocket, for platforms that forward only HTTP/1.1. Clients use the platform's `https://` URL. The Control Plane's own TLS runs inside the tunnel, or none in `SUPERTAG_TLS_MODE=platform`. It also answers `GET /healthz` |
 | `--websocket-forward PATH=ADDRESS` | Passes tunnel-listener requests for exactly `PATH`, unopened, to another listener, such as a Gateway's `--websocket-listen` beside it. TLS ends there, and the Control Plane refuses browsers on that path as on the tunnel. A target that does not answer in 10 seconds gets a `502`. Needs `--websocket-listen` |
 
 Listeners outside loopback require TLS: set `SUPERTAG_TLS_CERT_FILE` and `SUPERTAG_TLS_KEY_FILE`,
 and `SUPERTAG_TLS_CLIENT_CA_FILE` to require client certificates. Clients trust a private
 certificate authority through `SUPERTAG_SERVER_CA_FILE`, and present a client certificate through
 `SUPERTAG_CLIENT_CERT_FILE` and `SUPERTAG_CLIENT_KEY_FILE`.
+
+Behind a platform whose edge serves a public certificate, set `SUPERTAG_TLS_MODE=platform`
+instead. The Control Plane then holds no certificate of its own: the platform's TLS protects the
+tunnel, `--websocket-listen` may use any address, and the gRPC listener must use loopback or a
+private network address, where a Gateway beside it connects over `http://`. Clients reach it by
+its `https://` URL without `SUPERTAG_SERVER_CA_FILE`; a client that sets one refuses this mode's
+tunnels, so it is never downgraded. See [Control Plane API](../reference/control-plane-api.md#connect).
 
 A Gateway, a Worker Host, and every operator client authenticate each call with their own
 credential. TLS client certificates are an optional network filter in front of that

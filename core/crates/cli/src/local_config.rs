@@ -834,8 +834,8 @@ pub(crate) fn parse(
             None
         } else {
             validate_endpoint(target)?;
-            // A tunnel URL's path routes the upgrade, so only an origin loses its trailing slash.
-            if supertag_transport::tunneled_uri(target).is_ok_and(|tunnel| tunnel.is_some()) {
+            // A path routes the tunnel upgrade, so only an origin loses its trailing slash.
+            if url::Url::parse(target).is_ok_and(|url| url.path() != "/") {
                 Some(target.to_owned())
             } else {
                 Some(target.trim_end_matches('/').to_owned())
@@ -1518,21 +1518,15 @@ fn provision_files(base: &Path, path: &Path) -> Result<Vec<crate::manifests::Pro
         .map(crate::manifests::ProvisionSource::File)
         .collect())
 }
-/// An `https://` origin or a `wss://` tunnel URL, or the loopback cleartext `http://` and `ws://`
-/// forms. A tunnel URL may carry a path; it dials the native origin `tunneled_uri` names.
+/// An `https://` URL, or the loopback cleartext `http://` form. It may carry a path for a
+/// tunnel behind a platform edge, but no credentials, query, or fragment.
 fn validate_endpoint(value: &str) -> Result<()> {
-    let tunnel = supertag_transport::tunneled_uri(value)
-        .map_err(|error| anyhow::anyhow!("invalid Control Plane endpoint: {error}"))?;
-    let uri: tonic::transport::Uri = tunnel
-        .as_deref()
-        .unwrap_or(value)
-        .parse()
-        .context("invalid Control Plane endpoint")?;
+    let uri: tonic::transport::Uri = value.parse().context("invalid Control Plane endpoint")?;
     ensure!(
         uri.authority().is_some_and(|a| !a.as_str().contains('@'))
             && uri.query().is_none()
-            && uri.path() == "/",
-        "Control Plane endpoint must be an origin or tunnel URL without credentials"
+            && !value.contains('#'),
+        "Control Plane endpoint must be a URL without credentials, query, or fragment"
     );
     match uri.scheme_str() {
         Some("https") => {}
@@ -1543,7 +1537,7 @@ fn validate_endpoint(value: &str) -> Result<()> {
                 .is_ok_and(|ip| ip.is_loopback())),
             "cleartext Control Plane must use a literal loopback address"
         ),
-        _ => bail!("Control Plane must use HTTPS, WSS, or loopback HTTP or WS"),
+        _ => bail!("Control Plane must use HTTPS, or HTTP on a loopback address"),
     };
     Ok(())
 }
@@ -2209,7 +2203,7 @@ secrets:
     fn host_control_plane_tunnel_paths_are_kept_verbatim() {
         let c = parse(
             br#"services:
-  tunnel: {type: host, control-plane: "wss://plane.example/supertag/", adapter: ./adapter, workspaces: {app: ./app}}
+  tunnel: {type: host, control-plane: "https://plane.example/supertag/", adapter: ./adapter, workspaces: {app: ./app}}
   origin: {type: host, control-plane: "https://plane.example/", adapter: ./adapter, workspaces: {app: ./app}}
 "#,
             Path::new("/trusted"),
@@ -2226,7 +2220,7 @@ secrets:
         };
         assert_eq!(
             control_plane("tunnel").as_deref(),
-            Some("wss://plane.example/supertag/")
+            Some("https://plane.example/supertag/")
         );
         assert_eq!(
             control_plane("origin").as_deref(),
@@ -2234,22 +2228,23 @@ secrets:
         );
     }
     #[test]
-    fn host_control_planes_may_be_websocket_tunnels() {
+    fn host_control_planes_are_https_urls_with_an_optional_path() {
         for value in [
             "https://plane.example",
-            "wss://plane.example",
-            "wss://plane.example:8443/supertag",
-            "ws://127.0.0.1:7001/tunnel",
+            "https://plane.example:8443/supertag",
+            "http://127.0.0.1:7001/tunnel",
             "http://[::1]:7001",
         ] {
             assert!(validate_endpoint(value).is_ok(), "{value}");
         }
         for value in [
-            "ws://plane.example",
-            "ws://localhost:7001",
-            "wss://user:secret@plane.example",
-            "wss://plane.example/?query",
-            "https://plane.example/path",
+            "wss://plane.example",
+            "ws://127.0.0.1:7001",
+            "http://plane.example",
+            "http://localhost:7001",
+            "https://user:secret@plane.example",
+            "https://plane.example/?query",
+            "https://plane.example/#fragment",
             "ftp://plane.example",
         ] {
             assert!(validate_endpoint(value).is_err(), "{value}");

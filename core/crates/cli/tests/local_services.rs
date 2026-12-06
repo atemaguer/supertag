@@ -2129,6 +2129,55 @@ async fn a_host_that_cannot_record_presence_keeps_running_and_is_not_called_fenc
     Ok(())
 }
 
+/// The Control Plane's database refuses connections for a while, as when a hosted database runs
+/// out of quota: the Worklet retries under the same registration and is ready again after.
+async fn a_storage_outage_does_not_fence_the_host(database: String) -> Result<()> {
+    use sqlx::{Connection, Executor};
+    let central = Central::start(&database)?;
+    let token = central.operator.clone();
+    let mut operator = client(&central.public).await?;
+    let mut shared = SharedHost::start(&central, 1).await?;
+    host_until(&mut operator, &token, |status| {
+        status.phase() == HostPhase::Ready
+    })
+    .await?;
+    let (worklet, _) = shared.worklet()?;
+    // PostgreSQL refuses to close the database a session is connected to, so administer it
+    // from the cluster's maintenance database.
+    let mut url = url::Url::parse(&database)?;
+    let name = url.path().trim_start_matches('/').to_owned();
+    url.set_path("/postgres");
+    let mut admin = sqlx::PgConnection::connect(url.as_str()).await?;
+    admin
+        .execute(format!("ALTER DATABASE \"{name}\" ALLOW_CONNECTIONS false").as_str())
+        .await?;
+    // Outlast several presence reports, each refused for want of storage.
+    let outage = std::time::Instant::now();
+    while outage.elapsed() < Duration::from_secs(15) {
+        sqlx::query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1")
+            .bind(&name)
+            .execute(&mut admin)
+            .await?;
+        sleep(Duration::from_millis(500)).await;
+    }
+    admin
+        .execute(format!("ALTER DATABASE \"{name}\" ALLOW_CONNECTIONS true").as_str())
+        .await?;
+    admin.close().await?;
+    // The same Worklet reports again and the host is ready.
+    host_until(&mut operator, &token, |status| {
+        status.phase() == HostPhase::Ready
+    })
+    .await?;
+    assert_eq!(shared.worklet()?.0, worklet);
+    assert!(shared.supervisor.child.try_wait()?.is_none());
+    let host_log = fs::read_to_string(shared.state.join("logs/hosts/shared.log"))?;
+    assert!(!host_log.contains("is no longer current"), "{host_log}");
+    assert!(!host_log.contains("Stopped for good"), "{host_log}");
+    shared.supervisor.stop().await?;
+    Ok(())
+}
+
 async fn shared_host_slots_use_separate_workspace_checkouts(database: String) -> Result<()> {
     let central = Central::start(&database)?;
     let token = central.operator.clone();
@@ -2638,6 +2687,12 @@ async fn postgres_a_client_stream_through_the_gateway_does_not_hold_up_shutdown(
         a_client_stream_through_the_gateway_does_not_hold_up_shutdown,
     )
     .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an isolated PostgreSQL server via SUPERTAG_RUST_TEST_POSTGRES_URL_FILE"]
+async fn postgres_a_storage_outage_does_not_fence_the_host() -> Result<()> {
+    with_database(true, a_storage_outage_does_not_fence_the_host).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

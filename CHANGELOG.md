@@ -9,6 +9,15 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Changed
+
+- The CLI, Worker Hosts, and Gateways reach every Control Plane and Gateway by an `https://` URL (or `http://` on loopback), including one behind Cloudflare or Modal: each connection tries the WebSocket tunnel there first and otherwise speaks native gRPC. `wss://` and `ws://` URLs are no longer accepted. A new `SUPERTAG_TLS_MODE=platform` lets a Control Plane or Gateway behind a platform's public TLS run without a certificate of its own, and clients reach it without a CA file.
+
+### Fixed
+
+- A Workspace landing check that leaves read-only directories behind, such as a test's read-only mount, no longer blocks every later landing with "removing …/landing-checks/…: Permission denied": the supervisor makes its own scratch directory writable before removing it.
+- A Task Attempt no longer fails at its end with "Claude process cleanup is unconfirmed" because one process listing missed the Worker itself, as macOS `ps` can under heavy load: the inventory scans again up to three times before it reports the Worker unlisted. A long Work Session's whole turn used to be lost this way.
+
 ## [0.3.30] - 2026-12-05
 
 ### Added
@@ -24,6 +33,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Changed
 
+- The terminal UI names the services `supertag up` will start, such as the Control Plane, Gateway and each Worker Host, when it starts this machine's stopped services or tries again after they did not start.
 - A coordination tool the Control Plane refuses, such as `start_session` or an answer sent to an Objective, now returns the Control Plane's reason (`start_session was refused: ...`) instead of "could not be confirmed". A call that gets no answer stops after about 12 seconds and says its outcome is unknown, and calling it again with the same arguments in the same turn returns the first call's result, such as the work Session it started, instead of starting a second one. Codex Tags' coordination tools do the same; before, a Codex turn failed outright when a coordination call got no answer.
 - In a local Workspace, the checkout of an Objective's conversation can read `origin/BRANCH`, the branch its Workspace follows, as it is now, and `origin/supertag/session/HASH` for each of its work Sessions' latest delivery, so the owner can `git diff` what it integrates. Other turns outside work Sessions get `origin/BRANCH` too.
 - `continue_session` now works after the Workspace's branch moved or the Tag's Role or instructions changed: the next turn runs under the continuing turn's current permissions, as a new Work Session would. Only the Work Session's harness and Workspace stay fixed, and a continued Work Session keeps working on the base its delivery was made on. An approval still resumes only while the permissions it was decided under hold, compared on grants alone.
@@ -39,6 +49,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- A Control Plane whose database refuses connections, such as when a hosted database's quota runs out, answers `UNAVAILABLE` instead of an internal error, so its Worker Hosts retry under the same registration instead of stopping as fenced with `registration generation N is no longer current`.
 - The Control Plane no longer rewrites every open Objective on each Task Attempt's lease renewal, start, and finish: it reconciles only that Task's Objective, and writes an Objective only when its limits or status changed. Every renewal used to take the global write order once per open Objective and publish a watch notice for each, which on a busy deployment slowed every call to several seconds and let leases lapse.
 - A work Session's commit that SuperTag makes is titled after the work Session, with the Task's result as its body, instead of after the result's first sentence, such as "I stopped where you asked.".
 - A Task Attempt removes the harness adapter directories a killed Worker left in its slot, such as `adapter-attempt-XXXXXX` with a database a Task started.

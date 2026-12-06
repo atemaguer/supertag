@@ -9,20 +9,52 @@ use supertag_protocol::{
     negotiation::{ProtocolChannel, connect, connect_any},
     v2::ServiceRole,
 };
-use supertag_transport::{KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT, Proxy, Target, tunneled_uri};
-use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity, Server, ServerTlsConfig};
+use supertag_transport::{KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT, Proxy, Subprotocol, Target, Tls};
+use tonic::transport::{Certificate, Identity, Server, ServerTlsConfig};
 
 /// A gRPC server builder for a service listening on `listen` and, when set, accepting
-/// WebSocket tunnels on `websocket`. TLS configured here also runs inside each tunnel.
-pub async fn server(listen: SocketAddr, websocket: Option<SocketAddr>) -> Result<Server> {
+/// WebSocket tunnels on `websocket`, and the subprotocol those tunnels run.
+///
+/// With a certificate (`SUPERTAG_TLS_CERT_FILE`), its TLS also runs inside each tunnel
+/// (`supertag.tls`). `SUPERTAG_TLS_MODE=platform` serves behind a platform's public TLS
+/// instead: no certificate, a tunnel listener on any address whose tunnels run gRPC directly
+/// (`supertag.plain`), and a gRPC listener only on loopback or a private network for the
+/// services beside it. Without either, every listener must use loopback.
+pub async fn server(
+    listen: SocketAddr,
+    websocket: Option<SocketAddr>,
+) -> Result<(Server, Subprotocol)> {
     let identity = identity("SUPERTAG_TLS_CERT_FILE", "SUPERTAG_TLS_KEY_FILE").await?;
     let client_ca = read_pem("SUPERTAG_TLS_CLIENT_CA_FILE").await?;
+    let platform = match std::env::var("SUPERTAG_TLS_MODE").ok().as_deref() {
+        None | Some("") => false,
+        Some("platform") => true,
+        Some(other) => bail!("SUPERTAG_TLS_MODE must be platform or unset, not {other:?}"),
+    };
+    if platform {
+        ensure!(
+            identity.is_none() && client_ca.is_none(),
+            "SUPERTAG_TLS_MODE=platform serves no certificate of its own; unset SUPERTAG_TLS_CERT_FILE, SUPERTAG_TLS_KEY_FILE, and SUPERTAG_TLS_CLIENT_CA_FILE"
+        );
+        ensure!(
+            websocket.is_some(),
+            "SUPERTAG_TLS_MODE=platform needs --websocket-listen, where the platform's TLS ends"
+        );
+        ensure!(
+            private(listen.ip()),
+            "with SUPERTAG_TLS_MODE=platform the gRPC listener must use a loopback or private network address"
+        );
+        return Ok((keepalive(Server::builder()), Subprotocol::Plain));
+    }
     if let Some(identity) = identity {
         let mut tls = ServerTlsConfig::new().identity(identity);
         if let Some(ca) = client_ca {
             tls = tls.client_ca_root(Certificate::from_pem(ca));
         }
-        return Ok(keepalive(Server::builder()).tls_config(tls)?);
+        return Ok((
+            keepalive(Server::builder()).tls_config(tls)?,
+            Subprotocol::Tls,
+        ));
     }
     ensure!(
         client_ca.is_none(),
@@ -30,9 +62,17 @@ pub async fn server(listen: SocketAddr, websocket: Option<SocketAddr>) -> Result
     );
     ensure!(
         listen.ip().is_loopback() && websocket.is_none_or(|address| address.ip().is_loopback()),
-        "listeners outside loopback require TLS"
+        "listeners outside loopback require TLS or SUPERTAG_TLS_MODE=platform"
     );
-    Ok(keepalive(Server::builder()))
+    Ok((keepalive(Server::builder()), Subprotocol::Plain))
+}
+
+/// A loopback address, or one on a private network (RFC 1918, or IPv6 unique local).
+pub(crate) fn private(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(address) => address.is_loopback() || address.is_private(),
+        IpAddr::V6(address) => address.is_loopback() || address.is_unique_local(),
+    }
 }
 
 /// Pings every accepted HTTP/2 connection, so a client that vanished without closing its
@@ -109,75 +149,77 @@ pub async fn endpoint_with_timeout(uri: String, timeout: Duration) -> Result<Tar
     configured_endpoint(uri, timeout, None, Proxy::from_env()).await
 }
 
-/// `https://` and `http://` dial native gRPC. `wss://` and `ws://` carry the same gRPC
-/// connection through a WebSocket tunnel; `wss://` always runs SuperTag's TLS inside it,
-/// and `ws://` is cleartext and loopback-only, like `http://`. Either goes through the
-/// HTTP proxy `HTTPS_PROXY` names unless `NO_PROXY` lists its host or the host is loopback.
+/// A Gateway's Control Plane: like [`endpoint`], and also `http://` on a private network
+/// address, where a Gateway beside a Control Plane behind a platform's TLS reaches its gRPC
+/// listener directly.
+pub async fn control_plane_endpoint(uri: String) -> Result<Target> {
+    build_endpoint(uri, Duration::from_secs(15), None, Proxy::from_env(), true).await
+}
+
+/// `https://` URLs, and `http://` on a loopback address. Each connection first tries a
+/// WebSocket tunnel at the URL and otherwise speaks native gRPC to its origin. Either goes
+/// through the HTTP proxy `HTTPS_PROXY` names unless `NO_PROXY` lists its host or the host
+/// is loopback.
 async fn configured_endpoint(
     uri: String,
     timeout: Duration,
     files: Option<&TlsFiles>,
     proxy: Option<Proxy>,
 ) -> Result<Target> {
-    let tunnel = tunneled_uri(&uri).map_err(|error| anyhow!("invalid endpoint URL: {error}"))?;
-    let native = tunnel.clone().unwrap_or_else(|| uri.clone());
-    // A tunnel dial also covers the outer TLS and the WebSocket upgrade, and a platform
-    // proxy may hold the upgrade while it starts a container that scaled to zero.
-    let connect_timeout = Duration::from_secs(if tunnel.is_some() { 30 } else { 5 });
-    let mut endpoint = Endpoint::from_shared(native)?
-        .connect_timeout(connect_timeout)
-        .timeout(timeout);
-    let mut server_ca = None;
-    match endpoint.uri().scheme_str() {
-        Some("https") => {
-            let mut tls = ClientTlsConfig::new();
-            server_ca = match files {
-                Some(files) => read_file(files.server_ca.as_ref()).await?,
-                None => read_pem("SUPERTAG_SERVER_CA_FILE").await?,
-            };
-            if let Some(ca) = server_ca.clone() {
-                tls = tls.ca_certificate(Certificate::from_pem(ca));
-            } else {
-                tls = tls.with_native_roots();
-            }
-            let identity = match files {
-                Some(files) => match (
-                    read_file(files.client_cert.as_ref()).await?,
-                    read_file(files.client_key.as_ref()).await?,
-                ) {
-                    (Some(cert), Some(key)) => Some(Identity::from_pem(cert, key)),
-                    (None, None) => None,
-                    _ => bail!("configure both the TLS certificate and key"),
-                },
-                None => identity("SUPERTAG_CLIENT_CERT_FILE", "SUPERTAG_CLIENT_KEY_FILE").await?,
-            };
-            if let Some(identity) = identity {
-                tls = tls.identity(identity);
-            }
-            endpoint = endpoint.tls_config(tls)?;
-        }
-        Some("http") => {
-            let host = endpoint.uri().host().context("endpoint host required")?;
-            let loopback = host
-                .trim_matches(['[', ']'])
-                .parse::<IpAddr>()
-                .is_ok_and(|address| address.is_loopback());
-            ensure!(
-                loopback,
-                "cleartext endpoint must use a loopback IP address"
-            );
-        }
-        _ => bail!("endpoint must use https, wss, or a loopback http or ws URL"),
+    build_endpoint(uri, timeout, files, proxy, false).await
+}
+
+async fn build_endpoint(
+    uri: String,
+    timeout: Duration,
+    files: Option<&TlsFiles>,
+    proxy: Option<Proxy>,
+    private_network: bool,
+) -> Result<Target> {
+    let parsed =
+        url::Url::parse(&uri).map_err(|error| anyhow!("invalid endpoint URL {uri:?}: {error}"))?;
+    if parsed.scheme() == "http" {
+        let address = parsed
+            .host_str()
+            .map(|host| host.trim_matches(['[', ']']))
+            .and_then(|host| host.parse::<IpAddr>().ok());
+        ensure!(
+            address.is_some_and(
+                |address| address.is_loopback() || (private_network && private(address))
+            ),
+            "cleartext endpoint must use a loopback IP address"
+        );
     }
-    let target = if tunnel.is_none() {
-        Target::native(endpoint)
-    } else {
-        // The platform's edge certificate is checked against the system roots and, for a
-        // private platform, the same server CA the inner TLS trusts.
-        Target::tunnel(&uri, endpoint, server_ca.as_deref())
-            .map_err(|error| anyhow!("invalid tunnel endpoint: {error}"))?
+    let (ca, identity) = match files {
+        Some(files) => (
+            read_file(files.server_ca.as_ref()).await?,
+            match (
+                read_file(files.client_cert.as_ref()).await?,
+                read_file(files.client_key.as_ref()).await?,
+            ) {
+                (Some(cert), Some(key)) => Some((cert, key)),
+                (None, None) => None,
+                _ => bail!("configure both the TLS certificate and key"),
+            },
+        ),
+        None => (
+            read_pem("SUPERTAG_SERVER_CA_FILE").await?,
+            match (
+                read_pem("SUPERTAG_CLIENT_CERT_FILE").await?,
+                read_pem("SUPERTAG_CLIENT_KEY_FILE").await?,
+            ) {
+                (Some(cert), Some(key)) => Some((cert, key)),
+                (None, None) => None,
+                _ => bail!("configure both the TLS certificate and key"),
+            },
+        ),
     };
-    target
+    // The dial covers any outer TLS and the WebSocket upgrade, and a platform proxy may hold
+    // the upgrade while it starts a container that scaled to zero.
+    Target::new(&uri, Tls { ca, identity })
+        .map_err(|error| anyhow!("invalid endpoint URL {uri:?}: {error}"))?
+        .connect_timeout(Duration::from_secs(30))
+        .timeout(timeout)
         .proxy(proxy)
         .map_err(|error| anyhow!("invalid endpoint URL: {error}"))
 }

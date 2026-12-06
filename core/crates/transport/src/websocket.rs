@@ -30,7 +30,7 @@ use tokio_tungstenite::{
 };
 use tonic::transport::server::TcpConnectInfo;
 
-use crate::Connection;
+use crate::{Connection, Subprotocol};
 
 /// Largest WebSocket message either side sends or accepts. Writes are split to fit,
 /// and an unauthenticated peer cannot make the server buffer more than this.
@@ -220,11 +220,23 @@ pub(crate) struct Upgrades {
 }
 
 impl Upgrades {
-    pub(crate) fn spawn(listener: TcpListener, ping: Duration, forwards: Vec<Forward>) -> Self {
+    pub(crate) fn spawn(
+        listener: TcpListener,
+        ping: Duration,
+        forwards: Vec<Forward>,
+        subprotocol: Subprotocol,
+    ) -> Self {
         let (sender, receiver) = mpsc::channel(16);
         Self {
             receiver,
-            task: tokio::spawn(accept(listener, sender, ping, MAX_HANDSHAKES, forwards)),
+            task: tokio::spawn(accept(
+                listener,
+                sender,
+                ping,
+                MAX_HANDSHAKES,
+                forwards,
+                subprotocol,
+            )),
         }
     }
 
@@ -245,6 +257,7 @@ async fn accept(
     ping: Duration,
     limit: usize,
     forwards: Vec<Forward>,
+    subprotocol: Subprotocol,
 ) {
     let forwards = std::sync::Arc::new(forwards);
     let mut upgrades = JoinSet::new();
@@ -263,7 +276,7 @@ async fn accept(
                     {
                         oldest.abort();
                     }
-                    in_progress.push_back(upgrades.spawn(upgrade(stream, ping, forwards.clone())));
+                    in_progress.push_back(upgrades.spawn(upgrade(stream, ping, forwards.clone(), subprotocol)));
                 }
                 // Accept failures such as running out of file descriptors are transient.
                 Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
@@ -284,19 +297,46 @@ async fn accept(
     }
 }
 
-/// Refuses an upgrade that carries an `Origin` header. Browsers always send one and
+/// Accepts an upgrade that offers this listener's subprotocol, and answers with it.
+///
+/// It refuses an upgrade that carries an `Origin` header: browsers always send one and
 /// SuperTag's clients never do, so this keeps any web page the operator has open from
-/// speaking gRPC to a listener through the tunnel.
-struct RefuseBrowsers;
+/// speaking gRPC to a listener through the tunnel. It also refuses an upgrade that does
+/// not offer the subprotocol, so a client never runs the tunnel without knowing whether
+/// SuperTag's TLS runs inside it.
+struct Negotiate(Subprotocol);
 
-impl Callback for RefuseBrowsers {
-    fn on_request(self, request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+impl Callback for Negotiate {
+    fn on_request(
+        self,
+        request: &Request,
+        mut response: Response,
+    ) -> Result<Response, ErrorResponse> {
         if request.headers().contains_key(http::header::ORIGIN) {
             let mut refusal =
                 ErrorResponse::new(Some("browsers may not open a SuperTag tunnel".to_owned()));
             *refusal.status_mut() = http::StatusCode::FORBIDDEN;
             return Err(refusal);
         }
+        let name = self.0.name();
+        let offered = request
+            .headers()
+            .get_all(http::header::SEC_WEBSOCKET_PROTOCOL)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(','))
+            .any(|offered| offered.trim() == name);
+        if !offered {
+            let mut refusal = ErrorResponse::new(Some(format!(
+                "a SuperTag tunnel must offer the {name} subprotocol"
+            )));
+            *refusal.status_mut() = http::StatusCode::BAD_REQUEST;
+            return Err(refusal);
+        }
+        response.headers_mut().insert(
+            http::header::SEC_WEBSOCKET_PROTOCOL,
+            http::HeaderValue::from_static(name),
+        );
         Ok(response)
     }
 }
@@ -406,6 +446,7 @@ async fn upgrade(
     stream: TcpStream,
     ping: Duration,
     forwards: std::sync::Arc<Vec<Forward>>,
+    subprotocol: Subprotocol,
 ) -> Option<Accepted> {
     let info = TcpConnectInfo {
         local_addr: stream.local_addr().ok(),
@@ -436,7 +477,7 @@ async fn upgrade(
                 head: Bytes::from(head),
                 inner: stream,
             },
-            RefuseBrowsers,
+            Negotiate(subprotocol),
             Some(config()),
         )
         .await
@@ -667,6 +708,7 @@ mod tests {
             Duration::from_secs(60),
             limit,
             forwards,
+            Subprotocol::Plain,
         ));
         (address, Upgrades { receiver, task })
     }
@@ -719,7 +761,7 @@ mod tests {
         // With three forwarded connections open, the one upgrade slot is still free.
         let stream = TcpStream::connect(address).await.unwrap();
         let client = tokio::spawn(tokio_tungstenite::client_async_with_config(
-            format!("ws://{address}/tunnel"),
+            offer(address, "/tunnel"),
             stream,
             Some(config()),
         ));
@@ -733,6 +775,18 @@ mod tests {
                 .await
                 .expect("the forwarded connection closes");
         }
+    }
+
+    /// An upgrade request for `path` that offers both subprotocols, as SuperTag's clients do.
+    fn offer(address: std::net::SocketAddr, path: &str) -> Request {
+        let mut request = format!("ws://{address}{path}")
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            http::header::SEC_WEBSOCKET_PROTOCOL,
+            http::HeaderValue::from_static("supertag.tls, supertag.plain"),
+        );
+        request
     }
 
     async fn next_upgrade(upgrades: &mut Upgrades) -> Connection {
@@ -757,7 +811,7 @@ mod tests {
         }
         let stream = TcpStream::connect(address).await.unwrap();
         let client = tokio::spawn(tokio_tungstenite::client_async_with_config(
-            format!("ws://{address}/tunnel"),
+            offer(address, "/tunnel"),
             stream,
             Some(config()),
         ));
@@ -811,9 +865,7 @@ mod tests {
         assert!(plain_request(address, &huge).await.is_empty());
         // A browser's upgrade on the health path is still refused, and a client's upgrade
         // on it is an ordinary tunnel.
-        let mut request = format!("ws://{address}/healthz")
-            .into_client_request()
-            .unwrap();
+        let mut request = offer(address, "/healthz");
         request.headers_mut().insert(
             http::header::ORIGIN,
             http::HeaderValue::from_static("https://evil.example"),
@@ -827,7 +879,7 @@ mod tests {
         }
         let stream = TcpStream::connect(address).await.unwrap();
         let (mut client, _) = tokio_tungstenite::client_async_with_config(
-            format!("ws://{address}/healthz"),
+            offer(address, "/healthz"),
             stream,
             Some(config()),
         )
@@ -848,9 +900,7 @@ mod tests {
     #[tokio::test]
     async fn refuses_an_upgrade_from_a_browser() {
         let (address, mut upgrades) = listen(MAX_HANDSHAKES);
-        let mut request = format!("ws://{address}/tunnel")
-            .into_client_request()
-            .unwrap();
+        let mut request = offer(address, "/tunnel");
         request.headers_mut().insert(
             http::header::ORIGIN,
             http::HeaderValue::from_static("https://evil.example"),
@@ -868,12 +918,61 @@ mod tests {
         // The same client without an Origin header is accepted.
         let stream = TcpStream::connect(address).await.unwrap();
         tokio_tungstenite::client_async_with_config(
-            format!("ws://{address}/tunnel"),
+            offer(address, "/tunnel"),
             stream,
             Some(config()),
         )
         .await
         .unwrap();
         next_upgrade(&mut upgrades).await;
+    }
+
+    #[tokio::test]
+    async fn picks_its_subprotocol_and_refuses_an_upgrade_without_it() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut upgrades = Upgrades::spawn(
+            TcpListener::from_std(listener).unwrap(),
+            Duration::from_secs(60),
+            Vec::new(),
+            Subprotocol::Tls,
+        );
+        // An upgrade offering both gets the listener's own subprotocol.
+        let stream = TcpStream::connect(address).await.unwrap();
+        let (_client, response) = tokio_tungstenite::client_async_with_config(
+            offer(address, "/"),
+            stream,
+            Some(config()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            response.headers()[http::header::SEC_WEBSOCKET_PROTOCOL],
+            "supertag.tls"
+        );
+        next_upgrade(&mut upgrades).await;
+        // No subprotocol, or only one this listener does not speak, is refused.
+        for offered in [None, Some("supertag.plain"), Some("chat")] {
+            let mut request = format!("ws://{address}/").into_client_request().unwrap();
+            if let Some(offered) = offered {
+                request.headers_mut().insert(
+                    http::header::SEC_WEBSOCKET_PROTOCOL,
+                    http::HeaderValue::from_static(offered),
+                );
+            }
+            let stream = TcpStream::connect(address).await.unwrap();
+            match tokio_tungstenite::client_async_with_config(request, stream, Some(config())).await
+            {
+                Err(tungstenite::Error::Http(response)) => {
+                    assert_eq!(
+                        response.status(),
+                        http::StatusCode::BAD_REQUEST,
+                        "{offered:?}"
+                    );
+                }
+                other => panic!("{offered:?}: unexpected {:?}", other.map(|_| ())),
+            }
+        }
     }
 }
