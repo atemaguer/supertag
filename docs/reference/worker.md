@@ -81,6 +81,11 @@ A Worklet that can't record a presence report, for example because the disk is f
 running and sends no presence until it can. The Control Plane shows the host offline meanwhile,
 and the host's log says why. Nothing fenced it.
 
+When the Control Plane's database refuses or drops connections, for example during an outage or
+once a hosted database's quota runs out, the Control Plane answers `UNAVAILABLE`. The Worklet
+keeps its registration and retries its presence reports and claims until the database returns.
+Only a newer registration or a revocation fences a Worklet.
+
 ## Data endpoint
 
 A Gateway can carry a Task Attempt's data calls to the Control Plane. It forwards only calls a

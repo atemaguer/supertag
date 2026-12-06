@@ -348,9 +348,10 @@ impl From<StoreError> for Status {
             StoreError::PermissionDenied => {
                 Self::permission_denied("execution ownership does not match")
             }
-            StoreError::Storage(_) | StoreError::Data(_) => {
-                Self::internal("storage operation failed")
-            }
+            // The database may refuse or drop connections for a while (an outage, a quota):
+            // callers retry, and a Worker Host keeps its registration meanwhile.
+            StoreError::Storage(_) => Self::unavailable("storage operation failed"),
+            StoreError::Data(_) => Self::internal("stored data is invalid"),
         }
     }
 }
