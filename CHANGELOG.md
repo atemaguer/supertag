@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- Attach a Workspace to an existing Tag, change it, or detach it from the Workspace field in the desktop app's Tag details; `supertag tag put --workspace-id` is now `--workspace` and also takes a folder and adds its repository as a local Workspace first; and `supertag delete workspace` now names the Tags to detach when it refuses a Workspace in use.
+
 ### Changed
 
 - The CLI, Worker Hosts, and Gateways reach every Control Plane and Gateway by an `https://` URL (or `http://` on loopback), including one behind Cloudflare or Modal: each connection tries the WebSocket tunnel there first and otherwise speaks native gRPC. `wss://` and `ws://` URLs are no longer accepted. A new `SUPERTAG_TLS_MODE=platform` lets a Control Plane or Gateway behind a platform's public TLS run without a certificate of its own, and clients reach it without a CA file.

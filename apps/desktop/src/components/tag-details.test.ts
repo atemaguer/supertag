@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import type { Gateway, NetworkLog, Tag, TagActivity } from "@supertag/client/model";
+import type { Gateway, NetworkLog, Tag, TagActivity, TagAdmin } from "@supertag/client/model";
 import { watchFeed } from "@supertag/client/react";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -125,6 +125,68 @@ it("tells a person who is not an operator that only operators see the network lo
   await settle();
   await openTab("Network");
   expect(host.textContent).toContain("Only operators can see the network log.");
+});
+
+function changeSelect(select: HTMLSelectElement, value: string) {
+  act(() => {
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+it("attaches, adds and detaches the Tag's Workspace from its details", async () => {
+  const setWorkspace = vi.fn(async () => tag);
+  const admin: TagAdmin = {
+    options: async () => ({ harnesses: ["codex"], workspaces: ["site", "docs"] }),
+    create: vi.fn(),
+    setWorkspace,
+    addFolder: async () => ({ workspace: "blog", workspaceRef: "main" }),
+  };
+  const bound: Tag = { ...tag, workspace: { id: "site", ref: "main" } };
+  act(() =>
+    root.render(
+      createElement(TagDetails, { gateway: {} as Gateway, tag: bound, admin, onClose() {} }),
+    ),
+  );
+  await settle();
+  const select = host.querySelector<HTMLSelectElement>("#lead-workspace")!;
+  expect(select.value).toBe("site");
+  expect([...select.options].map((option) => option.textContent)).toEqual([
+    "None",
+    "docs",
+    "site (main)",
+    "Choose a folder…",
+  ]);
+  changeSelect(select, "docs");
+  await settle();
+  expect(setWorkspace).toHaveBeenLastCalledWith("lead", "docs");
+  changeSelect(select, "choose folder");
+  await settle();
+  expect(setWorkspace).toHaveBeenLastCalledWith("lead", "blog");
+  changeSelect(select, "");
+  await settle();
+  expect(setWorkspace).toHaveBeenLastCalledWith("lead", undefined);
+});
+
+it("shows why a Workspace change was refused and keeps the Tag's current one", async () => {
+  const admin: TagAdmin = {
+    options: async () => ({ harnesses: [], workspaces: ["site"] }),
+    create: vi.fn(),
+    setWorkspace: async () => {
+      throw "The Tag changed meanwhile. Try again.";
+    },
+  };
+  act(() =>
+    root.render(createElement(TagDetails, { gateway: {} as Gateway, tag, admin, onClose() {} })),
+  );
+  await settle();
+  const select = host.querySelector<HTMLSelectElement>("#lead-workspace")!;
+  changeSelect(select, "site");
+  await settle();
+  expect(select.value).toBe("");
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+    "The Tag changed meanwhile. Try again.",
+  );
 });
 
 it("words a period, the unprompted messages, and a start rate", () => {

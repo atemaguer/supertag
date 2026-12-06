@@ -48,12 +48,13 @@ pub(crate) async fn delete_in(
     if prior.revision != expected_revision {
         return Err(StoreError::Conflict("Workspace revision changed".into()));
     }
-    let used: Option<String> = sqlx::query_scalar("SELECT tag_id FROM supertag_v2_tags WHERE workspace_id=$1 AND retired_at_ms IS NULL LIMIT 1")
-        .bind(id).fetch_optional(&mut **tx).await?;
-    if used.is_some() {
-        return Err(StoreError::FailedPrecondition(
-            "Workspace is still assigned to a Tag".into(),
-        ));
+    let used: Vec<String> = sqlx::query_scalar("SELECT tag_id FROM supertag_v2_tags WHERE workspace_id=$1 AND retired_at_ms IS NULL ORDER BY tag_id")
+        .bind(id).fetch_all(&mut **tx).await?;
+    if !used.is_empty() {
+        return Err(StoreError::FailedPrecondition(format!(
+            "Workspace is still attached to Tag {}; detach it from them first",
+            used.join(", ")
+        )));
     }
     sqlx::query("DELETE FROM supertag_v2_workspaces WHERE workspace_id=$1")
         .bind(id)

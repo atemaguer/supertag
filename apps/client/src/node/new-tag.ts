@@ -157,3 +157,43 @@ export function branchToFollow(tags: readonly Tag[], workspaceId: string): strin
   }
   return found?.branch;
 }
+
+/**
+ * The request that attaches `workspace` to an existing Tag, or detaches its Workspace when
+ * `workspace` is undefined, keeping every other field and failing if the Tag changed meanwhile.
+ * Detaching leaves the Workspace and its branches as they are. A local Workspace's new
+ * attachment follows the branch its other Tags follow.
+ */
+export function workspaceRequest(current: Tag, tags: readonly Tag[], workspace?: string) {
+  const { revision: _, workspace: prior, ...kept } = current;
+  return {
+    tagId: kept.tagId,
+    name: kept.name,
+    instructions: kept.instructions,
+    allowedActions: kept.allowedActions,
+    harnessKind: kept.harnessKind,
+    approvalRules: kept.approvalRules,
+    execution: kept.execution,
+    lead: kept.lead,
+    maxWorkSessions: kept.maxWorkSessions,
+    workSessionHarness: kept.workSessionHarness,
+    memory: kept.memory,
+    startRate: kept.startRate,
+    volume: kept.volume,
+    sponsor: kept.sponsor,
+    homeTeam: kept.homeTeam,
+    ...(workspace === undefined || workspace === ""
+      ? {}
+      : {
+          workspace:
+            prior?.workspaceId === workspace
+              ? prior
+              : {
+                  workspaceId: workspace,
+                  baseRef: branchToFollow(tags, workspace) ?? "",
+                  baseCommit: "",
+                },
+        }),
+    expectedRevision: current.revision,
+  };
+}

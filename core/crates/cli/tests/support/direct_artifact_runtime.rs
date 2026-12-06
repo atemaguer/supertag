@@ -91,7 +91,7 @@ async fn enrolled_worker_hosts_transfer_exact_artifacts_directly_across_producer
             "files:read",
             "--allow",
             "files:write",
-            "--workspace-id",
+            "--workspace",
             "project",
             "--workspace-base",
             &base,
