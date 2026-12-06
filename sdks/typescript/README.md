@@ -49,7 +49,8 @@ certificate. Connecting times out after 30 seconds for an `https://` URL, or 5 f
 `http://` one; `connectTimeoutMs` changes it.
 
 Besides the operator services, the client has `enrollments` (`whoAmI`, and `enroll` with an
-Auth Key), `memories`, `networkLogs`, `schedules`, `taskFiles`, and, for operators, `spend`
+Auth Key), for operators `users` (`inviteUser`, `listUsers`, `removeUser`, and the rest of
+User management), `memories`, `networkLogs`, `schedules`, `taskFiles`, and, for operators, `spend`
 (`getSpend`, recorded spend by Objective, Tag, Team, or day) and `metrics` (`getMetrics`). A Gateway from a SuperTag
 release that speaks none of this client's protocol versions (`PROTOCOL_VERSIONS`) rejects every
 call with `ProtocolMismatchError`, whose `peerVersions` and `peerBuild` name the Gateway's
