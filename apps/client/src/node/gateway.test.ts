@@ -689,6 +689,7 @@ it("reads the local Gateway as __local-gateway reports it, never trusting other 
         set_up: false,
         machine_id: null,
         message: "SuperTag isn't set up on this machine yet.",
+        services: ["Gateway", 7],
       }),
     ),
   ).toEqual({
@@ -697,6 +698,7 @@ it("reads the local Gateway as __local-gateway reports it, never trusting other 
     setUp: false,
     machineId: null,
     message: "SuperTag isn't set up on this machine yet.",
+    services: ["Gateway"],
   });
   expect(() =>
     parseLocalGateway(

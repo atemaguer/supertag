@@ -93,6 +93,19 @@ fn prints_the_running_local_gateway_with_its_current_token() {
     assert_eq!(stopped["running"], false);
     // Set up but stopped: the desktop app starts it.
     assert_eq!(stopped["set_up"], true);
+    // Without a supertag.yaml there is nothing to name; with one, what `supertag up` starts.
+    assert_eq!(stopped["services"], json!([]));
+    private_file(
+        &state,
+        "supertag.yaml",
+        "version: 1\nname: fixture\nservices:\n  control-plane: {type: control-plane}\n  laptop: {type: host, harnesses: [codex]}\n",
+    );
+    let (_, stopped, _) = discover(&state);
+    assert_eq!(
+        stopped["services"],
+        json!(["Control Plane", "Gateway", "Worker Host laptop"])
+    );
+    fs::remove_file(state.join("supertag.yaml")).unwrap();
 
     // State another user could read is refused rather than trusted.
     fs::set_permissions(&state, fs::Permissions::from_mode(0o755)).unwrap();

@@ -15,8 +15,11 @@ export type ConnectionStatus =
   | { kind: "connecting" }
   | { kind: "connected"; principal: string }
   | { kind: "failed"; problem: string }
-  /** `supertag up` is starting the local services, which were set up but stopped. */
-  | { kind: "starting" }
+  /**
+   * `supertag up` is starting the local services, which were set up but stopped: `services`
+   * names what it starts, from supertag.yaml, shown before it runs.
+   */
+  | { kind: "starting"; services: string[] }
   /** Starting or restarting the local services failed: what the CLI printed. */
   | { kind: "startFailed"; problem: string }
   /** SuperTag is not set up on this machine; connecting keeps trying, quietly. */
@@ -190,7 +193,7 @@ export class Controller {
 
   /** Starts Local's stopped services with `supertag up`, then connects. */
   private async start(attempt: number): Promise<void> {
-    this.status = { kind: "starting" };
+    this.status = { kind: "starting", services: this.connections.local?.services ?? [] };
     this.changed();
     try {
       await this.connections.startLocal();

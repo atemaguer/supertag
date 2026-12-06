@@ -28,6 +28,8 @@ export interface LocalDiscovery {
   machineId: string | null;
   /** Why no local Gateway runs, when none does. */
   message?: string;
+  /** What `supertag up` starts from supertag.yaml, such as "Gateway", when none runs. */
+  services?: string[];
 }
 
 const UNREADABLE = "Could not read the local Gateway from the SuperTag CLI.";
@@ -67,6 +69,10 @@ export function parseLocalGateway(output: string): LocalDiscovery {
     discovery.token = token;
   } else {
     discovery.message = field(report, "message") ?? "No local Gateway is running.";
+    const services = report["services"];
+    discovery.services = Array.isArray(services)
+      ? services.filter((service): service is string => typeof service === "string")
+      : [];
   }
   return discovery;
 }
