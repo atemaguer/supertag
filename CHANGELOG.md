@@ -11,6 +11,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- A Workspace landing check that leaves read-only directories behind, such as a test's read-only mount, no longer blocks every later landing with "removing …/landing-checks/…: Permission denied": the supervisor makes its own scratch directory writable before removing it.
 - A Task Attempt no longer fails at its end with "Claude process cleanup is unconfirmed" because one process listing missed the Worker itself, as macOS `ps` can under heavy load: the inventory scans again up to three times before it reports the Worker unlisted. A long Work Session's whole turn used to be lost this way.
 
 ## [0.3.30] - 2026-12-05

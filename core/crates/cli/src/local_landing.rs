@@ -780,6 +780,11 @@ async fn remove_checkout(repository: &Path, scratch: &Path, checkout: &Path) -> 
             Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty && attempt < 10 => {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             }
+            // A check can leave directories without write permission, such as a test's read-only
+            // mount; the scratch directory is this supervisor's own, so make it removable.
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied && attempt < 10 => {
+                make_writable(scratch)?;
+            }
             Err(error) => {
                 return Err(error).with_context(|| format!("removing {}", scratch.display()));
             }
@@ -788,6 +793,30 @@ async fn remove_checkout(repository: &Path, scratch: &Path, checkout: &Path) -> 
     let mut prune = git(repository, true);
     prune.args(["worktree", "prune"]);
     checked(prune, "pruning work trees").await?;
+    Ok(())
+}
+
+/// Gives the owner write and search permission on every directory under `root`, without
+/// following symbolic links, so `remove_dir_all` can delete what a check left read-only.
+fn make_writable(root: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let metadata = match std::fs::symlink_metadata(root) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).with_context(|| format!("reading {}", root.display())),
+    };
+    if !metadata.is_dir() {
+        return Ok(());
+    }
+    let mut permissions = metadata.permissions();
+    if permissions.mode() & 0o700 != 0o700 {
+        permissions.set_mode(permissions.mode() | 0o700);
+        std::fs::set_permissions(root, permissions)
+            .with_context(|| format!("making {} writable", root.display()))?;
+    }
+    for entry in std::fs::read_dir(root).with_context(|| format!("reading {}", root.display()))? {
+        make_writable(&entry?.path())?;
+    }
     Ok(())
 }
 
@@ -865,4 +894,37 @@ async fn author(channel: &ProtocolChannel, token: &str, tag_id: &str) -> Result<
         tag.name
     };
     Ok((author_name(&name), tag_author_email(tag_id)))
+}
+
+#[cfg(test)]
+mod scratch_tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    #[tokio::test]
+    async fn removes_a_scratch_directory_a_check_left_read_only() {
+        let root = tempfile::tempdir().unwrap();
+        let repository = root.path().join("repository");
+        std::fs::create_dir(&repository).unwrap();
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&repository)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let scratch = root.path().join("scratch");
+        let mount = scratch.join("run/tmp/mounts/data/nested");
+        std::fs::create_dir_all(&mount).unwrap();
+        std::fs::write(mount.join("rows.csv"), "a,b\n").unwrap();
+        // A test's read-only mount: no write permission on the directories that hold files.
+        for directory in [mount.as_path(), mount.parent().unwrap()] {
+            std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o555)).unwrap();
+        }
+        assert!(std::fs::remove_dir_all(&scratch).is_err());
+        super::remove_checkout(&repository, &scratch, &scratch.join("checkout"))
+            .await
+            .unwrap();
+        assert!(!scratch.exists());
+    }
 }
