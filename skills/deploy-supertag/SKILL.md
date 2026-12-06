@@ -30,11 +30,11 @@ Install the `supertag` CLI first; see [installation](../../docs/operations/insta
 | Cloudflare | WebSocket tunnel at the `https://` URL | [Cloudflare](../../docs/guides/deploy-cloudflare.md) |
 | Modal | WebSocket tunnel at the `https://` URL | [Modal](../../docs/guides/deploy-modal.md), with `supertag deploy` |
 
-Cloudflare and Modal forward only HTTP/1.1, so the Control Plane carries gRPC in a
-WebSocket and runs its own TLS inside it. Their Gateway runs in the same container: clients reach
-it at the deployment's URL plus `/gateway`, which the Control Plane passes on unopened, so the
-Gateway's TLS (the Control Plane's certificate, and client certificates when a client CA is set)
-ends at the Gateway. It receives no webhooks, so it serves only Lark, Slack Socket Mode, and
+Cloudflare and Modal end TLS at their edge with a public certificate and forward only HTTP/1.1,
+so the Control Plane carries gRPC in a WebSocket and holds no certificate
+(`SUPERTAG_TLS_MODE=platform`); clients and Worker Hosts need no CA file. Their Gateway runs in
+the same container: clients reach it at the deployment's URL plus `/gateway`, which the Control
+Plane passes on unopened to the Gateway's tunnel listener. It receives no webhooks, so it serves only Lark, Slack Socket Mode, and
 webhook notifications; webhook surfaces need a Gateway on another host. Every
 platform except Compose uses the `hosted` container image. Each release publishes it for
 `linux/amd64` as `ghcr.io/atemaguer/supertag-hosted`; build it for another architecture, or from
@@ -50,11 +50,10 @@ supertag deploy
 ```
 
 - **One file, no secrets.** `supertag-deploy.yaml` names the target, the release or image, the
-  Gateway's connector flags, and non-secret settings. Commit it and the
-  `supertag-deploy-ca.pem` deploy writes beside it.
+  Gateway's connector flags, and non-secret settings. Commit it.
   [supertag-deploy.yaml](../../docs/reference/supertag-deploy-yaml.md) lists every key.
 - **Secrets stay on the platform.** The first deploy generates the admin Operator Token and the
-  Gateway's credential straight into Modal secrets and issues the Control Plane's certificate.
+  Gateway's credential straight into Modal secrets. Modal's edge holds the certificate.
   Later deploys create only what is missing and never replace a secret. Change one with
   `supertag deploy secret set NAME` (value from standard input), `secret unset NAME`, or, for
   surface, Workspace, and Volume credentials, `secret push`; then deploy again.
@@ -64,13 +63,15 @@ supertag deploy
 - **Check first.** `supertag deploy check` says whether this machine can deploy and lists every
   problem, one per line; `supertag deploy --dry-run` prints the full plan. Neither changes
   anything. `supertag deploy status` asks the target what runs now: deployed or not, endpoint,
-  health, release, secret names, and whether the CA file matches.
+  health, release, secret names, and `tls_mode`.
 - **CI.** The same command with `--non-interactive`, `MODAL_TOKEN_ID`, and `MODAL_TOKEN_SECRET`,
   after a first deploy from a laptop; `--dry-run` on pull requests. `SUPERTAG_OPERATOR_TOKEN` is
   optional there.
-- **Don't** put a secret in `supertag-deploy.yaml` or its `env` map, and don't delete
-  `supertag-deploy-ca.pem`: clients and Worker Hosts trust the deployment through it
-  (`SUPERTAG_SERVER_CA_FILE`). `--renew-certificate` replaces it for everyone.
+- **Don't** put a secret in `supertag-deploy.yaml` or its `env` map. `tls.mode` is always
+  `platform` on Modal. A deployment moved from an earlier generated certificate: the next deploy
+  deletes the stored certificate; delete `supertag-deploy-ca.pem` and every `control-plane-ca`
+  or `--server-ca-file` naming it, and save the CLI's connection again with
+  `supertag connect URL --name NAME --replace`.
 
 ## Configure, check, deploy, verify
 
@@ -90,9 +91,9 @@ supertag verify deployment https://supertag.example.com \
   Token, reads other values from the environment, and prompts with masked input. It never
   accepts a secret as a flag or prints one. Upload the files through the platform's secret
   controls; do not shell-source them.
-- **TLS.** The Control Plane needs a certificate for its public host name. Platform host names
-  such as `*.workers.dev` need a certificate from your own CA; clients then set
-  `SUPERTAG_SERVER_CA_FILE`. See [TLS files](../../deploy/native/README.md#tls-files).
+- **TLS.** Under Compose the Control Plane needs a certificate for its public host name; one
+  from your own CA means clients set `SUPERTAG_SERVER_CA_FILE`. See
+  [TLS files](../../deploy/native/README.md#tls-files). Cloudflare and Modal need none.
 - **Data endpoint.** To carry Task Attempts' events and streamed text through the Gateway, set
   `SUPERTAG_DATA_ENDPOINT` on the Control Plane to the Gateway's `https://` URL, and
   make that URL reachable from every Worker Host. Workers then use only the Gateway for those

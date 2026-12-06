@@ -69,10 +69,10 @@ describe("Cloudflare tunnel Worker", () => {
     }
   });
 
-  it("passes only deployment, TLS PEM, and outbound connector settings into the container", () => {
+  it("passes only deployment and outbound connector settings into the container", () => {
     const environment = containerEnvironment({
       SUPERTAG_DATABASE_URL: "postgresql://user:secret@db.example.com/supertag",
-      SUPERTAG_TLS_CERT_PEM: "-----BEGIN CERTIFICATE-----",
+      SUPERTAG_TLS_CERT_PEM: "the platform ends TLS",
       SUPERTAG_LARK_APP_ID: "cli_app",
       SUPERTAG_NOTIFY_SECRET_OPS: "hook-secret",
       SUPERTAG_LARK_: "no name",
@@ -92,7 +92,6 @@ describe("Cloudflare tunnel Worker", () => {
     });
     expect(environment).toEqual({
       SUPERTAG_DATABASE_URL: "postgresql://user:secret@db.example.com/supertag",
-      SUPERTAG_TLS_CERT_PEM: "-----BEGIN CERTIFICATE-----",
       SUPERTAG_LARK_APP_ID: "cli_app",
       SUPERTAG_SLACK_APP_TOKEN: "xapp-socket-mode",
       SUPERTAG_NOTIFY_SECRET_OPS: "hook-secret",
@@ -101,7 +100,7 @@ describe("Cloudflare tunnel Worker", () => {
       SUPERTAG_GATEWAY_CREDENTIALS_2: "c2VjcmV0cw",
       SUPERTAG_CONTROL_PLANE_CREDENTIALS: "d29ya3NwYWNl",
     });
-    expect(CONTAINER_KEYS).not.toContain("SUPERTAG_TLS_CERT_FILE");
+    expect(CONTAINER_KEYS.filter((key) => key.includes("TLS"))).toEqual([]);
   });
 
   it("runs the Control Plane alone unless SUPERTAG_GATEWAY is on, then the Gateway's flags", () => {

@@ -12,7 +12,6 @@ It is a different file from [`supertag.yaml`](supertag-yaml.md), which lists the
 | File | Written by | Holds |
 | --- | --- | --- |
 | `supertag-deploy.yaml` | `supertag deploy init TARGET`, then you | The settings below. No secret |
-| `supertag-deploy-ca.pem` | `supertag deploy` | The public certificate of the authority that issued the Control Plane's certificate. Clients and Worker Hosts, the machines that run the work, trust it through `SUPERTAG_SERVER_CA_FILE` |
 
 `supertag deploy` reads the file from the current directory; `--config FILE` names another.
 Relative paths in the file resolve against the file's directory. An unknown key is an error.
@@ -23,9 +22,9 @@ Relative paths in the file resolve against the file's directory. An unknown key 
 | --- | --- |
 | `supertag deploy init TARGET` | Writes a starting file |
 | `supertag deploy check` | Checks that this machine can deploy: the target's tooling and sign-in, the configuration, and each secret. Changes nothing |
-| `supertag deploy --dry-run` | Prints what a deploy would do: the image by digest, the endpoint, each secret and the certificate it would create or keep, and what rolls out. Changes nothing |
+| `supertag deploy --dry-run` | Prints what a deploy would do: the image by digest, the endpoint, each secret it would create or keep, what happens to the certificate, and what rolls out. Changes nothing |
 | `supertag deploy` | Runs the check, prints the plan, creates what is missing, rolls out, waits for health, and verifies |
-| `supertag deploy status` | Asks the target and the running Control Plane what is deployed, and compares the CA file with it |
+| `supertag deploy status` | Asks the target and the running Control Plane what is deployed, and reports its `tls_mode` |
 | `supertag deploy secret set`, `list`, `unset`, `push` | Manage the deployment's secrets in the target's secret store |
 
 ## Example
@@ -58,7 +57,7 @@ These mean the same wherever the deployment runs.
 | `gateway.flags` | None | The Gateway's connector flags, one argument per item. With none, the Gateway serves only clients, at the deployment's URL plus `/gateway`. The deployment sets `--listen`, `--websocket-listen`, and `--control-plane` itself and refuses them here |
 | `gateway.enabled` | `true` | `false` turns the Gateway off and keeps its flags in the file |
 | `env` | None | Settings the services read from their environment that are not secret, such as a connector's account IDs, `SUPERTAG_OPERATOR_PRINCIPAL`, or `VAULT_ADDR` |
-| `tls` | `mode: generated` | Where the Control Plane's certificate comes from; see [TLS](#tls) |
+| `tls` | `mode: platform` on a hosted target | Where the public TLS ends; see [TLS](#tls) |
 
 Set `version` or `image`, not both. A release's image reference is the release asset
 `supertag-hosted-image.txt`; deploy checks it against the release's `SHA256SUMS` and accepts only
@@ -66,24 +65,29 @@ the official repository, by digest.
 
 `env` refuses a key that looks like a secret, because the file is not private. Store a secret
 with `supertag deploy secret set NAME` instead. It also refuses the keys other settings own:
-`SUPERTAG_CREDENTIAL_VAULT`, `SUPERTAG_STATE_DIR`, and the TLS file variables.
+`SUPERTAG_CREDENTIAL_VAULT`, `SUPERTAG_STATE_DIR`, `SUPERTAG_TLS_MODE`, and the TLS file
+variables.
 
 ### TLS
 
-The Control Plane always serves its own TLS, end to end, also behind a platform edge that has a
-certificate of its own.
+On a hosted target, such as Modal, the platform's edge ends TLS with its own public certificate.
+The services run with `SUPERTAG_TLS_MODE=platform` and hold no certificate. Clients and Worker
+Hosts, the machines that run the work, use the deployment's `https://` URL and need no CA file.
 
 | Key | Meaning |
 | --- | --- |
-| `tls.mode: generated` | Deploy issues a certificate authority and one certificate for the endpoint, stores the certificate and key with the deployment's secrets, and writes the authority's public certificate to `tls.ca-file`. The authority's private key is discarded |
-| `tls.mode: provided` | You issue the certificate. Deploy reads `tls.cert-file` and `tls.key-file` and stores them the first time, and again with `--renew-certificate` |
-| `tls.ca-file` | The authority clients trust. Default with `generated`: `supertag-deploy-ca.pem` beside the configuration. With `provided`: the authority that issued your certificate, or leave it out for a publicly trusted one |
-| `tls.cert-file`, `tls.key-file` | With `provided`: the PEM certificate chain and its private key. Keep the key out of the repository; deploy needs the two files only when it stores them |
+| `tls.mode: platform` | The only mode on a hosted target, and its default. Set no other `tls` key |
+| `tls.mode: generated` | Deploy issues a certificate authority and one certificate for the endpoint, and writes the authority's public certificate to `tls.ca-file`. Self-hosted targets only; a hosted target refuses it |
+| `tls.mode: provided` | You issue the certificate, in `tls.cert-file` and `tls.key-file`. Self-hosted targets only; a hosted target refuses it |
 
-A generated certificate names the endpoint's host, and the address where the Gateway reaches the
-Control Plane inside the deployment. It is valid for five years.
-`supertag deploy --renew-certificate` issues a new authority and certificate; every client and
-Worker Host then needs the new CA file.
+Every target `supertag deploy` has today is hosted, so `tls.mode` is always `platform`.
+
+A deployment that an earlier release ran with a generated certificate moves on its next
+`supertag deploy`. Deploy deletes the stored certificate and key, and names the old
+`supertag-deploy-ca.pem` if it is still beside the configuration. Remove that file, and the
+`control-plane-ca` or `--server-ca-file` that names it on each Worker Host and client. Run
+`supertag connect URL --name NAME --replace` to save the Control Plane again without it.
+`--renew-certificate` is refused in `platform` mode: the platform renews its own certificate.
 
 ## Settings for the Modal target
 
@@ -109,7 +113,6 @@ are missing and never replaces one:
 | The admin Operator Token, which signs in the deployment's first operator | Generated by the first deploy. The machine that ran it keeps a copy in a private file outside the repository |
 | The Gateway's credential | Generated by the first deploy |
 | `SUPERTAG_DATABASE_URL` | You: in the environment or at the prompt of the first deploy, or with `supertag deploy secret set SUPERTAG_DATABASE_URL` |
-| The Control Plane's certificate and key | The first deploy, and `--renew-certificate` |
 | Collaboration surface, Workspace, and Volume credentials, with `credential-vault: env` | `supertag deploy secret push` |
 | Any other secret variable, such as `VAULT_TOKEN` | `supertag deploy secret set NAME` |
 
