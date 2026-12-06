@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.31] - 2026-12-06
+
 ### Added
 
 - Attach a Workspace to an existing Tag, change it, or detach it from the Workspace field in the desktop app's Tag details; `supertag tag put --workspace-id` is now `--workspace` and also takes a folder and adds its repository as a local Workspace first; and `supertag delete workspace` now names the Tags to detach when it refuses a Workspace in use.
@@ -2343,7 +2345,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.30...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.31...HEAD
+[0.3.31]: https://github.com/atemaguer/supertag/compare/v0.3.30...v0.3.31
 [0.3.30]: https://github.com/atemaguer/supertag/compare/v0.3.29...v0.3.30
 [0.3.29]: https://github.com/atemaguer/supertag/compare/v0.3.28...v0.3.29
 [0.3.28]: https://github.com/atemaguer/supertag/compare/v0.3.27...v0.3.28
