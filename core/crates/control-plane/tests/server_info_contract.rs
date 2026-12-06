@@ -13,7 +13,7 @@ async fn exercise(url: &str, database: &str) {
     );
     assert_eq!(
         info.protocol,
-        supertag_protocol::negotiation::Version::current().to_string()
+        supertag_protocol::negotiation::PROTOCOL.to_string()
     );
     assert!(info.schema_version >= 135, "{}", info.schema_version);
     assert_eq!(info.database, database);

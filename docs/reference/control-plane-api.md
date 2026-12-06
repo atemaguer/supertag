@@ -41,14 +41,33 @@ authenticates with its own credential.
 ### Negotiate a protocol version
 
 Every connection starts with `ProtocolNegotiation.Negotiate`, which carries no credential. A
-protocol version is `MAJOR.MINOR`. Send your role, `SERVICE_ROLE_CLIENT` for an application, the
-protocol majors you speak in `protocol_versions`, and your minor of the newest one in
-`protocol_minor`. The answer names the selected major in `protocol_version` and the Control
-Plane's own minor in `protocol_minor`. Use the lower of the two minors. A peer that omits
-`protocol_minor` speaks minor 0. Then send the selected major in the `x-supertag-protocol`
-metadata header on every other call. A call without it, or with a major the Control Plane does
-not speak, fails with `FAILED_PRECONDITION`. Only negotiation and the standard gRPC health
-service are exempt.
+protocol version is `MAJOR.MINOR.PATCH`, such as `0.1.0`. Compatibility follows the protocol
+version, never the release; see [API stability](api-stability.md#cli-and-control-plane-versions)
+for which versions connect.
+
+Send your role, `SERVICE_ROLE_CLIENT` for an application, and your version in `protocol`. Also
+send the legacy fields that releases before protocol versions read: the legacy major in
+`protocol_versions` and the legacy minor in `protocol_minor`. The answer carries:
+
+| Field | Meaning |
+| --- | --- |
+| `protocol` | The Control Plane's own version. Use the lower of the two. Empty for a release before protocol versions. |
+| `protocol_version` | The selected legacy major. |
+| `protocol_minor` | The Control Plane's legacy minor. A peer that omits it speaks legacy minor 0. |
+| `status` | What the Control Plane says about your version: current, or deprecated. An older release omits it, which reads as current. |
+| `sunset_at_ms` | When a deprecated version stops working, in milliseconds since the Unix epoch. |
+| `minimum_version` | The lowest version the Control Plane accepts from your role. Empty when it sets none. |
+| `upgrade_to` | The release to install, in free text. May be empty. |
+
+A version in another unit, or below `minimum_version`, is refused with `FAILED_PRECONDITION`
+before any other call. Then send the selected legacy major in the `x-supertag-protocol` metadata
+header on every other call. A call without it, or with a major the Control Plane does not speak,
+fails with `FAILED_PRECONDITION`. Only negotiation and the standard gRPC health service are
+exempt.
+
+A Control Plane answers with role `SERVICE_ROLE_CONTROL_PLANE`. An application that needs a
+Gateway and gets this role reached the Control Plane's address. Clients connect to the
+deployment's Gateway, typically the same URL plus `/gateway`.
 
 SuperTag 0.3.0 speaks protocol 2, 0.3.1 speaks protocol 5, 0.3.2 speaks protocol 6, and 0.3.3
 through 0.3.16 speak protocol 7. SuperTag 0.3.17 speaks protocol 8.0, and 0.3.18 speaks
@@ -166,8 +185,8 @@ Generated bindings for TypeScript and Python are checked in;
 exposes messages and gRPC stubs.
 
 ```text
-1. Negotiate(role: SERVICE_ROLE_CLIENT, protocol_versions: [8], protocol_minor: 1)
-     → protocol_version: 8, protocol_minor: <the Control Plane's minor>
+1. Negotiate(role: SERVICE_ROLE_CLIENT, protocol: "0.1.0", protocol_versions: [8], protocol_minor: 8)
+     → protocol: <the Control Plane's version>, protocol_version: 8, status: PROTOCOL_STATUS_CURRENT
 2. Operator.SubmitTask(tag_id: "lead", session_id: "triage", operation_id: "...", prompt: "...")
      metadata: authorization: Bearer stop_..., x-supertag-protocol: 8
 3. OperatorEvents.Watch(...)  → change notices until the Task finishes

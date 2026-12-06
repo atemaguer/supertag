@@ -11,6 +11,8 @@ within the pre-1.0 compatibility policy described in
 
 ### Changed
 
+- The protocol version is now `MAJOR.MINOR.PATCH`, starting at `0.1.0`, and compatibility follows it, never the release. Releases through 0.3.32 still connect. Negotiation now says whether a peer's version is current, deprecated (with a sunset date and the release to install), or unsupported; the CLI warns on a deprecation, and the SDKs return it from `negotiation()`. Reaching a Control Plane's address where a Gateway is expected now says so and names the Gateway's usual address, the same URL plus `/gateway`, which the CLI and the TypeScript client try by themselves for an `https://` root address.
+
 - `supertag init` works outside a Git repository: it sets up the local Control Plane, Gateway, and Worker Host with no Workspace or lead Tag, and inside a repository it offers that repository's Workspace and a lead Tag, defaulting to yes. On a machine already set up, it no longer asks to keep or replace `supertag.yaml`: it adds only what is missing, such as a local Worker Host beside hosts of a shared Control Plane, this repository's Workspace, and a lead Tag, prints what it added, and leaves every other service as it is.
 
 ## [0.3.32] - 2026-12-06

@@ -322,7 +322,7 @@ export function SettingsDialog({
     saved.find((entry) => entry.origin === connection?.origin)?.name ??
     (connection ? "Preview workspace" : undefined);
   const releaseText = connection?.release
-    ? `${connection.release.build}${connection.release.protocol > 0 ? ` · Protocol ${connection.release.protocol}.${connection.release.protocolMinor}` : ""}`
+    ? `${connection.release.build}${connection.release.protocol === "" ? "" : ` · Protocol ${connection.release.protocol}`}`
     : undefined;
   const link = (text: string, href: string) => (
     <Button variant="outline" className="secondary" onClick={() => openExternal(href)}>

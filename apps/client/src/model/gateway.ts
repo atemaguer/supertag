@@ -417,10 +417,11 @@ export interface GatewayList {
 export interface GatewayRelease {
   /** Such as `0.3.4`; `unknown` when the Gateway named none. */
   build: string;
-  /** The agreed major; 0 before negotiating. */
-  protocol: number;
-  /** The agreed minor: the lower of the app's and the Gateway's. */
-  protocolMinor: number;
+  /**
+   * The protocol version both sides use, such as `0.1.0`: the lower of the app's and the
+   * Gateway's. `legacy 8.1` for a Gateway before protocol versions; empty before negotiating.
+   */
+  protocol: string;
 }
 
 export interface GatewayActivation {

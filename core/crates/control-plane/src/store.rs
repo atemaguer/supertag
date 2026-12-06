@@ -649,7 +649,7 @@ impl Store {
             busy: busy > 0,
             next_wake_at_ms,
             release: supertag_protocol::negotiation::build_version().into(),
-            protocol: supertag_protocol::negotiation::Version::current().to_string(),
+            protocol: supertag_protocol::negotiation::PROTOCOL.to_string(),
             schema_version: u32::try_from(version).unwrap_or(0),
             database: database.into(),
             capabilities: CAPABILITIES.iter().map(|name| (*name).into()).collect(),

@@ -20,7 +20,9 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, ValueEnum};
 use serde::{Deserialize, Serialize};
 use supertag_protocol::{
-    negotiation::{NegotiationError, PROTOCOL_MINOR, PROTOCOL_VERSIONS},
+    negotiation::{
+        LEGACY_PROTOCOL_MAJOR, LEGACY_PROTOCOL_MINOR, NegotiationError, PROTOCOL, Spoken, Version,
+    },
     v2::{GetHostRequest, SetHostDrainingRequest, operator_client::OperatorClient},
 };
 
@@ -91,14 +93,18 @@ pub struct SupervisorStatus {
     pub started_at_ms: u64,
     pub endpoint: Option<String>,
     pub services: Vec<ServiceStatus>,
-    /// The protocol versions the supervisor's build speaks. Releases through 0.3.0 did not
+    /// The legacy protocol majors the supervisor's build speaks. Releases through 0.3.0 did not
     /// record them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub protocols: Vec<u32>,
-    /// The supervisor's minor of its newest protocol major. Releases through 0.3.17 did not
-    /// record it.
+    /// The supervisor's legacy minor of its newest legacy major. Releases through 0.3.17 did
+    /// not record it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol_minor: Option<u32>,
+    /// The supervisor's protocol version, such as `0.1.0`. Releases before protocol versions
+    /// did not record it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
     /// The executable the supervisor runs. Releases through 0.3.0 did not record it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executable: Option<Executable>,
@@ -140,36 +146,34 @@ pub fn remember_build() {
 /// Whether a supervisor runs this CLI's build: its version, protocols and executable.
 pub fn same_build(status: &SupervisorStatus) -> bool {
     status.version == env!("CARGO_PKG_VERSION")
-        && status.protocols == PROTOCOL_VERSIONS
+        && status.protocols == [LEGACY_PROTOCOL_MAJOR]
+        && status.protocol.as_deref().and_then(Version::parse) == Some(PROTOCOL)
         && this_executable().is_none_or(|this| status.executable.as_ref() == Some(this))
 }
 
-/// `protocol 3`, or `protocols 2, 3`. A known `minor` belongs to the newest major:
-/// `protocol 8.1`.
-fn spoken(protocols: &[u32], minor: Option<u32>) -> String {
-    let mut items: Vec<String> = protocols.iter().map(u32::to_string).collect();
-    if let (Some(newest), Some(minor)) = (items.last_mut(), minor) {
-        *newest = format!("{newest}.{minor}");
-    }
-    match items.as_slice() {
-        [one] => format!("protocol {one}"),
-        _ => format!("protocols {}", items.join(", ")),
+/// What a supervisor's build speaks.
+fn spoken(status: &SupervisorStatus) -> Spoken {
+    Spoken {
+        protocol: status.protocol.as_deref().and_then(Version::parse),
+        legacy: status.protocols.clone(),
+        legacy_minor: status.protocol_minor,
     }
 }
 
-/// `0.3.0 (protocol 2)`, `0.3.18 (protocol 8.1)`, or `0.3.0` when the protocols are unknown.
-fn release(version: &str, protocols: &[u32], minor: Option<u32>) -> String {
+/// `0.3.32 (protocol 0.1.0)`, `0.3.18 (legacy protocol 8.1)`, or `0.3.0` when the protocols are
+/// unknown.
+fn release(version: &str, spoken: &Spoken) -> String {
     let version = crate::terminal::text(version);
-    if protocols.is_empty() {
+    if spoken.protocol.is_none() && spoken.legacy.is_empty() {
         version
     } else {
-        format!("{version} ({})", spoken(protocols, minor))
+        format!("{version} ({spoken})")
     }
 }
 
-/// A supervisor's release and protocol, such as `0.3.18 (protocol 8.1)`.
+/// A supervisor's release and protocol, such as `0.3.32 (protocol 0.1.0)`.
 pub fn supervisor_release(status: &SupervisorStatus) -> String {
-    release(&status.version, &status.protocols, status.protocol_minor)
+    release(&status.version, &spoken(status))
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -232,8 +236,9 @@ pub fn record(
         started_at_ms: started_at_ms(),
         endpoint: endpoint.map(str::to_owned),
         services,
-        protocols: PROTOCOL_VERSIONS.to_vec(),
-        protocol_minor: Some(PROTOCOL_MINOR),
+        protocols: vec![LEGACY_PROTOCOL_MAJOR],
+        protocol_minor: Some(LEGACY_PROTOCOL_MINOR),
+        protocol: Some(PROTOCOL.to_string()),
         executable: this_executable().cloned(),
     };
     write_private(directory, STATUS, &serde_json::to_vec_pretty(&status)?)
@@ -436,7 +441,7 @@ pub async fn up(options: Background) -> Result<()> {
             // speaks, and start this one under the same settings.
             outln!(
                 "SuperTag {} runs in {}, a different build than this CLI, so it restarts with this one.",
-                release(&status.version, &status.protocols, status.protocol_minor),
+                supervisor_release(&status),
                 options.state.display()
             );
             // As `supertag update --wait` does: the restart waits for running Task Attempts
@@ -455,12 +460,11 @@ pub async fn up(options: Background) -> Result<()> {
             if let Some(undrained) = &undrained {
                 outln!("{}", undrained.notice(&status));
             }
-            // A refusal names the peer's majors only.
-            let (protocols, minor) = undrained.and_then(|undrained| undrained.peer).map_or(
-                (status.protocols.clone(), status.protocol_minor),
-                |(_, protocols)| (protocols, None),
-            );
-            upgraded = Some(release(&status.version, &protocols, minor));
+            // A refusal names the peer's legacy majors and protocol version only.
+            let spoken = undrained
+                .and_then(|undrained| undrained.peer)
+                .map_or_else(|| spoken(&status), |(_, spoken)| spoken);
+            upgraded = Some(release(&status.version, &spoken));
         }
         Supervisor::Running(status) => {
             let unit_current = match (&unit, &manager) {
@@ -587,11 +591,7 @@ pub async fn up(options: Background) -> Result<()> {
         _ => "in the background",
     };
     if let Some(previous) = upgraded {
-        let this = release(
-            env!("CARGO_PKG_VERSION"),
-            PROTOCOL_VERSIONS,
-            Some(PROTOCOL_MINOR),
-        );
+        let this = release(env!("CARGO_PKG_VERSION"), &Spoken::current());
         if previous == this {
             let path = this_executable().map_or_else(String::new, |executable| {
                 format!(" at {}", crate::terminal::text(&executable.path))
@@ -1074,8 +1074,8 @@ fn port_taken_hint(log: &str) -> String {
 
 /// Why `stop` stopped a supervisor without draining its hosts through its Control Plane.
 struct Undrained {
-    /// The Control Plane's release and protocols, when it refused this CLI's protocol.
-    peer: Option<(String, Vec<u32>)>,
+    /// The Control Plane's release and what it speaks, when it refused this CLI's protocol.
+    peer: Option<(String, Spoken)>,
     error: anyhow::Error,
 }
 
@@ -1084,8 +1084,8 @@ impl Undrained {
         let peer = match error.downcast_ref::<NegotiationError>() {
             Some(NegotiationError::Mismatch(mismatch)) => mismatch
                 .peer_build()
-                .zip(mismatch.peer_versions())
-                .map(|(build, versions)| (build.to_owned(), versions.to_vec())),
+                .zip(mismatch.peer_spoken())
+                .map(|(build, spoken)| (build.to_owned(), spoken.clone())),
             _ => None,
         };
         Self { peer, error }
@@ -1094,25 +1094,22 @@ impl Undrained {
     /// What `down` or `up` says after stopping the services this way.
     fn notice(&self, status: &SupervisorStatus) -> String {
         let why = match (&self.peer, self.error.downcast_ref::<NegotiationError>()) {
-            (Some((build, protocols)), _) => {
+            (Some((build, spoken)), _) => {
                 return format!(
                     "Stopped SuperTag {} services ({}) without draining through the Control Plane, because this CLI speaks {}. Their Worklets stopped gracefully; Task Attempts they were running follow the recovery rules.",
                     crate::terminal::text(build),
-                    spoken(protocols, None),
-                    spoken(PROTOCOL_VERSIONS, Some(PROTOCOL_MINOR))
+                    spoken,
+                    Spoken::current()
                 );
             }
             (None, Some(NegotiationError::Mismatch(_))) => {
-                format!(
-                    "this CLI speaks {}",
-                    spoken(PROTOCOL_VERSIONS, Some(PROTOCOL_MINOR))
-                )
+                format!("this CLI speaks {}", Spoken::current())
             }
             _ => "this CLI could not reach it".to_owned(),
         };
         format!(
             "Stopped SuperTag {} services without draining through the Control Plane, because {why}: {}. Their Worklets stopped gracefully; Task Attempts they were running follow the recovery rules.",
-            release(&status.version, &status.protocols, status.protocol_minor),
+            supervisor_release(status),
             crate::terminal::text(&format!("{:#}", self.error)).trim_end_matches('.')
         )
     }

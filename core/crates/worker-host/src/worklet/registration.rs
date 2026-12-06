@@ -45,7 +45,7 @@ pub(crate) async fn register(
     incarnation_id: &str,
     token: &str,
     shutdown: &CancellationToken,
-) -> Result<Option<(HostRecord, supertag_protocol::negotiation::Version)>> {
+) -> Result<Option<(HostRecord, supertag_protocol::negotiation::LegacyVersion)>> {
     let mut logged_failures = HashSet::new();
     loop {
         if shutdown.is_cancelled() {
@@ -59,7 +59,12 @@ pub(crate) async fn register(
         )
         .await
         {
-            Ok(negotiated) => negotiated.version(),
+            Ok(negotiated) => {
+                if let Some(warning) = negotiated.clone().at(control_plane.url()).deprecation() {
+                    supertag_protocol::terminal_text::warn(&format!("Warning: {warning}"));
+                }
+                negotiated.legacy()
+            }
             Err(NegotiationError::Unavailable(status)) => {
                 log_failure(
                     &mut logged_failures,

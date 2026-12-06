@@ -18,7 +18,7 @@ export {
   ConnectError,
   createGatewayClient,
   type GatewayClient,
-  PROTOCOL_VERSIONS,
+  LEGACY_PROTOCOL_VERSIONS,
   ProtocolMismatchError,
 } from "./sdk";
 export * from "./session";

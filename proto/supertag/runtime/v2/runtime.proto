@@ -1991,7 +1991,7 @@ message GetServerInfoRequest {}
 message ServerInfo {
   // The SuperTag release, such as `0.3.22`.
   string release = 1;
-  // The protocol version it speaks, `MAJOR.MINOR`.
+  // The protocol version it speaks, `MAJOR.MINOR.PATCH`, such as `0.1.0`.
   string protocol = 2;
   // The database schema version its store runs.
   uint32 schema_version = 3;
