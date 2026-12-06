@@ -13,7 +13,7 @@ edit by hand: change the command's help, then rerun that test with
 Usage: supertag [OPTIONS] [COMMAND]
 
 Commands:
-  init              Set up SuperTag on this machine for the git repository in the current directory
+  init              Set up SuperTag on this machine, or add what an existing setup is missing; in a git repository, also add it as a Workspace with a lead Tag
   up                Start local services or configured Worker Hosts in the background and return when ready
   tui               Open the terminal UI; plain supertag opens it too
   message           Send a message to your conversation with a Tag and print its reply
@@ -85,7 +85,7 @@ Options:
 ## `supertag init`
 
 ```text
-Set up SuperTag on this machine for the git repository in the current directory
+Set up SuperTag on this machine, or add what an existing setup is missing; in a git repository, also add it as a Workspace with a lead Tag
 
 Usage: supertag init [OPTIONS]
 
@@ -95,7 +95,7 @@ Options:
       --state-directory <STATE_DIRECTORY>
           Local state directory (default: ~/.supertag or SUPERTAG_STATE_DIR)
       --directory <PATH>
-          The git repository to set up, instead of the current directory
+          The git repository to add as a Workspace, instead of the current directory
       --harness <HARNESS>
           The harness the lead Tag runs on, instead of the first signed-in one. Applies to a new setup only: another repository's Tag uses the lead's harness. With --check, check only this harness [possible values: codex, claude-code, opencode]
       --model <PROVIDER/MODEL>

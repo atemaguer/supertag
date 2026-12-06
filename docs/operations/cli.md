@@ -42,8 +42,9 @@ supertag init
 ```
 
 `init` finds the harnesses on your `PATH`, checks each one's sign-in with the credentials a
-Worker Host will have, and asks for a Control Plane port, a harness, a Workspace name, and the
-Tag's name; for OpenCode it also asks for a model (see
+Worker Host will have, and asks for a Control Plane port and a harness. In a repository it then
+offers, defaulting to yes, to add the repository as a Workspace with a lead Tag that works in it,
+and asks for their names; for OpenCode it also asks for a model (see
 [Run SuperTag on open-weight models](../guides/open-models.md#start-with-supertag-init)). Claude Code runs through Node.js
 22.13.0 or later; without it on `PATH`, `init` says so and doesn't offer Claude Code. It writes
 `~/.supertag/supertag.yaml` with two services and starts them in the background:
@@ -170,14 +171,30 @@ A service with `restart: unless-stopped` makes `supertag up` install a per-user 
 `supertag down --remove-services` also uninstalls the unit.
 
 
+### Start outside a repository
+
+Outside a Git repository, `supertag init` sets up this machine the same way, with no Workspace and
+no lead Tag: the `control-plane` service with its Permission Set, Context Set, and Role, and the
+`host` service. Create a Tag with `supertag tag put`, or run `supertag init` in a repository later
+to add it with a lead Tag. A folder named with `--directory` must be a repository.
+
 ### Add another repository
 
 Run `supertag init` in another repository to add it. On a machine that is already set up, `init`
-offers, defaulting to yes, to add the repository as a Workspace of the local host and to create a
-Tag named after it, on the lead's harness and Roles, that works in it. It then restarts the
-services. Talk to that Tag to work in that repository. If you have edited `supertag.yaml` by hand
-(comments, variables, or several local hosts), `init` leaves the file alone and prints the steps
-instead.
+adds only what is missing, prints what it added, and leaves every other service as it is:
+
+- With no `control-plane` service or no local `host` service, such as a file whose only host
+  joins a shared Control Plane, it asks the setup questions and adds the missing service. A host
+  named like the existing one gets a `-2` suffix.
+- In a repository no local host maps yet, it offers, defaulting to yes, to add the repository as a
+  Workspace of the local host, with a Tag that works in it, bound as `supertag tag put
+  --workspace` binds one: beside a lead Tag, a Tag named after the repository on the lead's
+  harness and Roles; without one, the lead Tag `lead`, on the host's first harness.
+
+It then restarts the services. Talk to that Tag to work in that repository. If you have edited
+`supertag.yaml` by hand (comments, variables, or several local hosts), `init` leaves the file
+alone and prints the steps instead. To replace the file rather than add to it, see the end of
+[Try another harness](#try-another-harness).
 
 To add a repository as a Workspace without creating a Tag for it, run `supertag workspace add`
 with its folder:
@@ -279,7 +296,7 @@ name, or a URL with the Operator Token in `SUPERTAG_OPERATOR_TOKEN`), else to th
 `--gateway`, when SuperTag is set up on this machine but its services are stopped, it starts them
 with `supertag up` first, as the desktop app does; when they run an older release, it offers to
 restart them with this one (`supertag down`, then `supertag up`), which interrupts their running
-Tasks; and when SuperTag is not set up, it says to run `supertag init` in a repository. The CLI
+Tasks; and when SuperTag is not set up, it says to run `supertag init`. The CLI
 passes it no credential. Outside a terminal, plain `supertag` prints the help instead; when the
 terminal UI isn't installed, the help ends with a line that says so.
 
