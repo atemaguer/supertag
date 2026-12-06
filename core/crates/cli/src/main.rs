@@ -158,7 +158,8 @@ enum SetupCommand {
 #[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 enum Command {
-    /// Set up SuperTag on this machine for the git repository in the current directory.
+    /// Set up SuperTag on this machine, or add what an existing setup is missing; in a git
+    /// repository, also add it as a Workspace with a lead Tag.
     Init(init::InitArgs),
     /// Start local services or configured Worker Hosts in the background and return when ready.
     ///

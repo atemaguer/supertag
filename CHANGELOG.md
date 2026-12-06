@@ -9,6 +9,16 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Changed
+
+- `supertag init` works outside a Git repository: it sets up the local Control Plane, Gateway, and Worker Host with no Workspace or lead Tag, and inside a repository it offers that repository's Workspace and a lead Tag, defaulting to yes. On a machine already set up, it no longer asks to keep or replace `supertag.yaml`: it adds only what is missing, such as a local Worker Host beside hosts of a shared Control Plane, this repository's Workspace, and a lead Tag, prints what it added, and leaves every other service as it is.
+
+## [0.3.32] - 2026-12-06
+
+### Added
+
+- The TypeScript Gateway client (`supertag-ai/gateway-client`) has `users`, so an operator's app can invite, list, and remove Users as `supertag user` does.
+
 ## [0.3.31] - 2026-12-06
 
 ### Added
@@ -2346,7 +2356,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.31...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.32...HEAD
+[0.3.32]: https://github.com/atemaguer/supertag/compare/v0.3.31...v0.3.32
 [0.3.31]: https://github.com/atemaguer/supertag/compare/v0.3.30...v0.3.31
 [0.3.30]: https://github.com/atemaguer/supertag/compare/v0.3.29...v0.3.30
 [0.3.29]: https://github.com/atemaguer/supertag/compare/v0.3.28...v0.3.29

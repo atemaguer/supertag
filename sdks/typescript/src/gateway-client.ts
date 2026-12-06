@@ -14,7 +14,10 @@ import {
   ProtocolNegotiation,
   ServiceRole,
 } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/negotiation_pb.js";
-import { Enrollments } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/placement_pb.js";
+import {
+  Enrollments,
+  Users,
+} from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/placement_pb.js";
 import {
   PolicyCatalog,
   SurfacePolicyCatalog,
@@ -620,6 +623,7 @@ export function createGatewayClient(options: GatewayClientOptions) {
     artifacts: createClient(ArtifactCatalog, transport),
     volumes: createClient(ArtifactVolumes, transport),
     enrollments: createClient(Enrollments, transport),
+    users: createClient(Users, transport),
     memories: createClient(Memories, transport),
     networkLogs: createClient(NetworkLogs, transport),
     schedules: createClient(Schedules, transport),

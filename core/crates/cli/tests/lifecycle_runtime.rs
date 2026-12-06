@@ -733,15 +733,23 @@ fn init_checks_for_a_harness_first_then_writes_configuration_and_starts_services
     )?;
     let output = init(&[])?;
     assert!(String::from_utf8_lossy(&output.stderr).contains("needs a terminal"));
+    // Outside git, or in a repository without commits, init goes on without a Workspace; with
+    // no harness signed in, it still writes nothing.
     let output = init(&["--yes"])?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        String::from_utf8_lossy(&output.stderr).contains("git repository"),
+        !output.status.success()
+            && stdout.contains("not a git repository, so supertag init sets up no Workspace")
+            && String::from_utf8_lossy(&output.stderr)
+                .contains("No harness on this machine is signed in"),
         "{output:?}"
     );
+    assert!(!machine.state.join("supertag.yaml").exists());
     git(&["init", "-q", "-b", "main"])?;
     let output = init(&["--yes"])?;
     assert!(
-        String::from_utf8_lossy(&output.stderr).contains("no commits"),
+        String::from_utf8_lossy(&output.stdout)
+            .contains("no commits yet, so supertag init sets up no Workspace"),
         "{output:?}"
     );
     fs::write(repository.join("README.md"), "fixture\n")?;

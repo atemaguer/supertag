@@ -30,7 +30,10 @@ repositories.
 
 ### On your own
 
-`supertag init` writes a file like this for the repository you run it in. It provisions a
+`supertag init` writes a file like this for the repository you run it in; outside a Git
+repository, it writes the same file without the host's `workspaces` and the lead Tag, and on a
+machine that already has a file, it adds only what is missing (see
+[Add another repository](../operations/cli.md#add-another-repository)). It provisions a
 `local-tools` Permission Set, a `skills` Context Set that loads every
 [Skill](context-resolution.md#skills) the host has, a `lead` Role with both, and the Control
 Plane's lead Tag, which follows the current branch. It grants `commands:execute` only when the host may run the lead's commands: always
