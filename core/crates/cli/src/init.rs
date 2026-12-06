@@ -1167,6 +1167,61 @@ async fn add_services(
     Ok(())
 }
 
+/// Whether `state` is the default state directory, `~/.supertag` under `home`.
+pub(crate) fn default_state_directory(state: &Path, home: Option<std::ffi::OsString>) -> bool {
+    home.is_some_and(|home| state == Path::new(&home).join(".supertag"))
+}
+
+/// `supertag up` on the default state directory, which always runs a local Control Plane and
+/// Gateway: when supertag.yaml at `path` has no local Control Plane, adds the one `supertag init`
+/// writes, on the first free port from 3434. A file with comments or variables is refused, with
+/// the entry to add.
+pub(crate) fn add_default_plane(path: &Path) -> Result<()> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).context("read local services file"),
+    };
+    let mut file = yaml_document(&text)?;
+    if has_plane(&file) {
+        return Ok(());
+    }
+    let port = port(None)?;
+    if !rewritable(&text) {
+        bail!(
+            "{} has no local Control Plane, which ~/.supertag always runs, and it has comments or variables that rewriting it would lose. Add this entry under services, then run supertag up:\n\n  control-plane:\n    type: control-plane\n    ports: [\"127.0.0.1:{port}\"]",
+            path.display()
+        );
+    }
+    let harness = installed_harnesses()
+        .first()
+        .copied()
+        .unwrap_or(Found::ClaudeCode);
+    let fresh = document(
+        &Answers {
+            port,
+            harness,
+            also: Vec::new(),
+            model: None,
+            opencode_auth_file: None,
+            commands: Commands::Unset,
+            lead: None,
+        },
+        None,
+    );
+    let plane = json!({ "services": {
+        "control-plane": fresh["services"]["control-plane"].clone(),
+    }});
+    merge_services(&mut file, &plane);
+    rewrite(path, &file)
+        .context("adding the local Control Plane would make supertag.yaml invalid")?;
+    outln!(
+        "{} had no local Control Plane, which ~/.supertag always runs, so supertag up added it on 127.0.0.1:{port}; every other service is unchanged.",
+        path.display()
+    );
+    Ok(())
+}
+
 /// Whether supertag.yaml has a local Control Plane.
 fn has_plane(document: &Value) -> bool {
     document["services"].as_object().is_some_and(|services| {
@@ -3132,6 +3187,58 @@ mod tests {
         local_config::load(Some(path.clone()), temp.path())
             .unwrap()
             .unwrap();
+    }
+
+    #[test]
+    fn up_adds_the_local_control_plane_to_a_default_file_with_only_shared_control_plane_hosts() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let state = home.join(".supertag");
+        std::fs::create_dir(&state).unwrap();
+        assert!(default_state_directory(&state, Some(home.clone().into())));
+        assert!(!default_state_directory(
+            &home.join("other"),
+            Some(home.clone().into())
+        ));
+        assert!(!default_state_directory(&state, None));
+        let key = state.join("laptop.key");
+        std::fs::write(&key, "key").unwrap();
+        let remote = json!({
+            "type": "host",
+            "control-plane": "https://supertag.acme.dev",
+            "auth-key": "laptop-key",
+            "harnesses": ["codex"],
+        });
+        let file = json!({
+            "version": 1,
+            "services": { "laptop": remote.clone() },
+            "secrets": { "laptop-key": { "file": key } },
+        });
+        let path = state.join("supertag.yaml");
+        write_yaml(&path, &file);
+        add_default_plane(&path).unwrap();
+        let written = yaml_document(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(written["services"]["laptop"], remote);
+        assert_eq!(written["secrets"], file["secrets"]);
+        assert_eq!(
+            written["services"]["control-plane"]["type"],
+            "control-plane"
+        );
+        let config = local_config::load(None, &state).unwrap().unwrap();
+        assert!(config.plane.is_some());
+        assert_eq!(config.hosts.len(), 1);
+        // A second run changes nothing.
+        let again = std::fs::read_to_string(&path).unwrap();
+        add_default_plane(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), again);
+
+        // A file with comments is refused, with the entry to add, and left alone.
+        let commented = format!("# mine\n{}", local_config::to_yaml(&file));
+        std::fs::write(&path, &commented).unwrap();
+        let refused = add_default_plane(&path).unwrap_err().to_string();
+        assert!(refused.contains("type: control-plane"), "{refused}");
+        assert!(refused.contains("ports: [\"127.0.0.1:"), "{refused}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), commented);
     }
 
     #[test]
