@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- Attach a Workspace to an existing Tag, change it, or detach it from the Workspace field in the desktop app's Tag details; `supertag tag put --workspace-id` also takes a folder and adds its repository as a local Workspace first; and `supertag delete workspace` now names the Tags to detach when it refuses a Workspace in use.
+
 ### Fixed
 
 - A Task Attempt no longer fails at its end with "Claude process cleanup is unconfirmed" because one process listing missed the Worker itself, as macOS `ps` can under heavy load: the inventory scans again up to three times before it reports the Worker unlisted. A long Work Session's whole turn used to be lost this way.

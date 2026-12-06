@@ -404,6 +404,13 @@ export const previewTagAdmin: TagAdmin = {
     tags.push(tag);
     return tag;
   },
+  async setWorkspace(tagId, workspaceId) {
+    const tag = tags.find((entry) => entry.tagId === tagId);
+    if (!tag) throw new Error("That Tag was not found.");
+    tag.workspace = workspaceId ? { id: workspaceId } : undefined;
+    tag.revision += 1;
+    return tag;
+  },
 };
 
 /** Minutes since each added Tag's latest message: today, yesterday, this week, and older. */

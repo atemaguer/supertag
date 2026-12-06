@@ -44,7 +44,7 @@ import { activity, networkLog, schedule } from "./details";
 import { endpoint, gatewayOrigin } from "./endpoint";
 import { checkBearer, rpcError } from "./errors";
 import { parseLocalGateway } from "./local";
-import { branchToFollow, optionsOf, putTagRequest } from "./new-tag";
+import { branchToFollow, optionsOf, putTagRequest, workspaceRequest } from "./new-tag";
 import { Code, ConnectError, createGatewayClient } from "./sdk";
 import { Session } from "./session";
 import { deviceName, GatewayState } from "./state";
@@ -711,4 +711,35 @@ it("names this device as a client from its host name", () => {
   expect(deviceName("alice's MacBook Pro.local")).toBe("alice-s-MacBook-Pro.local");
   expect(deviceName("")).toBe("device");
   expect(deviceName("x".repeat(300))).toHaveLength(250);
+});
+
+it("attaches and detaches a Tag's Workspace, keeping its other fields and revision", () => {
+  const lead = create(TagSchema, {
+    tagId: "lead",
+    lead: true,
+    revision: 4n,
+    instructions: "Run the team.",
+    allowedActions: ["files:read"],
+    maxWorkSessions: 3,
+    workspace: { workspaceId: "site", baseRef: "trunk" },
+  });
+  const helper = create(TagSchema, {
+    tagId: "helper",
+    revision: 2n,
+    instructions: "Help.",
+    workspace: { workspaceId: "docs", baseRef: "main" },
+  });
+  const attached = workspaceRequest(lead, [lead, helper], "docs");
+  expect(attached.workspace).toEqual({ workspaceId: "docs", baseRef: "main", baseCommit: "" });
+  expect(attached).toMatchObject({
+    tagId: "lead",
+    lead: true,
+    instructions: "Run the team.",
+    maxWorkSessions: 3,
+    expectedRevision: 4n,
+  });
+  expect(workspaceRequest(lead, [lead], "site").workspace).toBe(lead.workspace);
+  const detached = workspaceRequest(helper, [lead, helper], undefined);
+  expect(detached.workspace).toBeUndefined();
+  expect(detached.expectedRevision).toBe(2n);
 });

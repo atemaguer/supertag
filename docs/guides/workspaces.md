@@ -92,6 +92,23 @@ A local Workspace needs a full base commit or a branch to follow. With a base co
 start from it; move the Tag to a newer commit by putting the binding again. The Tag's Tasks run
 only on hosts that map the Workspace.
 
+`--workspace-id` also takes a folder, such as `.` or `~/code/app`: the local services add its
+repository as a Workspace first when they don't map it yet, as `supertag workspace add` does, and
+the Tag follows the branch checked out there unless `--workspace-ref` or `--workspace-base` says
+otherwise. A folder works only with this machine's local services, not over `--gateway`.
+
+### Attach, change, or detach a Tag's Workspace
+
+The Tag's `workspace` field is its attachment. To attach a Workspace to an existing Tag, change it,
+or detach it, put the Tag again with `supertag apply` of its manifest, with or without
+`workspace`. In the desktop app, an operator does the same from the Workspace field in the Tag's
+details panel, which can also add a folder of this machine on the spot; the New Tag form has the
+same picker.
+
+Detaching changes only the Tag: the Workspace, its Sessions' branches, and anything they landed
+stay. `supertag delete workspace NAME` refuses a Workspace a Tag still uses and names those Tags;
+detach it from them first.
+
 A Codex Tag on a code-mode-only model, such as gpt-6-sol, also needs `web:fetch` to run commands;
 see [Codex commands and models](../operations/requirements.md#codex-commands-and-models).
 

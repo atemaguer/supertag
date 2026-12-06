@@ -59,8 +59,10 @@ pub struct PutArgs {
     /// Bare operator ID eligible to approve a direct message.
     #[arg(long, requires = "require_mailbox_approval")]
     mailbox_approver: Vec<String>,
-    /// Logical local or configured GitHub repository binding.
-    #[arg(long)]
+    /// The Workspace to work in, or a folder such as . or ../site: the local services add its
+    /// git repository as a Workspace first when they don't have it, and the Tag follows the
+    /// branch checked out there unless --workspace-ref or --workspace-base says otherwise.
+    #[arg(long, value_name = "WORKSPACE|PATH")]
     workspace_id: Option<String>,
     /// Full local Git base commit every Session starts from. Omit for a remote Workspace.
     #[arg(long, requires = "workspace_id", conflicts_with = "workspace_ref")]
@@ -222,6 +224,30 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
     let command = match command {
         // tag update edits local configuration first and connects on its own.
         TagCommand::Update(args) => return crate::surface_setup::update_tag(*args).await,
+        TagCommand::Put(mut args) => {
+            if let Some(folder) = args.workspace_id.clone().filter(|value| is_folder(value)) {
+                if connection.gateway.is_some()
+                    || std::env::var_os("SUPERTAG_GATEWAY_URL").is_some()
+                {
+                    anyhow::bail!(
+                        "--workspace-id names a folder only for this machine's local services; on a Gateway, name a Workspace its Worker Hosts serve"
+                    );
+                }
+                let (workspace, start) = crate::local_workspaces::ensure(
+                    connection.state_directory.clone(),
+                    PathBuf::from(folder),
+                )
+                .await?;
+                args.workspace_id = Some(workspace);
+                if args.workspace_base.is_none() && args.workspace_ref.is_none() {
+                    match start {
+                        crate::init::Start::Branch(branch) => args.workspace_ref = Some(branch),
+                        crate::init::Start::Commit(commit) => args.workspace_base = Some(commit),
+                    }
+                }
+            }
+            TagCommand::Put(args)
+        }
         command => command,
     };
     let (channel, token) = connect_operator(connection).await?;
@@ -382,9 +408,24 @@ pub(crate) async fn list(connection: Connection, args: ListArgs) -> Result<Value
     }))
 }
 
+/// Whether `--workspace-id` names a folder rather than a Workspace: Workspace IDs have no slash.
+fn is_folder(value: &str) -> bool {
+    value == "." || value == ".." || value.contains(['/', '\\'])
+}
+
 #[cfg(test)]
 mod start_rate_tests {
     use super::*;
+
+    #[test]
+    fn a_workspace_id_with_a_slash_or_dots_is_a_folder() {
+        for folder in [".", "..", "./site", "../site", "/work/site", "site/"] {
+            assert!(is_folder(folder), "{folder}");
+        }
+        for workspace in ["site", "site-2", "handbook"] {
+            assert!(!is_folder(workspace), "{workspace}");
+        }
+    }
 
     #[test]
     fn start_rates_parse_as_starts_per_period() {

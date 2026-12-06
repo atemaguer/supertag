@@ -58,6 +58,7 @@ it("creates a Tag from a name, an offered harness, and the only Workspace", asyn
       harnesses: ["claude_code", "codex", "opencode"],
       workspaces: ["supertag"],
     }),
+    setWorkspace: vi.fn(),
     create: vi.fn(async () => created),
   };
   const { onCreated, onOpenChange } = await open(admin);
@@ -92,6 +93,7 @@ it("creates a Tag from a name, an offered harness, and the only Workspace", asyn
 it("offers every harness when no Worker Host is connected, and shows a refusal", async () => {
   const admin: TagAdmin = {
     options: async () => ({ harnesses: [], workspaces: [] }),
+    setWorkspace: vi.fn(),
     create: vi.fn(async () => {
       throw "A Tag with that ID or name already exists.";
     }),
@@ -126,6 +128,7 @@ it("offers no folder outside the local Gateway, and says when a harness runs no 
       workspaces: ["supertag", "site"],
       noCommands: ["claude_code"],
     }),
+    setWorkspace: vi.fn(),
     create: vi.fn(async () => created),
   };
   await open(admin);
@@ -145,6 +148,7 @@ it("offers no folder outside the local Gateway, and says when a harness runs no 
 it("gives web access by default, and warns when Codex is left without it", async () => {
   const admin: TagAdmin = {
     options: async () => ({ harnesses: ["claude_code", "codex"], workspaces: [] }),
+    setWorkspace: vi.fn(),
     create: vi.fn(async () => created),
   };
   await open(admin);
@@ -175,6 +179,7 @@ it("leaves web access off where the harness's hosts have no network", async () =
       workspaces: [],
       noWeb: ["claude_code"],
     }),
+    setWorkspace: vi.fn(),
     create: vi.fn(async () => created),
   };
   await open(admin);
@@ -190,6 +195,7 @@ it("leaves web access off where the harness's hosts have no network", async () =
 it("offers Cursor no web access", async () => {
   const admin: TagAdmin = {
     options: async () => ({ harnesses: ["cursor"], workspaces: [] }),
+    setWorkspace: vi.fn(),
     create: vi.fn(async () => created),
   };
   await open(admin);
@@ -203,6 +209,7 @@ it("adds a chosen folder as a Workspace and starts the Tag on its branch", async
   let finish: (added: { workspace: string; workspaceRef: string } | null) => void = () => {};
   const admin: TagAdmin = {
     options: async () => ({ harnesses: ["codex"], workspaces: ["supertag"] }),
+    setWorkspace: vi.fn(),
     create: vi.fn(async () => created),
     addFolder: vi.fn(
       () =>
@@ -254,6 +261,7 @@ it("keeps the Workspace when choosing a folder is cancelled, and shows why addin
     .mockRejectedValueOnce("/tmp/x is not in a git repository. Choose one.");
   const admin: TagAdmin = {
     options: async () => ({ harnesses: ["codex"], workspaces: ["supertag"] }),
+    setWorkspace: vi.fn(),
     create: vi.fn(async () => created),
     addFolder,
   };

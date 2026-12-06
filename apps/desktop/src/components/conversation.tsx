@@ -1,6 +1,7 @@
 import type {
   Gateway,
   Tag,
+  TagAdmin,
   Message as TagMessage,
   TagSummary,
   TaskEvent,
@@ -91,6 +92,8 @@ interface ConversationProps {
   gateway: Gateway;
   watch?: WatchFeed;
   tag: Tag;
+  /** Changes the Tag's Workspace from its details panel, when this connection may. */
+  tagAdmin?: TagAdmin;
   draft: Draft;
   updateDraft(update: (draft: Draft) => Draft): void;
   onWriteChange(delta: 1 | -1): void;
@@ -114,6 +117,7 @@ export function ConversationPane({
   gateway,
   watch,
   tag,
+  tagAdmin,
   draft,
   updateDraft,
   onWriteChange,
@@ -555,6 +559,7 @@ export function ConversationPane({
                 gateway={gateway}
                 watch={watch}
                 tag={tag}
+                admin={tagAdmin}
                 onClose={() => onCloseDetails?.()}
               />
             )}

@@ -98,6 +98,8 @@ export interface Commands {
   /** How many Worker Hosts are in each phase; refused for a connection that is not an operator. */
   hostPhases: Call<Connected, HostPhases>;
   createTag: Call<Connected & { tag: NewTag }, Tag>;
+  /** Attaches a Workspace to a Tag, or detaches its Workspace when `workspaceId` is absent. */
+  setTagWorkspace: Call<Connected & { tagId: string; workspaceId?: string }, Tag>;
   /** Local Gateway only: picks a folder and adds its repository as a Workspace. */
   addLocalWorkspace: Call<Connected, AddedWorkspace | null>;
   // Memory
@@ -191,6 +193,7 @@ export const CHANNELS = {
   listTagOptions: "call",
   hostPhases: "call",
   createTag: "call",
+  setTagWorkspace: "call",
   addLocalWorkspace: "call",
   listHarnessMemory: "call",
   deleteHarnessMemory: "call",
