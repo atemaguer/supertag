@@ -116,8 +116,9 @@ The invite key is a reusable Auth Key that lasts 7 days (`--expires-in-seconds` 
 to 90 days). It joins every device Alice uses with `supertag connect`, and a computer she runs
 Tags on with `supertag host enroll`. Each device enrolls as its own `client:NAME`, so you can
 revoke one alone, but acts for Alice: her conversations and work follow her from her laptop to
-the desktop app. `--tag` names the shared Tags she may talk to. Inviting an existing User with
-only their name issues another key.
+the desktop app. `--tag` names the shared Tags she may talk to. She may also talk to every Tag
+you name her Sponsor of (`supertag tag put TAG --sponsor alice`), including Tags made after her
+invitation. Inviting an existing User with only their name issues another key.
 
 The invitation also creates Alice's [personal Tag](../reference/resource-model.md#personal-tags),
 `alice`. She chooses its harness and Workspace; what it may do comes from the `personal` Role you

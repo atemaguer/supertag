@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.31] - 2026-12-06
+
 ### Added
 
 - Attach a Workspace to an existing Tag, change it, or detach it from the Workspace field in the desktop app's Tag details; `supertag tag put --workspace-id` is now `--workspace` and also takes a folder and adds its repository as a local Workspace first; and `supertag delete workspace` now names the Tags to detach when it refuses a Workspace in use.
@@ -22,6 +24,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- A User may talk to the Tags an operator names them Sponsor of. Before, a User reached only their personal Tag and the shared Tags listed when they were invited, so no User could reach a Tag made later.
 - A Workspace landing check that leaves read-only directories behind, such as a test's read-only mount, no longer blocks every later landing with "removing …/landing-checks/…: Permission denied": the supervisor makes its own scratch directory writable before removing it.
 - A Task Attempt no longer fails at its end with "Claude process cleanup is unconfirmed" because one process listing missed the Worker itself, as macOS `ps` can under heavy load: the inventory scans again up to three times before it reports the Worker unlisted. A long Work Session's whole turn used to be lost this way.
 - `supertag up` and `supertag update --wait` now wait for Task Attempts running on a Worker Host on this machine that serves another Control Plane, even while a local Control Plane runs.
@@ -2343,7 +2346,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.30...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.31...HEAD
+[0.3.31]: https://github.com/atemaguer/supertag/compare/v0.3.30...v0.3.31
 [0.3.30]: https://github.com/atemaguer/supertag/compare/v0.3.29...v0.3.30
 [0.3.29]: https://github.com/atemaguer/supertag/compare/v0.3.28...v0.3.29
 [0.3.28]: https://github.com/atemaguer/supertag/compare/v0.3.27...v0.3.28

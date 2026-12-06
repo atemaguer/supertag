@@ -319,7 +319,7 @@ supertag get user alice
 | `name` | The User's ID, such as `alice`: 1-50 lowercase letters, digits, and hyphens. Never reused. |
 | `display_name` | The person's name as people read it. |
 | `role` | The Role their personal Tag takes; empty means the Control Plane's `personal` Role. |
-| `allowed_tag_ids` | Shared Tags their devices may talk to. |
+| `allowed_tag_ids` | Shared Tags their devices may talk to, beside their personal Tags and the Tags they are the named Sponsor of. |
 
 The invite key is a reusable Auth Key, valid for 7 days unless `--expires-in-seconds` says
 otherwise (at most 90 days). `supertag connect` with it enrolls each of the User's devices as

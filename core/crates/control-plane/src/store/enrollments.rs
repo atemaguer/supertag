@@ -774,7 +774,8 @@ impl Store {
 }
 
 /// The Tags a person may talk to: `None` for every Tag, and for every principal but a User or a
-/// client. A User reaches the shared Tags their invitation lists.
+/// client. A User reaches their own Tags, the Tags an operator named them Sponsor of, and the
+/// shared Tags their invitation lists.
 pub(crate) async fn client_tags_in(
     transaction: &mut Transaction<'_, Any>,
     principal: &str,
@@ -786,11 +787,11 @@ pub(crate) async fn client_tags_in(
                 .fetch_optional(&mut **transaction)
                 .await?
                 .ok_or(StoreError::PermissionDenied)?;
-        // Their own Tags, and the shared Tags their invitation lists.
+        // Their own Tags, the Tags they answer for, and the shared Tags their invitation lists.
         let mut tags: Vec<String> = serde_json::from_str(&tags)?;
         tags.extend(
             sqlx::query_scalar::<_, String>(
-                "SELECT tag_id FROM supertag_v2_tags WHERE owner_user=$1",
+                "SELECT tag_id FROM supertag_v2_tags WHERE owner_user=$1 OR sponsor_user=$1",
             )
             .bind(user)
             .fetch_all(&mut **transaction)
