@@ -118,7 +118,7 @@ async fn python_agents_sdk_uses_attempt_scoped_artifact_tools(database: String) 
             "openai-agents",
             "--allow",
             "files:read",
-            "--workspace-id",
+            "--workspace",
             "evidence",
             "--workspace-base",
             &base,

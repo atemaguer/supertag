@@ -204,7 +204,7 @@ the host does not run yet. To do it by hand, add the harness to the host's `harn
 ```sh
 supertag up
 supertag tag put codex-lead --instructions "Work in this repository." \
-  --harness codex --workspace-id WORKSPACE --workspace-ref BRANCH \
+  --harness codex --workspace WORKSPACE --workspace-ref BRANCH \
   --allow files:read --allow files:write --allow commands:execute --allow web:fetch
 ```
 

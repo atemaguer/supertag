@@ -62,7 +62,7 @@ pub struct PutArgs {
     /// The Workspace to work in, or a folder such as . or ../site: the local services add its
     /// git repository as a Workspace first when they don't have it, and the Tag follows the
     /// branch checked out there unless --workspace-ref or --workspace-base says otherwise.
-    #[arg(long, value_name = "WORKSPACE|PATH")]
+    #[arg(long = "workspace", value_name = "WORKSPACE|PATH")]
     workspace_id: Option<String>,
     /// Full local Git base commit every Session starts from. Omit for a remote Workspace.
     #[arg(long, requires = "workspace_id", conflicts_with = "workspace_ref")]
@@ -230,7 +230,7 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                     || std::env::var_os("SUPERTAG_GATEWAY_URL").is_some()
                 {
                     anyhow::bail!(
-                        "--workspace-id names a folder only for this machine's local services; on a Gateway, name a Workspace its Worker Hosts serve"
+                        "--workspace names a folder only for this machine's local services; on a Gateway, name a Workspace its Worker Hosts serve"
                     );
                 }
                 let (workspace, start) = crate::local_workspaces::ensure(
@@ -408,7 +408,7 @@ pub(crate) async fn list(connection: Connection, args: ListArgs) -> Result<Value
     }))
 }
 
-/// Whether `--workspace-id` names a folder rather than a Workspace: Workspace IDs have no slash.
+/// Whether `--workspace` names a folder rather than a Workspace: Workspace IDs have no slash.
 fn is_folder(value: &str) -> bool {
     value == "." || value == ".." || value.contains(['/', '\\'])
 }

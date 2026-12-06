@@ -113,7 +113,7 @@ pub async fn run(connection: Connection, command: UserCommand) -> Result<()> {
                 "personal_tag": user.name,
                 "next": [
                     "On each of the User's devices: supertag connect --name NAME GATEWAY_URL, then paste the invite key",
-                    format!("Then choose the personal Tag's harness and Workspace: supertag tag put {} --harness HARNESS --workspace-id WORKSPACE --gateway NAME", user.name),
+                    format!("Then choose the personal Tag's harness and Workspace: supertag tag put {} --harness HARNESS --workspace WORKSPACE --gateway NAME", user.name),
                     "On a machine that runs the User's Tag: supertag host enroll with the same key",
                 ],
             })

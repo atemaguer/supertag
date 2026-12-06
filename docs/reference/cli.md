@@ -3047,7 +3047,7 @@ Options:
           Require approval before this Tag sends a direct message
       --mailbox-approver <MAILBOX_APPROVER>
           Bare operator ID eligible to approve a direct message
-      --workspace-id <WORKSPACE|PATH>
+      --workspace <WORKSPACE|PATH>
           The Workspace to work in, or a folder such as . or ../site: the local services add its git repository as a Workspace first when they don't have it, and the Tag follows the branch checked out there unless --workspace-ref or --workspace-base says otherwise
       --workspace-base <WORKSPACE_BASE>
           Full local Git base commit every Session starts from. Omit for a remote Workspace

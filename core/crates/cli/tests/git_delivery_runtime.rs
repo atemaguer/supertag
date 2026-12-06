@@ -325,7 +325,7 @@ async fn a_remote_workspace_lands_through_git_delivery(database: String) -> Resu
         "files:read",
         "--allow",
         "files:write",
-        "--workspace-id",
+        "--workspace",
         "handbook",
     ]))
     .await?;
@@ -801,7 +801,7 @@ async fn a_review_workspace_opens_a_pull_request_that_closes_its_work_session(
         "files:read",
         "--allow",
         "files:write",
-        "--workspace-id",
+        "--workspace",
         "app",
     ]))
     .await?;

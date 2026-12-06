@@ -66,14 +66,14 @@ services:
       api: { path: ~/code/api, land: patch, setup: npm ci }
 ```
 
-A host without `supertag.yaml` uses `--workspace-id app --workspace-source /srv/app`, repeated for
+A host without `supertag.yaml` uses `--workspace app --workspace-source /srv/app`, repeated for
 each Workspace. Several hosts may map the same Workspace name to their own clones.
 
 ## 2. Bind a Tag to the Workspace
 
 ```sh
 supertag tag put builder --instructions "Implement bounded changes with tests." \
-  --workspace-id app --workspace-base "$(git -C ~/code/app rev-parse HEAD)" \
+  --workspace app --workspace-base "$(git -C ~/code/app rev-parse HEAD)" \
   --allow files:write --allow commands:execute
 ```
 
@@ -92,7 +92,7 @@ A local Workspace needs a full base commit or a branch to follow. With a base co
 start from it; move the Tag to a newer commit by putting the binding again. The Tag's Tasks run
 only on hosts that map the Workspace.
 
-`--workspace-id` also takes a folder, such as `.` or `~/code/app`: the local services add its
+`--workspace` also takes a folder, such as `.` or `~/code/app`: the local services add its
 repository as a Workspace first when they don't map it yet, as `supertag workspace add` does, and
 the Tag follows the branch checked out there unless `--workspace-ref` or `--workspace-base` says
 otherwise. A folder works only with this machine's local services, not over `--gateway`.
@@ -118,7 +118,7 @@ To start each new Session from wherever a local branch points, name the branch i
 commit:
 
 ```sh
-supertag tag put builder --workspace-id app --workspace-ref main
+supertag tag put builder --workspace app --workspace-ref main
 ```
 
 Or in the manifest: `workspace: { id: app, ref: main }`. A Tag sets `baseCommit` or `ref`, not
@@ -342,7 +342,7 @@ for remote Workspaces those hosts run.
 
 4. Serve it on Worker Hosts: in `supertag.yaml`, `workspaces: { handbook: { remote: true } }` in
    a host service, or `supertag worklet --remote-workspace handbook`. Bind a Tag with
-   `--workspace-id handbook` and no base commit or branch.
+   `--workspace handbook` and no base commit or branch.
 
 Each new Session starts from the commit `ref` names when the Session begins, and keeps that commit.
 Without `ref`, it follows the server's default branch.
@@ -462,7 +462,7 @@ only when the Tag lists them:
 
 ```sh
 supertag tag put builder --instructions "Implement bounded changes with tests." \
-  --workspace-id app --workspace-base COMMIT --workspace-mcp docs-search
+  --workspace app --workspace-base COMMIT --workspace-mcp docs-search
 ```
 
 The Worker reads `.mcp.json` from the Task's base commit, not from a Task's changes.

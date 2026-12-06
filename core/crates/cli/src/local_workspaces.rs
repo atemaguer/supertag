@@ -78,7 +78,7 @@ pub async fn add(state_directory: Option<PathBuf>, args: AddArgs) -> Result<()> 
             Start::Commit(commit) => format!("--workspace-base {commit}"),
         };
         outln!(
-            "Create a Tag that works in it with the desktop app's New Tag form, or with supertag tag put TAG --instructions TEXT --harness HARNESS --workspace-id {} {binding}.",
+            "Create a Tag that works in it with the desktop app's New Tag form, or with supertag tag put TAG --instructions TEXT --harness HARNESS --workspace {} {binding}.",
             added.workspace
         );
         return Ok(());
@@ -94,7 +94,7 @@ pub async fn add(state_directory: Option<PathBuf>, args: AddArgs) -> Result<()> 
     result.map(drop)
 }
 
-/// The folder `tag put --workspace-id` names: adds its repository as a Workspace of the local
+/// The folder `tag put --workspace` names: adds its repository as a Workspace of the local
 /// host, or finds the one already there, and returns its name and where its Sessions start.
 pub(crate) async fn ensure(
     state_directory: Option<PathBuf>,
