@@ -14,6 +14,7 @@ import {
   parseProcUptime,
   platformProcessInventory,
   procInventory,
+  rescanning,
   resolveLsof,
 } from "./src/process-inventory.ts";
 
@@ -404,6 +405,60 @@ describe("Linux /proc inventory", () => {
     await expect(procInventory({ root: broken, selfPid: 10 }).snapshot({})).rejects.toBeInstanceOf(
       ProcessInventoryUnavailableError,
     );
+  });
+});
+
+describe("rescanning", () => {
+  const empty: ProcessInventorySnapshot = {
+    entries: [],
+    marked: new Set(),
+    inDirectory: new Set(),
+    uncertain: new Set(),
+  };
+  function failing(failures: Error[]): ProcessInventory & { calls: number } {
+    const inventory = {
+      calls: 0,
+      async snapshot() {
+        inventory.calls += 1;
+        const failure = failures.shift();
+        if (failure) throw failure;
+        return empty;
+      },
+      async started() {
+        return undefined;
+      },
+      async signal() {},
+      now: () => undefined,
+    };
+    return inventory;
+  }
+  const unlisted = () =>
+    new ProcessInventoryUnavailableError(
+      "Process inventory is unavailable: ps does not list this Worker",
+    );
+
+  it("scans again when one listing missed this Worker", async () => {
+    const inner = failing([unlisted(), unlisted()]);
+    await expect(rescanning(inner, { delayMs: 1 }).snapshot({})).resolves.toBe(empty);
+    expect(inner.calls).toBe(3);
+  });
+
+  it("still fails closed when this Worker stays unlisted", async () => {
+    const inner = failing([unlisted(), unlisted(), unlisted(), unlisted(), unlisted()]);
+    await expect(rescanning(inner, { delayMs: 1 }).snapshot({})).rejects.toThrow(
+      /does not list this Worker/,
+    );
+    expect(inner.calls).toBe(4);
+  });
+
+  it("does not retry any other unavailable inventory", async () => {
+    const inner = failing([
+      new ProcessInventoryUnavailableError("macOS process details are unavailable"),
+    ]);
+    await expect(rescanning(inner, { delayMs: 1 }).snapshot({})).rejects.toThrow(
+      /details are unavailable/,
+    );
+    expect(inner.calls).toBe(1);
   });
 });
 

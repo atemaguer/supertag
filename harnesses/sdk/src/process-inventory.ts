@@ -681,7 +681,35 @@ function normalizeLstart(text: string): string {
 }
 
 export function platformProcessInventory(platform = process.platform): ProcessInventory {
-  if (platform === "linux") return procInventory();
-  if (platform === "darwin") return psInventory();
+  if (platform === "linux") return rescanning(procInventory());
+  if (platform === "darwin") return rescanning(psInventory());
   throw new ProcessInventoryUnavailableError(`Unsupported process inventory platform: ${platform}`);
+}
+
+/**
+ * Scans again, a few times, when a scan failed only because it did not list this Worker. The
+ * Worker is running this code, so its absence is a gap in that listing, such as macOS ps under
+ * heavy load, not evidence about other processes. One such gap used to end a turn of any length
+ * with "cleanup is unconfirmed". A Worker that stays unlisted still fails closed.
+ */
+export function rescanning(
+  inventory: ProcessInventory,
+  { attempts = 4, delayMs = 250 }: { attempts?: number; delayMs?: number } = {},
+): ProcessInventory {
+  const unlisted = (error: unknown) =>
+    error instanceof ProcessInventoryUnavailableError &&
+    /does not list this Worker/.test(error.message);
+  return {
+    ...inventory,
+    async snapshot(request) {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await inventory.snapshot(request);
+        } catch (error) {
+          if (!unlisted(error) || attempt >= attempts) throw error;
+          await new Promise((resolve) => setTimeout(resolve, delayMs * attempt));
+        }
+      }
+    },
+  };
 }

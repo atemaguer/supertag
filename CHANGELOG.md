@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Fixed
+
+- A Task Attempt no longer fails at its end with "Claude process cleanup is unconfirmed" because one process listing missed the Worker itself, as macOS `ps` can under heavy load: the inventory scans again up to three times before it reports the Worker unlisted. A long Work Session's whole turn used to be lost this way.
+
 ## [0.3.30] - 2026-12-05
 
 ### Added
