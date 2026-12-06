@@ -12,6 +12,7 @@ within the pre-1.0 compatibility policy described in
 ### Changed
 
 - The CLI, Worker Hosts, and Gateways reach every Control Plane and Gateway by an `https://` URL (or `http://` on loopback), including one behind Cloudflare or Modal: each connection tries the WebSocket tunnel there first and otherwise speaks native gRPC. `wss://` and `ws://` URLs are no longer accepted. A new `SUPERTAG_TLS_MODE=platform` lets a Control Plane or Gateway behind a platform's public TLS run without a certificate of its own, and clients reach it without a CA file.
+- The desktop app, terminal UI, and the `supertag-ai` TypeScript SDK take the same `https://` Gateway URLs (or `http://` on loopback), with an optional path: each connection tries the WebSocket tunnel there first and otherwise speaks native gRPC, and a client given a CA file requires the Gateway's own TLS inside the tunnel. `wss://` and `ws://` URLs are no longer accepted.
 
 ### Fixed
 

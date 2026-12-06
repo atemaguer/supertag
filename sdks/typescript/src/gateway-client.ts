@@ -1,5 +1,6 @@
 import type { ClientHttp2Stream, ClientSessionOptions, Http2Session } from "node:http2";
-import { isIP, type Socket, connect as tcpConnect } from "node:net";
+import { isIP, connect as tcpConnect } from "node:net";
+import type { Duplex } from "node:stream";
 import * as tls from "node:tls";
 import { Code, ConnectError, createClient, type Interceptor } from "@connectrpc/connect";
 import { createGrpcTransport, Http2SessionManager } from "@connectrpc/connect-node";
@@ -39,23 +40,25 @@ import {
   WorkspaceCredentials,
   Workspaces,
 } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/workspaces_pb.js";
-import { TUNNEL_FAILURE, TunnelSocket, tunnelOrigin } from "./tunnel.js";
+import { abortable, PendingSocket, portOf, TUNNEL_FAILURE, upgrade } from "./tunnel.js";
 
 export { Code, ConnectError } from "@connectrpc/connect";
 export { PrincipalRole } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/runtime_pb.js";
 
 export interface GatewayClientOptions {
   /**
-   * An `https://` origin, a loopback `http://` origin, or a `wss://` or loopback `ws://` tunnel
-   * URL, which may have a path. A tunnel carries the same gRPC connection inside a WebSocket,
-   * with the Gateway's own TLS running end to end inside a `wss://` tunnel.
+   * An `https://` URL, or an `http://` URL on a loopback IP address, which may have a path. Each
+   * connection first asks the URL for a WebSocket tunnel, which carries the same gRPC connection
+   * through platforms that forward only HTTP/1.1, and dials native gRPC on the URL's origin when
+   * the URL does not answer with one.
    */
   readonly url: string;
   /** An operator token, Operator Token, enrolled credential, or Auth Key: ASCII, no spaces. */
   readonly token: string;
   /**
    * PEM certificate authority for a Gateway with a private TLS certificate. It replaces the
-   * trusted roots for the Gateway's own TLS; a `wss://` tunnel's outer TLS trusts it beside them.
+   * trusted roots for the Gateway's own TLS, and a platform's TLS in front of a tunnel trusts it
+   * beside them. With it, the client requires the Gateway's own TLS inside every tunnel.
    */
   readonly ca?: string | Buffer;
   /** PEM client identity for a Gateway that requires mutual TLS. */
@@ -63,9 +66,9 @@ export interface GatewayClientOptions {
   /** The release this client names while negotiating, up to 64 ASCII characters. */
   readonly buildVersion?: string;
   /**
-   * How long opening a connection may take: TCP, TLS and, for a tunnel, the WebSocket upgrade.
-   * Defaults to 5 seconds, or 30 for a tunnel, whose platform proxy may hold the upgrade while
-   * it starts a Gateway that scaled to zero.
+   * How long opening a connection may take: TCP, the WebSocket upgrade, and TLS. Defaults to 30
+   * seconds for an `https://` URL, whose platform proxy may hold the upgrade while it starts a
+   * Gateway that scaled to zero, and 5 for a loopback `http://` URL.
    */
   readonly connectTimeoutMs?: number;
 }
@@ -90,10 +93,10 @@ const MAX_OFFERED_VERSIONS = 32;
 interface Endpoint {
   /** The URL as given, without a trailing slash: it names the Gateway in errors. */
   readonly name: string;
+  /** The URL the WebSocket upgrade goes to. */
+  readonly url: URL;
   /** The native gRPC origin calls go to. */
   readonly origin: URL;
-  /** The tunnel URL, when connections go through a WebSocket. */
-  readonly tunnel: URL | undefined;
   readonly tls: boolean;
 }
 
@@ -103,11 +106,12 @@ function loopback(url: URL): boolean {
 }
 
 function gatewayEndpoint(value: string): Endpoint {
-  if (/[\s\\#?]/u.test(value)) throw new Error(invalidUrl);
-  const tunnel = /^wss?:\/\//u.test(value);
-  if (
-    tunnel ? !/^wss?:\/\/[^/@]+(?:\/.*)?$/u.test(value) : !/^https?:\/\/[^/@]+\/?$/u.test(value)
-  ) {
+  if (/[\s\\#?]/u.test(value) || !/^https?:\/\/[^/@]+(?:\/.*)?$/u.test(value)) {
+    throw new Error(invalidUrl);
+  }
+  // The URL parser would resolve dot segments, so the upgrade could go elsewhere than written.
+  const path = value.replace(/^https?:\/\/[^/]+/u, "");
+  if (path.split("/").some((part) => /^(?:\.|%2e){1,2}$/iu.test(part))) {
     throw new Error(invalidUrl);
   }
   let url: URL;
@@ -117,20 +121,20 @@ function gatewayEndpoint(value: string): Endpoint {
     throw new Error(invalidUrl);
   }
   if (url.hostname === "" || url.port === "0") throw new Error("Gateway URL must use a valid port");
-  const cleartext = url.protocol === "http:" || url.protocol === "ws:";
-  if (cleartext && !loopback(url)) {
+  const tls = url.protocol === "https:";
+  if (!tls && !loopback(url)) {
     throw new Error("Cleartext Gateway URL must use a loopback IP address");
   }
   return {
     name: value.replace(/\/+$/u, ""),
-    origin: tunnel ? new URL(tunnelOrigin(url)) : url,
-    tunnel: tunnel ? url : undefined,
-    tls: !cleartext,
+    url,
+    origin: new URL(`${url.protocol}//${url.host}`),
+    tls,
   };
 }
 
 const invalidUrl =
-  "Gateway URL must be an HTTP or HTTPS origin, or a WS or WSS tunnel URL, without credentials, query, or fragment";
+  "Gateway URL must be an HTTPS URL, or HTTP on a loopback IP address, without credentials, query, fragment, or dot segments";
 
 /**
  * The roots the OS trusts beside Node's bundled ones, read once per process: reading them can
@@ -149,7 +153,10 @@ function trustedRoots(): readonly string[] {
   return roots;
 }
 
-/** Opens each HTTP/2 connection within the connect timeout, natively or through a tunnel. */
+/**
+ * Opens each HTTP/2 connection within the connect timeout: through the tunnel the URL answers
+ * the upgrade with, or natively to its origin.
+ */
 function connector(
   endpoint: Endpoint,
   options: GatewayClientOptions,
@@ -166,33 +173,34 @@ function connector(
     minVersion: "TLSv1.2",
     rejectUnauthorized: true,
   };
-  return () => {
-    let socket: Socket | TunnelSocket;
-    let ready: string;
-    if (endpoint.tunnel !== undefined) {
-      const outer =
-        endpoint.tunnel.protocol === "wss:"
-          ? { ca: [...trustedRoots(), ...(options.ca === undefined ? [] : [options.ca])] }
-          : undefined;
-      const tunnel = new TunnelSocket(
-        endpoint.tunnel,
-        outer,
-        endpoint.tls ? "supertag.tls" : "supertag.plain",
-      );
-      if (endpoint.tls) {
-        socket = tls.connect({ ...inner, socket: tunnel });
-        ready = "secureConnect";
-      } else {
-        socket = tunnel;
-        ready = "tunnel";
-      }
-    } else if (endpoint.tls) {
-      socket = tls.connect({ ...inner, port: Number(endpoint.origin.port || 443) });
-      ready = "secureConnect";
-    } else {
-      socket = tcpConnect({ host, port: Number(endpoint.origin.port || 80) });
-      ready = "connect";
+  const secure = async (socket: Duplex | undefined, signal: AbortSignal): Promise<Duplex> => {
+    const port = portOf(endpoint.origin);
+    const secured = abortable(
+      socket === undefined ? tls.connect({ ...inner, port }) : tls.connect({ ...inner, socket }),
+      signal,
+    );
+    await ready(secured, "secureConnect");
+    return secured;
+  };
+  const open = async (signal: AbortSignal): Promise<Duplex> => {
+    const tunnel = await upgrade({
+      url: endpoint.url,
+      ca: [...trustedRoots(), ...(options.ca === undefined ? [] : [options.ca])],
+      plain: options.ca === undefined,
+      signal,
+    });
+    if (tunnel !== undefined) {
+      abortable(tunnel.socket, signal);
+      return tunnel.subprotocol === "supertag.tls" ? secure(tunnel.socket, signal) : tunnel.socket;
     }
+    if (endpoint.tls) return secure(undefined, signal);
+    const socket = abortable(tcpConnect({ host, port: portOf(endpoint.origin) }), signal);
+    socket.setNoDelay(true);
+    await ready(socket, "connect");
+    return socket;
+  };
+  return () => {
+    const socket = new PendingSocket(open);
     const timer = setTimeout(() => {
       socket.destroy(
         Object.assign(new Error(`Could not connect to the Gateway within ${timeoutMs} ms`), {
@@ -201,10 +209,31 @@ function connector(
       );
     }, timeoutMs);
     timer.unref();
-    socket.once(ready, () => clearTimeout(timer));
+    socket.once("ready", () => clearTimeout(timer));
     socket.once("close", () => clearTimeout(timer));
     return socket;
   };
+}
+
+/** Waits for `event`, or fails with the socket's error; the socket is destroyed on failure. */
+function ready(socket: Duplex, event: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const fail = (error: Error) => {
+      socket.off(event, done);
+      socket.off("close", closed);
+      socket.destroy();
+      reject(error);
+    };
+    const closed = () => fail(new Error("the connection closed"));
+    const done = () => {
+      socket.off("error", fail);
+      socket.off("close", closed);
+      resolve();
+    };
+    socket.once(event, done);
+    socket.once("error", fail);
+    socket.once("close", closed);
+  });
 }
 
 /**
@@ -212,9 +241,9 @@ function connector(
  * created on an HTTP/2 stream that has already closed with ERR_STREAM_PREMATURE_CLOSE, even when
  * the stream ended cleanly, and connect-node creates its iterator only once a promise for the
  * response headers settles. Over a native socket Node runs microtasks between the HTTP/2 frames
- * of one read, so the iterator exists before the trailers close the stream. A tunnel's bytes reach
- * HTTP/2 from JavaScript instead (Node's JSStreamSocket), which handles every frame of a WebSocket
- * message before any microtask runs, so a small reply closes its stream first. The iterator made
+ * of one read, so the iterator exists before the trailers close the stream. This client's bytes
+ * reach HTTP/2 from JavaScript instead (Node's JSStreamSocket), which handles every frame of one
+ * chunk before any microtask runs, so a small reply closes its stream first. The iterator made
  * here holds at most the one message it has read until connect-node asks for it.
  */
 function readFromTheStart(stream: ClientHttp2Stream) {
@@ -253,7 +282,7 @@ class SessionManager extends Http2SessionManager {
   }
 }
 
-/** Whether `error` or any error it was caused by is a tunnel failure. */
+/** Whether `error` or any error it was caused by is a connection failure. */
 function tunnelFailure(error: unknown): boolean {
   for (let cause = error, depth = 0; cause instanceof Error && depth < 8; depth++) {
     if ((cause as { code?: unknown }).code === TUNNEL_FAILURE) return true;
@@ -262,7 +291,7 @@ function tunnelFailure(error: unknown): boolean {
   return false;
 }
 
-/** A call that failed because its tunnel failed is Unavailable, as over a broken connection. */
+/** A call that failed because its connection failed is Unavailable. */
 function unavailable(error: unknown): unknown {
   if (!tunnelFailure(error)) return error;
   const status = ConnectError.from(error);
@@ -475,9 +504,9 @@ export function createGatewayClient(options: GatewayClientOptions) {
     throw new Error("Build version must be 1 to 64 ASCII characters without spaces");
   }
   if (!endpoint.tls && (options.ca !== undefined || options.identity !== undefined)) {
-    throw new Error("Gateway TLS options require HTTPS or WSS");
+    throw new Error("Gateway TLS options require an HTTPS URL");
   }
-  const connectTimeoutMs = options.connectTimeoutMs ?? (endpoint.tunnel ? 30_000 : 5_000);
+  const connectTimeoutMs = options.connectTimeoutMs ?? (endpoint.tls ? 30_000 : 5_000);
   if (!Number.isInteger(connectTimeoutMs) || connectTimeoutMs <= 0) {
     throw new Error("Connect timeout must be a positive whole number of milliseconds");
   }
