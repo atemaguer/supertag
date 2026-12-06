@@ -59,16 +59,15 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-it("accepts only origin or tunnel URLs, and plaintext only on a loopback IP", () => {
+it("accepts only https:// URLs, and http:// only on a loopback IP", () => {
   for (const value of [
     "http://127.0.0.1:4545",
     "http://[::1]:4545/",
+    "http://[::1]:4545/supertag",
     "https://gateway.example.com",
     "https://127.0.0.1:4545",
-    "ws://127.0.0.1:4545",
-    "ws://[::1]:4545/supertag",
-    "wss://gateway.example.com",
-    "wss://gateway.example.com:8443/supertag",
+    "https://gateway.example.com/path",
+    "https://gateway.example.com:8443/supertag",
   ]) {
     expect(() => endpoint(value), value).not.toThrow();
   }
@@ -79,34 +78,35 @@ it("accepts only origin or tunnel URLs, and plaintext only on a loopback IP", ()
     "http://127.0.0.1:0",
     "file:///tmp/socket",
     "https://token@gateway.example.com",
-    "https://gateway.example.com/path",
     "https://gateway.example.com/?token=secret",
     "https://gateway.example.com/#secret",
     "http://127.0.0.1\\@example.com",
     "127.0.0.1:4545",
-    "ws://localhost:4545",
-    "ws://gateway.example.com",
-    "wss://token@gateway.example.com",
-    "wss://gateway.example.com/?token=secret",
-    "wss://gateway.example.com/#secret",
-    "wss://gateway.example.com:0",
+    "https://gateway.example.com/a/../b",
+    "https://gateway.example.com/%2E",
+    "https://gateway.example.com:0",
+    "ws://127.0.0.1:4545",
+    "wss://gateway.example.com",
   ]) {
     expect(() => endpoint(value), value).toThrow();
   }
   expect(() => endpoint("http://gateway.example.com")).toThrow(
-    "HTTP and WS require a loopback IP address. Use HTTPS or WSS for a remote Gateway.",
+    "HTTP requires a loopback IP address. Use HTTPS for a remote Gateway.",
   );
+  expect(() => endpoint("wss://gateway.example.com")).toThrow("The Gateway URL must use HTTPS.");
   for (const token of ["", "secret\nvalue", "secret value", "secret\tvalue", "x".repeat(8193)]) {
     expect(() => checkBearer(token)).toThrow("Enter a valid operator token or Auth Key.");
   }
   expect(checkBearer("operator-test-token")).toBe("operator-test-token");
 });
 
-it("saves a Gateway under its origin, keeping only a tunnel's path", () => {
+it("saves a Gateway as the CLI does: its origin and any path", () => {
   expect(gatewayOrigin("http://127.0.0.1:4545/")).toBe("http://127.0.0.1:4545");
   expect(gatewayOrigin(" https://gateway.example.com:443 ")).toBe("https://gateway.example.com");
-  expect(gatewayOrigin("ws://127.0.0.1:9/supertag")).toBe("ws://127.0.0.1:9/supertag");
-  expect(gatewayOrigin("wss://gateway.example.com/")).toBe("wss://gateway.example.com");
+  expect(gatewayOrigin("http://127.0.0.1:9/supertag")).toBe("http://127.0.0.1:9/supertag");
+  expect(gatewayOrigin("HTTPS://Gateway.Example.com/edge/")).toBe(
+    "https://gateway.example.com/edge/",
+  );
   expect(() => gatewayOrigin(`https://${"a".repeat(2050)}.example`)).toThrow(
     "Enter a Gateway URL of up to 2048 characters.",
   );

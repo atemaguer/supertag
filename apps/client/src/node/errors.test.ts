@@ -31,40 +31,20 @@ async function negotiationFailure(url: string): Promise<unknown> {
   throw new Error("negotiated with a Gateway that is not there");
 }
 
-const reset = (message: string) =>
-  Object.assign(new Error(message), { code: "ECONNRESET", errno: -54, syscall: "read" });
-
-it("counts a reset connection as Unavailable, and other aborts as they are", () => {
-  // As connect-node reports a socket the server reset: Aborted, with the Node.js error as cause.
-  const aborted = new ConnectError(
-    "read ECONNRESET",
-    Code.Aborted,
-    undefined,
-    undefined,
-    reset("read ECONNRESET"),
-  );
-  expect(codeOf(aborted)).toBe(Code.Unavailable);
-  expect(statusOf(aborted)).toEqual({ code: Code.Unavailable, message: "read ECONNRESET" });
-  expect(rpcError(aborted)).toBe("The Gateway is unavailable. Try again once it is running.");
-  // A reset further down the chain counts too.
-  const wrapped = new Error("stream failed", { cause: reset("read ECONNRESET") });
-  expect(
-    codeOf(new ConnectError("stream failed", Code.Aborted, undefined, undefined, wrapped)),
-  ).toBe(Code.Unavailable);
-  // An abort without a reset, and a reset reported under another code, keep their code.
+it("reports other codes as they are, and only InvalidArgument reasons verbatim", () => {
   expect(codeOf(new ConnectError("cancelled", Code.Aborted))).toBe(Code.Aborted);
-  expect(
-    codeOf(new ConnectError("read ECONNRESET", Code.Internal, undefined, undefined, reset("x"))),
-  ).toBe(Code.Internal);
   expect(rpcError(new ConnectError("cancelled", Code.Aborted))).toBe("The Gateway request failed.");
+  expect(statusOf(new ConnectError("bad", Code.InvalidArgument))).toEqual({
+    code: Code.InvalidArgument,
+    message: "bad",
+  });
 });
 
 it("reports a Gateway that resets the connection as Unavailable, as one that refuses it", async () => {
   const resetting = await listen((socket) => socket.resetAndDestroy());
   const resetFailure = await negotiationFailure(`http://127.0.0.1:${resetting}`);
-  // connect-node calls it Aborted; once it says Unavailable itself, `codeOf` has nothing to do.
-  expect(ConnectError.from(resetFailure).code).toBe(Code.Aborted);
   expect(codeOf(resetFailure)).toBe(Code.Unavailable);
+  expect(rpcError(resetFailure)).toBe("The Gateway is unavailable. Try again once it is running.");
 
   const closed = await listen(() => {});
   const refusing = servers.pop() as Server;

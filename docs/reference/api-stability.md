@@ -41,7 +41,7 @@ require changes at any time.
 
 | Import | Level | Main exports |
 | --- | --- | --- |
-| `supertag-ai/gateway-client` | Beta | `createGatewayClient` (native gRPC or a `ws://`/`wss://` WebSocket tunnel), operator service clients, and their `supertag.runtime.v2` protobuf requests, responses, and streams; `Negotiation`, `ProtocolMismatchError`, `ProtocolMinorError`, `PROTOCOL_VERSIONS`, `PROTOCOL_MINOR`, `PrincipalRole` |
+| `supertag-ai/gateway-client` | Beta | `createGatewayClient` (an `https://` URL, by WebSocket tunnel or native gRPC), operator service clients, and their `supertag.runtime.v2` protobuf requests, responses, and streams; `Negotiation`, `ProtocolMismatchError`, `ProtocolMinorError`, `PROTOCOL_VERSIONS`, `PROTOCOL_MINOR`, `PrincipalRole` |
 | `supertag-ai/harness` | Beta | `openHarness`, exact-request receipt retries, Worker-managed effect receipts (`effects`, `EffectReceiptState`), Task event kinds (`TaskEventKind`), and execution-scoped `supertag.runtime.v2` clients |
 
 The Python SDK (`supertag` on PyPI) has two Beta modules, both installed with the `runtime`
