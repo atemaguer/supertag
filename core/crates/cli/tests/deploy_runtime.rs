@@ -217,7 +217,7 @@ impl Workspace {
     }
 
     fn url(&self) -> String {
-        format!("wss://localhost:{}", self.edge.address.port())
+        format!("https://localhost:{}", self.edge.address.port())
     }
 
     fn secret(&self, name: &str) -> PathBuf {
@@ -633,7 +633,7 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
         },
         "certificate   issue    for acme--tags.modal.run, 127.0.0.1".to_owned(),
         format!("image         {IMAGE}"),
-        "endpoint      wss://acme--tags.modal.run".to_owned(),
+        "endpoint      https://acme--tags.modal.run".to_owned(),
         "rollout       the Control Plane\n".to_owned(),
         "setting       SUPERTAG_CREDENTIAL_VAULT=env".to_owned(),
         "setting       SUPERTAG_OPERATOR_PRINCIPAL=operator:deployer".to_owned(),
@@ -1408,7 +1408,7 @@ async fn status_asks_the_target_what_it_runs(database: String) -> Result<()> {
     assert_eq!(before["deployed"], false);
     assert_eq!(before["state"], Value::Null);
     assert_eq!(before["healthy"], false);
-    assert_eq!(before["endpoint"], "wss://acme--tags.modal.run");
+    assert_eq!(before["endpoint"], "https://acme--tags.modal.run");
     assert_eq!(
         before["secrets"],
         serde_json::json!(["SUPERTAG_DATABASE_URL"])
@@ -1433,7 +1433,7 @@ async fn status_asks_the_target_what_it_runs(database: String) -> Result<()> {
     );
     let (report, _) = modal.succeed(deploy).await?;
     assert!(
-        report.contains("The Control Plane is at wss://acme--tags.modal.run")
+        report.contains("The Control Plane is at https://acme--tags.modal.run")
             && report.contains("operator authentication passed"),
         "{report}"
     );
@@ -1450,7 +1450,7 @@ async fn status_asks_the_target_what_it_runs(database: String) -> Result<()> {
     assert_eq!(after["deployed"], true);
     assert_eq!(after["state"], "deployed");
     assert_eq!(after["healthy"], true);
-    assert_eq!(after["endpoint"], "wss://acme--tags.modal.run");
+    assert_eq!(after["endpoint"], "https://acme--tags.modal.run");
     assert_eq!(after["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(after["secret_store"], "Modal secrets in workspace acme");
     assert_eq!(

@@ -46,9 +46,6 @@ pub(crate) struct Capabilities {
     /// A disk that survives restarts, where the services can keep a credential file. Without
     /// one, the services read credentials from the secret store (`credential-vault: env`).
     pub durable_disk: bool,
-    /// Clients reach the Control Plane's native gRPC. Otherwise an edge terminates TLS and
-    /// forwards only HTTP, and clients use the WebSocket tunnel, a `wss://` URL.
-    pub native_grpc: bool,
 }
 
 impl Capabilities {
@@ -56,7 +53,6 @@ impl Capabilities {
     pub(crate) fn of(platform: Platform) -> Self {
         Self {
             durable_disk: !platform.lacks_durable_disk(),
-            native_grpc: !platform.tunnelled(),
         }
     }
 }
@@ -76,8 +72,8 @@ pub(crate) struct Rollout<'a> {
 /// Where a rolled-out deployment answers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Endpoint {
-    /// The URL operators, Worker Hosts, and Gateways use: `wss://` behind an edge that forwards
-    /// only HTTP, `https://` for native gRPC.
+    /// The `https://` URL operators, Worker Hosts, and Gateways use, whether an edge in front
+    /// forwards only HTTP (the WebSocket tunnel) or native gRPC.
     pub url: String,
     /// A plain HTTPS URL that answers 200 once the service listens, when the target has one.
     pub health: Option<String>,

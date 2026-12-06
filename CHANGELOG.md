@@ -13,8 +13,13 @@ within the pre-1.0 compatibility policy described in
 
 - Attach a Workspace to an existing Tag, change it, or detach it from the Workspace field in the desktop app's Tag details; `supertag tag put --workspace-id` is now `--workspace` and also takes a folder and adds its repository as a local Workspace first; and `supertag delete workspace` now names the Tags to detach when it refuses a Workspace in use.
 
+### Changed
+
+- The CLI, Worker Hosts, and Gateways reach every Control Plane and Gateway by an `https://` URL (or `http://` on loopback), including one behind Cloudflare or Modal: each connection tries the WebSocket tunnel there first and otherwise speaks native gRPC. `wss://` and `ws://` URLs are no longer accepted. A new `SUPERTAG_TLS_MODE=platform` lets a Control Plane or Gateway behind a platform's public TLS run without a certificate of its own, and clients reach it without a CA file.
+
 ### Fixed
 
+- A Workspace landing check that leaves read-only directories behind, such as a test's read-only mount, no longer blocks every later landing with "removing …/landing-checks/…: Permission denied": the supervisor makes its own scratch directory writable before removing it.
 - A Task Attempt no longer fails at its end with "Claude process cleanup is unconfirmed" because one process listing missed the Worker itself, as macOS `ps` can under heavy load: the inventory scans again up to three times before it reports the Worker unlisted. A long Work Session's whole turn used to be lost this way.
 
 ## [0.3.30] - 2026-12-05

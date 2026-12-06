@@ -231,7 +231,7 @@ hosts trust, or correct `SUPERTAG_DATA_ENDPOINT` and restart the Control Plane. 
 read the new URL when they register their hosts again; restart them so later Workers use it.
 
 `the data endpoint URL is not usable: REASON` means the Worker could not even dial the URL, for
-example a cleartext `http://` URL outside loopback. Use `https://` or `wss://`. See
+example a cleartext `http://` URL outside loopback. Use `https://`. See
 [Data endpoint](../reference/worker.md#data-endpoint).
 
 ## Replies show up late or all at once

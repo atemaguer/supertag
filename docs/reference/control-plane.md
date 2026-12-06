@@ -207,9 +207,9 @@ reports its execution. See the
 
 ## Connections
 
-Worklets and Gateways reach the Control Plane at one URL: `https://` for native gRPC, `wss://` for
-the WebSocket tunnel behind platforms that forward only HTTP, or `http://` on loopback. Clients
-reach it through a Gateway, which takes the same kinds of URL. Every
+Worklets and Gateways reach the Control Plane at one URL: `https://`, whether it serves native
+gRPC or the WebSocket tunnel behind a platform that forwards only HTTP, or `http://` on
+loopback. Clients reach it through a Gateway, which takes the same kinds of URL. Every
 connection first negotiates a protocol version. See [Control Plane API](control-plane-api.md).
 
 `supertag connect URL --name NAME` saves a Gateway, `--gateway NAME` uses it or one the

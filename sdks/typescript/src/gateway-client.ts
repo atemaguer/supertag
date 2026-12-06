@@ -174,7 +174,11 @@ function connector(
         endpoint.tunnel.protocol === "wss:"
           ? { ca: [...trustedRoots(), ...(options.ca === undefined ? [] : [options.ca])] }
           : undefined;
-      const tunnel = new TunnelSocket(endpoint.tunnel, outer);
+      const tunnel = new TunnelSocket(
+        endpoint.tunnel,
+        outer,
+        endpoint.tls ? "supertag.tls" : "supertag.plain",
+      );
       if (endpoint.tls) {
         socket = tls.connect({ ...inner, socket: tunnel });
         ready = "secureConnect";

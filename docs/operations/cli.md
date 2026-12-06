@@ -19,7 +19,7 @@ the Gateway in this order:
 | You pass | Commands use |
 | --- | --- |
 | `--gateway NAME` | A Gateway saved under `NAME` by `supertag connect` or the desktop app |
-| `--gateway https://HOST` or `wss://HOST` | That Gateway, with the Operator Token in `SUPERTAG_OPERATOR_TOKEN` |
+| `--gateway https://HOST[/PATH]` | That Gateway, with the Operator Token in `SUPERTAG_OPERATOR_TOKEN` |
 | `--state-directory DIR` | The Gateway that `supertag up` runs from `DIR`, with that directory's local operator credential |
 | `SUPERTAG_GATEWAY_URL` set to a saved name or a URL | That Gateway, as with `--gateway` |
 | Nothing | The Gateway that `supertag up` runs on this machine, from `SUPERTAG_STATE_DIR` or `~/.supertag` |

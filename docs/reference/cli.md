@@ -628,7 +628,7 @@ Check a deployed Control Plane: health, authentication, and readiness
 Usage: supertag verify deployment [OPTIONS] <URL>
 
 Arguments:
-  <URL>  The Control Plane's public URL: an https://HOST origin for native gRPC, or a wss:// tunnel URL behind a platform that forwards only HTTP (Cloudflare, Modal)
+  <URL>  The Control Plane's public https:// URL, with a path when a platform edge serves it under one
 
 Options:
       --env-file <ENV_FILE>  Private env file that holds SUPERTAG_OPERATOR_TOKEN
@@ -2367,7 +2367,7 @@ Options:
       --listen <LISTEN>
           Address this service listens on. Port 0 picks a free port [default: 127.0.0.1:0]
       --websocket-listen <WEBSOCKET_LISTEN>
-          Also accept gRPC carried in a WebSocket on this address, for hosts that only forward HTTP/1.1. This service's TLS runs inside the tunnel. Its bound address is reported after the gRPC address
+          Also accept gRPC carried in a WebSocket on this address, for hosts that only forward HTTP/1.1. This service's TLS runs inside the tunnel, or none with SUPERTAG_TLS_MODE=platform. Its bound address is reported after the gRPC address
       --websocket-forward <PATH=ADDRESS>
           Splice tunnel-listener connections whose request path is exactly PATH, byte for byte, to ADDRESS, such as `/gateway=127.0.0.1:3437` for a Gateway's --websocket-listen. TLS inside them ends at ADDRESS. Repeatable
       --git-delivery-directory <GIT_DELIVERY_DIRECTORY>
@@ -2402,10 +2402,10 @@ Options:
           [default: 127.0.0.1:0]
 
       --websocket-listen <WEBSOCKET_LISTEN>
-          Also accept gRPC carried in a WebSocket on this address, for hosts that only forward HTTP/1.1. This service's TLS runs inside the tunnel. Its bound address is reported after the gRPC address
+          Also accept gRPC carried in a WebSocket on this address, for hosts that only forward HTTP/1.1. This service's TLS runs inside the tunnel, or none with SUPERTAG_TLS_MODE=platform. Its bound address is reported after the gRPC address
 
       --control-plane <CONTROL_PLANE>
-          Control Plane URL this Gateway connects to
+          Control Plane URL this Gateway connects to: https://, or http:// on a loopback or private network address
 
       --state-directory <STATE_DIRECTORY>
           Private directory holding the credential from `supertag gateway enroll`. Without it the Gateway reads SUPERTAG_GATEWAY_CREDENTIAL
@@ -2963,7 +2963,7 @@ Save a Gateway under a name for `--gateway NAME`. Reads one secret from SUPERTAG
 Usage: supertag connect [OPTIONS] --name <NAME> <URL>
 
 Arguments:
-  <URL>  The Gateway origin, such as https://supertag.example.com, or its wss:// tunnel URL
+  <URL>  The Gateway URL, such as https://supertag.example.com, with a path when it sits under one
 
 Options:
       --name <NAME>

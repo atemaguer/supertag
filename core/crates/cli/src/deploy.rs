@@ -743,17 +743,12 @@ fn ensure_tls(
     }
 }
 
-/// The endpoint's host, once its URL is the kind the target's capabilities promise.
+/// The endpoint's host, once its URL is an `https://` URL as every client uses.
 fn host_of(target: &dyn Target, endpoint: &Endpoint) -> Result<String> {
     let url = &endpoint.url;
-    let scheme = if target.capabilities().native_grpc {
-        "https://"
-    } else {
-        "wss://"
-    };
     ensure!(
-        url.starts_with(scheme),
-        "the {} target reported the endpoint {url}, but its clients use a {scheme} URL",
+        url.starts_with("https://"),
+        "the {} target reported the endpoint {url}, but its clients use an https:// URL",
         target.platform().name()
     );
     url::Url::parse(url)
