@@ -651,7 +651,7 @@ Usage: supertag deploy [OPTIONS]
 Commands:
   init    Write a starting supertag-deploy.yaml for a deployment target
   check   Check that this machine can deploy, without changing anything
-  status  Report what the target runs now: whether it is deployed, its endpoint and health, the running SuperTag release, the names of its secrets, and whether the committed CA file belongs to the deployed certificate
+  status  Report what the target runs now: whether it is deployed, its endpoint and health, the running SuperTag release, the names of its secrets, and its TLS mode; with a CA file, whether that file belongs to the deployed certificate
   secret  Set, list, and remove the deployment's secrets in the target's secret store
   help    Print this message or the help of the given subcommand(s)
 
@@ -663,10 +663,10 @@ Options:
           Fail instead of prompting when a required secret is not stored yet
 
       --renew-certificate
-          Issue a new certificate authority and certificate (or publish the provided files again), replacing the stored ones. Every client and Worker Host then needs the new CA file
+          Self-hosted targets only: issue a new certificate authority and certificate (or publish the provided files again), replacing the stored ones. Every client and Worker Host then needs the new CA file
 
       --dry-run
-          Print what a deploy would do and stop: the image by digest, the endpoint, each secret and the certificate it would create or keep, and what would roll out. Creates nothing
+          Print what a deploy would do and stop: the image by digest, the endpoint, each secret it would create or keep, what happens to the certificate, and what would roll out. Creates nothing
 
       --wait-seconds <WAIT_SECONDS>
           How long to wait for the deployment to become healthy
@@ -676,7 +676,7 @@ Options:
   -h, --help
           Print help (see a summary with '-h')
 
-Reads supertag-deploy.yaml from the current directory; `supertag deploy init TARGET` writes one. The file holds no secret. The first deploy generates the admin Operator Token and the Gateway's credential straight into the target's secret store, issues the Control Plane's certificate, and writes the public CA certificate beside the configuration. It asks for SUPERTAG_DATABASE_URL, or reads it from the environment, when the store does not hold it yet. Later deploys change no secret. In CI, give the target's own credentials (Modal: MODAL_TOKEN_ID and MODAL_TOKEN_SECRET) and optionally SUPERTAG_OPERATOR_TOKEN, without which only the checks that need no credential run.
+Reads supertag-deploy.yaml from the current directory; `supertag deploy init TARGET` writes one. The file holds no secret. The first deploy generates the admin Operator Token and the Gateway's credential straight into the target's secret store. Hosted targets (Modal) end TLS at the platform's edge with its public certificate, so clients use the printed https:// URL with no CA file. It asks for SUPERTAG_DATABASE_URL, or reads it from the environment, when the store does not hold it yet. Later deploys change no secret. In CI, give the target's own credentials (Modal: MODAL_TOKEN_ID and MODAL_TOKEN_SECRET) and optionally SUPERTAG_OPERATOR_TOKEN, without which only the checks that need no credential run.
 ```
 
 ## `supertag deploy init`
@@ -717,7 +717,7 @@ Options:
 ## `supertag deploy status`
 
 ```text
-Report what the target runs now: whether it is deployed, its endpoint and health, the running SuperTag release, the names of its secrets, and whether the committed CA file belongs to the deployed certificate.
+Report what the target runs now: whether it is deployed, its endpoint and health, the running SuperTag release, the names of its secrets, and its TLS mode; with a CA file, whether that file belongs to the deployed certificate.
 
 The target is asked each time; this machine's files are only compared with it. Prints JSON, and fails only when the target cannot be asked.
 

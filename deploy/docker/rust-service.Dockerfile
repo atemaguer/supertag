@@ -24,9 +24,9 @@ CMD ["control-plane", "--listen", "0.0.0.0:3434"]
 FROM runtime AS gateway
 CMD ["gateway", "--listen", "127.0.0.1:3436", "--control-plane", "https://control-plane:3434"]
 
-# For platforms that mount root-owned volumes and pass TLS material as secrets (Cloudflare
-# and Modal). Starts as root only to prepare /var/lib/supertag and
-# /run/supertag-tls, then runs the service as UID 10001; see rust-hosted-entrypoint.sh. The
+# For platforms that mount root-owned volumes and end public TLS at their own edge (Cloudflare
+# and Modal). Starts as root only to prepare /var/lib/supertag, then runs the service as UID
+# 10001 in SUPERTAG_TLS_MODE=platform; see rust-hosted-entrypoint.sh. The
 # platform definition supplies the service command; `pair` runs the Control Plane and a Gateway
 # in this one container (rust-hosted-pair.sh). Build context: the verified `supertag` binary and
 # these two scripts.
