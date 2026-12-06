@@ -33,7 +33,8 @@ use uuid::Uuid;
 const BINARY: &str = env!("CARGO_BIN_EXE_supertag");
 const ADAPTER: &str = env!("CARGO_BIN_EXE_supertag-fixture-adapter");
 const WAIT: Duration = Duration::from_secs(45);
-/// An unrenewed lease lapses after 30 s; the Control Plane's sweep then marks it uncertain.
+/// With no partition grace, an unrenewed lease lapses after 30 s; the Control Plane's sweep then
+/// marks it uncertain.
 const LAPSE: Duration = Duration::from_secs(90);
 const TAG: &str = "chat";
 
@@ -165,7 +166,9 @@ impl Services {
             .env("SUPERTAG_GATEWAY_CREDENTIAL", &gateway)
             .env("SUPERTAG_OPERATOR_TOKEN", &operator)
             .env("SUPERTAG_BOOTSTRAP_HOST_TOKEN", &host)
-            .env("SUPERTAG_DATABASE_URL", database);
+            .env("SUPERTAG_DATABASE_URL", database)
+            // The Worklet dies rather than losing the Control Plane, so no partition grace applies.
+            .env("SUPERTAG_PARTITION_GRACE_SECONDS", "0");
         let (plane, public) = service(plane).await?;
         Ok(Self {
             operator,

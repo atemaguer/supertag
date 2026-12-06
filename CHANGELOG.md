@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.30] - 2026-12-05
+
 ### Added
 
 - Tags can read the full trace of an earlier turn with the new `read_trace` tool: its reasoning, tool calls and their output, by step range, under the same rules as `read_turn`. `read_turn` says when a turn has a trace. OpenCode and Cursor turns now keep traces too, and the Claude Code and Codex traces hold more (Codex calls made inside `exec`, Claude Code API errors and subagent links). The protocol is 8.8.
@@ -2321,7 +2323,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.29...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.30...HEAD
+[0.3.30]: https://github.com/atemaguer/supertag/compare/v0.3.29...v0.3.30
 [0.3.29]: https://github.com/atemaguer/supertag/compare/v0.3.28...v0.3.29
 [0.3.28]: https://github.com/atemaguer/supertag/compare/v0.3.27...v0.3.28
 [0.3.27]: https://github.com/atemaguer/supertag/compare/v0.3.26...v0.3.27
