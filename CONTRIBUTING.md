@@ -233,7 +233,7 @@ command's own names, such as `operator-token` and `tls`.
 
 A target also declares its `Capabilities`, and the command chooses defaults from them, never
 from the target's name: without a durable disk, credentials default to the secret store
-(`credential-vault: env`); without native gRPC, clients get a `wss://` tunnel URL. Add a flag
+(`credential-vault: env`); every endpoint is an `https://` URL, tunnel or not. Add a flag
 when the command gains a decision that needs one, such as a stable URL or scale-to-zero.
 
 To add a target:
@@ -257,8 +257,8 @@ What the command does not assume, and where that shows:
 - **A secret store on the target.** `Target::secrets` may return `None`. Another store, such as
   HashiCorp Vault, Kubernetes Secrets, or private env files on a server, is then a new
   `SecretStore`, selected by a new top-level `secrets` key that defaults to the target's own.
-- **A platform edge that terminates TLS.** `Endpoint` carries the URL clients use, `wss://` or
-  `https://`, and an optional plain health URL. Without one, the command goes straight to
+- **A platform edge that terminates TLS.** `Endpoint` carries the `https://` URL clients use,
+  and an optional plain health URL. Without one, the command goes straight to
   verification.
 - **That SuperTag issues the certificate.** `tls.mode: provided` publishes files the user issued.
   A managed service that supplies its own certificate, secrets, and sign-in would add a `tls`

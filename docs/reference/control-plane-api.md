@@ -16,9 +16,23 @@ comments are the field-level reference.
 
 | URL | Transport |
 | --- | --- |
-| `https://HOST[:PORT]` | gRPC over HTTP/2 with TLS |
-| `wss://HOST[:PORT][/PATH]` | gRPC carried in a WebSocket. The Control Plane's TLS runs end to end inside it, so a platform edge that terminates its own TLS sees only ciphertext |
+| `https://HOST[:PORT][/PATH]` | gRPC over HTTP/2 with TLS, directly or inside a WebSocket tunnel |
 | `http://127.0.0.1:PORT` | Cleartext gRPC, loopback only |
+
+Behind a platform edge that forwards only HTTP/1.1, the Control Plane carries gRPC inside a
+WebSocket, the tunnel. A client finds out which by asking: each connection first sends one
+HTTP/1.1 WebSocket upgrade to the URL, with `Sec-WebSocket-Protocol: supertag.tls, supertag.plain`
+and no `Origin` header.
+
+| Answer | What follows |
+| --- | --- |
+| `101` with `supertag.tls` | The Control Plane's own TLS, with any client certificate, runs end to end inside the tunnel, so the edge sees only ciphertext |
+| `101` with `supertag.plain` | gRPC runs directly inside the tunnel, protected by the edge's public TLS. A Control Plane in `SUPERTAG_TLS_MODE=platform` answers this |
+| Anything else | The URL serves gRPC itself: open a native gRPC connection to its origin |
+
+A client configured with a CA file refuses `supertag.plain`, so a proxy cannot downgrade it, and
+no client accepts it over cleartext outside loopback. The tunnel listener refuses an upgrade that
+offers neither subprotocol.
 
 Trust a private certificate authority as the CLI does with `SUPERTAG_SERVER_CA_FILE`. A Control
 Plane may also require a TLS client certificate; that is a network filter, and every call still

@@ -12,7 +12,7 @@ connects collaboration surfaces as a client of the Control Plane. Worker Hosts c
 
 ```text
 Slack / GitHub / Lark / Linear / Teams ──> Gateway (optional) ──┐
-operators: CLI, desktop app ───────────────────────────────────┤ https:// or wss://
+operators: CLI, desktop app ───────────────────────────────────┤ https://
 Worker Hosts (outbound only) ───────────────────────────────────┴──> Control Plane ── PostgreSQL
 ```
 
@@ -27,8 +27,8 @@ Install the `supertag` CLI first; see [installation](../../docs/operations/insta
 | Platform | Clients connect with | Guide |
 | --- | --- | --- |
 | Docker Compose on a server | `https://` native gRPC | [Self-host SuperTag](../../docs/guides/self-hosting.md#docker-compose) |
-| Cloudflare | `wss://` WebSocket tunnel | [Cloudflare](../../docs/guides/deploy-cloudflare.md) |
-| Modal | `wss://` WebSocket tunnel | [Modal](../../docs/guides/deploy-modal.md), with `supertag deploy` |
+| Cloudflare | WebSocket tunnel at the `https://` URL | [Cloudflare](../../docs/guides/deploy-cloudflare.md) |
+| Modal | WebSocket tunnel at the `https://` URL | [Modal](../../docs/guides/deploy-modal.md), with `supertag deploy` |
 
 Cloudflare and Modal forward only HTTP/1.1, so the Control Plane carries gRPC in a
 WebSocket and runs its own TLS inside it. Their Gateway runs in the same container: clients reach
@@ -59,7 +59,7 @@ supertag deploy
   `supertag deploy secret set NAME` (value from standard input), `secret unset NAME`, or, for
   surface, Workspace, and Volume credentials, `secret push`; then deploy again.
 - **Deploy waits and verifies.** It waits for `/healthz`, runs `verify deployment`'s checks,
-  prints the `wss://` URL and the next commands, and saves the deployment for the CLI under the
+  prints the `https://` URL and the next commands, and saves the deployment for the CLI under the
   app's name (`--gateway supertag`).
 - **Check first.** `supertag deploy check` says whether this machine can deploy and lists every
   problem, one per line; `supertag deploy --dry-run` prints the full plan. Neither changes
@@ -94,13 +94,13 @@ supertag verify deployment https://supertag.example.com \
   such as `*.workers.dev` need a certificate from your own CA; clients then set
   `SUPERTAG_SERVER_CA_FILE`. See [TLS files](../../deploy/native/README.md#tls-files).
 - **Data endpoint.** To carry Task Attempts' events and streamed text through the Gateway, set
-  `SUPERTAG_DATA_ENDPOINT` on the Control Plane to the Gateway's `https://` or `wss://` URL, and
+  `SUPERTAG_DATA_ENDPOINT` on the Control Plane to the Gateway's `https://` URL, and
   make that URL reachable from every Worker Host. Workers then use only the Gateway for those
   calls, with no fallback; when that URL is unreachable, each Worker logs `the data endpoint URL is
   unreachable`. Unset, Workers send them to the Control Plane.
 - **Verification.** `verify deployment` checks gRPC health, that anonymous calls and invalid
   credentials are refused, and the operator token. `--require-ready` also requires a ready
-  Worker Host. Use the `wss://` URL on Cloudflare and Modal.
+  Worker Host. Cloudflare and Modal use their `https://` URL too.
 
 ## Connect operators and Worker Hosts
 

@@ -406,8 +406,8 @@ enum Command {
         #[arg(long, default_value = "127.0.0.1:0")]
         listen: SocketAddr,
         /// Also accept gRPC carried in a WebSocket on this address, for hosts that only
-        /// forward HTTP/1.1. This service's TLS runs inside the tunnel. Its bound address
-        /// is reported after the gRPC address.
+        /// forward HTTP/1.1. This service's TLS runs inside the tunnel, or none with
+        /// SUPERTAG_TLS_MODE=platform. Its bound address is reported after the gRPC address.
         #[arg(long)]
         websocket_listen: Option<SocketAddr>,
         /// Splice tunnel-listener connections whose request path is exactly PATH, byte for
@@ -452,11 +452,12 @@ enum Command {
         #[arg(long, hide = true, conflicts_with = "listen")]
         listen_fd: Option<std::os::fd::RawFd>,
         /// Also accept gRPC carried in a WebSocket on this address, for hosts that only
-        /// forward HTTP/1.1. This service's TLS runs inside the tunnel. Its bound address
-        /// is reported after the gRPC address.
+        /// forward HTTP/1.1. This service's TLS runs inside the tunnel, or none with
+        /// SUPERTAG_TLS_MODE=platform. Its bound address is reported after the gRPC address.
         #[arg(long)]
         websocket_listen: Option<SocketAddr>,
-        /// Control Plane URL this Gateway connects to.
+        /// Control Plane URL this Gateway connects to: https://, or http:// on a loopback or
+        /// private network address.
         #[arg(long, required = true)]
         control_plane: Option<String>,
         /// Private directory holding the credential from `supertag gateway enroll`. Without it
@@ -543,7 +544,7 @@ enum Command {
     /// in a terminal: an operator token is checked and saved; a User's invite key (stak_...)
     /// enrolls this device as client:NAME and saves only the resulting credential.
     Connect {
-        /// The Gateway origin, such as https://supertag.example.com, or its wss:// tunnel URL.
+        /// The Gateway URL, such as https://supertag.example.com, with a path when it sits under one.
         url: String,
         /// The name to save it under.
         #[arg(long)]
@@ -1178,7 +1179,7 @@ async fn control_plane(
     forwards: Vec<supertag_transport::Forward>,
     options: ControlPlaneOptions,
 ) -> Result<()> {
-    let builder = network::server(listen, websocket).await?;
+    let (builder, subprotocol) = network::server(listen, websocket).await?;
     // The API tier's credential for the state owner, which has no network listener. It is new for
     // every process and never configured.
     let service_token = supertag_protocol::new_secret(supertag_protocol::CREDENTIAL_SECRET_PREFIX);
@@ -1312,7 +1313,7 @@ async fn control_plane(
             .layer(api.authorize())
             .add_routes(routes)
             .serve_with_incoming_shutdown(
-                supertag_transport::incoming(listener, tunnel, forwards),
+                supertag_transport::incoming(listener, tunnel, forwards, subprotocol),
                 shutdown.clone().cancelled_owned(),
             )
             .await
@@ -1718,7 +1719,7 @@ async fn gateway(
     credential_directory: Option<PathBuf>,
     connectors: GatewayConnectors,
 ) -> Result<()> {
-    let control_plane_target = network::endpoint(control_plane).await?;
+    let control_plane_target = network::control_plane_endpoint(control_plane).await?;
     // Refuse an incompatible Control Plane before accepting any public traffic,
     // and name the selected version on every call to it. Client calls use their own
     // connections, so they never share this Gateway's credentialed calls' channel.
@@ -1748,10 +1749,8 @@ async fn gateway(
         GatewayListen::Bind(address) => *address,
         GatewayListen::Inherited(listener) => listener.local_addr()?,
     };
-    let mut builder = network::server(address, websocket)
-        .await?
-        .layer(fence(ServiceRole::Gateway))
-        .layer(client_api);
+    let (builder, subprotocol) = network::server(address, websocket).await?;
+    let mut builder = builder.layer(fence(ServiceRole::Gateway)).layer(client_api);
     let gateway_token = gateway_credential(&control_plane_target, credential_directory)?;
     let slack = match connectors.slack {
         Some((ingress, state_directory)) => {
@@ -1872,7 +1871,7 @@ async fn gateway(
     let grpc = async {
         let result = router
             .serve_with_incoming_shutdown(
-                supertag_transport::incoming(listener, tunnel, Vec::new()),
+                supertag_transport::incoming(listener, tunnel, Vec::new(), subprotocol),
                 shutdown.clone().cancelled_owned(),
             )
             .await;

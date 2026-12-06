@@ -149,7 +149,7 @@ impl Platform {
         self != Self::Compose
     }
 
-    /// Platforms whose ingress forwards only HTTP, so clients use a `wss://` URL.
+    /// Platforms whose ingress forwards only HTTP, so clients reach the WebSocket tunnel.
     pub fn tunnelled(self) -> bool {
         matches!(self, Self::Cloudflare | Self::Modal)
     }
@@ -259,8 +259,8 @@ pub struct CheckArgs {
     after_help = "The operator token comes from SUPERTAG_OPERATOR_TOKEN or --env-file (the operator.env setup wrote). Use SUPERTAG_SERVER_CA_FILE when the Control Plane's certificate comes from a private CA, and SUPERTAG_CLIENT_CERT_FILE and SUPERTAG_CLIENT_KEY_FILE when the Control Plane requires client certificates. Verification registers no Worker Host and runs no Task."
 )]
 pub struct VerifyArgs {
-    /// The Control Plane's public URL: an https://HOST origin for native gRPC, or a wss:// tunnel
-    /// URL behind a platform that forwards only HTTP (Cloudflare, Modal).
+    /// The Control Plane's public https:// URL, with a path when a platform edge serves it under
+    /// one.
     url: String,
     /// Private env file that holds SUPERTAG_OPERATOR_TOKEN.
     #[arg(long)]
@@ -326,7 +326,7 @@ pub async fn setup(command: SetupCommand) -> Result<()> {
         .context("resolve the deployment directory")?;
     let listener = if args.platform.tunnelled() {
         format!(
-            "The Control Plane serves TLS itself inside the WebSocket tunnel on container port {TUNNEL_PORT}, which also answers the platform health check at /healthz. Clients use a wss:// URL; its certificate must name the public host, and for a platform hostname it comes from your own CA, which every client trusts through SUPERTAG_SERVER_CA_FILE."
+            "The Control Plane serves TLS itself inside the WebSocket tunnel on container port {TUNNEL_PORT}, which also answers the platform health check at /healthz. Clients use an https:// URL; the Control Plane's certificate must name the public host, and for a platform hostname it comes from your own CA, which every client trusts through SUPERTAG_SERVER_CA_FILE."
         )
     } else {
         format!(
@@ -773,18 +773,17 @@ fn https_origin(value: &str, path_allowed: bool) -> bool {
     origin(value, "https://", path_allowed)
 }
 
-/// A Control Plane URL `verify deployment` accepts: an `https://` origin for native gRPC, or a
-/// `wss://` origin for a Control Plane behind an HTTP-only platform edge.
-/// The URL `verify deployment` dials: an https:// origin without its trailing slash, or a wss://
-/// tunnel URL as written, since a tunnel may sit under a path.
+/// The URL `verify deployment` dials: an `https://` origin without its trailing slash, or an
+/// `https://` URL with a path as written, since a tunnel behind a platform edge may sit under
+/// one.
 fn deployment_url(value: &str) -> Option<String> {
-    if value.starts_with("wss://") {
-        // `tunneled_uri` refuses credentials, query, and fragment.
-        supertag_transport::tunneled_uri(value)
-            .is_ok()
-            .then(|| value.to_owned())
+    if !https_origin(value, true) {
+        return None;
+    }
+    if https_origin(value, false) {
+        Some(value.trim_end_matches('/').to_owned())
     } else {
-        https_origin(value, false).then(|| value.trim_end_matches('/').to_owned())
+        Some(value.to_owned())
     }
 }
 
@@ -1120,7 +1119,7 @@ const INVALID_HOST_CREDENTIAL: &str = "supertag-deployment-verification-invalid-
 pub async fn verify(command: VerifyCommand) -> Result<()> {
     let VerifyCommand::Deployment(args) = command;
     let origin = deployment_url(&args.url).context(
-        "Deployment URL must be an https:// origin without credentials, path, query, or fragment, or a wss:// URL without credentials, query, or fragment",
+        "Deployment URL must be an https:// URL without credentials, query, or fragment",
     )?;
     let token = match &args.env_file {
         Some(path) => {
@@ -1142,7 +1141,7 @@ pub async fn verify(command: VerifyCommand) -> Result<()> {
         &crate::network::operator_endpoint(origin, Duration::from_secs(15), None).await?,
     )
     .await
-    .context("could not reach the Control Plane over TLS; check the URL, its certificate, and SUPERTAG_SERVER_CA_FILE (a wss:// URL also needs the platform edge to forward the WebSocket upgrade)")?;
+    .context("could not reach the Control Plane over TLS; check the URL, its certificate, and SUPERTAG_SERVER_CA_FILE (behind a platform edge that forwards only HTTP, the edge must also forward the WebSocket upgrade)")?;
     out!(
         "{}",
         verify_channel(channel, Some(&token), args.require_ready).await?
@@ -1860,37 +1859,33 @@ mod tests {
             assert!(!https_origin(url, false), "{url}");
         }
         assert!(https_origin("https://vault.example.com/v1", true));
-        // `verify deployment` also takes a wss:// tunnel URL behind an HTTP-only platform edge,
-        // kept as written because a tunnel may sit under a path.
+        // `verify deployment` keeps a path as written, because a tunnel behind an HTTP-only
+        // platform edge may sit under one.
         for (url, dialed) in [
             (
                 "https://supertag.example.com/",
                 "https://supertag.example.com",
             ),
             (
-                "wss://supertag.example.workers.dev",
-                "wss://supertag.example.workers.dev",
+                "https://workspace--supertag.modal.run",
+                "https://workspace--supertag.modal.run",
             ),
             (
-                "wss://workspace--supertag.modal.run/",
-                "wss://workspace--supertag.modal.run/",
+                "https://supertag.example.com/tunnel/",
+                "https://supertag.example.com/tunnel/",
             ),
-            (
-                "wss://supertag.example.com/tunnel/",
-                "wss://supertag.example.com/tunnel/",
-            ),
-            ("wss://127.0.0.1:8443", "wss://127.0.0.1:8443"),
+            ("https://127.0.0.1:8443", "https://127.0.0.1:8443"),
         ] {
             assert_eq!(deployment_url(url).as_deref(), Some(dialed), "{url}");
         }
         for url in [
+            "wss://supertag.example.com",
             "ws://127.0.0.1:8443",
             "http://supertag.example.com",
-            "https://supertag.example.com/path",
-            "wss://user:secret@supertag.example.com",
-            "wss://supertag.example.com?query",
-            "wss://supertag.example.com#fragment",
-            "wss://",
+            "https://user:secret@supertag.example.com",
+            "https://supertag.example.com?query",
+            "https://supertag.example.com#fragment",
+            "https://",
         ] {
             assert_eq!(deployment_url(url), None, "{url}");
         }

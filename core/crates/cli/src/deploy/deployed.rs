@@ -224,21 +224,21 @@ mod tests {
         assert_eq!(
             urls(Some(&regional.ca)),
             [
-                "wss://acme--supertag.us-east.modal.run",
-                "wss://acme--supertag.modal.run"
+                "https://acme--supertag.us-east.modal.run",
+                "https://acme--supertag.modal.run"
             ]
         );
         // The predicted host, once.
         let predicted_host = tls::issue(&["acme--supertag.modal.run".to_owned()])?;
         assert_eq!(
             urls(Some(&predicted_host.ca)),
-            ["wss://acme--supertag.modal.run"]
+            ["https://acme--supertag.modal.run"]
         );
         // No CA file, or one deploy did not write: only what the target predicts.
-        assert_eq!(urls(None), ["wss://acme--supertag.modal.run"]);
+        assert_eq!(urls(None), ["https://acme--supertag.modal.run"]);
         assert_eq!(
             urls(Some("-----BEGIN CERTIFICATE-----\n")),
-            ["wss://acme--supertag.modal.run"]
+            ["https://acme--supertag.modal.run"]
         );
         Ok(())
     }

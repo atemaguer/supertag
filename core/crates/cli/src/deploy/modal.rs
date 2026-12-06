@@ -371,7 +371,7 @@ fn containers(output: &str, app: &str) -> Result<Vec<String>> {
 /// tunnel listener's plain `/healthz` answers health checks.
 fn endpoint(authority: &str) -> Endpoint {
     Endpoint {
-        url: format!("wss://{authority}"),
+        url: format!("https://{authority}"),
         health: Some(format!("https://{authority}/healthz")),
     }
 }
