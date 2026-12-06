@@ -304,9 +304,13 @@ pub struct Config {
     pub path: PathBuf,
     /// SHA-256 of the file, so `supertag up` can leave an unchanged supervisor alone.
     pub digest: String,
-    /// SHA-256 of the resolved configuration without any host's `concurrency`: when only this
-    /// is unchanged, `supertag up` changes the running hosts' lanes instead of restarting.
-    pub shape: String,
+    /// SHA-256 of the resolved configuration without its hosts: the Control Plane, the Gateway
+    /// and the file-wide settings. When it is unchanged, `supertag up` starts, stops and restarts
+    /// single hosts instead of restarting everything.
+    pub plane_digest: String,
+    /// SHA-256 of each host's resolved settings without its `concurrency`, by name: `supertag up`
+    /// restarts only a host whose digest changed, and resizes one whose `concurrency` did.
+    pub host_digests: BTreeMap<String, String>,
     /// Some service sets `restart: unless-stopped`, so `up` installs a per-user service unit.
     pub service_unit: bool,
     pub plane: Option<Plane>,
@@ -505,25 +509,34 @@ fn resolved(
     }
     Ok((value, environment))
 }
-/// The digest of a resolved configuration with each host's `concurrency` removed. Only a digest
-/// is kept, never the resolved values, which may hold secrets.
-fn shape_digest(value: &serde_json::Value) -> String {
-    let mut shape = value.clone();
-    if let Some(services) = shape
+fn digest_of(value: &serde_json::Value) -> String {
+    crate::lifecycle::hex(&<sha2::Sha256 as sha2::Digest>::digest(
+        value.to_string().as_bytes(),
+    ))
+}
+
+/// The digest of a resolved configuration without its hosts, and each host's digest without its
+/// `concurrency`. Only digests are kept, never the resolved values, which may hold secrets.
+fn settings_digests(value: &serde_json::Value) -> (String, BTreeMap<String, String>) {
+    let mut plane = value.clone();
+    let mut hosts = BTreeMap::new();
+    if let Some(services) = plane
         .get_mut("services")
         .and_then(serde_json::Value::as_object_mut)
     {
-        for service in services.values_mut() {
-            if service.get("type").and_then(serde_json::Value::as_str) == Some("host")
-                && let Some(service) = service.as_object_mut()
-            {
-                service.remove("concurrency");
+        services.retain(|name, service| {
+            if service.get("type").and_then(serde_json::Value::as_str) != Some("host") {
+                return true;
             }
-        }
+            let mut service = service.clone();
+            if let Some(object) = service.as_object_mut() {
+                object.remove("concurrency");
+            }
+            hosts.insert(name.clone(), digest_of(&service));
+            false
+        });
     }
-    crate::lifecycle::hex(&<sha2::Sha256 as sha2::Digest>::digest(
-        shape.to_string().as_bytes(),
-    ))
+    (digest_of(&plane), hosts)
 }
 
 pub(crate) fn parse(
@@ -533,7 +546,7 @@ pub(crate) fn parse(
 ) -> Result<Config> {
     let invalid = || anyhow::anyhow!("invalid or unsupported local service configuration");
     let (value, environment) = resolved(bytes, base, lookup)?;
-    let shape = shape_digest(&value);
+    let (plane_digest, host_digests) = settings_digests(&value);
     // Interpolated values may be secrets, so deserialization errors stay generic too.
     let document: Document = serde_json::from_value(value).map_err(|_| invalid())?;
     ensure!(
@@ -1153,7 +1166,8 @@ pub(crate) fn parse(
         name: instance,
         path: PathBuf::new(),
         digest: String::new(),
-        shape,
+        plane_digest,
+        host_digests,
         service_unit,
         plane,
         hosts,
@@ -2607,26 +2621,38 @@ services: {vm: {type: host, control-plane: https://example.com, environment: loc
     }
 
     #[test]
-    fn shape_ignores_only_host_concurrency() {
-        let shape = |text: &str| {
-            parse(text.as_bytes(), Path::new("/trusted"), |_| None)
-                .unwrap()
-                .shape
+    fn host_digests_ignore_concurrency_and_leave_the_plane_alone() {
+        let digests = |text: &str| {
+            let config = parse(text.as_bytes(), Path::new("/trusted"), |_| None).unwrap();
+            (config.plane_digest, config.host_digests)
         };
-        let two = shape(
+        let two = digests(
             "services:\n  cp: {type: control-plane}\n  laptop: {type: host, harnesses: [codex], concurrency: 2}\n",
         );
-        let six = shape(
+        let six = digests(
             "services:\n  cp: {type: control-plane}\n  laptop: {type: host, harnesses: [codex], concurrency: 6}\n",
         );
-        let unset = shape(
+        let unset = digests(
             "services:\n  cp: {type: control-plane}\n  laptop: {type: host, harnesses: [codex]}\n",
         );
-        let other = shape(
+        let other = digests(
             "services:\n  cp: {type: control-plane}\n  laptop: {type: host, harnesses: [claude-code], concurrency: 2}\n",
+        );
+        let added = digests(
+            "services:\n  cp: {type: control-plane}\n  laptop: {type: host, harnesses: [codex], concurrency: 2}\n  spare: {type: host, harnesses: [codex]}\n",
+        );
+        let plane = digests(
+            "services:\n  cp: {type: control-plane, ports: [\"7001\"]}\n  laptop: {type: host, harnesses: [codex], concurrency: 2}\n",
         );
         assert_eq!(two, six);
         assert_eq!(two, unset);
-        assert_ne!(two, other);
+        assert_eq!(two.0, other.0);
+        assert_ne!(two.1["laptop"], other.1["laptop"]);
+        // Adding a host changes neither the plane nor the other hosts.
+        assert_eq!(two.0, added.0);
+        assert_eq!(two.1["laptop"], added.1["laptop"]);
+        assert!(added.1.contains_key("spare"));
+        assert_ne!(two.0, plane.0);
+        assert_eq!(two.1, plane.1);
     }
 }

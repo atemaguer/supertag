@@ -2,7 +2,7 @@
 //! `ps`, and `logs`. One supervisor process per state directory owns the Control Plane, the
 //! Gateway, and every configured Worker Host; it records what it runs in `supervisor.json`.
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     fs::{self, DirBuilder, File, OpenOptions, TryLockError},
     io::{self, Read as _, Seek as _, SeekFrom},
@@ -82,9 +82,12 @@ pub struct SupervisorStatus {
     pub version: String,
     pub instance: String,
     pub fingerprint: String,
-    /// The configuration's digest without host `concurrency`; see `local_config::Config::shape`.
+    /// The configuration's digest without its hosts; see `local_config::Config::plane_digest`.
     #[serde(default)]
-    pub shape: String,
+    pub plane: String,
+    /// Each host's digest without its `concurrency`; see `local_config::Config::host_digests`.
+    #[serde(default)]
+    pub hosts: BTreeMap<String, String>,
     pub started_at_ms: u64,
     pub endpoint: Option<String>,
     pub services: Vec<ServiceStatus>,
@@ -212,7 +215,8 @@ fn started_at_ms() -> u64 {
 pub fn record(
     directory: &Path,
     fingerprint: &str,
-    shape: &str,
+    plane: &str,
+    hosts: &BTreeMap<String, String>,
     instance: &str,
     endpoint: Option<&str>,
     services: Vec<ServiceStatus>,
@@ -223,7 +227,8 @@ pub fn record(
         version: env!("CARGO_PKG_VERSION").into(),
         instance: instance.into(),
         fingerprint: fingerprint.into(),
-        shape: shape.into(),
+        plane: plane.into(),
+        hosts: hosts.clone(),
         started_at_ms: started_at_ms(),
         endpoint: endpoint.map(str::to_owned),
         services,
@@ -406,7 +411,10 @@ pub struct Background {
 
 /// Start the supervisor in the background, or under a per-user service unit when a service
 /// sets `restart: unless-stopped`, and return once it is ready. An unchanged running
-/// supervisor is left alone; a changed one is drained, stopped and started again.
+/// supervisor is left alone. When only hosts changed, it starts the new ones, stops the removed
+/// ones, and restarts each changed one once its Task Attempts finish; the others keep running.
+/// When the Control Plane, the Gateway or a file-wide setting changed, everything restarts once
+/// no Task Attempt runs. `--force` stops and restarts without waiting.
 pub async fn up(options: Background) -> Result<()> {
     let config = &options.config;
     let fingerprint = config.digest.clone();
@@ -434,7 +442,13 @@ pub async fn up(options: Background) -> Result<()> {
             // As `supertag update --wait` does: the restart waits for running Task Attempts
             // rather than cutting them off. `--force` restarts at once.
             if !options.force {
-                crate::update::wait_for_attempts(&options.state, env!("CARGO_PKG_VERSION")).await?;
+                crate::update::wait_for_attempts(&options.state, |attempts| {
+                    format!(
+                        "Task Attempts are running ({attempts}); the local services restart on SuperTag {} when they finish.",
+                        env!("CARGO_PKG_VERSION")
+                    )
+                })
+                .await?;
             }
             let undrained =
                 stop(&options.state, Some(&status), options.force, Restart::Yes).await?;
@@ -474,15 +488,28 @@ pub async fn up(options: Background) -> Result<()> {
             }
             if fenced.is_empty()
                 && unit_current
-                && !status.shape.is_empty()
-                && status.shape == config.shape
+                && !status.plane.is_empty()
+                && status.plane == config.plane_digest
             {
-                change_concurrency(&options.state, &status, config).await?;
+                change_hosts(&options.state, &status, config, options.force).await?;
                 retire_removed_hosts(&options.state, config).await;
                 return Ok(());
             }
             if fenced.is_empty() {
-                outln!("SuperTag's settings changed, so it restarts.");
+                outln!(
+                    "SuperTag's Control Plane, Gateway or file-wide settings changed, so every service restarts."
+                );
+                // As `supertag update --wait` does: the restart waits for running Task Attempts
+                // rather than cutting them off. `--force` restarts at once.
+                if !options.force {
+                    let hosts = host_names(&status, |_| true);
+                    crate::update::wait_for_attempts(&options.state, |attempts| {
+                        format!(
+                            "Waiting for {attempts} Task Attempts on {hosts}; SuperTag restarts when they finish. Pass --force to restart now."
+                        )
+                    })
+                    .await?;
+                }
             }
             if let Some(undrained) =
                 stop(&options.state, Some(&status), options.force, Restart::Yes).await?
@@ -655,22 +682,26 @@ async fn retire_removed_hosts(state: &Path, config: &local_config::Config) {
     }
 }
 
-/// A running supervisor's request to change some hosts' concurrency, written
-/// by `supertag up` when nothing else in supertag.yaml changed.
+/// A running supervisor's request to bring its hosts to supertag.yaml, written by `supertag up`
+/// when the file's Control Plane, Gateway and file-wide settings did not change. The supervisor
+/// reads the file again, stops the hosts it no longer names and those in `restart`, starts the
+/// new and restarted ones, and resizes the others in place.
 #[derive(Serialize, Deserialize)]
-pub struct ConcurrencyRequest {
+pub struct ServicesRequest {
     /// The file digest the supervisor records once it applied the request.
     pub fingerprint: String,
-    /// Each configured host's `concurrency`.
-    pub hosts: std::collections::BTreeMap<String, u32>,
+    /// The hosts whose settings changed, beyond their `concurrency`.
+    pub restart: BTreeSet<String>,
+    /// Each configured host's digest, which the supervisor records with it.
+    pub host_digests: BTreeMap<String, String>,
 }
 
-pub const CONCURRENCY_REQUEST: &str = "concurrency-request.json";
+pub const SERVICES_REQUEST: &str = "services-request.json";
 
 /// Read and remove a pending request. A request that cannot be read is removed and ignored:
 /// the next `supertag up` writes it again.
-pub fn take_concurrency_request(directory: &Path) -> Option<ConcurrencyRequest> {
-    let path = directory.join(CONCURRENCY_REQUEST);
+pub fn take_services_request(directory: &Path) -> Option<ServicesRequest> {
+    let path = directory.join(SERVICES_REQUEST);
     fs::symlink_metadata(&path).ok()?;
     let request = read_bounded(&path)
         .ok()
@@ -679,36 +710,116 @@ pub fn take_concurrency_request(directory: &Path) -> Option<ConcurrencyRequest> 
     request
 }
 
-/// Remove a request no supervisor applied. A new supervisor starts with its file's
-/// `concurrency`, so an older request must not resize it.
-pub fn clear_concurrency_request(directory: &Path) -> io::Result<()> {
-    remove_if_present(&directory.join(CONCURRENCY_REQUEST))
+/// Remove a request no supervisor applied. A new supervisor starts with its file's settings,
+/// so an older request must not change it.
+pub fn clear_services_request(directory: &Path) -> io::Result<()> {
+    remove_if_present(&directory.join(SERVICES_REQUEST))
 }
 
-/// Change the running hosts' concurrency in place: the Worklet
-/// grows its pool under its current registration, and slots beyond the new size finish their
-/// Attempt and stop, so running work is neither
-/// drained nor restarted.
-async fn change_concurrency(
+/// The running hosts `keep` selects, by name, joined for a message.
+fn host_names(status: &SupervisorStatus, keep: impl Fn(&str) -> bool) -> String {
+    let names: Vec<&str> = status
+        .services
+        .iter()
+        .filter(|service| service.kind == HOST && keep(&service.name))
+        .map(|service| service.name.as_str())
+        .collect();
+    if names.is_empty() {
+        "this machine's Worker Hosts".into()
+    } else {
+        crate::terminal::text(&names.join(", "))
+    }
+}
+
+/// What `supertag up` does to each host when only hosts changed.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct HostChanges {
+    /// Hosts the file adds.
+    start: Vec<String>,
+    /// Hosts whose settings changed beyond `concurrency`.
+    restart: Vec<String>,
+    /// Hosts the file no longer names.
+    stop: Vec<String>,
+}
+
+fn host_changes(status: &SupervisorStatus, config: &local_config::Config) -> HostChanges {
+    let running: Vec<&str> = status
+        .services
+        .iter()
+        .filter(|service| service.kind == HOST)
+        .map(|service| service.name.as_str())
+        .collect();
+    let mut changes = HostChanges::default();
+    for host in &config.hosts {
+        if !running.contains(&host.name.as_str()) {
+            changes.start.push(host.name.clone());
+        } else if status.hosts.get(&host.name) != config.host_digests.get(&host.name) {
+            changes.restart.push(host.name.clone());
+        }
+    }
+    for name in running {
+        if !config.hosts.iter().any(|host| host.name == name) {
+            changes.stop.push(name.to_owned());
+        }
+    }
+    changes
+}
+
+/// Start, stop, restart and resize hosts in the running supervisor, leaving the unchanged ones
+/// and their Task Attempts alone. A host that stops or restarts is drained first, and waited
+/// for until its Task Attempts finish, unless `force`.
+async fn change_hosts(
     state: &Path,
     status: &SupervisorStatus,
     config: &local_config::Config,
+    force: bool,
 ) -> Result<()> {
-    let request = ConcurrencyRequest {
+    let changes = host_changes(status, config);
+    let leaving: BTreeSet<&str> = changes
+        .restart
+        .iter()
+        .chain(&changes.stop)
+        .map(String::as_str)
+        .collect();
+    if !leaving.is_empty() && !force {
+        wait_for_hosts(state, status, &leaving).await?;
+    }
+    let request = ServicesRequest {
         fingerprint: config.digest.clone(),
-        hosts: config
-            .hosts
-            .iter()
-            .map(|host| (host.name.clone(), host.concurrency))
-            .collect(),
+        restart: changes.restart.iter().cloned().collect(),
+        host_digests: config.host_digests.clone(),
     };
-    write_private(state, CONCURRENCY_REQUEST, &serde_json::to_vec(&request)?)?;
+    write_private(state, SERVICES_REQUEST, &serde_json::to_vec(&request)?)?;
     let pid = status.pid;
     let log_start = log_length(state, SUPERVISOR);
     let applied = wait_ready(state, |status| status.pid == pid && status.fingerprint == request.fingerprint, None, log_start)
         .await
-        .context("the running supervisor did not apply the concurrency change; run supertag up --force to restart it")?;
-    let mut changed = false;
+        .context("the running supervisor did not apply the changed settings; run supertag up --force to restart it")?;
+    let mut said = false;
+    let running = |name: &str| {
+        applied
+            .services
+            .iter()
+            .any(|service| service.kind == HOST && service.name == name && service.pid.is_some())
+    };
+    for (names, done) in [(&changes.start, "Started"), (&changes.restart, "Restarted")] {
+        for name in names {
+            said = true;
+            if running(name) {
+                outln!("{done} Worker Host {}.", crate::terminal::text(name));
+            } else {
+                outln!(
+                    "Worker Host {} did not start; see supertag logs {}.",
+                    crate::terminal::text(name),
+                    crate::terminal::text(name)
+                );
+            }
+        }
+    }
+    for name in &changes.stop {
+        said = true;
+        outln!("Stopped Worker Host {}.", crate::terminal::text(name));
+    }
     for host in &config.hosts {
         let before = status
             .services
@@ -717,8 +828,9 @@ async fn change_concurrency(
             .and_then(|service| service.concurrency);
         if let Some(before) = before
             && before != host.concurrency
+            && !changes.restart.contains(&host.name)
         {
-            changed = true;
+            said = true;
             outln!(
                 "Worker Host {} runs up to {} Task Attempts at once, changed from {before} without a restart.",
                 host.name,
@@ -726,11 +838,67 @@ async fn change_concurrency(
             );
         }
     }
-    if !changed {
+    if !said {
         outln!("SuperTag already runs with these settings, so it was left alone.");
+    } else {
+        outln!("The other services kept running.");
     }
     summary(state, &applied);
     Ok(())
+}
+
+/// Drain the local hosts in `names` and wait until they run no Task Attempt; a host of a remote
+/// Control Plane is waited for through its slot journal. The other hosts keep taking work.
+async fn wait_for_hosts(
+    state: &Path,
+    status: &SupervisorStatus,
+    names: &BTreeSet<&str>,
+) -> Result<()> {
+    let mut selected = status.clone();
+    selected
+        .services
+        .retain(|service| service.kind == HOST && names.contains(service.name.as_str()));
+    if let Some(error) = drain(state, &selected, false, Restart::Yes).await? {
+        return Err(error.context(
+            "could not drain the changed Worker Hosts; run supertag up --force to restart them now",
+        ));
+    }
+    let remote: Vec<&ServiceStatus> = selected
+        .services
+        .iter()
+        .filter(|service| service.remote)
+        .collect();
+    let started = Instant::now();
+    let mut announced = false;
+    loop {
+        let mut running = Vec::new();
+        for service in &remote {
+            let directory = service
+                .state_directory
+                .clone()
+                .unwrap_or_else(|| state.join("hosts").join(&service.name));
+            let attempts = crate::update::host_journal_attempts(&directory)?;
+            if attempts > 0 {
+                running.push(format!("{} ({attempts} Task Attempts)", service.name));
+            }
+        }
+        if running.is_empty() {
+            return Ok(());
+        }
+        ensure!(
+            started.elapsed() < drain_timeout(),
+            "Worker Hosts still run Task Attempts: {}. They keep running with their earlier settings; restart them now with supertag up --force",
+            crate::terminal::text(&running.join(", "))
+        );
+        if !announced {
+            outln!(
+                "Waiting for running Task Attempts before restarting: {}. Pass --force to restart now.",
+                crate::terminal::text(&running.join(", "))
+            );
+            announced = true;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
 }
 
 /// The Control Plane's lines since `since` that say it migrated the database, so `up` can
@@ -1136,8 +1304,12 @@ async fn drain(
             );
         }
         if reported.is_none_or(|at| at.elapsed() >= DRAIN_PROGRESS) {
+            let before = match restart {
+                Restart::Yes => "restarting",
+                Restart::No => "stopping",
+            };
             outln!(
-                "Waiting for running Task Attempts before stopping: {}. Press Ctrl-C or pass --force to stop waiting.",
+                "Waiting for running Task Attempts before {before}: {}. Press Ctrl-C or pass --force to stop waiting.",
                 running.join(", ")
             );
             reported = Some(Instant::now());
