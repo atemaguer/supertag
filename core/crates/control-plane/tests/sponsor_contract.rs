@@ -295,7 +295,25 @@ async fn contract(url: &str) {
     ));
     assert_eq!(store.get_tag("builder").await.unwrap().sponsor, "");
 
+    // A User talks to the Tags they sponsor, though no invitation listed them, and to no other
+    // shared Tag.
+    let tags_of = |user: &'static str| {
+        let store = &store;
+        async move {
+            store
+                .list_tags(&format!("user:{user}"), &ListTagsRequest::default())
+                .await
+                .unwrap()
+                .tags
+                .into_iter()
+                .map(|tag| tag.tag_id)
+                .collect::<Vec<_>>()
+        }
+    };
+    assert!(!tags_of("alice").await.contains(&"builder".to_owned()));
     put(&store, "builder", Some("alice")).await.unwrap();
+    assert!(tags_of("alice").await.contains(&"builder".to_owned()));
+    assert!(!tags_of("bob").await.contains(&"builder".to_owned()));
     put(&store, "plain", None).await.unwrap();
     store
         .create_team(
