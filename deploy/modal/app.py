@@ -1,13 +1,12 @@
 """SuperTag on Modal: the Control Plane, and optionally a Gateway, in one always-on container.
 
 Modal's web endpoint terminates TLS and forwards HTTP/1.1 and WebSocket upgrades to the
-container, so the Control Plane accepts gRPC carried in a WebSocket on TUNNEL_PORT
-(`--websocket-listen`) and runs its own TLS inside the tunnel. Clients use
-wss://WORKSPACE--LABEL.modal.run, a stable URL; the service certificate must name that host and
-comes from your own CA, given to every client as SUPERTAG_SERVER_CA_FILE. Native gRPC stays on
-loopback. With the Gateway on, clients reach it at wss://WORKSPACE--LABEL.modal.run/gateway: the
-Control Plane passes that path, unopened, to the Gateway, which serves with the same certificate
-and, when SUPERTAG_TLS_CLIENT_CA_PEM is set, requires client certificates. See README.md.
+container, so the Control Plane runs in SUPERTAG_TLS_MODE=platform (set by the image entrypoint)
+and accepts gRPC carried in a WebSocket on TUNNEL_PORT (`--websocket-listen`). Clients use
+https://WORKSPACE--LABEL.modal.run, a stable URL with Modal's public certificate, so they need
+no CA file. Native gRPC stays on loopback. With the Gateway on, clients reach it at
+https://WORKSPACE--LABEL.modal.run/gateway: the Control Plane passes that path, unopened, to the
+Gateway. See README.md.
 
 `supertag deploy` deploys this file, which is compiled into the CLI, and sets everything below.
 To deploy it by hand, with the hosted image (rust-service.Dockerfile target "hosted") by digest:
@@ -25,14 +24,13 @@ Settings read at deploy time:
     SUPERTAG_MODAL_REGISTRY_SECRET Modal secret with REGISTRY_USERNAME and REGISTRY_PASSWORD
                                    for a private registry (optional)
     SUPERTAG_MODAL_SECRETS         the Modal secrets the services read, comma-separated, instead
-                                   of the four named below (`supertag deploy` sets it)
+                                   of the two named below (`supertag deploy` sets it)
     SUPERTAG_MODAL_SETTINGS        a JSON object of non-secret environment variables for the
                                    services (`supertag deploy` sets it)
 
-Modal secrets, unless SUPERTAG_MODAL_SECRETS names others: supertag-control-plane holds control-plane.env from `supertag setup deployment
-modal`, and supertag-control-plane-tls the Control Plane's TLS PEM values. With the Gateway on,
-supertag-gateway holds gateway.env, the connector settings, and supertag-gateway-tls the Gateway's
-PEM values. By default the two .env files also carry each service's credentials
+Modal secrets, unless SUPERTAG_MODAL_SECRETS names others: supertag-control-plane holds
+control-plane.env from `supertag setup deployment modal`. With the Gateway on, supertag-gateway
+holds gateway.env and the connector settings. By default the two .env files also carry each service's credentials
 (SUPERTAG_CREDENTIAL_VAULT=env), which `supertag gateway credential export` writes; the image's
 pair script gives the Gateway only its surface credentials and the Control Plane only its
 Workspace and Volume credentials. No HashiCorp Vault is needed.
@@ -88,9 +86,9 @@ def service_secrets(names: str, gateway: str) -> list[str]:
     """The Modal secrets the services read: the ones named, else those the guide creates by hand."""
     if names:
         return [name for name in names.split(",") if name]
-    default = ["supertag-control-plane", "supertag-control-plane-tls"]
+    default = ["supertag-control-plane"]
     if gateway == "on":
-        default += ["supertag-gateway", "supertag-gateway-tls"]
+        default.append("supertag-gateway")
     return default
 
 
@@ -181,7 +179,7 @@ image = (
         "SUPERTAG_MODAL_LABEL": label,
     })
 )
-# The services' secrets, with the TLS PEM values the image entrypoint writes to files.
+# The services' secrets.
 secrets = [modal.Secret.from_name(name) for name in service_secrets(secret_names, gateway)]
 state = modal.Volume.from_name(f"{app_name}-state", create_if_missing=True)
 app = modal.App(app_name)

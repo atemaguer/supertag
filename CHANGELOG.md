@@ -9,10 +9,15 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- Attach a Workspace to an existing Tag, change it, or detach it from the Workspace field in the desktop app's Tag details; `supertag tag put --workspace-id` is now `--workspace` and also takes a folder and adds its repository as a local Workspace first; and `supertag delete workspace` now names the Tags to detach when it refuses a Workspace in use.
+
 ### Changed
 
 - The CLI, Worker Hosts, and Gateways reach every Control Plane and Gateway by an `https://` URL (or `http://` on loopback), including one behind Cloudflare or Modal: each connection tries the WebSocket tunnel there first and otherwise speaks native gRPC. `wss://` and `ws://` URLs are no longer accepted. A new `SUPERTAG_TLS_MODE=platform` lets a Control Plane or Gateway behind a platform's public TLS run without a certificate of its own, and clients reach it without a CA file.
 - The desktop app, terminal UI, and the `supertag-ai` TypeScript SDK take the same `https://` Gateway URLs (or `http://` on loopback), with an optional path: each connection tries the WebSocket tunnel there first and otherwise speaks native gRPC, and a client given a CA file requires the Gateway's own TLS inside the tunnel. `wss://` and `ws://` URLs are no longer accepted.
+- Deployments on Modal and Cloudflare now use the platform's public certificate: `supertag deploy` runs the services in `tls.mode: platform` (the only mode it allows there), prints `https://` endpoints, and gives Worker Hosts and the CLI no CA file. Its next run deletes the certificate an earlier deploy stored and names the old `supertag-deploy-ca.pem` to remove; remove `control-plane-ca` from Worker Hosts and save the CLI's connection again with `supertag connect URL --name NAME --replace`, which drops the old CA file. `supertag deploy status` reports `tls_mode`, and `--renew-certificate` is refused there.
 
 ### Fixed
 

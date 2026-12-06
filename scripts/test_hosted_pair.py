@@ -45,10 +45,7 @@ class HostedPair(unittest.TestCase):
             "SUPERTAG_BOOTSTRAP_GATEWAY_CREDENTIAL": "stcr_gateway",
             "SUPERTAG_BOOTSTRAP_HOST_TOKEN": "stcr_host",
             "SUPERTAG_GATEWAY_CREDENTIAL": "stcr_gateway",
-            "SUPERTAG_TLS_CERT_FILE": "/run/supertag-tls/server.pem",
-            "SUPERTAG_TLS_KEY_FILE": "/run/supertag-tls/server.key",
-            "SUPERTAG_TLS_CLIENT_CA_FILE": "/run/supertag-tls/client-ca.pem",
-            "SUPERTAG_CLIENT_CERT_FILE": "/run/supertag-tls/client.pem",
+            "SUPERTAG_TLS_MODE": "platform",
             "SUPERTAG_LARK_APP_ID": "cli_app",
             "SUPERTAG_NOTIFY_SECRET_OPS": "hook-secret",
             "SUPERTAG_CREDENTIAL_VAULT": "env",
@@ -57,7 +54,7 @@ class HostedPair(unittest.TestCase):
             "SUPERTAG_GATEWAY_CREDENTIALS_2": "secrets",
             "SUPERTAG_CONTROL_PLANE_CREDENTIALS": "parts:1",
             "SUPERTAG_CONTROL_PLANE_CREDENTIALS_1": "workspace",
-            "SUPERTAG_SERVER_CA_PEM_NOTE": "line one\nSUPERTAG_LARK_FAKE=not a name",
+            "SUPERTAG_SLACK_NOTE": "line one\nSUPERTAG_LARK_FAKE=not a name",
         }
         process = subprocess.Popen([str(self.pair), "0.0.0.0:8080", *flags], env=environment)
         self.addCleanup(lambda: process.poll() is None and process.kill())
@@ -78,13 +75,13 @@ class HostedPair(unittest.TestCase):
         process = self.start("--lark-state-directory", "/var/lib/supertag/lark", "--notify", "webhook:https://h.example/x#ops")
         self.assertEqual(self.read("gateway.args").splitlines(), [
             "gateway", "--listen", "127.0.0.1:3436", "--websocket-listen", "127.0.0.1:3437",
-            "--control-plane", "https://127.0.0.1:3434",
+            "--control-plane", "http://127.0.0.1:3434",
             "--lark-state-directory", "/var/lib/supertag/lark", "--notify", "webhook:https://h.example/x#ops"])
         self.assertEqual(self.read("control-plane.args").splitlines(), [
             "control-plane", "--listen", "127.0.0.1:3434", "--websocket-listen", "0.0.0.0:8080",
             "--websocket-forward", "/gateway=127.0.0.1:3437"])
         control, gateway = self.environment("control-plane"), self.environment("gateway")
-        for name in ("SUPERTAG_LARK_APP_ID", "SUPERTAG_NOTIFY_SECRET_OPS", "SUPERTAG_CLIENT_CERT_FILE",
+        for name in ("SUPERTAG_LARK_APP_ID", "SUPERTAG_NOTIFY_SECRET_OPS",
                      "SUPERTAG_GATEWAY_CREDENTIAL", "SUPERTAG_GATEWAY_CREDENTIALS",
                      "SUPERTAG_GATEWAY_CREDENTIALS_1", "SUPERTAG_GATEWAY_CREDENTIALS_2"):
             self.assertNotIn(name, control)
@@ -95,14 +92,13 @@ class HostedPair(unittest.TestCase):
                      "SUPERTAG_CONTROL_PLANE_CREDENTIALS", "SUPERTAG_CONTROL_PLANE_CREDENTIALS_1"):
             self.assertIn(name, control)
             self.assertNotIn(name, gateway)
-        # The Gateway serves /gateway with the Control Plane's certificate and client CA.
-        for name in ("SUPERTAG_CREDENTIAL_VAULT", "SUPERTAG_TLS_CERT_FILE", "SUPERTAG_TLS_KEY_FILE",
-                     "SUPERTAG_TLS_CLIENT_CA_FILE"):
+        # Both serve behind the platform's TLS.
+        for name in ("SUPERTAG_CREDENTIAL_VAULT", "SUPERTAG_TLS_MODE"):
             self.assertIn(name, control)
             self.assertIn(name, gateway)
         # A line inside a multi-line value is not taken for a variable name.
-        self.assertIn("SUPERTAG_SERVER_CA_PEM_NOTE", control)
-        self.assertEqual(self.read("control-plane.env").count("SUPERTAG_LARK_FAKE=not a name"), 1)
+        self.assertIn("SUPERTAG_SLACK_NOTE", gateway)
+        self.assertEqual(self.read("gateway.env").count("SUPERTAG_LARK_FAKE=not a name"), 1)
         process.send_signal(signal.SIGTERM)
         self.assertEqual(process.wait(20), 0)
 

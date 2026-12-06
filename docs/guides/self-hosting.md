@@ -25,11 +25,10 @@ directories.
 ## Before you start
 
 - The `supertag` CLI on your machine; see [Install SuperTag](../operations/install.md).
-- A host name for the Control Plane and a TLS certificate that names it. A platform host name
-  such as `*.workers.dev` cannot carry a publicly trusted certificate for SuperTag's own TLS;
-  issue one from your own certificate authority as
+- For Compose, a host name for the Control Plane and a TLS certificate that names it, publicly
+  trusted or from your own certificate authority as
   [Issue certificates from your own CA](../../deploy/native/README.md#issue-certificates-from-your-own-ca)
-  shows.
+  shows. Cloudflare and Modal need none: their edge holds the certificate.
 - PostgreSQL for every platform except Compose, which runs its own. Connect directly or through a session-mode pooler, with room for 9 connections
   per Control Plane process; a transaction-mode pooler drops the settings and notifications the
   Control Plane relies on. See [Replicas](../operations/control-plane.md#replicas).
@@ -47,16 +46,16 @@ directories.
 | Cloudflare | The WebSocket tunnel, at the `https://` URL | [Deploy on Cloudflare](deploy-cloudflare.md) |
 | Modal | The WebSocket tunnel, at the `https://` URL | [Deploy on Modal](deploy-modal.md), with one command: `supertag deploy` |
 
-Cloudflare and Modal terminate TLS at their edge and forward only HTTP/1.1. There the
-Control Plane carries gRPC inside a WebSocket, the **tunnel**, and runs its own TLS end to end
-inside it, so the platform sees only ciphertext. Clients use the platform's `https://` URL, and
-each connection opens the tunnel there.
+Cloudflare and Modal terminate TLS at their edge with a public certificate and forward only
+HTTP/1.1. There the Control Plane carries gRPC inside a WebSocket, the **tunnel**, and holds no
+certificate of its own (`SUPERTAG_TLS_MODE=platform`). Clients use the platform's `https://`
+URL with no CA file, and each connection opens the tunnel there.
 
 ## 2. Prepare and check the configuration
 
 On Modal, `supertag deploy` does steps 2 to 5 from one configuration file that holds no secret,
 [`supertag-deploy.yaml`](../reference/supertag-deploy-yaml.md): it checks the configuration,
-keeps the secrets in Modal, issues the certificate, deploys, verifies, and saves the deployment
+keeps the secrets in Modal, deploys, verifies, and saves the deployment
 for your CLI. Follow [Deploy on Modal](deploy-modal.md), then continue at
 [Connect a Worker Host](#6-connect-a-worker-host).
 
@@ -109,7 +108,7 @@ supertag verify deployment https://supertag.example.com \
   --env-file supertag-deployment/operator.env
 ```
 
-Set `SUPERTAG_SERVER_CA_FILE` to your CA when the certificate comes from your own CA.
+Set `SUPERTAG_SERVER_CA_FILE` to your CA when the Compose certificate comes from your own CA.
 Verification checks gRPC health, that anonymous calls and invalid credentials are refused, and
 that the operator token works. It reports `not ready` until a Worker Host connects.
 

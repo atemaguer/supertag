@@ -142,7 +142,7 @@ async fn exercise_workspace_mcp(directory: &Path, database: &str) -> Result<()> 
             "files:read",
             "--allow",
             "files:write",
-            "--workspace-id",
+            "--workspace",
             "app",
             "--workspace-base",
             base.trim(),

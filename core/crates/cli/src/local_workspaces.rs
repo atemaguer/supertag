@@ -78,7 +78,7 @@ pub async fn add(state_directory: Option<PathBuf>, args: AddArgs) -> Result<()> 
             Start::Commit(commit) => format!("--workspace-base {commit}"),
         };
         outln!(
-            "Create a Tag that works in it with the desktop app's New Tag form, or with supertag tag put TAG --instructions TEXT --harness HARNESS --workspace-id {} {binding}.",
+            "Create a Tag that works in it with the desktop app's New Tag form, or with supertag tag put TAG --instructions TEXT --harness HARNESS --workspace {} {binding}.",
             added.workspace
         );
         return Ok(());
@@ -92,6 +92,22 @@ pub async fn add(state_directory: Option<PathBuf>, args: AddArgs) -> Result<()> 
     };
     crate::terminal::write_result(&format!("{}\n", serde_json::to_string(&value)?));
     result.map(drop)
+}
+
+/// The folder `tag put --workspace` names: adds its repository as a Workspace of the local
+/// host, or finds the one already there, and returns its name and where its Sessions start.
+pub(crate) async fn ensure(
+    state_directory: Option<PathBuf>,
+    folder: PathBuf,
+) -> Result<(String, Start)> {
+    let args = AddArgs {
+        path: Some(folder),
+        name: None,
+        host: None,
+        json: false,
+    };
+    let added = apply(state_directory, &args).await?;
+    Ok((added.workspace, added.start))
 }
 
 async fn apply(state_directory: Option<PathBuf>, args: &AddArgs) -> Result<Added> {

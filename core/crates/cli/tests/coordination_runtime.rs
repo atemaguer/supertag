@@ -557,7 +557,7 @@ async fn overlapping_work_sessions_warn_their_objective_once(database: String) -
         "files:read",
         "--allow",
         "files:write",
-        "--workspace-id",
+        "--workspace",
         "project",
         "--workspace-base",
         &base,

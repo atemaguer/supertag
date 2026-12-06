@@ -47,7 +47,7 @@ import { endpoint, gatewayOrigin, type Target } from "./endpoint";
 import { CONNECT_FIRST, CONNECTION_CHANGED, checkBearer, rpc, rpcError, statusOf } from "./errors";
 import { Cursor, runFollow } from "./follow";
 import { type DiscoverLocal, discover, LOCAL, status } from "./local";
-import { branchToFollow, optionsOf, putTagRequest } from "./new-tag";
+import { branchToFollow, optionsOf, putTagRequest, workspaceRequest } from "./new-tag";
 import { loadProfiles, type Profiles, saveProfiles, storeDirectory } from "./profiles";
 import { Code } from "./sdk";
 import { CALL, isAuthKey, MAX_PAGES, Session, type SessionOptions, type Tls } from "./session";
@@ -541,6 +541,32 @@ export class GatewayState {
         },
       );
       return tag(created);
+    });
+  }
+
+  /**
+   * Attaches a Workspace to an existing Tag, or detaches its Workspace when `workspaceId` is
+   * undefined. Detaching leaves the Workspace and its branches intact.
+   */
+  setTagWorkspace(connectionId: string, tagId: string, workspaceId?: string): Promise<Tag> {
+    return this.call(connectionId, async (session) => {
+      const tags = await session.rawTags(false);
+      const current = tags.find((entry) => entry.tagId === tagId);
+      if (current === undefined) throw "That Tag was not found.";
+      const updated = await rpc(
+        () => session.client.operator.putTag(workspaceRequest(current, tags, workspaceId), CALL),
+        (error) => {
+          switch (statusOf(error).code) {
+            case Code.AlreadyExists:
+              return "The Tag changed meanwhile. Try again.";
+            case Code.PermissionDenied:
+              return "Only an operator can change a Tag's Workspace.";
+            default:
+              return rpcError(error);
+          }
+        },
+      );
+      return tag(updated);
     });
   }
 

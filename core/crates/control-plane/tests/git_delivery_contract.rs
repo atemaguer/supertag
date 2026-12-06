@@ -406,7 +406,40 @@ async fn catalog_contract(url: String) {
         )
         .await
         .unwrap_err();
-    assert!(matches!(used, StoreError::FailedPrecondition(_)));
+    assert!(
+        matches!(&used, StoreError::FailedPrecondition(message) if message.contains("Tag engineer;")),
+        "{used:?}"
+    );
+    // Detaching through the Tag's own update frees the Workspace, which then deletes.
+    let detached = store
+        .put_tag_spec(PutTagRequest {
+            tag_id: "engineer".into(),
+            instructions: "Change the handbook".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(detached.workspace.is_none());
+    store
+        .delete_workspace(
+            OP,
+            &DeleteWorkspaceRequest {
+                operation_id: Uuid::new_v4().to_string(),
+                workspace_id: "project".into(),
+                expected_revision: created.revision,
+                dry_run: false,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        store
+            .list_workspaces(OP, &ListWorkspacesRequest::default())
+            .await
+            .unwrap()
+            .workspaces
+            .is_empty()
+    );
     // Only git delivery pins sources and claims landings.
     assert!(matches!(
         store

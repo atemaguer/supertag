@@ -168,7 +168,7 @@ async fn accepted_inputs_reach_an_exclusive_workspace_before_native_launch(
             "claude-code",
             "--allow",
             "files:read",
-            "--workspace-id",
+            "--workspace",
             "evidence",
             "--workspace-base",
             &base,

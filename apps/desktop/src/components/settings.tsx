@@ -597,7 +597,7 @@ export function SettingsDialog({
       description: "The Tags on this Gateway. Open one to see its instructions and activity.",
       icon: Tags,
       readOnly: {
-        how: "Create a Tag with + in the sidebar. Change one in its manifest, with supertag apply.",
+        how: "Create a Tag with + in the sidebar. Change its Workspace in its details panel, and the rest in its manifest, with supertag apply.",
         docs: doc("guides/talk-to-a-tag.md"),
       },
       ...(connection
