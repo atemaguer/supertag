@@ -118,7 +118,7 @@ that credential and ignore the key, so the key file can be deleted.
 
 | Command | Does |
 | --- | --- |
-| `supertag up` | Brings up every service. Restarts only changed services, after their running Task Attempts finish unless `--force` |
+| `supertag up` | Brings up every service: starts new ones, stops removed ones, leaves unchanged ones running, and restarts changed ones after their running Task Attempts finish unless `--force` |
 | `supertag up --foreground` | Runs the services in this terminal until interrupted |
 | `supertag down` | Drains hosts, waits for running Task Attempts, and stops every service; `--force` does not wait |
 | `supertag ps` | Lists services and their state |
@@ -169,7 +169,7 @@ echoing secret values.
 | `control-plane` | the file's `control-plane` service | A shared Control Plane's `https://` URL, with a path when it sits under one |
 | `auth-key` | none | A secret name holding a host [Auth Key](resource-model.md#auth-keys). Only with a URL `control-plane`. Without it, `SUPERTAG_AUTH_KEY` |
 | `operator-token` | none | A secret name holding an [Operator Token](resource-model.md#operator-tokens) for the URL `control-plane`. With it, `supertag up` merges, checks, and pushes the host's Sessions as its Workspaces' `land` says, as it does for a host of the file's own Control Plane. A remote host's `land` that merges or pushes needs it |
-| `control-plane-ca` | none | A PEM file of the certificate authority the host trusts for its Control Plane, for a certificate from your own CA. The supervisor also uses it to land the host's Sessions on that Control Plane. Relative paths resolve from this file. Without it, `SUPERTAG_SERVER_CA_FILE` |
+| `control-plane-ca` | none | A PEM file of the certificate authority the host trusts for its Control Plane, for a certificate from your own CA. A hosted Control Plane on Modal or Cloudflare presents its platform's public certificate and needs none. The supervisor also uses it to land the host's Sessions on that Control Plane. Relative paths resolve from this file. Without it, `SUPERTAG_SERVER_CA_FILE` |
 | `harnesses` | required, unless `adapter` | Up to five of `codex`, `claude-code`, `cursor`, `opencode`, and `openai-agents` |
 | `adapter`, `adapter-args` | none | An executable that speaks the harness protocol, in place of `harnesses`. See [Write a harness adapter](../guides/harness-adapters.md) |
 | `models` | none | Models per harness: one model, or a list whose first is the default. See [Host models](#host-models) |
@@ -268,7 +268,8 @@ token is redacted.
 The Worklet reports these labels when it connects, in addition to its automatic ones. `supertag up`
 checks them before starting any service: each must be a valid label, outside the reserved
 `mcp:`, `mcp-login:`, `volume-credential:`, and `volume:` prefixes, and a host takes at
-most 64. Changing a host's labels restarts its Worklet on the next `supertag up`.
+most 64. Changing a host's labels restarts that host's Worklet on the next `supertag up`, once its running
+Task Attempts finish.
 
 ### Host concurrency
 

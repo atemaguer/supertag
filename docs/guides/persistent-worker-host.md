@@ -79,7 +79,8 @@ secrets:
 ```
 
 `control-plane-ca` names the certificate authority that issued the Control Plane's certificate,
-for the host and for landing its Sessions; leave it out when a public CA issued it. `workspaces` maps each Workspace name to a Git repository on this machine. Add
+for the host and for landing its Sessions; leave it out when a public CA issued it, as for a
+Control Plane on Modal or Cloudflare. `workspaces` maps each Workspace name to a Git repository on this machine. Add
 `environment: local-vm` to run Cursor and OpenCode Tasks in containers. See
 [Run Worker Hosts](workers.md) for every option.
 

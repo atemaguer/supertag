@@ -115,7 +115,7 @@ Start local services or configured Worker Hosts in the background and return whe
 
 With --foreground, supervise them in this terminal until interrupted. A service with restart: unless-stopped makes up install a per-user service unit (launchd on macOS, systemd on Linux) that runs the supervisor and starts it again after a failure or login.
 
-Running services are left alone when nothing changed. Changed settings restart them; so does another build of SuperTag, such as the release before an upgrade, which up stops and starts again with this CLI's executable.
+Running services are left alone when nothing changed. When only hosts changed, up starts the new ones, stops the removed ones, and restarts each changed one after its running Task Attempts finish; the other services keep running. A changed Control Plane, Gateway or file-wide setting restarts every service once no Task Attempt runs; so does another build of SuperTag, such as the release before an upgrade, which up stops and starts again with this CLI's executable.
 
 Usage: supertag up [OPTIONS]
 
@@ -130,7 +130,7 @@ Options:
           Run in this terminal with each service's logs here until interrupted
 
       --force
-          When restarting changed services, do not wait for running Task Attempts
+          Stop and restart changed services at once, without waiting for running Task Attempts
 
   -h, --help
           Print help (see a summary with '-h')
@@ -651,7 +651,7 @@ Usage: supertag deploy [OPTIONS]
 Commands:
   init    Write a starting supertag-deploy.yaml for a deployment target
   check   Check that this machine can deploy, without changing anything
-  status  Report what the target runs now: whether it is deployed, its endpoint and health, the running SuperTag release, the names of its secrets, and whether the committed CA file belongs to the deployed certificate
+  status  Report what the target runs now: whether it is deployed, its endpoint and health, the running SuperTag release, the names of its secrets, and its TLS mode; with a CA file, whether that file belongs to the deployed certificate
   secret  Set, list, and remove the deployment's secrets in the target's secret store
   help    Print this message or the help of the given subcommand(s)
 
@@ -663,10 +663,10 @@ Options:
           Fail instead of prompting when a required secret is not stored yet
 
       --renew-certificate
-          Issue a new certificate authority and certificate (or publish the provided files again), replacing the stored ones. Every client and Worker Host then needs the new CA file
+          Self-hosted targets only: issue a new certificate authority and certificate (or publish the provided files again), replacing the stored ones. Every client and Worker Host then needs the new CA file
 
       --dry-run
-          Print what a deploy would do and stop: the image by digest, the endpoint, each secret and the certificate it would create or keep, and what would roll out. Creates nothing
+          Print what a deploy would do and stop: the image by digest, the endpoint, each secret it would create or keep, what happens to the certificate, and what would roll out. Creates nothing
 
       --wait-seconds <WAIT_SECONDS>
           How long to wait for the deployment to become healthy
@@ -676,7 +676,7 @@ Options:
   -h, --help
           Print help (see a summary with '-h')
 
-Reads supertag-deploy.yaml from the current directory; `supertag deploy init TARGET` writes one. The file holds no secret. The first deploy generates the admin Operator Token and the Gateway's credential straight into the target's secret store, issues the Control Plane's certificate, and writes the public CA certificate beside the configuration. It asks for SUPERTAG_DATABASE_URL, or reads it from the environment, when the store does not hold it yet. Later deploys change no secret. In CI, give the target's own credentials (Modal: MODAL_TOKEN_ID and MODAL_TOKEN_SECRET) and optionally SUPERTAG_OPERATOR_TOKEN, without which only the checks that need no credential run.
+Reads supertag-deploy.yaml from the current directory; `supertag deploy init TARGET` writes one. The file holds no secret. The first deploy generates the admin Operator Token and the Gateway's credential straight into the target's secret store. Hosted targets (Modal) end TLS at the platform's edge with its public certificate, so clients use the printed https:// URL with no CA file. It asks for SUPERTAG_DATABASE_URL, or reads it from the environment, when the store does not hold it yet. Later deploys change no secret. In CI, give the target's own credentials (Modal: MODAL_TOKEN_ID and MODAL_TOKEN_SECRET) and optionally SUPERTAG_OPERATOR_TOKEN, without which only the checks that need no credential run.
 ```
 
 ## `supertag deploy init`
@@ -717,7 +717,7 @@ Options:
 ## `supertag deploy status`
 
 ```text
-Report what the target runs now: whether it is deployed, its endpoint and health, the running SuperTag release, the names of its secrets, and whether the committed CA file belongs to the deployed certificate.
+Report what the target runs now: whether it is deployed, its endpoint and health, the running SuperTag release, the names of its secrets, and its TLS mode; with a CA file, whether that file belongs to the deployed certificate.
 
 The target is asked each time; this machine's files are only compared with it. Prints JSON, and fails only when the target cannot be asked.
 
@@ -3047,8 +3047,8 @@ Options:
           Require approval before this Tag sends a direct message
       --mailbox-approver <MAILBOX_APPROVER>
           Bare operator ID eligible to approve a direct message
-      --workspace-id <WORKSPACE_ID>
-          Logical local or configured GitHub repository binding
+      --workspace <WORKSPACE|PATH>
+          The Workspace to work in, or a folder such as . or ../site: the local services add its git repository as a Workspace first when they don't have it, and the Tag follows the branch checked out there unless --workspace-ref or --workspace-base says otherwise
       --workspace-base <WORKSPACE_BASE>
           Full local Git base commit every Session starts from. Omit for a remote Workspace
       --workspace-ref <WORKSPACE_REF>

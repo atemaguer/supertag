@@ -218,7 +218,7 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
             "Read the mounted data.",
             "--harness",
             "codex",
-            "--workspace-id",
+            "--workspace",
             "project",
             "--workspace-base",
             &base,

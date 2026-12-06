@@ -533,10 +533,19 @@ async fn connect_saves_a_proven_token_for_later_commands(database: String) -> Re
 
     let (saved, stderr) = connect(&token, "prod", &services.public, false).await?;
     ensure!(!saved && stderr.contains("--replace"), "{stderr}");
+    // A profile saved with a private CA, as for an earlier generated certificate: replacing it
+    // without one, as for a Control Plane behind a platform's public TLS, drops the CA file.
+    let mut profiles: Value = serde_json::from_slice(&std::fs::read(&store)?)?;
+    profiles["gateways"][0]["server_ca_file"] = "/old/supertag-deploy-ca.pem".into();
+    std::fs::write(&store, serde_json::to_vec(&profiles)?)?;
     let (saved, stderr) = connect(&token, "prod", &services.public, true).await?;
     ensure!(saved, "{stderr}");
     let profiles: Value = serde_json::from_slice(&std::fs::read(&store)?)?;
     assert_eq!(profiles["gateways"].as_array().map(Vec::len), Some(1));
+    assert!(
+        profiles["gateways"][0].get("server_ca_file").is_none(),
+        "{profiles}"
+    );
 
     // `supertag disconnect` forgets it, and a second one says nothing is saved under that name.
     let disconnect = || {

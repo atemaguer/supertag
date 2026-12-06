@@ -432,45 +432,58 @@ fn configured_services_restart_on_change_render_config_and_refuse_unknown_names(
     let first = pids(&ps);
     assert!(machine.ok(&["up"])?.contains("left alone"));
 
-    // A changed file restarts the supervisor with the new services.
+    // An added host starts beside the running services, which keep running.
     config["services"]["reviewer"] = json!({"type": "host", "adapter": ADAPTER});
     write_yaml(&file, &config)?;
     assert!(machine.ok(&["config", "--services"])?.contains("reviewer"));
-    assert!(machine.ok(&["up"])?.contains("settings changed"));
-    wait_gone(&first)?;
+    let added = machine.ok(&["up"])?;
+    assert!(added.contains("Started Worker Host reviewer."), "{added}");
+    assert!(!added.contains("Restarted"), "{added}");
     let ps = machine.ps()?;
+    assert!(first.iter().all(|pid| pids(&ps).contains(pid)), "{ps}");
     assert_eq!(service(&ps, "reviewer")?["state"], "running", "{ps}");
     assert!(machine.state.join("logs/hosts/reviewer.log").exists());
     machine.ok(&["logs", "reviewer"])?;
-
-    // --force restarts a changed file without waiting, and the new supervisor starts.
     let second = pids(&ps);
-    config["services"]["checker"] = json!({"type": "host", "adapter": ADAPTER});
+    assert!(machine.ok(&["up", "--force"])?.contains("left alone"));
+
+    // A Control Plane change restarts everything; --force does so without waiting.
+    config["services"]["control-plane"]["time-zone"] = json!("Europe/Berlin");
     write_yaml(&file, &config)?;
     let forced = machine.ok(&["up", "--force"])?;
-    assert!(forced.contains("settings changed"), "{forced}");
+    assert!(forced.contains("every service restarts"), "{forced}");
     assert!(forced.contains("Started SuperTag"), "{forced}");
     wait_gone(&second)?;
     let ps = machine.ps()?;
-    assert_eq!(service(&ps, "checker")?["state"], "running", "{ps}");
-    assert!(machine.ok(&["up", "--force"])?.contains("left alone"));
+    assert_eq!(service(&ps, "reviewer")?["state"], "running", "{ps}");
 
     // A host the file no longer names keeps the state the Worker Host enrolled with until it is
     // revoked; the next up then removes it.
     let reviewer_state = machine.state.join("hosts/reviewer");
     assert!(reviewer_state.join("enrollment.json").exists());
-    let third = pids(&ps);
+    let reviewer = service(&ps, "reviewer")?["pid"]
+        .as_u64()
+        .context("reviewer pid")? as u32;
+    let builder = service(&ps, "builder")?["pid"]
+        .as_u64()
+        .context("builder pid")? as u32;
     config["services"]
         .as_object_mut()
         .context("services")?
         .remove("reviewer");
     write_yaml(&file, &config)?;
-    let removed = machine.ok(&["up", "--force"])?;
-    wait_gone(&third)?;
+    // A removed host stops; the others keep running.
+    let removed = machine.ok(&["up"])?;
+    assert!(
+        removed.contains("Stopped Worker Host reviewer."),
+        "{removed}"
+    );
+    wait_gone(&[reviewer])?;
+    assert!(alive(builder));
     assert!(
         removed.contains(&format!(
             "Host service reviewer is no longer in supertag.yaml, but Worker Host reviewer is still enrolled. Retire it with supertag host revoke reviewer --state-directory {};",
-            machine.state.canonicalize()?.display()
+            machine.state.display()
         )),
         "{removed}"
     );
@@ -1410,6 +1423,132 @@ fn down_drains_running_work_and_leaves_services_running_until_forced() -> Result
     // The next up returns the drained host to service, with --force passed through cleanly.
     machine.ok(&["up", "--force"])?;
     assert_eq!(service(&machine.ps()?, "laptop")?["draining"], false);
+    machine.ok(&["down", "--force"])?;
+    Ok(())
+}
+
+/// A changed host restarts only once its running Task Attempt finishes; the other host keeps
+/// running throughout, and `--force` restarts a changed host at once.
+#[test]
+fn up_restarts_a_changed_host_after_its_attempts_and_leaves_the_others() -> Result<()> {
+    let machine = Machine::new()?;
+    let state = machine.state.to_str().unwrap().to_owned();
+    fs::create_dir_all(&machine.state)?;
+    fs::set_permissions(&machine.state, fs::Permissions::from_mode(0o700))?;
+    let file = machine.state.join("supertag.yaml");
+    let mut config = json!({
+        "services": {
+            "control-plane": {"type": "control-plane", "ports": ["127.0.0.1:0"]},
+            "laptop": {"type": "host", "adapter": ADAPTER, "adapter-args": ["--wait-for-cancel"]},
+            "spare": {"type": "host", "adapter": ADAPTER, "adapter-args": ["--wait-for-cancel"], "labels": ["spare"]},
+        },
+    });
+    write_yaml(&file, &config)?;
+    machine.ok(&["up"])?;
+    machine.ok(&[
+        "tag",
+        "put",
+        "--state-directory",
+        &state,
+        "lead",
+        "--instructions",
+        "Lead.",
+    ])?;
+    let task: Value = serde_json::from_str(&machine.ok(&[
+        "task",
+        "submit",
+        "--state-directory",
+        &state,
+        "--tag",
+        "lead",
+        "--session",
+        "s1",
+        "Wait.",
+    ])?)?;
+    let task_id = task["task_id"].as_str().context("task_id")?.to_owned();
+    let deadline = Instant::now() + WAIT;
+    let busy = loop {
+        let ps = machine.ps()?;
+        if let Some(busy) = ["laptop", "spare"]
+            .into_iter()
+            .find(|name| service(&ps, name).is_ok_and(|host| host["attempts"] == 1))
+        {
+            break busy;
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "the Task Attempt never started: {task}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let other = if busy == "laptop" { "spare" } else { "laptop" };
+    let ps = machine.ps()?;
+    let busy_pid = service(&ps, busy)?["pid"].as_u64().context("pid")?;
+    let other_pid = service(&ps, other)?["pid"].as_u64().context("pid")?;
+
+    // Change the busy host: up drains it and waits for its Attempt.
+    config["services"][busy]["labels"] = json!(["changed"]);
+    write_yaml(&file, &config)?;
+    let mut up = machine
+        .command(&["up"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdout = up.stdout.take().context("stdout")?;
+    let (send, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let _ = send.send(line);
+        }
+    });
+    let waiting = lines.recv_timeout(WAIT)?;
+    assert!(
+        waiting.contains("Waiting for running Task Attempts before restarting")
+            && waiting.contains(&format!("{busy} (1 Task Attempts)")),
+        "{waiting}"
+    );
+    let ps = machine.ps()?;
+    assert_eq!(service(&ps, busy)?["pid"].as_u64(), Some(busy_pid), "{ps}");
+    assert_eq!(service(&ps, busy)?["attempts"], 1, "{ps}");
+    machine.ok(&["task", "cancel", "--state-directory", &state, &task_id])?;
+    let output = up.wait_with_output()?;
+    let text = lines.iter().collect::<Vec<_>>().join("\n");
+    ensure!(
+        output.status.success(),
+        "up failed: {text}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        text.contains(&format!("Restarted Worker Host {busy}.")),
+        "{text}"
+    );
+    let ps = machine.ps()?;
+    assert_ne!(service(&ps, busy)?["pid"].as_u64(), Some(busy_pid), "{ps}");
+    assert_eq!(service(&ps, busy)?["state"], "running", "{ps}");
+    assert_eq!(service(&ps, busy)?["draining"], false, "{ps}");
+    assert_eq!(
+        service(&ps, other)?["pid"].as_u64(),
+        Some(other_pid),
+        "{ps}"
+    );
+
+    // --force restarts a changed host at once.
+    let busy_pid = service(&ps, busy)?["pid"].as_u64().context("pid")?;
+    config["services"][busy]["labels"] = json!(["forced"]);
+    write_yaml(&file, &config)?;
+    let forced = machine.ok(&["up", "--force"])?;
+    assert!(
+        forced.contains(&format!("Restarted Worker Host {busy}.")),
+        "{forced}"
+    );
+    assert!(!forced.contains("Waiting"), "{forced}");
+    let ps = machine.ps()?;
+    assert_ne!(service(&ps, busy)?["pid"].as_u64(), Some(busy_pid), "{ps}");
+    assert_eq!(
+        service(&ps, other)?["pid"].as_u64(),
+        Some(other_pid),
+        "{ps}"
+    );
     machine.ok(&["down", "--force"])?;
     Ok(())
 }

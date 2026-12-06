@@ -29,7 +29,7 @@ supertag tag put reviewer --instructions "Review changes for correctness and tes
 ```
 
 `tag put` creates or replaces a Tag's instructions, allowed actions, harness, models
-(`--model`, default first), efforts (`--effort`), and Workspace (`--workspace-id`, with a pinned
+(`--model`, default first), efforts (`--effort`), and Workspace (`--workspace`, with a pinned
 `--workspace-base COMMIT` or a followed local branch, `--workspace-ref BRANCH`). A Worker Host
 runs a Tag only when the host may run it: a local host runs every Tag, and a shared one runs the
 Tags its Auth Key names. `supertag placement runs-on TAG LABEL...` keeps a Tag on hosts with those

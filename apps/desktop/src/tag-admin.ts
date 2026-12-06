@@ -7,6 +7,12 @@ export function tagAdminSession(connectionId: string, local = false): TagAdmin {
   return {
     options: () => api.listTagOptions({ connectionId }),
     create: (tag) => api.createTag({ connectionId, tag }),
+    setWorkspace: (tagId, workspaceId) =>
+      api.setTagWorkspace({
+        connectionId,
+        tagId,
+        ...(workspaceId === undefined ? {} : { workspaceId }),
+      }),
     ...(local && { addFolder: () => api.addLocalWorkspace({ connectionId }) }),
   };
 }

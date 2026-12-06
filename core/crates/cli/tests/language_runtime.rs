@@ -1141,7 +1141,7 @@ async fn volume_journey_continues_a_session_on_another_host_after_the_first_is_g
             "files:read",
             "--allow",
             "files:write",
-            "--workspace-id",
+            "--workspace",
             "journey",
             "--workspace-base",
             base.trim(),
@@ -2043,7 +2043,7 @@ async fn claude_keeps_native_memory_in_remote_workspaces_across_hosts(
             "claude-code",
             "--allow",
             "files:read",
-            "--workspace-id",
+            "--workspace",
             "remote",
             "--workspace-base",
             base.trim(),
@@ -2200,7 +2200,7 @@ async fn claude_remote(
     for action in allow {
         tag.extend(["--allow", action]);
     }
-    tag.extend(["--workspace-id", "remote", "--workspace-base", base.trim()]);
+    tag.extend(["--workspace", "remote", "--workspace-base", base.trim()]);
     services.operator(&tag).await?;
     let task = services
         .operator(&[
@@ -2423,7 +2423,7 @@ async fn claude_runs_commands_in_a_local_vm_container(database: String) -> Resul
             "files:write",
             "--allow",
             "commands:execute",
-            "--workspace-id",
+            "--workspace",
             "local",
             "--workspace-base",
             base.trim(),
@@ -2551,7 +2551,7 @@ async fn claude_captures_selected_workspace_files_for_the_operator(database: Str
             "files:read",
             "--allow",
             "files:write",
-            "--workspace-id",
+            "--workspace",
             "evidence",
             "--workspace-base",
             base.trim(),

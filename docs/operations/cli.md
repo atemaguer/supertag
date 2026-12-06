@@ -154,8 +154,12 @@ A script or app can run `init` without a terminal:
 | `supertag version` | Prints this CLI's version and the version of the running services |
 | `supertag update` | Installs the latest release and restarts the local services on it when no Task Attempt is running |
 
-Run `supertag up` again after editing `supertag.yaml`. It restarts only the services that
-changed and waits for their running Task Attempts unless you pass `--force`. After you install a
+Run `supertag up` again after editing `supertag.yaml`. It starts hosts you added and stops hosts
+you removed, and leaves unchanged services running. A host whose settings changed is drained and
+restarts once its running Task Attempts finish, and a changed `concurrency` applies without a
+restart. A change to the Control Plane, the Gateway or a file-wide setting such as `env_file`
+restarts every service once no Task Attempt runs. `up` says what it started, what it waits for,
+and what it restarted. `--force` stops and restarts at once, without waiting. After you install a
 new CLI, `supertag up` restarts services that run another build with the new one.
 `supertag update` installs the new CLI and does this for you; see [Upgrade](install.md#upgrade).
 
@@ -204,7 +208,7 @@ the host does not run yet. To do it by hand, add the harness to the host's `harn
 ```sh
 supertag up
 supertag tag put codex-lead --instructions "Work in this repository." \
-  --harness codex --workspace-id WORKSPACE --workspace-ref BRANCH \
+  --harness codex --workspace WORKSPACE --workspace-ref BRANCH \
   --allow files:read --allow files:write --allow commands:execute --allow web:fetch
 ```
 

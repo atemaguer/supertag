@@ -1609,7 +1609,7 @@ async fn tunnel_carries_every_service_role_and_call_shape_with_mutual_tls(
         "Improve the repository",
         "--allow",
         "file:write",
-        "--workspace-id",
+        "--workspace",
         "project",
         "--workspace-base",
         &base,

@@ -10,8 +10,8 @@ use std::{collections::BTreeSet, path::Path};
 use anyhow::{Result, bail};
 
 use super::{
-    CREDENTIALS, DATABASE, Missing, SET_PREFIX, TLS, ca_file_missing, ca_file_orphaned,
-    certificate_names,
+    CREDENTIALS, DATABASE, Missing, PLATFORM_RENEW, SET_PREFIX, TLS, ca_file_missing,
+    ca_file_orphaned, certificate_names,
     config::{Config, TlsMode},
     image, plan,
     target::Target,
@@ -230,7 +230,12 @@ fn certificate(
 ) -> Result<String, String> {
     let ca_file = config.ca_file(directory);
     let publish = renew || !stored.contains(TLS);
-    match config.tls.mode {
+    match config.tls_mode() {
+        TlsMode::Platform if renew => Err(PLATFORM_RENEW.to_owned()),
+        TlsMode::Platform if stored.contains(TLS) => {
+            Ok("delete   the stored certificate and key; the platform's edge ends TLS".to_owned())
+        }
+        TlsMode::Platform => Ok("none     the platform's edge ends TLS".to_owned()),
         TlsMode::Generated => {
             let ca_file = ca_file.ok_or("a generated certificate has a CA file")?;
             if !publish {

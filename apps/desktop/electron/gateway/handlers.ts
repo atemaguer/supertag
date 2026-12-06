@@ -93,6 +93,7 @@ type GatewayChannels =
   | "listTagOptions"
   | "hostPhases"
   | "createTag"
+  | "setTagWorkspace"
   | "listNetworkLogs"
   | "listSchedules"
   | "changeSchedule"
@@ -171,6 +172,12 @@ export function gatewayHandlers(
     listTagOptions: (args) => state.tagOptions(text(args.connectionId)),
     hostPhases: (args) => state.hostPhases(text(args.connectionId)),
     createTag: (args) => state.createTag(text(args.connectionId), newTag(args.tag)),
+    setTagWorkspace: (args) =>
+      state.setTagWorkspace(
+        text(args.connectionId),
+        text(args.tagId),
+        args.workspaceId === undefined ? undefined : text(args.workspaceId),
+      ),
     listNetworkLogs: (args) => state.networkLogs(text(args.connectionId), text(args.tagId)),
     listSchedules: (args) => state.schedules(text(args.connectionId), text(args.tagId)),
     changeSchedule: (args) =>
