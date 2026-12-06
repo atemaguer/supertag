@@ -46,7 +46,8 @@ require changes at any time.
 
 The Python SDK (`supertag` on PyPI) has two Beta modules, both installed with the `runtime`
 extra. `supertag.gateway_client` provides `GatewayClient` and `GatewayClientSync`,
-which connect to a Gateway over gRPC and expose the operator services it forwards to the Control
+which connect to a Gateway's `https://` URL (or `http://` on loopback), over native gRPC or
+a WebSocket tunnel, and expose the operator services it forwards to the Control
 Plane. `supertag.harness_adapter` provides `open_harness`, which opens a Worklet's
 execution-scoped services for a custom harness adapter from its standard input. The OpenAI Agents
 harness adapter, `python -m supertag.openai_agents_adapter`, is Experimental. Other Python

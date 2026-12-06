@@ -16,6 +16,7 @@ except ImportError as error:
         "The Gateway client needs the runtime extra: pip install 'supertag[runtime]'"
     ) from error
 
+from . import _tunnel
 from ._runtime_v2 import artifact_pb2 as artifacts
 from ._runtime_v2 import (
     artifact_pb2_grpc,
@@ -51,47 +52,74 @@ _CHANNEL_OPTIONS = (
 )
 
 
+_URL_ERROR = (
+    "Gateway URL must be https://, or http:// on a loopback IP address, with an optional path"
+)
+
+
+class _Connection(NamedTuple):
+    target: str
+    transport: grpc.ChannelCredentials
+    credentials: grpc.ChannelCredentials
+    options: tuple
+    bridge: _tunnel.Bridge | None
+
+
 def _connection(url: str, token: str, *, ca: bytes | None, identity: tuple[bytes, bytes] | None):
-    if not re.fullmatch(r"https?://[^/?#@\\\s]+/?", url):
-        raise ValueError("Gateway URL must be an HTTP or HTTPS origin")
+    if not re.fullmatch(r"https?://[^/?#@\\\s]+(?:/[^?#\\\s]*)?", url):
+        raise ValueError(_URL_ERROR)
     try:
         parts = urlsplit(url)
         host, port = parts.hostname, parts.port
     except ValueError:
-        raise ValueError("Gateway URL must be an HTTP or HTTPS origin") from None
+        raise ValueError(_URL_ERROR) from None
     if (
         host is None
         or port == 0
         or not re.fullmatch(r"(?:\[[0-9a-fA-F:.]+\]|[^:\[\]]+)(?::[0-9]{1,5})?", parts.netloc)
     ):
-        raise ValueError("Gateway URL must be an HTTP or HTTPS origin")
+        raise ValueError(_URL_ERROR)
     if len(token) > 512 or not re.fullmatch(r"[A-Za-z0-9._~+/\-]+=*", token):
         raise ValueError("Invalid operator token")
-
-    options = _CHANNEL_OPTIONS
-    if parts.scheme == "http":
+    secure = parts.scheme == "https"
+    if not secure:
         try:
             loopback = "%" not in host and ip_address(host).is_loopback
         except ValueError:
             loopback = False
         if not loopback:
             raise ValueError("Cleartext Gateway URL must use a loopback IP address")
-        if ca is not None or identity is not None:
-            raise ValueError("Gateway TLS options require HTTPS")
-        transport = grpc.local_channel_credentials()
-        options += (("grpc.enable_http_proxy", 0),)
-    else:
-        cert, key = identity if identity is not None else (None, None)
-        transport = grpc.ssl_channel_credentials(ca, private_key=key, certificate_chain=cert)
 
     address = f"[{host}]" if ":" in host else host.encode("idna").decode("ascii")
     if ":" not in host and not re.fullmatch(r"[A-Za-z0-9._-]+", address):
         raise ValueError("Gateway URL has an invalid host")
-    target = f"{address}:{port or (443 if parts.scheme == 'https' else 80)}"
+    port = port or (443 if secure else 80)
+    authority = f"{address}:{port}"
+    cert, key = identity if identity is not None else (None, None)
+    endpoint = _tunnel.Endpoint(host, port, parts.path, secure, ca)
+    # The upgrade decides, once per client, whether grpcio reaches the Gateway through a tunnel.
+    subprotocol = _tunnel.probe(endpoint)
+    options = _CHANNEL_OPTIONS
+    bridge = None
+    if subprotocol is None:
+        target = authority
+        if not secure:
+            options += (("grpc.enable_http_proxy", 0),)
+    else:
+        bridge = _tunnel.Bridge(endpoint, subprotocol)
+        target = f"127.0.0.1:{bridge.port}"
+        options += (("grpc.enable_http_proxy", 0), ("grpc.default_authority", authority))
+    if subprotocol == _tunnel.TLS or (subprotocol is None and secure):
+        # Inside a supertag.tls tunnel, grpcio's TLS checks the Gateway's name, not the bridge's.
+        transport = grpc.ssl_channel_credentials(ca, private_key=key, certificate_chain=cert)
+        if bridge is not None:
+            options += (("grpc.ssl_target_name_override", host),)
+    else:
+        transport = grpc.local_channel_credentials()
     credentials = grpc.composite_channel_credentials(
         transport, grpc.access_token_call_credentials(token)
     )
-    return target, transport, credentials, options
+    return _Connection(target, transport, credentials, options, bridge)
 
 
 # Every call names the protocol major this client negotiated with the Gateway, which
@@ -409,9 +437,13 @@ class _Services:
 class GatewayClient(_Services):
     """Async Gateway client. Create it in the event loop that will use it.
 
-    Pass a PEM CA for private TLS and a (PEM certificate chain, PEM key) tuple for mutual TLS.
-    The first call negotiates the SuperTag protocol version and raises GatewayProtocolError
-    for a Gateway from another release.
+    ``url`` is the Gateway's ``https://`` URL, or an ``http://`` URL on a loopback IP address,
+    with an optional path. Creating the client sends one WebSocket upgrade to it: when the
+    Gateway answers with a tunnel, calls go through it, carried by a thread on a loopback port;
+    otherwise they go to the URL as native gRPC. Pass a PEM CA for private TLS, which also
+    refuses a tunnel without the Gateway's own TLS inside, and a (PEM certificate chain, PEM
+    key) tuple for mutual TLS. The first call negotiates the SuperTag protocol version and
+    raises GatewayProtocolError for a Gateway from another release.
     """
 
     def __init__(
@@ -422,13 +454,16 @@ class GatewayClient(_Services):
         ca: bytes | None = None,
         identity: tuple[bytes, bytes] | None = None,
     ) -> None:
-        target, transport, credentials, options = _connection(url, token, ca=ca, identity=identity)
-        negotiation = _AsyncNegotiation(url, target, transport, options)
+        connection = _connection(url, token, ca=ca, identity=identity)
+        self._bridge = connection.bridge
+        negotiation = _AsyncNegotiation(
+            url, connection.target, connection.transport, connection.options
+        )
         self._negotiation = negotiation
         self._channel = grpc.aio.secure_channel(
-            target,
-            credentials,
-            options,
+            connection.target,
+            connection.credentials,
+            connection.options,
             interceptors=[
                 _AsyncUnaryUnary(negotiation),
                 _AsyncUnaryStream(negotiation),
@@ -445,6 +480,8 @@ class GatewayClient(_Services):
 
     async def close(self) -> None:
         await self._channel.close()
+        if self._bridge is not None:
+            await asyncio.to_thread(self._bridge.close)
 
     async def __aenter__(self) -> GatewayClient:
         return self
@@ -465,9 +502,14 @@ class GatewayClientSync(_Services):
         ca: bytes | None = None,
         identity: tuple[bytes, bytes] | None = None,
     ) -> None:
-        target, transport, credentials, options = _connection(url, token, ca=ca, identity=identity)
-        self._channel = grpc.secure_channel(target, credentials, options)
-        self._negotiation = _SyncNegotiation(url, target, transport, options)
+        connection = _connection(url, token, ca=ca, identity=identity)
+        self._bridge = connection.bridge
+        self._channel = grpc.secure_channel(
+            connection.target, connection.credentials, connection.options
+        )
+        self._negotiation = _SyncNegotiation(
+            url, connection.target, connection.transport, connection.options
+        )
         super().__init__(grpc.intercept_channel(self._channel, self._negotiation))
 
     def negotiation(self) -> Negotiation:
@@ -477,6 +519,8 @@ class GatewayClientSync(_Services):
 
     def close(self) -> None:
         self._channel.close()
+        if self._bridge is not None:
+            self._bridge.close()
 
     def __enter__(self) -> GatewayClientSync:
         return self

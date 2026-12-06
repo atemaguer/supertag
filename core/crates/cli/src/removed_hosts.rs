@@ -49,7 +49,7 @@ fn enrollment(directory: &Path) -> Result<Option<Enrollment>> {
     }))
 }
 
-fn same_origin(left: &str, right: &str) -> bool {
+pub(crate) fn same_origin(left: &str, right: &str) -> bool {
     left.trim_end_matches('/') == right.trim_end_matches('/')
 }
 
