@@ -299,7 +299,7 @@ async function endingTunnel(ending) {
         .digest("base64");
       upgraded = true;
       socket.write(
-        `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+        `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: supertag.plain\r\n\r\n`,
       );
       if (ending === "close") socket.write(Buffer.from([0x88, 0x02, 0x03, 0xe8]));
     });

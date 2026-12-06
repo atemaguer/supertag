@@ -203,9 +203,8 @@ mod tests {
         Box::new(move |url: String| {
             dialed.lock().unwrap().push(url.clone());
             Box::pin(async move {
-                Ok(supertag_transport::Target::native(
-                    tonic::transport::Endpoint::from_shared(url)?,
-                ))
+                supertag_transport::Target::new(&url, Default::default())
+                    .map_err(|error| anyhow!(error))
             })
         })
     }

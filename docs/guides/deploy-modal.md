@@ -20,12 +20,12 @@ supertag deploy status        # what Modal runs now
 
 Modal's web endpoint terminates TLS and forwards HTTP/1.1 and WebSocket upgrades. The Control
 Plane therefore carries its gRPC API inside a WebSocket, the **tunnel**, and runs SuperTag's own
-TLS end to end inside it. Clients use the endpoint's stable URL with `wss://`. Modal sees only
+TLS end to end inside it. Clients use the endpoint's stable `https://` URL, where each connection opens the tunnel. Modal sees only
 ciphertext. Modal's raw TCP tunnels would carry native gRPC, but their addresses change with
 each container, so this deployment does not use them.
 
 ```text
-operators, Worker Hosts ── wss://WORKSPACE--supertag.modal.run ──> web endpoint, port 8080
+operators, Worker Hosts ── https://WORKSPACE--supertag.modal.run ──> web endpoint, port 8080
                                                                     Control Plane
                                                                     Gateway (optional), at /gateway
                                                                       │
@@ -36,7 +36,7 @@ The deployment is one container (`min_containers=1`, `max_containers=1`, non-pre
 hosted image, defined by [`app.py`](../../deploy/modal/app.py), which is built into the CLI. A
 Modal Volume at `/var/lib/supertag` holds the Gateway's connector state. With the Gateway on, it
 runs in the same container and reaches the Control Plane on `https://127.0.0.1:3434`. Clients reach
-the Gateway at the same URL plus `/gateway`, such as `wss://WORKSPACE--supertag.modal.run/gateway`:
+the Gateway at the same URL plus `/gateway`, such as `https://WORKSPACE--supertag.modal.run/gateway`:
 the Control Plane passes that path's connections, unopened, to the Gateway's own tunnel listener,
 so SuperTag's TLS ends at the Gateway. The Gateway serves with the Control Plane's certificate,
 and when a client CA is set (`SUPERTAG_TLS_CLIENT_CA_PEM`), `/gateway` requires client
@@ -111,7 +111,7 @@ for it at a masked prompt. The first deploy:
 5. Waits for the endpoint's `/healthz`, then checks what `supertag verify deployment` checks:
    gRPC health, that anonymous calls and an invalid Worker Host credential are refused, and that
    the Operator Token works.
-6. Prints the `wss://` URL and the next commands.
+6. Prints the `https://` URL and the next commands.
 
 Commit `supertag-deploy.yaml` and `supertag-deploy-ca.pem`. The CA file is public: every client
 and Worker Host needs it.
@@ -175,7 +175,7 @@ compared with the answer, never used in place of it:
 | Field | Says | Asked of |
 | --- | --- | --- |
 | `deployed`, `state` | Whether the app is deployed | Modal |
-| `endpoint`, `healthy` | The `wss://` URL, and whether its `/healthz` answers. `status` asks the host the CA file says the certificate names, then the host Modal's naming predicts | The endpoint |
+| `endpoint`, `healthy` | The `https://` URL, and whether its `/healthz` answers. `status` asks the host the CA file says the certificate names, then the host Modal's naming predicts | The endpoint |
 | `version` | The SuperTag release that answers | The Control Plane |
 | `secrets` | The names of the secrets, never a value | Modal |
 | `certificate.matches_deployment` | Whether `supertag-deploy-ca.pem` belongs to the deployed certificate: SuperTag's TLS connects with it | The Control Plane |
@@ -203,7 +203,7 @@ Save the printed key as `build-1.key` (mode 0600) on the Worker Host, and copy
 services:
   build-1:
     type: host
-    control-plane: wss://WORKSPACE--supertag.modal.run
+    control-plane: https://WORKSPACE--supertag.modal.run
     auth-key: join
     control-plane-ca: ./supertag-deploy-ca.pem
     harnesses: [codex]
@@ -220,7 +220,7 @@ outbound and needs no inbound port.
 
 ```sh
 export SUPERTAG_SERVER_CA_FILE=$PWD/supertag-deploy-ca.pem
-supertag verify deployment wss://WORKSPACE--supertag.modal.run --require-ready
+supertag verify deployment https://WORKSPACE--supertag.modal.run --require-ready
 ```
 
 `--require-ready` fails until a Worker Host is ready. Verification reads the Operator Token from
@@ -308,7 +308,7 @@ again.
 
 GitHub, Linear, Microsoft Teams, and Slack HTTP events need inbound webhooks, which this
 deployment cannot receive. For them, run a Gateway on a host that can receive webhooks (see
-[service deployment definitions](../../deploy/native/README.md)), enrolled with a gateway Auth Key (`supertag gateway enroll NAME`); it dials this Control Plane's `wss://`
+[service deployment definitions](../../deploy/native/README.md)), enrolled with a gateway Auth Key (`supertag gateway enroll NAME`); it dials this Control Plane's `https://`
 URL with its own credential.
 
 ### Change a credential
@@ -435,7 +435,7 @@ Plane migrates its database schema when it starts. See
 ## Limits
 
 - One container. Every Control Plane runs the controllers, so do not raise `max_containers`.
-- Native gRPC (`https://`) does not reach this deployment; clients use the `wss://` URL. The
+- Native gRPC does not reach this deployment; clients reach the tunnel at the `https://` URL. The
   CLI uses your CA when the deployment is saved with `supertag connect --server-ca-file`, as
   deploy saves it; the desktop app trusts only the system roots, so it cannot connect to a
   certificate from your own CA.
@@ -520,7 +520,7 @@ certificates. They are the steps every platform shares; see
 
    ```sh
    export SUPERTAG_SERVER_CA_FILE=$PWD/ca.pem
-   supertag verify deployment wss://WORKSPACE--supertag.modal.run \
+   supertag verify deployment https://WORKSPACE--supertag.modal.run \
      --env-file supertag-deployment/operator.env
    ```
 

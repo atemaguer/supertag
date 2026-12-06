@@ -20,8 +20,8 @@ policy recorded when SuperTag accepted it.
 
 The runtime is the Rust workspace in `core/`, one `supertag` binary. The **Control Plane** stores
 the organization, accepts and schedules work, recovers interrupted work, and preserves audit
-history. It serves one gRPC API (`supertag.runtime.v2`), over native gRPC or a `wss://` WebSocket
-tunnel. The **Gateway** is the endpoint clients connect to (the CLI, the Electron desktop app in
+history. It serves one gRPC API (`supertag.runtime.v2`), over native gRPC or a WebSocket
+tunnel, both at an `https://` URL. The **Gateway** is the endpoint clients connect to (the CLI, the Electron desktop app in
 `apps/desktop`, and SDK bindings): it forwards their calls to the Control Plane, and carries
 collaboration surface traffic as a client of the Control Plane. A **Worker Host** is a machine
 or sandbox that provides execution capacity. Its **Worklet** (`supertag worklet`) connects it to

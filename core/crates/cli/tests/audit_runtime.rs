@@ -571,12 +571,12 @@ async fn connect_saves_a_proven_token_for_later_commands(database: String) -> Re
     let port = listener.local_addr()?.port();
     for url in [
         format!("http://user:secret@127.0.0.1:{port}"),
-        format!("http://127.0.0.1:{port}/path"),
+        format!("http://127.0.0.1:{port}/#fragment"),
         format!("http://127.0.0.1:{port}/?query=1"),
     ] {
         let (saved, stderr) = connect(&token, "other", &url, false).await?;
         ensure!(
-            !saved && stderr.contains("without credentials, path, query or fragment"),
+            !saved && stderr.contains("without credentials, query or fragment"),
             "{stderr}"
         );
     }

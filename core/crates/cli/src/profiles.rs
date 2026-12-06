@@ -279,28 +279,26 @@ fn plain_path(raw: &str) -> bool {
         })
 }
 
-/// The form a Gateway URL is saved in: lowercase scheme and host and no default port, plus the
-/// path of a `ws://` or `wss://` tunnel URL.
+/// The form a Gateway URL is saved in: lowercase scheme and host and no default port, plus its
+/// path when it has one, as a Gateway behind a platform edge may.
 fn gateway_origin(raw: &str) -> Result<String> {
     let url = url::Url::parse(raw.trim()).context("enter a Gateway URL")?;
-    let tunnel = matches!(url.scheme(), "ws" | "wss");
     ensure!(
-        matches!(url.scheme(), "http" | "https" | "ws" | "wss")
+        matches!(url.scheme(), "http" | "https")
             && url.host_str().is_some_and(|host| !host.is_empty())
             && url.username().is_empty()
             && url.password().is_none()
-            && (tunnel || matches!(url.path(), "" | "/"))
             && url.query().is_none()
             && url.fragment().is_none()
             && raw.len() <= 2048,
-        "enter a Gateway origin without credentials, path, query or fragment, or a ws or wss tunnel URL without credentials, query or fragment"
+        "enter an https:// Gateway URL without credentials, query or fragment"
     );
     ensure!(
-        !tunnel || plain_path(raw),
-        "a tunnel URL path must not contain backslashes or . or .. segments"
+        plain_path(raw),
+        "a Gateway URL path must not contain backslashes or . or .. segments"
     );
     let host = url.host().context("enter a Gateway URL")?;
-    if matches!(url.scheme(), "http" | "ws") {
+    if url.scheme() == "http" {
         let loopback = match host {
             url::Host::Ipv4(address) => address.is_loopback(),
             url::Host::Ipv6(address) => address.is_loopback(),
@@ -308,18 +306,14 @@ fn gateway_origin(raw: &str) -> Result<String> {
         };
         ensure!(
             loopback,
-            "remote Gateways require HTTPS or WSS; HTTP and WS require a loopback IP"
+            "remote Gateways require HTTPS; HTTP requires a loopback IP"
         );
     }
     let host = match host {
         url::Host::Ipv6(address) => format!("[{address}]"),
         other => other.to_string().to_lowercase(),
     };
-    let path = if tunnel && url.path() != "/" {
-        url.path()
-    } else {
-        ""
-    };
+    let path = if url.path() != "/" { url.path() } else { "" };
     Ok(match url.port() {
         Some(port) => format!("{}://{host}:{port}{path}", url.scheme()),
         None => format!("{}://{host}{path}", url.scheme()),
@@ -366,10 +360,8 @@ fn check(saved: &NewGateway) -> Result<Checked> {
         "provide both the client certificate and key"
     );
     ensure!(
-        url.starts_with("https:")
-            || url.starts_with("wss:")
-            || (server_ca.is_empty() && client_cert.is_empty()),
-        "TLS files require an HTTPS or WSS Gateway"
+        url.starts_with("https:") || (server_ca.is_empty() && client_cert.is_empty()),
+        "TLS files require an HTTPS Gateway"
     );
     Ok(Checked {
         url,
@@ -573,34 +565,34 @@ mod tests {
     }
 
     #[test]
-    fn saved_gateways_accept_tunnel_urls_in_their_saved_form() {
+    fn saved_gateways_keep_their_path_in_their_saved_form() {
         for (raw, saved) in [
-            ("WSS://Cp.Example:443/", "wss://cp.example"),
+            ("HTTPS://Cp.Example:443/", "https://cp.example"),
             (
-                "wss://cp.example:8443/Supertag",
-                "wss://cp.example:8443/Supertag",
+                "https://cp.example:8443/Supertag",
+                "https://cp.example:8443/Supertag",
             ),
-            ("ws://127.0.0.1:80/tunnel/", "ws://127.0.0.1/tunnel/"),
-            ("ws://[::1]:7001", "ws://[::1]:7001"),
-            ("https://Cp.Example:443/", "https://cp.example"),
+            ("http://127.0.0.1:80/tunnel/", "http://127.0.0.1/tunnel/"),
+            ("http://[::1]:7001", "http://[::1]:7001"),
         ] {
             assert_eq!(gateway_origin(raw).unwrap(), saved, "{raw}");
         }
         for raw in [
-            "wss://cp.example/a/../supertag",
-            "wss://cp.example/./supertag",
-            "wss://cp.example/a/%2E%2e/supertag",
-            "wss://cp.example/a\\supertag",
+            "https://cp.example/a/../supertag",
+            "https://cp.example/./supertag",
+            "https://cp.example/a/%2E%2e/supertag",
+            "https://cp.example/a\\supertag",
         ] {
             assert!(gateway_origin(raw).is_err(), "{raw}");
         }
         for raw in [
-            "ws://cp.example",
-            "ws://localhost:7001",
-            "wss://user:secret@cp.example",
-            "wss://cp.example/?token=secret",
-            "wss://cp.example/#secret",
-            "https://cp.example/path",
+            "wss://cp.example",
+            "ws://127.0.0.1:7001",
+            "http://cp.example",
+            "http://localhost:7001",
+            "https://user:secret@cp.example",
+            "https://cp.example/?token=secret",
+            "https://cp.example/#secret",
         ] {
             assert!(gateway_origin(raw).is_err(), "{raw}");
         }
@@ -612,8 +604,8 @@ mod tests {
             client_cert_file: None,
             client_key_file: None,
         };
-        assert!(check(&saved("wss://cp.example/supertag")).is_ok());
-        assert!(check(&saved("ws://127.0.0.1:7001")).is_err());
+        assert!(check(&saved("https://cp.example/supertag")).is_ok());
+        assert!(check(&saved("http://127.0.0.1:7001")).is_err());
     }
 
     #[test]

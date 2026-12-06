@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Changed
+
+- The CLI, Worker Hosts, and Gateways reach every Control Plane and Gateway by an `https://` URL (or `http://` on loopback), including one behind Cloudflare or Modal: each connection tries the WebSocket tunnel there first and otherwise speaks native gRPC. `wss://` and `ws://` URLs are no longer accepted. A new `SUPERTAG_TLS_MODE=platform` lets a Control Plane or Gateway behind a platform's public TLS run without a certificate of its own, and clients reach it without a CA file.
+
 ### Fixed
 
 - A Workspace landing check that leaves read-only directories behind, such as a test's read-only mount, no longer blocks every later landing with "removing …/landing-checks/…: Permission denied": the supervisor makes its own scratch directory writable before removing it.

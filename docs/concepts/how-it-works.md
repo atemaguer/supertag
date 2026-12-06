@@ -37,7 +37,7 @@ Slack / GitHub / Linear / Lark / Teams     CLI / desktop app / your application
                  └──────────────> Gateway <────────────────┘
                                      |  forwards calls as a client
                                      v
-                          Control Plane: one gRPC API (https:// or wss://)
+                          Control Plane: one gRPC API (https://)
                           - organizational resources and policy
                           - scheduling, leases, and recovery
                           - durable state and audit (SQLite or PostgreSQL)
