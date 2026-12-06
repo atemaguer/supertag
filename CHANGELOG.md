@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- The TypeScript Gateway client (`supertag-ai/gateway-client`) has `users`, so an operator's app can invite, list, and remove Users as `supertag user` does.
+
 ## [0.3.31] - 2026-12-06
 
 ### Added
