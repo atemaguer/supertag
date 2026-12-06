@@ -3,18 +3,21 @@ import { isIP, type Socket, connect as tcpConnect } from "node:net";
 import { Duplex } from "node:stream";
 import { connect as tlsConnect } from "node:tls";
 
-// A `wss://` or `ws://` Gateway URL carries the same gRPC connection inside a WebSocket, for
-// platforms whose proxy forwards only HTTP/1.1. The tunnel is a byte pipe: SuperTag's own TLS,
-// with any client certificate, runs end to end inside it, so a proxy that terminates the outer
-// `wss://` TLS sees only ciphertext. The upgrade offers one subprotocol, `supertag.tls` when
-// SuperTag's TLS runs inside and `supertag.plain` when it does not, and the listener must pick
+// Every connection to a Gateway URL (`https://`, or `http://` on loopback) begins with one
+// HTTP/1.1 WebSocket upgrade to that URL, offering two subprotocols: `supertag.tls`, where
+// SuperTag's own TLS, with any client certificate, runs end to end inside the tunnel, so a
+// platform proxy that terminates the outer TLS sees only ciphertext; and `supertag.plain`, where
+// gRPC runs directly inside it, protected by the platform's public TLS. A `101` answer makes the
+// connection a tunnel with the subprotocol the server picked; any other answer means the URL
+// serves gRPC itself, and the client opens a native connection to the same origin instead. A
+// client with its own certificate authority refuses `supertag.plain`, so a proxy cannot downgrade
 // it. This matches the Rust transport (core/crates/transport).
 
 /** The largest WebSocket message either side sends or accepts. */
 export const TUNNEL_MAX_MESSAGE = 256 * 1024;
 /** How often the client pings the Gateway; a peer silent for three intervals is gone. */
 export const TUNNEL_PING_MS = 20_000;
-/** The largest upgrade response head read before the tunnel is refused. */
+/** The largest upgrade response head read before the upgrade counts as unanswered. */
 const MAX_RESPONSE_HEAD = 16 * 1024;
 const WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
@@ -25,17 +28,10 @@ const OP_CLOSE = 0x8;
 const OP_PING = 0x9;
 const OP_PONG = 0xa;
 
-/** The native gRPC origin a tunnel URL carries, without the WebSocket path. */
-export function tunnelOrigin(url: URL): string {
-  const scheme = url.protocol === "wss:" ? "https" : "http";
-  const port = url.port || (url.protocol === "wss:" ? "443" : "80");
-  return `${scheme}://${url.hostname}:${port}`;
-}
-
 /**
- * The code of every error a tunnel fails with. connect-node knows only Node's own socket codes,
- * so the Gateway client reports a call whose cause carries this code as Unavailable, as gRPC
- * does for a broken connection.
+ * The code of every error a connection fails with. connect-node knows only Node's own socket
+ * codes, so the Gateway client reports a call whose cause carries this code as Unavailable, as
+ * gRPC does for a broken connection.
  */
 export const TUNNEL_FAILURE = "ERR_SUPERTAG_TUNNEL";
 
@@ -50,24 +46,189 @@ function headerHasToken(value: string | undefined, token: string): boolean {
 /** What runs inside a tunnel: SuperTag's TLS, or gRPC itself. */
 export type TunnelSubprotocol = "supertag.tls" | "supertag.plain";
 
-/** Outer TLS for a `wss://` tunnel: the platform's edge certificate. */
-export interface OuterTls {
-  readonly ca: ReadonlyArray<string | Buffer> | undefined;
+/** How to attempt the upgrade. */
+export interface Upgrade {
+  /** The Gateway URL; `https:` runs the upgrade over the platform's TLS. */
+  readonly url: URL;
+  /** The roots the platform's TLS is checked against. */
+  readonly ca: ReadonlyArray<string | Buffer>;
+  /** Whether this client accepts `supertag.plain`. */
+  readonly plain: boolean;
+  /** The keepalive interval of the tunnel; tests shorten it. */
+  readonly ping?: number;
+  /** Aborting it destroys the connection. */
+  readonly signal: AbortSignal;
+}
+
+/** A tunnel the server agreed to. */
+export interface Tunnel {
+  readonly socket: TunnelSocket;
+  readonly subprotocol: TunnelSubprotocol;
+}
+
+/** Why an upgrade gave no tunnel and the client should dial native gRPC: not a refusal. */
+class NoTunnel extends Error {}
+
+function host(url: URL): string {
+  return url.hostname.replace(/^\[|\]$/gu, "");
+}
+
+/** The port `url` names, or its scheme's default. */
+export function portOf(url: URL): number {
+  return Number(url.port || (url.protocol === "https:" ? 443 : 80));
+}
+
+/** Destroys `socket` when `signal` aborts. */
+export function abortable<T extends Duplex>(socket: T, signal: AbortSignal): T {
+  if (signal.aborted) socket.destroy();
+  else signal.addEventListener("abort", () => socket.destroy(), { once: true });
+  return socket;
+}
+
+/** A TCP connection, failing as the socket does. */
+async function tcp(url: URL, signal: AbortSignal): Promise<Socket> {
+  const socket = abortable(tcpConnect({ host: host(url), port: portOf(url) }), signal);
+  socket.setNoDelay(true);
+  try {
+    await settled(socket, "connect");
+  } catch (error) {
+    socket.destroy();
+    throw error;
+  }
+  return socket;
+}
+
+/** Waits for `event`, or rejects on the socket's error or close. */
+function settled(socket: Duplex, event: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const ready = () => {
+      socket.off("error", reject);
+      socket.off("close", closed);
+      resolve();
+    };
+    const closed = () => {
+      socket.off(event, ready);
+      socket.off("error", reject);
+      reject(failure("the connection closed"));
+    };
+    socket.once(event, ready);
+    socket.once("error", reject);
+    socket.once("close", closed);
+  });
+}
+
+/**
+ * The WebSocket upgrade: the tunnel the server picked, or `undefined` when the URL serves gRPC
+ * itself. It fails when TCP does, or when the server picks a tunnel this client must not use.
+ */
+export async function upgrade(options: Upgrade): Promise<Tunnel | undefined> {
+  const raw = await tcp(options.url, options.signal);
+  let socket: Socket = raw;
+  try {
+    if (options.url.protocol === "https:") {
+      const name = host(options.url);
+      const secured = tlsConnect({
+        socket: raw,
+        host: name,
+        servername: isIP(name) === 0 ? name : undefined,
+        ALPNProtocols: ["http/1.1"],
+        ca: options.ca as (string | Buffer)[],
+        minVersion: "TLSv1.2",
+        rejectUnauthorized: true,
+      });
+      socket = secured;
+      await settled(secured, "secureConnect").catch(() => {
+        throw new NoTunnel();
+      });
+    }
+    return await handshake(socket, options);
+  } catch (error) {
+    socket.destroy();
+    raw.destroy();
+    if (error instanceof NoTunnel) return undefined;
+    throw error;
+  }
+}
+
+async function handshake(socket: Socket, options: Upgrade): Promise<Tunnel> {
+  const url = options.url;
+  const key = randomBytes(16).toString("base64");
+  // No Origin header: SuperTag listeners refuse upgrades that carry one, so a web page cannot
+  // open a tunnel.
+  socket.write(
+    `GET ${url.pathname || "/"} HTTP/1.1\r\nHost: ${url.host}\r\nUpgrade: websocket\r\n` +
+      `Connection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n` +
+      "Sec-WebSocket-Protocol: supertag.tls, supertag.plain\r\n\r\n",
+  );
+  const { head, rest } = await new Promise<{ head: string; rest: Buffer }>((resolve, reject) => {
+    let read = Buffer.alloc(0);
+    const done = (error?: Error) => {
+      socket.off("data", data);
+      socket.off("error", done);
+      socket.off("close", closed);
+      socket.pause();
+      if (error) reject(error);
+    };
+    const closed = () => done(new NoTunnel());
+    const data = (chunk: Buffer) => {
+      read = Buffer.concat([read, chunk]);
+      const end = read.indexOf("\r\n\r\n");
+      if (end >= 0) {
+        done();
+        resolve({ head: read.subarray(0, end).toString("latin1"), rest: read.subarray(end + 4) });
+      } else if (read.length > MAX_RESPONSE_HEAD) {
+        done(new NoTunnel());
+      }
+    };
+    socket.on("data", data);
+    socket.once("error", () => done(new NoTunnel()));
+    socket.once("close", closed);
+  });
+  const [status = "", ...lines] = head.split("\r\n");
+  const headers = new Map<string, string>();
+  for (const line of lines) {
+    const colon = line.indexOf(":");
+    if (colon <= 0) continue;
+    const name = line.slice(0, colon).trim().toLowerCase();
+    const value = line.slice(colon + 1).trim();
+    headers.set(name, headers.has(name) ? `${headers.get(name)}, ${value}` : value);
+  }
+  const accept = createHash("sha1")
+    .update(key + WEBSOCKET_GUID)
+    .digest("base64");
+  if (
+    !/^HTTP\/1\.1 101(?: |$)/u.test(status) ||
+    headers.get("upgrade")?.toLowerCase() !== "websocket" ||
+    !headerHasToken(headers.get("connection"), "upgrade") ||
+    headers.get("sec-websocket-accept") !== accept
+  ) {
+    throw new NoTunnel();
+  }
+  const picked = headers.get("sec-websocket-protocol");
+  if (picked !== "supertag.tls" && picked !== "supertag.plain") {
+    throw failure(
+      picked === undefined
+        ? "the server answered the tunnel upgrade without a SuperTag subprotocol"
+        : "the server picked an unknown tunnel subprotocol",
+    );
+  }
+  if (picked === "supertag.plain" && !options.plain) {
+    throw failure(
+      "the server picked supertag.plain, but this client has a certificate authority and requires SuperTag's TLS inside the tunnel",
+    );
+  }
+  return { socket: new TunnelSocket(socket, rest, options.ping), subprotocol: picked };
 }
 
 /**
  * One WebSocket tunnel as a byte stream: binary messages in both directions, masked frames out,
  * at most {@link TUNNEL_MAX_MESSAGE} bytes each. It pings on an interval, which keeps proxies from
  * closing an idle tunnel, and fails when the peer has sent nothing, not even a pong, for three
- * intervals. Writes made before the upgrade completes wait for it.
+ * intervals.
  */
 export class TunnelSocket extends Duplex {
-  readonly #url: URL;
-  readonly #subprotocol: TunnelSubprotocol;
   readonly #ping: number;
-  #socket: Socket | undefined;
-  #ready: Promise<void>;
-  #open = false;
+  readonly #socket: Socket;
   #pending: Buffer = Buffer.alloc(0);
   #fragmented = false;
   #message = 0;
@@ -75,118 +236,10 @@ export class TunnelSocket extends Duplex {
   #timer: NodeJS.Timeout | undefined;
   #closing = false;
 
-  constructor(
-    url: URL,
-    outer: OuterTls | undefined,
-    subprotocol: TunnelSubprotocol,
-    ping = TUNNEL_PING_MS,
-  ) {
+  constructor(socket: Socket, rest: Buffer, ping = TUNNEL_PING_MS) {
     super({ allowHalfOpen: false });
-    this.#url = url;
-    this.#subprotocol = subprotocol;
-    this.#ping = ping;
-    this.#ready = this.#dial(outer).catch((error: unknown) => {
-      // No cause is attached: connect-node reads codes along the cause chain, and would report
-      // a reset socket's ECONNRESET as Aborted.
-      const message = error instanceof Error ? error.message : String(error);
-      throw failure(
-        message.startsWith("the WebSocket tunnel")
-          ? message
-          : `the WebSocket tunnel could not open: ${message}`,
-      );
-    });
-    this.#ready.then(
-      () => this.emit("tunnel"),
-      (error: Error) => this.destroy(error),
-    );
-  }
-
-  async #dial(outer: OuterTls | undefined): Promise<void> {
-    const url = this.#url;
-    const host = url.hostname.replace(/^\[|\]$/gu, "");
-    const port = Number(url.port || (url.protocol === "wss:" ? 443 : 80));
-    const socket =
-      outer === undefined
-        ? tcpConnect({ host, port })
-        : tlsConnect({
-            host,
-            port,
-            servername: isIP(host) === 0 ? host : undefined,
-            ALPNProtocols: ["http/1.1"],
-            ca: outer.ca as (string | Buffer)[] | undefined,
-            minVersion: "TLSv1.2",
-            rejectUnauthorized: true,
-          });
     this.#socket = socket;
-    socket.setNoDelay(true);
-    await new Promise<void>((resolve, reject) => {
-      const ready = () => {
-        socket.off("error", reject);
-        socket.off("close", closed);
-        resolve();
-      };
-      const closed = () => reject(failure("the WebSocket tunnel connection closed"));
-      socket.once(outer === undefined ? "connect" : "secureConnect", ready);
-      socket.once("error", reject);
-      socket.once("close", closed);
-    });
-    const key = randomBytes(16).toString("base64");
-    // No Origin header: SuperTag listeners refuse upgrades that carry one, so a web page cannot
-    // open a tunnel.
-    socket.write(
-      `GET ${url.pathname || "/"} HTTP/1.1\r\nHost: ${url.host}\r\nUpgrade: websocket\r\n` +
-        `Connection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n` +
-        `Sec-WebSocket-Protocol: ${this.#subprotocol}\r\n\r\n`,
-    );
-    const { head, rest } = await new Promise<{ head: string; rest: Buffer }>((resolve, reject) => {
-      let read = Buffer.alloc(0);
-      const done = (error?: Error) => {
-        socket.off("data", data);
-        socket.off("error", done);
-        socket.off("close", closed);
-        if (error) reject(error);
-      };
-      const closed = () =>
-        done(failure("the WebSocket tunnel upgrade failed: the connection closed"));
-      const data = (chunk: Buffer) => {
-        read = Buffer.concat([read, chunk]);
-        const end = read.indexOf("\r\n\r\n");
-        if (end >= 0) {
-          done();
-          resolve({ head: read.subarray(0, end).toString("latin1"), rest: read.subarray(end + 4) });
-        } else if (read.length > MAX_RESPONSE_HEAD) {
-          done(failure("the WebSocket tunnel upgrade failed: the response head is too large"));
-        }
-      };
-      socket.on("data", data);
-      socket.once("error", done);
-      socket.once("close", closed);
-    });
-    const [status = "", ...lines] = head.split("\r\n");
-    const headers = new Map<string, string>();
-    for (const line of lines) {
-      const colon = line.indexOf(":");
-      if (colon <= 0) continue;
-      const name = line.slice(0, colon).trim().toLowerCase();
-      const value = line.slice(colon + 1).trim();
-      headers.set(name, headers.has(name) ? `${headers.get(name)}, ${value}` : value);
-    }
-    const accept = createHash("sha1")
-      .update(key + WEBSOCKET_GUID)
-      .digest("base64");
-    if (
-      !/^HTTP\/1\.1 101(?: |$)/u.test(status) ||
-      headers.get("upgrade")?.toLowerCase() !== "websocket" ||
-      !headerHasToken(headers.get("connection"), "upgrade") ||
-      headers.get("sec-websocket-accept") !== accept ||
-      headers.get("sec-websocket-protocol") !== this.#subprotocol
-    ) {
-      throw failure(
-        `the WebSocket tunnel upgrade was refused: ${status.replace(/^HTTP\/1\.1 /u, "").replace(/[^\x20-\x7e]/gu, "")}`,
-      );
-    }
-    this.#open = true;
-    this.#last = Date.now();
+    this.#ping = ping;
     socket.on("data", (chunk: Buffer) => this.#receive(chunk));
     socket.on("error", (error) =>
       this.destroy(failure(`the WebSocket tunnel connection failed: ${error.message}`)),
@@ -197,11 +250,12 @@ export class TunnelSocket extends Duplex {
     this.#timer = setInterval(() => this.#keepalive(), this.#ping);
     this.#timer.unref();
     if (rest.length > 0) this.#receive(rest);
+    socket.resume();
   }
 
   #keepalive() {
     const socket = this.#socket;
-    if (socket === undefined || this.destroyed) return;
+    if (this.destroyed) return;
     // A paused read side is this end's backpressure, not the peer's silence.
     if (!socket.isPaused() && Date.now() - this.#last >= 3 * this.#ping) {
       this.destroy(failure("the WebSocket tunnel peer stopped answering"));
@@ -274,7 +328,7 @@ export class TunnelSocket extends Duplex {
         }
         this.#fragmented = !fin;
         // Copy: the payload is a view of the receive buffer, which later chunks replace.
-        if (payload.length > 0 && !this.push(Buffer.from(payload))) this.#socket?.pause();
+        if (payload.length > 0 && !this.push(Buffer.from(payload))) this.#socket.pause();
         return;
       }
       case OP_PING:
@@ -290,7 +344,7 @@ export class TunnelSocket extends Duplex {
         this.#send(OP_CLOSE, payload.subarray(0, Math.min(payload.length, 2)));
         if (unexpected) throw failure("the Gateway closed the WebSocket tunnel");
         this.push(null);
-        this.#socket?.end();
+        this.#socket.end();
         return;
       }
       case OP_TEXT:
@@ -303,7 +357,7 @@ export class TunnelSocket extends Duplex {
   /** Writes one final, masked frame. */
   #send(opcode: number, payload: Buffer, callback?: (error?: Error | null) => void) {
     const socket = this.#socket;
-    if (socket === undefined || socket.destroyed || !socket.writable) {
+    if (socket.destroyed || !socket.writable) {
       callback?.(failure("the WebSocket tunnel is closed"));
       return;
     }
@@ -333,7 +387,7 @@ export class TunnelSocket extends Duplex {
     _encoding: BufferEncoding,
     callback: (error?: Error | null) => void,
   ) {
-    const write = () => {
+    {
       for (let offset = 0; offset < chunk.length; offset += TUNNEL_MAX_MESSAGE) {
         const end = Math.min(chunk.length, offset + TUNNEL_MAX_MESSAGE);
         this.#send(
@@ -343,29 +397,27 @@ export class TunnelSocket extends Duplex {
         );
       }
       if (chunk.length === 0) callback();
-    };
-    if (this.#open) write();
-    else this.#ready.then(write, (error: unknown) => callback(error as Error));
+    }
   }
 
   override _read() {
-    this.#socket?.resume();
+    this.#socket.resume();
   }
 
   override _final(callback: (error?: Error | null) => void) {
-    if (this.#open && !this.#closing) {
+    if (!this.#closing) {
       this.#closing = true;
       this.#send(OP_CLOSE, Buffer.from([0x03, 0xe8]));
     }
-    this.#socket?.end();
+    this.#socket.end();
     callback();
   }
 
   override _destroy(error: Error | null, callback: (error?: Error | null) => void) {
     clearInterval(this.#timer);
     const socket = this.#socket;
-    if (socket !== undefined && !socket.destroyed) {
-      if (this.#open && !this.#closing) {
+    if (!socket.destroyed) {
+      if (!this.#closing) {
         this.#closing = true;
         this.#send(OP_CLOSE, Buffer.from([0x03, 0xe8]));
       }
@@ -376,12 +428,99 @@ export class TunnelSocket extends Duplex {
 
   /** Lets the process exit while only this tunnel is open, as a TCP socket would. */
   unref(): this {
-    this.#socket?.unref();
+    this.#socket.unref();
     return this;
   }
 
   ref(): this {
-    this.#socket?.ref();
+    this.#socket.ref();
+    return this;
+  }
+}
+
+/**
+ * A connection whose stream is still being opened, as `createConnection` must return one at once:
+ * writes wait for it, and it emits `ready` once the stream is. Every failure of the stream carries
+ * {@link TUNNEL_FAILURE}.
+ */
+export class PendingSocket extends Duplex {
+  #inner: Duplex | undefined;
+  readonly #opened: Promise<Duplex>;
+  #unref = false;
+
+  readonly #abort = new AbortController();
+
+  constructor(open: (signal: AbortSignal) => Promise<Duplex>) {
+    super({ allowHalfOpen: false });
+    this.#opened = open(this.#abort.signal).catch((error: unknown) => {
+      // No cause is attached: connect-node reads codes along the cause chain, and would report
+      // a reset socket's ECONNRESET as Aborted.
+      const message = error instanceof Error ? error.message : String(error);
+      throw failure(`could not connect: ${message}`);
+    });
+    this.#opened.then(
+      (inner) => {
+        if (this.destroyed) {
+          inner.destroy();
+          return;
+        }
+        this.#inner = inner;
+        if (this.#unref) (inner as { unref?: () => void }).unref?.();
+        inner.on("data", (chunk: Buffer) => {
+          if (!this.push(chunk)) inner.pause();
+        });
+        inner.on("end", () => this.push(null));
+        inner.on("error", (error: Error) =>
+          this.destroy(
+            (error as { code?: unknown }).code === TUNNEL_FAILURE
+              ? error
+              : failure(`the connection failed: ${error.message}`),
+          ),
+        );
+        inner.on("close", () => {
+          if (!this.destroyed) this.destroy(failure("the connection closed"));
+        });
+        this.emit("ready");
+      },
+      (error: Error) => this.destroy(error),
+    );
+  }
+
+  override _write(
+    chunk: Buffer,
+    encoding: BufferEncoding,
+    callback: (error?: Error | null) => void,
+  ) {
+    const inner = this.#inner;
+    if (inner !== undefined) inner.write(chunk, encoding, callback);
+    else this.#opened.then((opened) => opened.write(chunk, encoding, callback), callback);
+  }
+
+  override _read() {
+    this.#inner?.resume();
+  }
+
+  override _final(callback: (error?: Error | null) => void) {
+    this.#inner?.end();
+    callback();
+  }
+
+  override _destroy(error: Error | null, callback: (error?: Error | null) => void) {
+    this.#abort.abort();
+    this.#inner?.destroy();
+    callback(error);
+  }
+
+  /** Lets the process exit while only this connection is open, as a TCP socket would. */
+  unref(): this {
+    this.#unref = true;
+    (this.#inner as { unref?: () => void } | undefined)?.unref?.();
+    return this;
+  }
+
+  ref(): this {
+    this.#unref = false;
+    (this.#inner as { ref?: () => void } | undefined)?.ref?.();
     return this;
   }
 }

@@ -225,7 +225,7 @@ describe.skipIf(CLI === undefined)(
       }
     });
 
-    it("switches saved Gateways, one through a ws:// tunnel, and scopes late requests", async () => {
+    it("switches saved Gateways, one through a tunnel, and scopes late requests", async () => {
       const home = await directory("switch");
       const first = await Stack.start({ root: home, name: "first", token: "first-operator" });
       const second = await Stack.start({ root: home, name: "second", token: "second-operator" });
@@ -628,7 +628,7 @@ describe.skipIf(CLI === undefined)(
       }
     });
 
-    it("reaches a saved wss:// Gateway, and an https:// one, with the Gateway's own TLS", async () => {
+    it("reaches saved https:// Gateways, through a tunnel and natively, with the Gateway's own TLS", async () => {
       const home = await directory("tls");
       const certificates = await privateCertificates(home);
       if (certificates === undefined) return;
@@ -641,13 +641,13 @@ describe.skipIf(CLI === undefined)(
       const edge = await tlsEdge(certificates, Number(stack.tunnel.split(":")[1]));
       try {
         await stack.putTag("engineer", certificates.ca);
-        const wss = `wss://127.0.0.1:${(edge.address() as { port: number }).port}/edge/supertag`;
+        const tunneled = `https://127.0.0.1:${(edge.address() as { port: number }).port}/edge/supertag`;
         // The system's roots do not trust the private authority.
-        await expect(app(home).saveGateway(wss, "Hosted", "operator-test-token")).rejects.toBe(
+        await expect(app(home).saveGateway(tunneled, "Hosted", "operator-test-token")).rejects.toBe(
           "Could not connect to the Gateway. Check its address and TLS certificate.",
         );
         const state = app(home, { ca: certificates.ca });
-        for (const url of [wss, stack.url]) {
+        for (const url of [tunneled, stack.url]) {
           const activation = await state.saveGateway(url, url, "operator-test-token");
           expect(activation.origin).toBe(url);
           expect((await state.tags(activation.connectionId))[0]?.tagId).toBe("engineer");
@@ -656,7 +656,7 @@ describe.skipIf(CLI === undefined)(
           expect(await next(follow.received, () => true)).toEqual({ kind: "ready" });
         }
         expect((await state.savedGateways()).profiles.map((p) => p.origin)).toEqual([
-          wss,
+          tunneled,
           stack.url,
         ]);
       } finally {

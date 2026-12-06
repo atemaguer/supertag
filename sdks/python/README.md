@@ -88,9 +88,18 @@ with GatewayClientSync(
 `GatewayClient` exposes the same services with `async with` and awaitable unary calls.
 The generated gRPC methods use the protobuf RPC names, such as `ListTags` and `Watch`.
 Pass a `timeout` in seconds to bound a call. Watch streams can resume from their last
-`resume_token`. Use HTTPS for a remote Gateway and a loopback IP address for local
-cleartext. Pass a PEM `ca` for private TLS and a PEM certificate chain and key as
-`identity=(cert, key)` if the Gateway requires mutual TLS. The first call negotiates the
+`resume_token`.
+
+The Gateway URL is `https://`, or `http://` on a loopback IP address, and may carry a path,
+such as `https://gateway.example.com/supertag`. Creating a client sends one WebSocket upgrade
+to the URL. When the Gateway answers with a tunnel, as one behind Cloudflare or Modal does,
+the client starts a thread that listens on a loopback port and carries each gRPC connection
+through its own tunnel; `close()` stops it. Any other answer means the URL serves gRPC itself,
+and the client connects to it directly. The client makes that choice once, when it is
+created. Pass a PEM `ca` for private TLS and a PEM certificate chain and key as
+`identity=(cert, key)` if the Gateway requires mutual TLS. A client with a `ca` requires the
+Gateway's own TLS inside the tunnel and raises `ConnectionError` for a tunnel without it.
+The first call negotiates the
 SuperTag protocol version with the Gateway and raises `GatewayProtocolError` when the
 Gateway runs an incompatible release. `negotiation()` returns what was agreed, such as
 `version == "8.1"`. Before a call that needs a newer minor, `negotiation().require_minor(2,

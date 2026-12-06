@@ -171,7 +171,11 @@ enum Command {
     /// Task Attempts finish; the other services keep running. A changed Control Plane, Gateway
     /// or file-wide setting restarts every service once no Task Attempt runs; so does another
     /// build of SuperTag, such as the release before an upgrade, which up stops and starts
-    /// again with this CLI's executable.
+    /// again with this CLI's executable. A state directory has one supervisor: `supertag up
+    /// --foreground`, as a service unit runs it, refuses to start while another supervisor runs
+    /// on the same state directory and says to run `supertag up` or `supertag down` instead.
+    /// After a supervisor stops without stopping its services, such as when it crashed, the next
+    /// one starts once those services have exited.
     Up {
         /// Service configuration, otherwise STATE_DIRECTORY/supertag.yaml when present.
         #[arg(short = 'f', long = "file")]

@@ -123,7 +123,7 @@ export class Stack {
 
   /** The Gateway's tunnel URL, with a path. */
   get tunnelUrl(): string {
-    return `ws://${this.tunnel}/supertag`;
+    return `http://${this.tunnel}/supertag`;
   }
 
   private env(): NodeJS.ProcessEnv {
@@ -302,7 +302,7 @@ export async function privateCertificates(
 }
 
 /**
- * A platform-style edge in front of a tunnel listener: it terminates the outer `wss://` TLS and
+ * A platform-style edge in front of a tunnel listener: it terminates the platform's TLS and
  * forwards the plain WebSocket connection, so the Gateway's own TLS runs inside the tunnel.
  */
 export async function tlsEdge(

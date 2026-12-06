@@ -47,7 +47,7 @@ export interface Tls {
 export interface SessionOptions {
   /** The release the app names while negotiating. */
   readonly buildVersion: string;
-  /** A private certificate authority, for tests of `https://` and `wss://` Gateways. */
+  /** A private certificate authority, for tests of `https://` Gateways. */
   readonly ca?: string | Buffer;
 }
 
