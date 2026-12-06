@@ -28,12 +28,8 @@ const hostToken = `stcr_${"0123456789abcdef".repeat(4)}`;
 const gatewayCredential = `stcr_${"fedcba9876543210".repeat(4)}`;
 const execute = promisify(execFile);
 const loopback = "http://127.0.0.1:3434";
-for (const url of [
-  "https://user:pass@gateway.invalid",
-  "https://gateway.invalid/path",
-  `${loopback}\n`,
-]) {
-  assert.throws(() => createGatewayClient({ url, token }), /origin/);
+for (const url of ["https://user:pass@gateway.invalid", `${loopback}\n`]) {
+  assert.throws(() => createGatewayClient({ url, token }), /Gateway URL must be an HTTPS URL/);
 }
 assert.throws(() => createGatewayClient({ url: "http://gateway.invalid", token }), /loopback/);
 assert.throws(() => createGatewayClient({ url: loopback, token: `${token}\n` }), /operator token/);
@@ -45,23 +41,33 @@ await assert.rejects(async () => closed.operator.listTags({}), /closed/);
 await assert.rejects(openHarness((async function* () {})()), /bootstrap/);
 console.log("Gateway client public package import passed.");
 
-// Tunnel URLs, token and build rules, and connect timeouts, without a Gateway.
-for (const url of ["ws://127.0.0.1:9/supertag", "wss://gateway.invalid/a/b", "wss://[::1]:9"]) {
+// URL, token and build rules, and connect timeouts, without a Gateway.
+for (const url of [
+  "http://127.0.0.1:9/supertag",
+  "https://gateway.invalid/a/b",
+  "https://[::1]:9",
+  "http://[::1]:9/",
+]) {
   createGatewayClient({ url, token }).close();
 }
 for (const url of [
-  "ws://user@127.0.0.1:9/tunnel",
-  "wss://gateway.invalid/tunnel?query",
-  "wss://gateway.invalid/tunnel#fragment",
+  "http://user@127.0.0.1:9/tunnel",
+  "https://gateway.invalid/tunnel?query",
+  "https://gateway.invalid/tunnel#fragment",
+  "https://gateway.invalid/a/../b",
+  "https://gateway.invalid/%2e",
+  "wss://gateway.invalid",
+  "ws://127.0.0.1:9",
   "ftp://gateway.invalid",
 ]) {
-  assert.throws(() => createGatewayClient({ url, token }), /origin/);
+  assert.throws(() => createGatewayClient({ url, token }), /Gateway URL must be an HTTPS URL/);
 }
-assert.throws(() => createGatewayClient({ url: "ws://gateway.invalid/t", token }), /loopback/);
-assert.throws(() => createGatewayClient({ url: "ws://127.0.0.1:0/t", token }), /valid port/);
+assert.throws(() => createGatewayClient({ url: "http://gateway.invalid/t", token }), /loopback/);
+assert.throws(() => createGatewayClient({ url: "http://10.0.0.5:9", token }), /loopback/);
+assert.throws(() => createGatewayClient({ url: "http://127.0.0.1:0/t", token }), /valid port/);
 assert.throws(
-  () => createGatewayClient({ url: "ws://127.0.0.1:9", token, ca: "pem" }),
-  /require HTTPS or WSS/,
+  () => createGatewayClient({ url: "http://127.0.0.1:9", token, ca: "pem" }),
+  /require an HTTPS URL/,
 );
 // The Rust clients' bearer rule: 1 to 8192 ASCII graphic characters.
 for (const accepted of ["x".repeat(8192), `stak_${"ab".repeat(32)}`, "a:b;c,d=e!"]) {
@@ -99,8 +105,7 @@ const silent = await silentServer();
 try {
   for (const url of [
     `https://127.0.0.1:${silent.port}`,
-    `ws://127.0.0.1:${silent.port}/tunnel`,
-    `wss://127.0.0.1:${silent.port}/tunnel`,
+    `http://127.0.0.1:${silent.port}/tunnel`,
   ]) {
     const started = Date.now();
     const client = createGatewayClient({ url, token, connectTimeoutMs: 300 });
@@ -122,6 +127,10 @@ try {
  */
 async function negotiationServer(answer) {
   const server = createHttp2Server();
+  // Every connection starts with a WebSocket upgrade, which an HTTP/2 server cannot answer,
+  // so the client dials native gRPC on a second connection.
+  let connections = 0;
+  server.on("connection", () => connections++);
   server.on("stream", (stream) => {
     stream.on("error", () => {});
     stream.resume();
@@ -164,7 +173,11 @@ async function negotiationServer(answer) {
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  return { url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    connections: () => connections,
+    close: () => server.close(),
+  };
 }
 for (const [answer, expected] of [
   [
@@ -215,6 +228,8 @@ for (const [answer, expected] of [
     assert.ok(error.rawMessage.includes(expected.text), error.rawMessage);
     // Calls report the same mismatch, before sending any credential.
     await assert.rejects(client.operator.listTags({}), ProtocolMismatchError);
+    // The URL answered the upgrade without a tunnel, so the client used native gRPC.
+    assert.ok(fake.connections() >= 2);
   } finally {
     client.close();
     fake.close();
@@ -280,7 +295,7 @@ console.log(
  * A WebSocket listener that accepts the upgrade and then ends the tunnel as `ending` says: with a
  * close frame, or by dropping the connection once the client writes.
  */
-async function endingTunnel(ending) {
+async function endingTunnel(ending, subprotocol = "supertag.plain") {
   const server = createServer((socket) => {
     let head = Buffer.alloc(0);
     let upgraded = false;
@@ -299,14 +314,14 @@ async function endingTunnel(ending) {
         .digest("base64");
       upgraded = true;
       socket.write(
-        `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: supertag.plain\r\n\r\n`,
+        `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n${subprotocol === null ? "" : `Sec-WebSocket-Protocol: ${subprotocol}\r\n`}\r\n`,
       );
       if (ending === "close") socket.write(Buffer.from([0x88, 0x02, 0x03, 0xe8]));
     });
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  return { url: `ws://127.0.0.1:${server.address().port}/t`, close: () => server.close() };
+  return { url: `http://127.0.0.1:${server.address().port}/t`, close: () => server.close() };
 }
 for (const ending of ["close", "drop"]) {
   const tunnel = await endingTunnel(ending);
@@ -322,6 +337,21 @@ for (const ending of ["close", "drop"]) {
   }
 }
 console.log("A tunnel the Gateway closes or drops fails its calls as Unavailable.");
+// A tunnel without a SuperTag subprotocol is refused, not retried as native gRPC.
+for (const [subprotocol, message] of [
+  [null, /without a SuperTag subprotocol/u],
+  ["supertag.other", /unknown tunnel subprotocol/u],
+]) {
+  const tunnel = await endingTunnel("open", subprotocol);
+  const client = createGatewayClient({ url: tunnel.url, token, connectTimeoutMs: 2_000 });
+  try {
+    await assert.rejects(client.negotiate(), { code: Code.Unavailable, rawMessage: message });
+  } finally {
+    client.close();
+    tunnel.close();
+  }
+}
+console.log("A tunnel without a SuperTag subprotocol is refused.");
 
 /** A private certificate authority and a certificate it issued for 127.0.0.1, or none. */
 async function privateCertificates(directory) {
@@ -391,7 +421,7 @@ async function privateCertificates(directory) {
 }
 
 /**
- * A platform-style edge: it terminates the outer `wss://` TLS and forwards the plain WebSocket
+ * A platform-style edge: it terminates the outer TLS and forwards the plain WebSocket
  * connection, so the Gateway's own TLS runs inside the tunnel.
  */
 async function tlsEdge(certificates, target) {
@@ -448,7 +478,7 @@ async function verifyTunnels(
   tunnelAddress,
   taskId,
 ) {
-  const tunnelUrl = `ws://${tunnelAddress}/supertag/tunnel`;
+  const tunnelUrl = `http://${tunnelAddress}/supertag/tunnel`;
   const tunnel = createGatewayClient({ url: tunnelUrl, token });
   try {
     assert.deepEqual(await tunnel.negotiate(), 8);
@@ -483,12 +513,12 @@ async function verifyTunnels(
   } finally {
     tunnel.close();
   }
-  // The native listener is not a tunnel: the upgrade is refused, not retried as cleartext.
-  const mismatched = createGatewayClient({ url: `ws://${new URL(nativeUrl).host}/t`, token });
+  // The native listener answers no upgrade, so the client dials native gRPC on its origin.
+  const native = createGatewayClient({ url: `${nativeUrl}/t`, token });
   try {
-    await assert.rejects(mismatched.negotiate(), { code: Code.Unavailable });
+    assert.equal(await native.negotiate(), 8);
   } finally {
-    mismatched.close();
+    native.close();
   }
 
   // A User's invite key enrolls this device through the tunnel; the credential it chose works.
@@ -535,7 +565,7 @@ async function verifyTunnels(
   } finally {
     enrolled.close();
   }
-  console.log("ws:// tunnel, Auth Key enrollment, and every added service passed.");
+  console.log("Tunnel, native fallback, Auth Key enrollment, and every added service passed.");
 
   // A Gateway that stops mid-stream fails the stream through its tunnel as Unavailable.
   const [, stoppingTunnel] = await start(
@@ -551,7 +581,7 @@ async function verifyTunnels(
     { SUPERTAG_GATEWAY_CREDENTIAL: gatewayCredential },
     2,
   );
-  const stopping = createGatewayClient({ url: `ws://${stoppingTunnel}/t`, token });
+  const stopping = createGatewayClient({ url: `http://${stoppingTunnel}/t`, token });
   try {
     const watch = stopping.events.watch({}, { timeoutMs: 30_000 })[Symbol.asyncIterator]();
     assert.equal((await watch.next()).value.update.case, "heartbeat");
@@ -569,7 +599,7 @@ async function verifyTunnels(
 
   const certificates = await privateCertificates(await mkdtemp(join(root, "tls-")));
   if (certificates === undefined) {
-    console.log("Skipped the wss:// tunnel: openssl is not installed.");
+    console.log("Skipped the TLS tunnel: openssl is not installed.");
     return;
   }
   // A second Gateway serving TLS, natively and inside its tunnel, behind a TLS edge.
@@ -594,12 +624,12 @@ async function verifyTunnels(
   try {
     for (const url of [
       `https://${secureNative}`,
-      `wss://127.0.0.1:${edge.address().port}/edge/supertag`,
+      `https://127.0.0.1:${edge.address().port}/edge/supertag`,
     ]) {
       // Without the private authority, neither the native TLS nor the tunnel's is trusted.
-      const untrusted = createGatewayClient({ url, token });
+      const untrusted = createGatewayClient({ url, token, connectTimeoutMs: 5_000 });
       try {
-        await assert.rejects(untrusted.negotiate(), { rawMessage: /certificate/u });
+        await assert.rejects(untrusted.negotiate(), { code: Code.Unavailable });
       } finally {
         untrusted.close();
       }
@@ -614,7 +644,25 @@ async function verifyTunnels(
   } finally {
     edge.close();
   }
-  console.log("wss:// tunnel and native TLS with a private certificate authority passed.");
+  // A client with its own certificate authority refuses a tunnel without SuperTag's TLS.
+  const plain = await endingTunnel("open", "supertag.plain");
+  const plainEdge = await tlsEdge(certificates, Number(new URL(plain.url).port));
+  try {
+    const url = `https://127.0.0.1:${plainEdge.address().port}/t`;
+    const strict = createGatewayClient({ url, token, ca: certificates.ca });
+    try {
+      await assert.rejects(strict.negotiate(), {
+        code: Code.Unavailable,
+        rawMessage: /requires SuperTag's TLS inside the tunnel/u,
+      });
+    } finally {
+      strict.close();
+    }
+  } finally {
+    plainEdge.close();
+    plain.close();
+  }
+  console.log("TLS tunnel and native TLS with a private certificate authority passed.");
 }
 
 async function verifyRuntime(binary) {

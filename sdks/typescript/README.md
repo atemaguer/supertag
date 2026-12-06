@@ -37,14 +37,16 @@ try {
 }
 ```
 
-The URL is an `https://` origin, a loopback `http://` origin, or a WebSocket tunnel URL: `wss://`,
-or loopback `ws://`, with an optional path. A tunnel carries the same gRPC connection for hosts
-whose proxy forwards only HTTP/1.1, and the Gateway's own TLS runs end to end inside a `wss://`
-tunnel. The token is an operator token, Operator Token, enrolled credential, or Auth Key. Where
+The URL is an `https://` URL, or an `http://` URL on a loopback IP address, with an optional
+path. Each connection first asks that URL for a WebSocket tunnel, which carries the same gRPC
+connection through platforms whose proxy forwards only HTTP/1.1; when the URL answers anything
+else, the client dials native gRPC on the URL's origin. Inside a tunnel the Gateway picks either
+its own TLS, end to end, or plain gRPC behind the platform's TLS. A client given `ca` refuses a
+tunnel without the Gateway's own TLS. The token is an operator token, Operator Token, enrolled credential, or Auth Key. Where
 Node.js can read them (`tls.getCACertificates`), the client trusts the operating system's
 certificate authorities as well as Node.js's own; pass `ca` for a Gateway with a private
-certificate. Connecting times out after 5 seconds, or 30 through a tunnel; `connectTimeoutMs`
-changes it.
+certificate. Connecting times out after 30 seconds for an `https://` URL, or 5 for a loopback
+`http://` one; `connectTimeoutMs` changes it.
 
 Besides the operator services, the client has `enrollments` (`whoAmI`, and `enroll` with an
 Auth Key), `memories`, `networkLogs`, `schedules`, `taskFiles`, and, for operators, `spend`
