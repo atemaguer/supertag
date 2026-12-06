@@ -1934,6 +1934,8 @@ fn a_crashed_supervisor_frees_the_state_once_its_services_stop() -> Result<()> {
     let old = pids(&ps);
     // SAFETY: kill sends SIGKILL to the test's own supervisor process.
     assert_eq!(unsafe { libc::kill(supervisor, libc::SIGKILL) }, 0);
+    // Only the supervisor is gone: its services still run and hold the state lock.
+    wait_gone(&[supervisor as u32])?;
     // The next supervisor starts as soon as it may, and never while an old service runs.
     let log = machine.home.join("foreground.log");
     let mut next = machine
