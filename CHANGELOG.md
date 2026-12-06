@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.32] - 2026-12-06
+
 ### Added
 
 - The TypeScript Gateway client (`supertag-ai/gateway-client`) has `users`, so an operator's app can invite, list, and remove Users as `supertag user` does.
@@ -2349,7 +2351,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.31...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.32...HEAD
+[0.3.32]: https://github.com/atemaguer/supertag/compare/v0.3.31...v0.3.32
 [0.3.31]: https://github.com/atemaguer/supertag/compare/v0.3.30...v0.3.31
 [0.3.30]: https://github.com/atemaguer/supertag/compare/v0.3.29...v0.3.30
 [0.3.29]: https://github.com/atemaguer/supertag/compare/v0.3.28...v0.3.29
