@@ -424,8 +424,9 @@ Plane migrates its database schema when it starts. See
 - Native gRPC does not reach this deployment; clients reach the tunnel at the `https://` URL.
 - The services hold no certificate, so they cannot require client certificates. Callers
   authenticate with their credentials alone.
-- The web endpoint carries only WebSocket tunnels, so the Gateway here serves clients at
-  `/gateway`, Lark, Slack Socket Mode, and webhook notifications only. GitHub, Linear, Microsoft Teams, and Slack HTTP events
+- The web endpoint carries WebSocket tunnels and [Trigger](triggers.md) events only, so the
+  Gateway here serves clients at `/gateway`, Triggers at `/gateway/triggers/ID`, Lark, Slack
+  Socket Mode, and webhook notifications only. GitHub, Linear, Microsoft Teams, and Slack HTTP events
   need a Gateway on another host.
 - Modal returns no secret's value, so the credentials you push have one readable copy, on the
   machine that pushed them.

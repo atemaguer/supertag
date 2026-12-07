@@ -2348,13 +2348,15 @@ async fn the_gateway_path_reaches_the_gateway_and_its_client_ca(database: String
             format!("{}\n{}", control_plane.logs(), gateway.logs())
         };
 
-        ensure!(
-            at("/gateway", Some(&client)).await?
-                == Some(supertag_protocol::v2::ServiceRole::Gateway),
-            "{}",
-            logs(&control_plane, &gateway)
-        );
-        for path in ["", "/", "/supertag", "/gateway/x"] {
+        // The Gateway's forward covers the paths below it too, such as a Trigger's endpoint.
+        for path in ["/gateway", "/gateway/x"] {
+            ensure!(
+                at(path, Some(&client)).await? == Some(supertag_protocol::v2::ServiceRole::Gateway),
+                "{path}: {}",
+                logs(&control_plane, &gateway)
+            );
+        }
+        for path in ["", "/", "/supertag", "/gatewayx"] {
             ensure!(
                 at(path, Some(&client)).await?
                     == Some(supertag_protocol::v2::ServiceRole::ControlPlane),
