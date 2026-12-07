@@ -161,6 +161,7 @@ async fn front(fixture: &Fixture, backend: SocketAddr) -> Result<Served> {
                 Some(tunnel),
                 vec![forward],
                 Subprotocol::Tls,
+                None,
             )),
     );
     Ok(Served {

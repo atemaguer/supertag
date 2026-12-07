@@ -142,6 +142,7 @@ name in `supertag audit`.
 | `Inbox` | Inbox items, questions and their answers, and approval decisions |
 | `WorkSessions` | Work Sessions started from a parent Session, how many their Tag has open, and closing one |
 | `Schedules` | [Schedules](coordination.md#schedules) that wake a Tag in your conversation: create, read, list, pause, resume, and delete |
+| `Triggers` | [Triggers](resource-model.md#declared-triggers) that let another system wake a Tag: put, read, list, delete, and their recent deliveries. Gateways read them and deliver events |
 | `Memories` | Operators only: drop all of a Tag's [memory](coordination.md#memory) on every Worker Host |
 | `Teams` | Teams and their Workstream posts |
 | `Mailbox` | Messages between Tags and Mailbox grants |
@@ -173,6 +174,7 @@ rather than guessing from a deployment's address or release. `supertag get serve
 | `organization-directory` | `Operator.GetOrganization` |
 | `report-turn-close` | A report turn closing the Work Session it reports |
 | `tag-sponsors` | A Sponsor on shared Tags |
+| `triggers` | The `Triggers` service, and the Gateway's `POST /triggers/ID` endpoint |
 | `work-session-discard` | Closing a Work Session without landing it |
 
 ## Call it from your application

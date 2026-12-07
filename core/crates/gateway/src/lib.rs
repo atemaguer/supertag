@@ -24,6 +24,7 @@ pub mod operator_auth;
 mod ownership;
 pub mod slack;
 pub mod surface_setup;
+pub mod triggers;
 
 /// Whether the Control Plane settled an event it will never admit: a redelivery of the same
 /// event with other content, or malformed input. Retrying cannot change the answer, so the
@@ -48,4 +49,9 @@ pub(crate) fn settled_without_admission(surface: &str, error: &tonic::Status) ->
         eprintln!("{surface} event acknowledged without admission: {reason}");
     }
     settled
+}
+
+/// `text` without control characters, at most 300 of them, for the Gateway log.
+pub(crate) fn sanitized(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).take(300).collect()
 }

@@ -22,7 +22,8 @@ use crate::{
 };
 
 /// Prunable kinds, in removal order: dependents before what they use.
-const KINDS: [&str; 9] = [
+const KINDS: [&str; 10] = [
+    "Trigger",
     "Schedule",
     "SurfaceLocation",
     "Team",
@@ -71,6 +72,7 @@ async fn revision(tx: &mut Transaction<'_, Any>, kind: &str, id: &str) -> Result
         "Workspace" => crate::remote_workspaces::revision_in(tx, id).await,
         "Volume" => crate::artifact_volumes::revision_in(tx, id).await,
         "Schedule" => crate::schedules::revision_in(tx, id).await,
+        "Trigger" => crate::triggers::revision_in(tx, id).await,
         _ => Err(invalid("unsupported apply set kind")),
     }
 }
@@ -101,6 +103,7 @@ async fn remove(
         "Workspace" => crate::remote_workspaces::delete_in(tx, id, expected).await,
         "Volume" => crate::artifact_volumes::delete_in(tx, id, expected).await,
         "Schedule" => crate::schedules::prune_in(tx, id, expected, now_ms).await,
+        "Trigger" => crate::triggers::prune_in(tx, id, expected).await,
         _ => Err(invalid("unsupported apply set kind")),
     }
 }

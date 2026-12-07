@@ -117,6 +117,11 @@ pub fn memory_context(trusted: bool, harness: Option<HarnessMemory>) -> String {
     }
 }
 pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+/// The largest event body a Gateway accepts for a Trigger.
+pub const MAX_TRIGGER_EVENT_BYTES: usize = 64 * 1024;
+/// The header that carries a Trigger event's signature: `sha256=` and the hex HMAC-SHA256 of the
+/// body under the Trigger's secret.
+pub const TRIGGER_SIGNATURE_HEADER: &str = "x-supertag-signature";
 /// The variable naming a Codex Attempt's executor socket on a remote Workspace: Codex runs its
 /// commands and file operations in the sandbox through it.
 /// The start of a Tag's reserved Sessions for its daily memory reviews: `memory:TAG` for its

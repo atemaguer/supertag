@@ -15,7 +15,7 @@ use crate::{
     store::{Result, invalid},
 };
 
-const KINDS: [&str; 10] = [
+const KINDS: [&str; 11] = [
     "SurfaceAccount",
     "Volume",
     "Workspace",
@@ -26,6 +26,7 @@ const KINDS: [&str; 10] = [
     "Team",
     "SurfaceLocation",
     "Schedule",
+    "Trigger",
 ];
 const MAX_RESOURCES: usize = 1024;
 const MAX_FIELDS: usize = 32;

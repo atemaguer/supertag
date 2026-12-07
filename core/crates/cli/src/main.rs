@@ -55,6 +55,7 @@ mod task_artifact_inputs;
 mod tasks;
 mod teams;
 mod traces;
+mod triggers;
 mod tui;
 mod update;
 mod users;
@@ -655,6 +656,14 @@ enum Command {
         #[command(subcommand)]
         command: schedules::ScheduleCommand,
     },
+    /// Test a Trigger with a signed event, or list its recent deliveries. Declare Triggers with
+    /// apply.
+    Trigger {
+        #[command(flatten)]
+        connection: Connection,
+        #[command(subcommand)]
+        command: triggers::TriggerCommand,
+    },
     /// Resolve a message whose delivery to a running Task is uncertain.
     Input {
         #[command(flatten)]
@@ -1183,6 +1192,10 @@ async fn run(command: Command) -> Result<()> {
             connection,
             command,
         } => schedules::run(connection, command).await?,
+        Command::Trigger {
+            connection,
+            command,
+        } => triggers::run(connection, command).await?,
         Command::Session {
             connection,
             command,
@@ -1357,7 +1370,7 @@ async fn control_plane(
             .layer(api.authorize())
             .add_routes(routes)
             .serve_with_incoming_shutdown(
-                supertag_transport::incoming(listener, tunnel, forwards, subprotocol),
+                supertag_transport::incoming(listener, tunnel, forwards, subprotocol, None),
                 shutdown.clone().cancelled_owned(),
             )
             .await
@@ -1633,6 +1646,7 @@ async fn state_owner(
         .add_service(plane.attempt_tag_sessions_service())
         .add_service(plane.schedules_service())
         .add_service(plane.attempt_schedules_service())
+        .add_service(plane.triggers_service())
         .add_service(plane.memories_service())
         .add_service(plane.network_logs_service())
         .add_service(plane.task_files_service())
@@ -1794,8 +1808,17 @@ async fn gateway(
         GatewayListen::Inherited(listener) => listener.local_addr()?,
     };
     let (builder, subprotocol) = network::server(address, websocket).await?;
-    let mut builder = builder.layer(fence(ServiceRole::Gateway)).layer(client_api);
     let gateway_token = gateway_credential(&control_plane_target, credential_directory)?;
+    // Trigger events arrive as plain HTTP/1 or HTTP/2 POSTs on the same listener, ahead of the
+    // protocol fence; every other HTTP/1 request is refused there.
+    let mut builder = builder
+        .accept_http1(true)
+        .layer(supertag_gateway::triggers::TriggerIngress::new(
+            channel.clone(),
+            gateway_token.clone(),
+        ))
+        .layer(fence(ServiceRole::Gateway))
+        .layer(client_api);
     let slack = match connectors.slack {
         Some((ingress, state_directory)) => {
             if let SlackIngress::Http(address) = &ingress {
@@ -1915,7 +1938,13 @@ async fn gateway(
     let grpc = async {
         let result = router
             .serve_with_incoming_shutdown(
-                supertag_transport::incoming(listener, tunnel, Vec::new(), subprotocol),
+                supertag_transport::incoming(
+                    listener,
+                    tunnel,
+                    Vec::new(),
+                    subprotocol,
+                    Some(supertag_gateway::triggers::is_trigger_path),
+                ),
                 shutdown.clone().cancelled_owned(),
             )
             .await;

@@ -65,6 +65,7 @@ Commands:
   workspace-volume  Register a Volume whose files Tasks receive as Workspace copies
   session           Close a Work Session so it no longer counts toward its Tag's limit
   schedule          Wake a Tag later in your conversation with it, or pause and resume a Schedule
+  trigger           Test a Trigger with a signed event, or list its recent deliveries. Declare Triggers with apply
   input             Resolve a message whose delivery to a running Task is uncertain
   test              Check operator settings by sending a sample
   spend             Report recorded spend by Objective, Tag, day, or Team
@@ -3735,6 +3736,67 @@ Options:
           Print help
 ```
 
+## `supertag trigger`
+
+```text
+Test a Trigger with a signed event, or list its recent deliveries. Declare Triggers with apply
+
+Usage: supertag trigger [OPTIONS] <COMMAND>
+
+Commands:
+  test        Post an event to a Trigger as another system would: sign the body with the Trigger's secret file on this machine and send it to the Gateway's Trigger endpoint. An accepted event wakes the Tag
+  deliveries  List a Trigger's recent deliveries, newest first: accepted, filtered, duplicate, or with a bad signature, from the last 7 days
+  help        Print this message or the help of the given subcommand(s)
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag trigger test`
+
+```text
+Post an event to a Trigger as another system would: sign the body with the Trigger's secret file on this machine and send it to the Gateway's Trigger endpoint. An accepted event wakes the Tag
+
+Usage: supertag trigger test [OPTIONS] --body <FILE> <TRIGGER_ID>
+
+Arguments:
+  <TRIGGER_ID>  Trigger ID
+
+Options:
+      --body <FILE>
+          A file holding the JSON event to post, at most 64 KB
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag trigger deliveries`
+
+```text
+List a Trigger's recent deliveries, newest first: accepted, filtered, duplicate, or with a bad signature, from the last 7 days
+
+Usage: supertag trigger deliveries [OPTIONS] <TRIGGER_ID>
+
+Arguments:
+  <TRIGGER_ID>  Trigger ID
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
 ## `supertag input`
 
 ```text
@@ -3892,6 +3954,7 @@ Commands:
   question          Read the full question an Objective Task asked [alias: questions]
   inbox-item        List the questions and work waiting for an operator [alias: inbox-items]
   schedule          Read one Schedule: its next time, recurrence, missed occurrences, and latest turn, or list the Schedules that have not finished [alias: schedules]
+  trigger           Read one Trigger: the Tag it wakes, its prompt, filter, and deduplication, or list them [alias: triggers]
   memory            Read one of a Tag's memories, or list them: what its harness keeps itself (such as Claude Code's auto-memory), read from the Worker Hosts on this machine, and what Work Sessions proposed for its daily review. Each is shared or private to one person's conversation [alias: memories]
   org               Print the organization as a tree: the operators, each User with their personal Tag and the Tags they sponsor, the Tags with no Sponsor, and the tree of Teams, each with its lead, its member Users, its member Tags, and the Teams under it. Each Tag shows its Roles and, in a Team, its Sponsor and the rule that named them. A User sees themself and the Tags and Teams they may see [alias: orgs]
   server            Print what the Control Plane is: its release, protocol, database schema and kind, and the named capabilities it serves [alias: servers]
@@ -4669,6 +4732,27 @@ Options:
           Print help
 ```
 
+## `supertag get trigger`
+
+```text
+Read one Trigger: the Tag it wakes, its prompt, filter, and deduplication, or list them
+
+Usage: supertag get trigger [OPTIONS] [ID]
+
+Arguments:
+  [ID]  Trigger ID. Omit to list
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --tag <TAG>
+          Only this Tag's Triggers
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
 ## `supertag get memory`
 
 ```text
@@ -4732,7 +4816,7 @@ Describe one resource in readable text
 Usage: supertag describe [OPTIONS] <KIND> <ID>
 
 Arguments:
-  <KIND>  The kind of resource. Only kinds read by ID can be described [possible values: tag, task, objective, team, host, gateway, client, session, role, permission-set, context-set, volume, volume-copy, workspace-volume, workspace, auth-key, user, operator-token, artifact, landing, reply, input, surface-account, surface-location, approval, question, schedule, memory]
+  <KIND>  The kind of resource. Only kinds read by ID can be described [possible values: tag, task, objective, team, host, gateway, client, session, role, permission-set, context-set, volume, volume-copy, workspace-volume, workspace, auth-key, user, operator-token, artifact, landing, reply, input, surface-account, surface-location, approval, question, schedule, trigger, memory]
   <ID>    The resource's ID or name
 
 Options:
@@ -4761,6 +4845,7 @@ Commands:
   workspace         Delete a remote Workspace at its exact revision [alias: workspaces]
   surface-location  Remove a location's policy and stop new work on its connector alias [alias: surface-locations]
   schedule          Cancel a Schedule. A turn it already queued stays queued [alias: schedules]
+  trigger           Delete a Trigger and its deliveries. A turn it already queued stays queued [alias: triggers]
   memory            Delete one of a Tag's memories or proposals, or with --tag, all of a Tag's memory. To change a memory, tell the Tag [alias: memories]
   help              Print this message or the help of the given subcommand(s)
 
@@ -4934,6 +5019,27 @@ Arguments:
 Options:
       --dry-run
           Check that the Schedule exists and show what would be deleted, without deleting it
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag delete trigger`
+
+```text
+Delete a Trigger and its deliveries. A turn it already queued stays queued
+
+Usage: supertag delete trigger [OPTIONS] <ID>
+
+Arguments:
+  <ID>  Trigger ID
+
+Options:
+      --dry-run
+          Check that the Trigger exists and show what would be deleted, without deleting it
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --state-directory <STATE_DIRECTORY>

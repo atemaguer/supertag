@@ -112,6 +112,10 @@ scheduler then chooses a compatible harness and model on one of those hosts. Non
   expression in a time zone). When it is due, the Control Plane queues an ordinary Task; it never
   starts a run. A Tag creates one with its `schedule` tool; an operator or client creates one in
   its own conversation with `supertag schedule create`. See [Schedules](coordination.md#schedules).
+- **Trigger** lets another system wake one Tag: it posts a signed JSON event to the Gateway's
+  `/triggers/ID` endpoint, and the Control Plane queues an ordinary Task with the Trigger's prompt
+  and the event, marked as untrusted data. A Trigger grants nothing. See
+  [Declared Triggers](#declared-triggers).
 - **Memory** is what a Tag keeps of what it cannot look up again: its harness's own memory, such
   as Claude Code's auto-memory, which the Worker Host keeps, shared or private to one person's
   conversations. People list and delete memories on that host's machine; they never write them.
@@ -136,7 +140,8 @@ A **connection generation** is the increasing number that identifies the current
 
 Most of these records are inspectable but not declaratively applied. An Objective may also be
 declared in a manifest; see [Declared Objectives](#declared-objectives). So
-may a recurring Schedule; see [Declared Schedules](#declared-schedules).
+may a recurring Schedule; see [Declared Schedules](#declared-schedules). A Trigger is only
+declared; see [Declared Triggers](#declared-triggers).
 Otherwise an Objective comes from `supertag objective create` or a person's `/goal` message,
 a Team from `supertag team create`, a Schedule from a Tag's `schedule` tool or
 `supertag schedule create`, and a Tag's Memory from its harness. A Team's Workstream exists with the Team. Status is never
@@ -211,7 +216,7 @@ Kubernetes: 1–63 lowercase ASCII letters, digits, and `-`, starting and ending
 digit. `10x`, `security-reviewer`, and a generated UUID are IDs. `Security Reviewer`,
 `release_manager`, and `app.v2` are not.
 
-The rule covers Tags, Roles, Permission Sets, Context Sets, Teams, Objectives, Schedules,
+The rule covers Tags, Roles, Permission Sets, Context Sets, Teams, Objectives, Schedules, Triggers,
 Workspaces, Workspace Credentials, Volumes, Surface Accounts, Tag locations, Worker Hosts, Auth
 Keys, and Operator Tokens. A manifest's `metadata.name` is the resource's ID. The Control Plane
 checks the rule whenever a resource is created or replaced, and whenever one names another, such
@@ -986,6 +991,57 @@ A one-off Schedule cannot be declared; use `supertag schedule create --at`. Each
 [field manager](#field-managers-and-apply-sets), and `apply --set NAME --prune` deletes a Schedule
 the set no longer declares.
 
+## Declared Triggers
+
+A Trigger manifest lets another system, such as CI or monitoring, wake a Tag by posting a signed
+JSON event to `<gateway>/triggers/<name>`. Operators only. The guide
+[Wake a Tag from another system](../guides/triggers.md) walks through one.
+
+```yaml
+apiVersion: supertag/v1
+kind: Trigger
+metadata:
+  name: ci-failures
+spec:
+  tag: release-captain
+  secret: {file: ./ci-trigger.secret}
+  dedupe: "$.id"
+  filter: '$.conclusion == "failure"'
+  prompt: |
+    CI reported a failure. Find the cause and report it in #eng: {{event}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `metadata.name` | The Trigger ID: 1 to 63 lowercase letters, digits, and hyphens. |
+| `spec.tag` | Required. The ID of the Tag it wakes. |
+| `spec.session` | The Session ID every event continues. Omitted: each event starts a new Session. |
+| `spec.secret.file` | Required. The file on the Gateway's machine that holds the shared secret, at least 16 bytes. A relative path is read from the manifest's directory. The Control Plane stores the path, never the secret. |
+| `spec.dedupe` | A JSON path to the source's event ID, such as `$.id`. An event whose ID an accepted event carried in the last 7 days is a duplicate. Omitted: no deduplication. |
+| `spec.filter` | `$.path == VALUE`, `$.path != VALUE`, or `$.path` (the field exists). VALUE is a JSON string, number, `true`, `false`, or `null`; a missing field differs from every value. Omitted: every event matches. |
+| `spec.prompt` | Required. What the Tag is asked, up to 4,000 characters. `{{event}}`, at most once, becomes the event's JSON, marked as untrusted data. |
+| `spec.enabled` | Whether it accepts events. Omitted: `true`. |
+
+A JSON path starts with `$` and names fields with `.name` and array items with `[N]`.
+
+The endpoint takes a `POST` whose body is a JSON value of at most 64 KB. Its
+`X-SuperTag-Signature` header holds `sha256=` and the hex HMAC-SHA256 of the exact body under the
+secret. The Gateway compares it in constant time and records each event as one delivery:
+
+| Outcome | Answer | What happened |
+| --- | --- | --- |
+| `accepted` | `202` | It queued a turn in the Tag's Session input queue. |
+| `filtered` | `202` | It did not match the filter. |
+| `duplicate` | `202` | Its dedupe ID was accepted in the last 7 days. |
+| `bad_signature` | `401` | The signature did not match the secret. |
+
+The Gateway answers `400` for a body that is not JSON, `404` for an unknown or disabled Trigger,
+`413` for a body over 64 KB, and `503` when it cannot read the secret file; none of these is
+recorded. `supertag trigger deliveries NAME` lists the deliveries of the last 7 days; at most the
+newest 100 that queued no turn are kept. Each field has a
+[field manager](#field-managers-and-apply-sets), and `apply --set NAME --prune` deletes a Trigger
+the set no longer declares.
+
 ## Declared Surface Accounts
 
 A SurfaceAccount manifest records a connected account's identity and the Gateway that serves it.
@@ -1026,8 +1082,8 @@ fields. `supertag get surface-account NAME` returns the account as JSON.
 
 ## Deletion
 
-`supertag delete` removes a Team, Permission Set, Context Set, Volume, Workspace, or surface
-location. Tags and Roles are retired instead, and Objectives and Schedules cancelled; none is
+`supertag delete` removes a Team, Permission Set, Context Set, Volume, Workspace, Trigger, or
+surface location. Tags and Roles are retired instead, and Objectives and Schedules cancelled; none is
 erased. Deletion
 never erases history, and it refuses a resource that is still in use:
 

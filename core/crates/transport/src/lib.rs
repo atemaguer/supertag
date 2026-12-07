@@ -601,6 +601,9 @@ impl AsyncWrite for Dialed {
 pub enum Connection {
     Native(TcpStream),
     Tunnel(Box<WebSocketIo<Replayed<TcpStream>>>, TcpConnectInfo),
+    /// A plain HTTP request on the tunnel listener for a path the server serves without a tunnel
+    /// (see [`incoming`]).
+    Plain(Box<Replayed<TcpStream>>, TcpConnectInfo),
 }
 
 impl Connected for Connection {
@@ -609,7 +612,7 @@ impl Connected for Connection {
     fn connect_info(&self) -> TcpConnectInfo {
         match self {
             Self::Native(stream) => stream.connect_info(),
-            Self::Tunnel(_, info) => info.clone(),
+            Self::Tunnel(_, info) | Self::Plain(_, info) => info.clone(),
         }
     }
 }
@@ -623,6 +626,7 @@ impl AsyncRead for Connection {
         match self.get_mut() {
             Self::Native(stream) => Pin::new(stream).poll_read(cx, buf),
             Self::Tunnel(stream, _) => Pin::new(stream.as_mut()).poll_read(cx, buf),
+            Self::Plain(stream, _) => Pin::new(stream.as_mut()).poll_read(cx, buf),
         }
     }
 }
@@ -636,6 +640,7 @@ impl AsyncWrite for Connection {
         match self.get_mut() {
             Self::Native(stream) => Pin::new(stream).poll_write(cx, buf),
             Self::Tunnel(stream, _) => Pin::new(stream.as_mut()).poll_write(cx, buf),
+            Self::Plain(stream, _) => Pin::new(stream.as_mut()).poll_write(cx, buf),
         }
     }
 
@@ -647,6 +652,7 @@ impl AsyncWrite for Connection {
         match self.get_mut() {
             Self::Native(stream) => Pin::new(stream).poll_write_vectored(cx, bufs),
             Self::Tunnel(stream, _) => Pin::new(stream.as_mut()).poll_write_vectored(cx, bufs),
+            Self::Plain(stream, _) => Pin::new(stream.as_mut()).poll_write_vectored(cx, bufs),
         }
     }
 
@@ -654,6 +660,7 @@ impl AsyncWrite for Connection {
         match self {
             Self::Native(stream) => stream.is_write_vectored(),
             Self::Tunnel(stream, _) => stream.is_write_vectored(),
+            Self::Plain(stream, _) => stream.is_write_vectored(),
         }
     }
 
@@ -661,6 +668,7 @@ impl AsyncWrite for Connection {
         match self.get_mut() {
             Self::Native(stream) => Pin::new(stream).poll_flush(cx),
             Self::Tunnel(stream, _) => Pin::new(stream.as_mut()).poll_flush(cx),
+            Self::Plain(stream, _) => Pin::new(stream.as_mut()).poll_flush(cx),
         }
     }
 
@@ -668,6 +676,7 @@ impl AsyncWrite for Connection {
         match self.get_mut() {
             Self::Native(stream) => Pin::new(stream).poll_shutdown(cx),
             Self::Tunnel(stream, _) => Pin::new(stream.as_mut()).poll_shutdown(cx),
+            Self::Plain(stream, _) => Pin::new(stream.as_mut()).poll_shutdown(cx),
         }
     }
 }
@@ -679,16 +688,22 @@ impl AsyncWrite for Connection {
 /// platform's TLS picks [`Subprotocol::Plain`].
 /// A request on `tunnel` for a path in `forwards` is spliced to that forward's address
 /// instead, and the server never sees it.
+/// With [`Subprotocol::Plain`], a plain HTTP request on `tunnel` (no `Upgrade` header) whose path
+/// `plain` accepts reaches the server as it is, as on the native listener; any other is refused
+/// as before.
 pub fn incoming(
     native: TcpListener,
     tunnel: Option<TcpListener>,
     forwards: Vec<Forward>,
     subprotocol: Subprotocol,
+    plain: Option<fn(&str) -> bool>,
 ) -> Incoming {
+    // Behind a server's own TLS, a plain request could not be served without a tunnel.
+    let plain = plain.filter(|_| subprotocol == Subprotocol::Plain);
     Incoming {
         native: TcpListenerStream::new(native),
         tunnel: tunnel.map(|listener| {
-            websocket::Upgrades::spawn(listener, PING_INTERVAL, forwards, subprotocol)
+            websocket::Upgrades::spawn(listener, PING_INTERVAL, forwards, subprotocol, plain)
         }),
         prefer_tunnel: false,
     }

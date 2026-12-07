@@ -254,9 +254,11 @@ impl Api {
                 internal.clone()
             ),
             Passthrough::<operator_notifications_server::OperatorNotificationsServer<()>>::new(
-                state_owner,
-                internal
+                state_owner.clone(),
+                internal.clone()
             ),
+            // Operators configure Triggers; Gateways read them and deliver events.
+            Passthrough::<triggers_server::TriggersServer<()>>::new(state_owner, internal),
         );
         for name in names {
             health

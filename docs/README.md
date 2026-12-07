@@ -60,6 +60,7 @@ Follow this order on your first visit:
 | Keep a Tag responsible as conditions change | [Maintain an ongoing responsibility](guides/ongoing-responsibilities.md) |
 | Understand progress, blockers, and results | [Check an Objective's progress](guides/objective-overview.md) |
 | Answer a question, decide an approval, or review a result | [Respond to an Objective](guides/objective-decisions.md) |
+| Wake a Tag from CI, monitoring, or another system | [Wake a Tag from another system](guides/triggers.md) |
 | Get alerts for inbox decisions | [Set up operator notifications](guides/notifications.md) |
 | Start from a ready-made proactive Tag, teammates' Tags, or review team | [Example organizations](../examples/README.md) |
 | Connect Slack, GitHub, Lark/Feishu, Linear, Teams, or a mailbox | [Connection guides](surfaces/README.md) |
@@ -152,6 +153,7 @@ Choose the tool your team already uses:
 - [Talk to a Tag from your terminal](guides/talk-to-a-tag.md)
 - [Send messages between Tags](guides/tag-messaging.md)
 - [Maintain an ongoing responsibility](guides/ongoing-responsibilities.md)
+- [Wake a Tag from another system](guides/triggers.md) — a signed event from CI, monitoring, or any other system queues a turn
 - [Check an Objective's progress](guides/objective-overview.md)
 - [Respond to an Objective](guides/objective-decisions.md)
 - [Work in a repository with Workspaces](guides/workspaces.md)

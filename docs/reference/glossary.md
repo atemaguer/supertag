@@ -35,6 +35,10 @@ whole system rather than another first-class resource.
 - <a id="schedule"></a>**Schedule** — a durable wake-up for one Tag in one Session, once or on a
   recurrence. When it is due, the Tag gets a new turn and its reply appears as an ordinary
   message. See [Schedules](coordination.md#schedules).
+- <a id="trigger"></a>**Trigger** — lets another system, such as CI or monitoring, wake a Tag by
+  posting a signed JSON event to the Gateway. The Tag gets an ordinary turn with the Trigger's
+  prompt and the event, marked as untrusted data. See
+  [Wake a Tag from another system](../guides/triggers.md).
 - <a id="session"></a>**Session** — a group of Tasks from the same conversation, with its own harness
   session. A Session is shared, such as a channel thread, or private to one person, such as a
   conversation in the desktop app. A work Session is a Session a

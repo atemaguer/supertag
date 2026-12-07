@@ -359,6 +359,7 @@ impl Fixture {
                     } else {
                         Subprotocol::Plain
                     },
+                    None,
                 )),
         );
         Ok(Served {

@@ -30,6 +30,7 @@ pub(super) struct Catalog<'a> {
     relationships: manifest_relationships_client::ManifestRelationshipsClient<ProtocolChannel>,
     placement: placement_client::PlacementClient<ProtocolChannel>,
     schedules: schedules_client::SchedulesClient<ProtocolChannel>,
+    triggers: triggers_client::TriggersClient<ProtocolChannel>,
     manager: &'a str,
     create_only: bool,
     /// The revision the current resource was planned against, if it exists.
@@ -90,6 +91,7 @@ enum Write {
     Relationships(ReconcileTagRelationshipsRequest),
     RunsOn(SetTagRunsOnRequest),
     Schedule(PutScheduleRequest),
+    Trigger(PutTriggerRequest),
     AssignRole(AssignRoleRequest),
 }
 
@@ -219,6 +221,7 @@ impl<'a> Catalog<'a> {
             relationships: client!(manifest_relationships_client, ManifestRelationshipsClient),
             placement: client!(placement_client, PlacementClient),
             schedules: client!(schedules_client, SchedulesClient),
+            triggers: client!(triggers_client, TriggersClient),
             manager,
             create_only,
             observed: None,
@@ -942,6 +945,92 @@ impl<'a> Catalog<'a> {
                         }),
                     )
                 })
+            }
+            Resource::Trigger(spec) => {
+                let prior = lookup(self.triggers.get(request(
+                    GetTriggerRequest {
+                        trigger_id: name.into(),
+                    },
+                    token,
+                )?))
+                .await?;
+                self.observed = prior.as_ref().map(|value| value.revision);
+                if self.create_only && prior.is_some() {
+                    return Ok(None);
+                }
+                self.require_tag(declarations, &spec.tag).await?;
+                let trimmed = |value: &Option<String>| {
+                    value
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .map(str::to_owned)
+                };
+                let secret_file = spec
+                    .secret
+                    .file
+                    .to_str()
+                    .context("the Trigger secret file path must be UTF-8")?
+                    .to_owned();
+                let desired = PutTriggerRequest {
+                    trigger_id: name.into(),
+                    tag_id: spec.tag,
+                    session_id: trimmed(&spec.session),
+                    secret_file,
+                    dedupe: trimmed(&spec.dedupe),
+                    prompt: spec.prompt.trim().to_owned(),
+                    filter: trimmed(&spec.filter),
+                    enabled: spec.enabled,
+                };
+                let old = prior.as_ref();
+                let text = |value: &Option<String>| value.clone().unwrap_or_default().into_bytes();
+                self.planned_fields = vec![
+                    field(
+                        "spec.tag",
+                        old.map(|v| v.tag_id.as_bytes().to_vec()),
+                        desired.tag_id.as_bytes().to_vec(),
+                    ),
+                    field(
+                        "spec.session",
+                        old.map(|v| text(&v.session_id)),
+                        text(&desired.session_id),
+                    ),
+                    field(
+                        "spec.secret.file",
+                        old.map(|v| v.secret_file.as_bytes().to_vec()),
+                        desired.secret_file.as_bytes().to_vec(),
+                    ),
+                    field(
+                        "spec.dedupe",
+                        old.map(|v| text(&v.dedupe)),
+                        text(&desired.dedupe),
+                    ),
+                    field(
+                        "spec.prompt",
+                        old.map(|v| v.prompt.as_bytes().to_vec()),
+                        desired.prompt.as_bytes().to_vec(),
+                    ),
+                    field(
+                        "spec.filter",
+                        old.map(|v| text(&v.filter)),
+                        text(&desired.filter),
+                    ),
+                    field(
+                        "spec.enabled",
+                        old.map(|v| v.enabled.to_string().into_bytes()),
+                        desired.enabled.to_string().into_bytes(),
+                    ),
+                ];
+                let unchanged = old.is_some_and(|value| {
+                    value.tag_id == desired.tag_id
+                        && value.session_id == desired.session_id
+                        && value.secret_file == desired.secret_file
+                        && value.dedupe == desired.dedupe
+                        && value.prompt == desired.prompt
+                        && value.filter == desired.filter
+                        && value.enabled == desired.enabled
+                });
+                (!unchanged).then(|| (prior.is_some(), Write::Trigger(desired)))
             }
         };
         Ok(changes)
@@ -1942,6 +2031,11 @@ impl<'a> Catalog<'a> {
                 .map(|_| None),
             Write::Schedule(input) => self
                 .schedules
+                .put(request(input, token)?)
+                .await
+                .map(|value| Some(value.into_inner().revision)),
+            Write::Trigger(input) => self
+                .triggers
                 .put(request(input, token)?)
                 .await
                 .map(|value| Some(value.into_inner().revision)),

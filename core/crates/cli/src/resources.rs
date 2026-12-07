@@ -23,8 +23,8 @@ use crate::observe::{Output, describe_text};
 use crate::{
     Connection, artifacts, auth_keys, connect_operator, enrollments, host_status, inbox, inputs,
     mailbox, memories, objectives, operator_access, organization, policy, remote_workspaces,
-    replies, request, schedules, surface_policy, tags, tasks, teams, users, volumes, work_sessions,
-    workspace_landings, workspace_mounts,
+    replies, request, schedules, surface_policy, tags, tasks, teams, triggers, users, volumes,
+    work_sessions, workspace_landings, workspace_mounts,
 };
 
 /// A resource kind. The singular is the canonical name; the plural is accepted too.
@@ -94,6 +94,8 @@ pub enum Kind {
     InboxItem,
     #[value(alias = "schedules")]
     Schedule,
+    #[value(alias = "triggers")]
+    Trigger,
     #[value(alias = "memories")]
     Memory,
     #[value(alias = "orgs")]
@@ -286,6 +288,7 @@ pub(crate) const KINDS: &[KindSpec] = &[
         "Schedule",
         [true, true, true, true],
     ),
+    kind(Kind::Trigger, "trigger", "triggers", "Trigger", LIST_DELETE),
     kind(
         Kind::Memory,
         "memory",
@@ -556,6 +559,14 @@ pub enum GetCommand {
         #[command(flatten)]
         list: schedules::ListArgs,
     },
+    /// Read one Trigger: the Tag it wakes, its prompt, filter, and deduplication, or list them.
+    #[command(visible_alias = "triggers")]
+    Trigger {
+        /// Trigger ID. Omit to list.
+        id: Option<String>,
+        #[command(flatten)]
+        list: triggers::ListArgs,
+    },
     /// Read one of a Tag's memories, or list them: what its harness keeps itself (such as
     /// Claude Code's auto-memory), read from the Worker Hosts on this machine, and what Work
     /// Sessions proposed for its daily review. Each is shared or private to one person's
@@ -641,6 +652,14 @@ pub enum DeleteCommand {
         id: String,
         #[command(flatten)]
         args: schedules::DeleteArgs,
+    },
+    /// Delete a Trigger and its deliveries. A turn it already queued stays queued.
+    #[command(visible_alias = "triggers")]
+    Trigger {
+        /// Trigger ID.
+        id: String,
+        #[command(flatten)]
+        args: triggers::DeleteArgs,
     },
     /// Delete one of a Tag's memories or proposals, or with --tag, all of a Tag's memory. To
     /// change a memory, tell the Tag.
@@ -798,6 +817,10 @@ pub async fn get(connection: Connection, command: GetCommand) -> Result<()> {
         GetCommand::Schedule { id: None, list } => {
             return print(schedules::list(connection, list)).await;
         }
+        GetCommand::Trigger { id: Some(id), .. } => (Kind::Trigger, id),
+        GetCommand::Trigger { id: None, list } => {
+            return print(triggers::list(connection, list)).await;
+        }
         GetCommand::Memory { id: Some(id), .. } => {
             return print(memories::fetch(connection, id)).await;
         }
@@ -879,6 +902,7 @@ async fn fetch(channel: ProtocolChannel, token: &str, kind: Kind, id: String) ->
         Kind::Approval => inbox::fetch_approval(channel, token, id).await,
         Kind::Question => inbox::fetch_question(channel, token, id).await,
         Kind::Schedule => schedules::fetch(channel, token, id).await,
+        Kind::Trigger => triggers::fetch(channel, token, id).await,
         Kind::Memory => bail!("a memory is read from the Worker Hosts on this machine"),
         Kind::RoleAssignment
         | Kind::MailboxGrant
@@ -970,6 +994,7 @@ pub async fn delete(connection: Connection, command: DeleteCommand) -> Result<()
             (format!("SurfaceLocation/{id}"), args.dry_run)
         }
         DeleteCommand::Schedule { id, args } => (format!("Schedule/{id}"), args.dry_run),
+        DeleteCommand::Trigger { id, args } => (format!("Trigger/{id}"), args.dry_run),
         DeleteCommand::Memory { id, args } => (
             match (&args.tag, id) {
                 (Some(tag), _) => format!("Memory/tag:{tag}"),
@@ -995,6 +1020,7 @@ pub async fn delete(connection: Connection, command: DeleteCommand) -> Result<()
                 surface_policy::delete_location(connection, id, args).await
             }
             DeleteCommand::Schedule { id, args } => schedules::delete(connection, id, args).await,
+            DeleteCommand::Trigger { id, args } => triggers::delete(connection, id, args).await,
             DeleteCommand::Memory { id, args } => memories::delete(connection, id, args).await,
         }
     };

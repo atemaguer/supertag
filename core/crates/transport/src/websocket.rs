@@ -225,6 +225,7 @@ impl Upgrades {
         ping: Duration,
         forwards: Vec<Forward>,
         subprotocol: Subprotocol,
+        plain: Option<fn(&str) -> bool>,
     ) -> Self {
         let (sender, receiver) = mpsc::channel(16);
         Self {
@@ -236,6 +237,7 @@ impl Upgrades {
                 MAX_HANDSHAKES,
                 forwards,
                 subprotocol,
+                plain,
             )),
         }
     }
@@ -258,6 +260,7 @@ async fn accept(
     limit: usize,
     forwards: Vec<Forward>,
     subprotocol: Subprotocol,
+    plain: Option<fn(&str) -> bool>,
 ) {
     let forwards = std::sync::Arc::new(forwards);
     let mut upgrades = JoinSet::new();
@@ -276,7 +279,7 @@ async fn accept(
                     {
                         oldest.abort();
                     }
-                    in_progress.push_back(upgrades.spawn(upgrade(stream, ping, forwards.clone(), subprotocol)));
+                    in_progress.push_back(upgrades.spawn(upgrade(stream, ping, forwards.clone(), subprotocol, plain)));
                 }
                 // Accept failures such as running out of file descriptors are transient.
                 Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
@@ -442,11 +445,42 @@ async fn relay(mut stream: TcpStream, head: Vec<u8>, target: SocketAddr) {
     let _ = tokio::io::copy_bidirectional(&mut stream, &mut upstream).await;
 }
 
+/// What a request head on the tunnel listener asks for, once it is read.
+enum Head {
+    Socket(Box<WebSocketStream<Replayed<TcpStream>>>),
+    Forward(TcpStream, Vec<u8>, SocketAddr),
+    Plain(Replayed<TcpStream>),
+}
+
+/// Whether `forward` covers `path`: the forward's path itself, or a path below it.
+fn covers(forward: &Forward, path: &str) -> bool {
+    let path = path.split(['?', '#']).next().unwrap_or_default();
+    path.strip_prefix(forward.path())
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// Whether `head` asks to upgrade the connection.
+fn upgrading(head: &[u8]) -> bool {
+    std::str::from_utf8(head).map_or(true, |text| {
+        text.split("\r\n")
+            .skip(1)
+            .take_while(|line| !line.is_empty())
+            .any(|line| {
+                line.split(':')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .eq_ignore_ascii_case("upgrade")
+            })
+    })
+}
+
 async fn upgrade(
     stream: TcpStream,
     ping: Duration,
     forwards: std::sync::Arc<Vec<Forward>>,
     subprotocol: Subprotocol,
+    plain: Option<fn(&str) -> bool>,
 ) -> Option<Accepted> {
     let info = TcpConnectInfo {
         local_addr: stream.local_addr().ok(),
@@ -462,36 +496,46 @@ async fn upgrade(
             let _ = stream.shutdown().await;
             return None;
         }
-        let path = request_path(&head);
-        if let Some(forward) = forwards.iter().find(|forward| Some(forward.path()) == path) {
+        let path = request_path(&head).map(str::to_owned);
+        let path = path.as_deref();
+        if let Some(forward) = forwards
+            .iter()
+            .find(|forward| path.is_some_and(|path| covers(forward, path)))
+        {
             // The same rule as the tunnel's own upgrades: no browser reaches the target.
             if from_browser(&head) {
                 let _ = stream.write_all(FORBIDDEN).await;
                 let _ = stream.shutdown().await;
                 return None;
             }
-            return Some(Err((stream, head, forward.address())));
+            return Some(Head::Forward(stream, head, forward.address()));
+        }
+        let replayed = Replayed {
+            head: Bytes::from(head),
+            inner: stream,
+        };
+        if plain.zip(path).is_some_and(|(serves, path)| serves(path)) && !upgrading(&replayed.head)
+        {
+            return Some(Head::Plain(replayed));
         }
         tokio_tungstenite::accept_hdr_async_with_config(
-            Replayed {
-                head: Bytes::from(head),
-                inner: stream,
-            },
+            replayed,
             Negotiate(subprotocol),
             Some(config()),
         )
         .await
         .ok()
-        .map(Ok)
+        .map(|socket| Head::Socket(Box::new(socket)))
     })
     .await
     .ok()??;
     Some(match socket {
-        Ok(socket) => Accepted::Tunnel(Connection::Tunnel(
-            Box::new(WebSocketIo::new(socket, ping)),
+        Head::Socket(socket) => Accepted::Tunnel(Connection::Tunnel(
+            Box::new(WebSocketIo::new(*socket, ping)),
             info,
         )),
-        Err((stream, head, address)) => Accepted::Forward(stream, head, address),
+        Head::Plain(stream) => Accepted::Tunnel(Connection::Plain(Box::new(stream), info)),
+        Head::Forward(stream, head, address) => Accepted::Forward(stream, head, address),
     })
 }
 
@@ -709,8 +753,52 @@ mod tests {
             limit,
             forwards,
             Subprotocol::Plain,
+            Some(|path| path.starts_with("/plain/")),
         ));
         (address, Upgrades { receiver, task })
+    }
+
+    #[tokio::test]
+    async fn a_plain_request_for_a_served_path_reaches_the_server_as_it_is() {
+        let (address, mut upgrades) = listen(4);
+        let sent: &[u8] = b"POST /plain/x HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}";
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        stream.write_all(sent).await.unwrap();
+        let Connection::Plain(mut served, _) = next_upgrade(&mut upgrades).await else {
+            panic!("not served plain");
+        };
+        let mut received = vec![0_u8; sent.len()];
+        served.read_exact(&mut received).await.unwrap();
+        assert_eq!(received, sent);
+        // Any other plain request is still refused.
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        stream
+            .write_all(b"POST /other HTTP/1.1\r\nHost: x\r\n\r\n")
+            .await
+            .unwrap();
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).await.unwrap();
+        assert!(!answer.starts_with(b"HTTP/1.1 2"), "{answer:?}");
+        assert!(
+            tokio::time::timeout(
+                Duration::from_millis(200),
+                std::future::poll_fn(|cx| upgrades.poll_next(cx))
+            )
+            .await
+            .is_err(),
+            "the server saw a refused request"
+        );
+    }
+
+    #[test]
+    fn a_forward_covers_its_path_and_the_paths_below_it() {
+        let forward: Forward = "/gateway=127.0.0.1:3437".parse().unwrap();
+        for covered in ["/gateway", "/gateway/triggers/ci", "/gateway?x=1"] {
+            assert!(covers(&forward, covered), "{covered}");
+        }
+        for other in ["/gatewayx", "/", "/other/gateway"] {
+            assert!(!covers(&forward, other), "{other}");
+        }
     }
 
     #[test]
@@ -937,6 +1025,7 @@ mod tests {
             Duration::from_secs(60),
             Vec::new(),
             Subprotocol::Tls,
+            None,
         );
         // An upgrade offering both gets the listener's own subprotocol.
         let stream = TcpStream::connect(address).await.unwrap();

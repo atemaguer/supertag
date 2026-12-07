@@ -60,6 +60,7 @@ enum Kind {
     SurfaceLocation,
     Objective,
     Schedule,
+    Trigger,
 }
 
 #[derive(Deserialize)]
@@ -214,6 +215,33 @@ struct ScheduleSpec {
     note: String,
 }
 
+/// A Trigger: another system wakes a Tag by posting a signed event to the Gateway.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct TriggerSpec {
+    tag: String,
+    /// The Session every event continues; omitted, each event starts a new one.
+    session: Option<String>,
+    secret: SecretFileSpec,
+    dedupe: Option<String>,
+    prompt: String,
+    filter: Option<String>,
+    #[serde(default = "enabled")]
+    enabled: bool,
+}
+
+fn enabled() -> bool {
+    true
+}
+
+/// `{file: PATH}`: the shared secret's file on the Gateway's machine. A relative path is read
+/// from the manifest's directory.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SecretFileSpec {
+    file: PathBuf,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct ObjectiveSpec {
@@ -240,6 +268,7 @@ enum Resource {
     SurfaceLocation(SurfaceLocation),
     Objective(ObjectiveSpec),
     Schedule(ScheduleSpec),
+    Trigger(TriggerSpec),
 }
 
 struct Manifest {
@@ -286,7 +315,9 @@ fn same_identity(identity: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn manifest(value: Value, source: &str) -> Result<Manifest> {
+/// One manifest. `directory` is where a relative path in it is read from: the manifest file's
+/// directory, or the working directory for standard input and inline entries.
+fn manifest(value: Value, source: &str, directory: Option<&Path>) -> Result<Manifest> {
     let Envelope {
         api_version,
         kind,
@@ -407,6 +438,18 @@ fn manifest(value: Value, source: &str) -> Result<Manifest> {
         }
         Kind::Objective => Resource::Objective(typed(spec, kind)?),
         Kind::Schedule => Resource::Schedule(typed(spec, kind)?),
+        Kind::Trigger => {
+            let mut value: TriggerSpec = typed(spec, kind)?;
+            if value.secret.file.is_relative() {
+                let file = match directory {
+                    Some(directory) => directory.join(&value.secret.file),
+                    None => std::path::absolute(&value.secret.file)?,
+                };
+                // Without `.` steps, so the stored path reads as written.
+                value.secret.file = file.components().collect();
+            }
+            Resource::Trigger(value)
+        }
     };
     Ok(Manifest {
         kind,
@@ -506,8 +549,8 @@ fn load(sources: Vec<ProvisionSource>, provision: bool) -> Result<Vec<Manifest>>
         },
     };
     ensure!(sources.len() <= MAX_MANIFESTS, "too many manifest inputs");
-    let mut add = |value, source: String| -> Result<()> {
-        let item = manifest(value, &source).with_context(|| source)?;
+    let mut add = |value, source: String, directory: Option<&Path>| -> Result<()> {
+        let item = manifest(value, &source, directory).with_context(|| source)?;
         ensure!(
             seen.insert((item.kind, item.name.clone())),
             "duplicate {:?}/{} in {}",
@@ -529,10 +572,14 @@ fn load(sources: Vec<ProvisionSource>, provision: bool) -> Result<Vec<Manifest>>
                     "manifest input exceeds the total size limit"
                 );
                 remaining -= len;
-                add(value, format!("provision entry {}", index + 1))?;
+                add(value, format!("provision entry {}", index + 1), None)?;
                 continue;
             }
         };
+        let directory = (path != Path::new("-"))
+            .then(|| std::path::absolute(&path))
+            .transpose()?
+            .and_then(|path| path.parent().map(Path::to_path_buf));
         let bytes = read(&path, remaining, provision)
             .with_context(|| format!("read {}", path.display()))?;
         remaining -= bytes.len();
@@ -553,6 +600,7 @@ fn load(sources: Vec<ProvisionSource>, provision: bool) -> Result<Vec<Manifest>>
                         index + 1,
                         entry + 1
                     ),
+                    directory.as_deref(),
                 )?;
             }
         }
@@ -697,6 +745,7 @@ mod tests {
         manifest(
             json!({"apiVersion": "supertag/v1", "kind": kind, "metadata": {"name": "n"}, "spec": spec}),
             "test",
+            None,
         )
     }
 
@@ -730,6 +779,12 @@ mod tests {
             ),
             ("Objective", json!({"ownerTagId": "t", "outcome": "o"})),
             ("Tag", json!({"execution": {"models": ["m"]}})),
+            (
+                "Trigger",
+                json!({"tag": "t", "secret": {"file": "/s"}, "prompt": "p {{event}}",
+                       "dedupe": "$.id", "filter": "$.a == \"b\"", "session": "ci",
+                       "enabled": false}),
+            ),
         ];
         for (kind, spec) in accepted {
             parse(kind, spec).unwrap_or_else(|error| panic!("{kind}: {error:#}"));
@@ -757,10 +812,30 @@ mod tests {
                        "scope": {"provider": "slack", "channelId": "C"}, "enabled": true}),
             ),
             ("Objective", json!({"ownerTag": "t", "outcome": "o"})),
+            (
+                "Trigger",
+                json!({"tag": "t", "secret": "/s", "prompt": "p"}),
+            ),
+            (
+                "Trigger",
+                json!({"tag": "t", "secret": {"file": "/s"}, "prompt": "p", "secretFile": "/s"}),
+            ),
         ];
         for (kind, spec) in refused {
             assert!(parse(kind, spec.clone()).is_err(), "{kind} accepted {spec}");
         }
+    }
+
+    #[test]
+    fn a_trigger_reads_a_relative_secret_file_from_the_manifest_directory() {
+        let spec = json!({"tag": "t", "secret": {"file": "./ci.secret"}, "prompt": "p"});
+        let value = json!({"apiVersion": "supertag/v1", "kind": "Trigger", "metadata": {"name": "ci"}, "spec": spec});
+        let manifest = manifest(value, "test", Some(Path::new("/etc/supertag"))).unwrap();
+        let Resource::Trigger(trigger) = manifest.resource else {
+            panic!("not a Trigger");
+        };
+        assert_eq!(trigger.secret.file, Path::new("/etc/supertag/ci.secret"));
+        assert!(trigger.enabled);
     }
 
     #[test]

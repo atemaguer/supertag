@@ -22,6 +22,7 @@ within the pre-1.0 compatibility policy described in
 ### Fixed
 
 - Codex Tasks now store a trace, and a Codex Tag's native memory now reaches its turns. The Codex adapter read only a fixed list of variables from its Worker, and the list left out the trace directory and the memory working copy, so both were silently skipped.
+- Triggers let another system wake a Tag. Declare a `kind: Trigger` manifest with the Tag, an optional Session, a secret file on the Gateway's machine, a prompt with `{{event}}`, and an optional filter and dedupe path; the system posts a JSON event signed with HMAC-SHA256 in `X-SuperTag-Signature` to `<gateway>/triggers/ID`. The Gateway checks the signature and answers `202` at once; the Control Plane drops events that miss the filter or repeat an ID within 7 days, records every delivery, and queues an ordinary turn with the event marked as untrusted data. `supertag trigger test ID --body FILE` posts a signed sample, `supertag trigger deliveries ID` lists recent deliveries, and `supertag get trigger` and `supertag delete trigger` read and remove them. The API is the `Triggers` service, behind the `triggers` capability; the protocol is now `0.1.1`.
 
 ## [0.3.33] - 2026-12-07
 

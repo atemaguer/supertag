@@ -60,6 +60,7 @@ mod task_files;
 mod task_times;
 mod teams;
 mod traces;
+mod triggers;
 mod usage;
 mod volume_garbage;
 mod watch;

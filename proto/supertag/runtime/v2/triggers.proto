@@ -1,0 +1,119 @@
+syntax = "proto3";
+
+package supertag.runtime.v2;
+
+
+// A Trigger lets another system wake a Tag: it posts a signed JSON event to
+// `POST <gateway>/triggers/<id>`, and the Control Plane queues an ordinary turn for the Tag with
+// the Trigger's prompt. The Gateway checks the signature with the Trigger's secret, which stays
+// in a file on the Gateway's machine; the Control Plane keeps only the file's path. The turn runs
+// with the Tag's own Permission Sets: a Trigger grants nothing.
+//
+// Operators only, except Get and Deliver, which Gateways call for each event.
+service Triggers {
+  // Creates or replaces a Trigger by its ID, as a `kind: Trigger` manifest declares it.
+  rpc Put(PutTriggerRequest) returns (Trigger);
+  rpc Get(GetTriggerRequest) returns (Trigger);
+  rpc List(ListTriggersRequest) returns (ListTriggersResponse);
+  // Deletes the Trigger and its deliveries. A turn it already queued stays queued.
+  rpc Delete(GetTriggerRequest) returns (Trigger);
+  // The Trigger's recent deliveries, newest first: from the last 7 days, and at most the newest
+  // 100 that queued no turn.
+  rpc ListDeliveries(ListTriggerDeliveriesRequest) returns (ListTriggerDeliveriesResponse);
+  // Gateways only. Records one event the Gateway received, and queues the Tag's turn when its
+  // signature is valid, it passes the filter, and its dedupe ID is new.
+  rpc Deliver(DeliverTriggerEventRequest) returns (TriggerDelivery);
+}
+
+message Trigger {
+  string trigger_id = 1;
+  // The Tag it wakes.
+  string tag_id = 2;
+  // The Session every event continues. Unset: each event starts a new Session.
+  optional string session_id = 3;
+  // The absolute path, on the Gateway's machine, of the file that holds the shared secret.
+  string secret_file = 4;
+  // A JSON path such as `$.id` to the source's event ID. An event whose ID an accepted event
+  // already carried within 7 days is a duplicate. Unset: no deduplication.
+  optional string dedupe = 5;
+  // What the Tag is asked. Each `{{event}}` is replaced with the event's JSON, marked as
+  // untrusted data.
+  string prompt = 6;
+  // `$.path == "value"`, `$.path != "value"`, or `$.path` (the field exists). An event that does
+  // not match is acknowledged and dropped. Unset: every event matches.
+  optional string filter = 7;
+  // A disabled Trigger refuses events.
+  bool enabled = 8;
+  // Changes whenever its spec changes.
+  uint64 revision = 9;
+  int64 created_at_ms = 10;
+  int64 updated_at_ms = 11;
+}
+
+// `trigger_id` is 1 to 63 lowercase letters, digits, and hyphens. `secret_file` is an absolute
+// path. `prompt` holds at most 4,000 characters.
+message PutTriggerRequest {
+  string trigger_id = 1;
+  string tag_id = 2;
+  optional string session_id = 3;
+  string secret_file = 4;
+  optional string dedupe = 5;
+  string prompt = 6;
+  optional string filter = 7;
+  bool enabled = 8;
+}
+
+message GetTriggerRequest {
+  string trigger_id = 1;
+}
+
+message ListTriggersRequest {
+  optional string tag_id = 1;
+}
+
+// In ID order.
+message ListTriggersResponse {
+  repeated Trigger triggers = 1;
+}
+
+message ListTriggerDeliveriesRequest {
+  string trigger_id = 1;
+}
+
+message ListTriggerDeliveriesResponse {
+  repeated TriggerDelivery deliveries = 1;
+}
+
+enum TriggerDeliveryOutcome {
+  TRIGGER_DELIVERY_OUTCOME_UNSPECIFIED = 0;
+  // It queued a turn.
+  TRIGGER_DELIVERY_OUTCOME_ACCEPTED = 1;
+  // It did not match the filter.
+  TRIGGER_DELIVERY_OUTCOME_FILTERED = 2;
+  // An accepted event within 7 days carried its dedupe ID.
+  TRIGGER_DELIVERY_OUTCOME_DUPLICATE = 3;
+  // Its signature did not match the secret.
+  TRIGGER_DELIVERY_OUTCOME_BAD_SIGNATURE = 4;
+}
+
+message TriggerDelivery {
+  string delivery_id = 1;
+  string trigger_id = 2;
+  TriggerDeliveryOutcome outcome = 3;
+  int64 received_at_ms = 4;
+  // The event's dedupe ID, when the Trigger names one and the event carries it.
+  optional string dedupe_id = 5;
+  // The turn it queued.
+  optional string task_id = 6;
+  uint32 body_bytes = 7;
+}
+
+// `body` is the request body exactly as received, at most 64 KB, and a JSON value when the
+// signature is valid.
+message DeliverTriggerEventRequest {
+  string trigger_id = 1;
+  bytes body = 2;
+  // Whether the Gateway found the body's HMAC-SHA256 under the Trigger's secret in the
+  // request's `X-SuperTag-Signature` header.
+  bool signature_valid = 3;
+}
