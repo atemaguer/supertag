@@ -173,6 +173,10 @@ enum Command {
     /// or file-wide setting restarts every service once no Task Attempt runs; so does another
     /// build of SuperTag, such as the release before an upgrade, which up stops and starts
     /// again with this CLI's executable.
+    ///
+    /// ~/.supertag always runs a local Control Plane and Gateway: when its supertag.yaml has no
+    /// local Control Plane, up adds the one supertag init writes and prints that it did. A file
+    /// with comments or variables is left alone, and up names the entry to add.
     Up {
         /// Service configuration, otherwise STATE_DIRECTORY/supertag.yaml when present.
         #[arg(short = 'f', long = "file")]
@@ -976,6 +980,12 @@ async fn run(command: Command) -> Result<()> {
             force,
         } => {
             let state_directory = local_config::state_directory(state_directory)?;
+            // ~/.supertag always runs a local Control Plane and Gateway.
+            if file.is_none()
+                && init::default_state_directory(&state_directory, std::env::var_os("HOME"))
+            {
+                init::add_default_plane(&state_directory.join(supertag_local_state::CONFIG))?;
+            }
             let Some(config) = local_config::load(file, &state_directory)? else {
                 anyhow::bail!(
                     "{} Or name a local services file with --file.",
