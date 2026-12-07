@@ -16,7 +16,8 @@ use supertag_workspaces::artifact_volumes::FileVolume;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    ArtifactPeers, HostHeaders, McpCatalog, WorkerOptions, WorkspaceMapping, WorkspaceMounts,
+    ArtifactPeers, HostHeaders, McpCatalog, McpLoginStore, WorkerOptions, WorkspaceMapping,
+    WorkspaceMounts,
     local::{CHANNEL_FD, WorkletLink},
     worker::{Settings, authority::WorkerAuthority, egress::HostCredential, run::Worker},
     worklet::{
@@ -32,8 +33,8 @@ pub type DataDialer = Box<
 >;
 
 /// What a Worker reads from its own arguments, as its Worklet read the same harness's: what it
-/// runs, and the host's Workspaces, storage, Volumes, and catalogs. Its Attempt, the data
-/// endpoint its data calls go to, and the secrets it may use come in its `Assign`.
+/// runs, and the host's Workspaces, storage, and Volumes. Its Attempt, the data endpoint its
+/// data calls go to, the host catalogs, and the secrets it may use come in its `Assign`.
 pub struct WorkerProcessOptions {
     pub worker: WorkerOptions,
     /// Dials the data endpoint the Worker's `Assign` names.
@@ -44,7 +45,6 @@ pub struct WorkerProcessOptions {
     pub artifact_peers: ArtifactPeers,
     pub volumes: BTreeMap<String, FileVolume>,
     pub workspace_mounts: WorkspaceMounts,
-    pub mcp_catalog: McpCatalog,
 }
 
 /// Marks the channel its Worklet passed this Worker close-on-exec, so that nothing the Worker
@@ -73,7 +73,7 @@ pub async fn run_worker(options: WorkerProcessOptions) -> Result<()> {
     let channel = unsafe { std::os::unix::net::UnixStream::from_raw_fd(CHANNEL_FD) };
     channel.set_nonblocking(true)?;
     let stop = CancellationToken::new();
-    let (link, assign) = WorkletLink::connect(
+    let (link, mut assign) = WorkletLink::connect(
         tokio::net::UnixStream::from_std(channel)?,
         stop.clone(),
         // The Worklet died: the Worker dies with it. Its guardian reaps the harness, and the
@@ -82,6 +82,12 @@ pub async fn run_worker(options: WorkerProcessOptions) -> Result<()> {
     )
     .await?;
     failures_remember(&assign.attempt.attempt_credential);
+    // The catalogs its Worklet read, as they were when it started this Worker.
+    let catalogs = std::mem::take(&mut assign.catalogs);
+    let mcp_catalog = match catalogs.mcp {
+        Some(source) => McpCatalog::received(source, McpLoginStore::default_location().ok())?,
+        None => McpCatalog::default(),
+    };
     crate::credentials::set_provider_credentials(assign.secrets.provider.clone())?;
     crate::credentials::set_redactions(
         assign
@@ -140,7 +146,8 @@ pub async fn run_worker(options: WorkerProcessOptions) -> Result<()> {
             options: Settings {
                 options: &options.worker,
                 state_directory: &state_directory,
-                mcp_catalog: &options.mcp_catalog,
+                mcp_catalog: &mcp_catalog,
+                context_catalog: &catalogs.skills,
                 network_credentials: &network,
                 workspace_mounts: &options.workspace_mounts,
             },

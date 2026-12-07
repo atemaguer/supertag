@@ -121,6 +121,8 @@ A preset names an official HTTP server instead of a url, with its URL and resour
 
 A file path is absolute or starts with ~/. The file must be a regular file, not a symbolic link, owned by the Worker Host's user and not readable or writable by group or others, holding one value (a private key or refresh token JSON may span lines). The Worklet reads it at start, so a missing file stops it, and the Worker reads it again at each use, so a replaced file takes effect without a restart.
 
+Edits take effect without a restart: the Worklet reads the catalog again when it changes, and SIGHUP forces a reload. It starts added servers, stops removed ones, starts changed ones again, and uses the catalog for the Task Attempts that start afterwards. A catalog that fails its checks leaves the one in use.
+
 Catalog entries expose tools only when the Task's accepted Permission Sets grant them. Calls requiring approval appear in the operator Inbox. Endpoints must use HTTPS or literal loopback HTTP."#
     )]
     pub(crate) mcp_catalog: Option<PathBuf>,
@@ -177,7 +179,128 @@ struct Built {
     artifact_peers: supertag_worker_host::ArtifactPeers,
     volumes: BTreeMap<String, supertag_workspaces::artifact_volumes::FileVolume>,
     workspace_mounts: supertag_worker_host::WorkspaceMounts,
-    mcp_catalog: supertag_worker_host::McpCatalog,
+    catalogs: CatalogFiles,
+}
+
+/// Where one harness's catalogs come from, which its Worklet reads at start and on SIGHUP.
+#[derive(Clone)]
+struct CatalogFiles {
+    harness: HarnessKind,
+    skills: Option<PathBuf>,
+    mcp: Option<PathBuf>,
+}
+
+impl CatalogFiles {
+    /// The harness's Skill catalog, and its MCP catalog, read and checked now.
+    fn load(
+        &self,
+    ) -> Result<(
+        supertag_worker_host::context::ContextCatalog,
+        supertag_worker_host::McpCatalog,
+    )> {
+        use supertag_worker_host::context::{ContextCatalog, harness_loads_skills};
+        let mcp = supertag_worker_host::McpCatalog::load(
+            self.mcp.as_deref(),
+            supertag_worker_host::McpLoginStore::default_location().ok(),
+        )?;
+        // A harness that loads Skills gets the configured catalog, the Task's repository Skills,
+        // and those of the user this host runs as.
+        let skills = if harness_loads_skills(self.harness) {
+            ContextCatalog::load(
+                self.skills.as_deref(),
+                std::env::var_os("HOME")
+                    .filter(|home| !home.is_empty())
+                    .map(PathBuf::from)
+                    .as_deref(),
+            )?
+        } else {
+            ContextCatalog::without_skills()
+        };
+        Ok((skills, mcp))
+    }
+}
+
+/// Reads every harness's catalogs: one Skill catalog each, and the one MCP catalog the host's
+/// Claude Code harness takes.
+fn load_catalogs(files: &[CatalogFiles]) -> Result<supertag_worker_host::HostCatalogs> {
+    let mut catalogs = supertag_worker_host::HostCatalogs::default();
+    for harness in files {
+        let (skills, mcp) = harness.load()?;
+        catalogs.skills.push(skills);
+        if harness.mcp.is_some() {
+            catalogs.mcp = mcp;
+        }
+    }
+    Ok(catalogs)
+}
+
+/// Reads the catalogs again and, only when every one passes its checks, hands them to the
+/// Worklet.
+fn reload_catalogs(
+    files: &[CatalogFiles],
+    worklet: &tokio::sync::watch::Sender<supertag_worker_host::HostCatalogs>,
+) -> Result<()> {
+    worklet.send_replace(load_catalogs(files)?);
+    Ok(())
+}
+
+/// How often the Worklet looks for an edited catalog.
+const CATALOG_CHECK: Duration = Duration::from_secs(1);
+
+/// What the catalog files and directories looked like: it changes when one is edited, replaced,
+/// or removed, and when a Skill directory is added to or removed from a directory catalog.
+type CatalogStamp = Vec<Option<(u64, u64, i64, i64, i64, i64, u64)>>;
+
+fn catalog_stamp(files: &[CatalogFiles]) -> CatalogStamp {
+    use std::os::unix::fs::MetadataExt;
+    files
+        .iter()
+        .flat_map(|harness| [&harness.skills, &harness.mcp])
+        .flatten()
+        .map(|path| {
+            std::fs::symlink_metadata(path).ok().map(|metadata| {
+                (
+                    metadata.dev(),
+                    metadata.ino(),
+                    metadata.mtime(),
+                    metadata.mtime_nsec(),
+                    metadata.ctime(),
+                    metadata.ctime_nsec(),
+                    metadata.size(),
+                )
+            })
+        })
+        .collect()
+}
+
+/// Reloads the catalogs when asked to, or when a file changed since the last look. Each change
+/// is tried once: a catalog that fails its checks is reported once, until it changes again.
+struct CatalogWatch {
+    files: Vec<CatalogFiles>,
+    seen: CatalogStamp,
+}
+
+impl CatalogWatch {
+    /// Watches `files`, as they are now.
+    fn new(files: Vec<CatalogFiles>) -> Self {
+        let seen = catalog_stamp(&files);
+        Self { files, seen }
+    }
+
+    /// Hands the Worklet the catalogs again if `forced` or a file changed: `None` when nothing
+    /// was tried.
+    fn check(
+        &mut self,
+        forced: bool,
+        worklet: &tokio::sync::watch::Sender<supertag_worker_host::HostCatalogs>,
+    ) -> Option<Result<()>> {
+        let now = catalog_stamp(&self.files);
+        if !forced && now == self.seen {
+            return None;
+        }
+        self.seen = now;
+        Some(reload_catalogs(&self.files, worklet))
+    }
 }
 
 /// Builds one harness from its arguments. A Worker (`worker`) reads no credential file and no
@@ -346,19 +469,12 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
         );
     }
     let (adapter, adapter_args) = adapter.launch(attempt_timeout_seconds)?;
-    let mcp_catalog_path = mcp_catalog;
-    let mcp_catalog = supertag_worker_host::McpCatalog::load(
-        mcp_catalog_path.as_deref(),
-        supertag_worker_host::McpLoginStore::default_location().ok(),
-    )?;
     // MCP catalog tools serve Claude Code Tasks run on this host. Another harness on the same
     // Worker Host (a harness set) runs without the catalog rather than refusing it.
     ensure!(
-        mcp_catalog_path.is_none()
-            || (harness == HarnessKind::ClaudeCode && remote_provider.is_none()),
+        mcp_catalog.is_none() || (harness == HarnessKind::ClaudeCode && remote_provider.is_none()),
         "an MCP catalog serves local Claude Code Tasks; give --mcp-catalog to the Claude Code harness only"
     );
-    execution_profile.mcp_servers = mcp_catalog.capabilities();
     execution_profile.task_artifact_inputs = !workspaces.is_empty()
         && supertag_protocol::task_artifact_inputs::supports_harness(harness);
     let tls = match artifact_transfer_tls_cert.zip(artifact_transfer_tls_key) {
@@ -422,9 +538,6 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
     if skill_catalog.is_some() {
         environment.extend(["GITHUB_TOKEN".into(), "GIT_CONFIG_GLOBAL".into()]);
     }
-    if let Some(path) = &mcp_catalog_path {
-        environment.extend(supertag_worker_host::McpCatalog::variables(path)?);
-    }
     // A Workspace's own `.mcp.json` reads only `SUPERTAG_MCP_*` variables, and only the harnesses
     // that run MCP servers read it.
     if matches!(harness, HarnessKind::ClaudeCode | HarnessKind::Cursor) {
@@ -446,19 +559,6 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
         execution_profile,
         attempt_timeout: Duration::from_secs(attempt_timeout_seconds),
         remote_provider,
-        // A harness that loads Skills gets the configured catalog, the Task's repository Skills,
-        // and those of the user this host runs as.
-        context_catalog: if !supertag_worker_host::context::harness_loads_skills(harness) {
-            supertag_worker_host::context::ContextCatalog::without_skills()
-        } else {
-            supertag_worker_host::context::ContextCatalog::load(
-                skill_catalog.as_deref(),
-                std::env::var_os("HOME")
-                    .filter(|home| !home.is_empty())
-                    .map(PathBuf::from)
-                    .as_deref(),
-            )?
-        },
     };
     Ok(Built {
         worker,
@@ -471,7 +571,11 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
         artifact_peers,
         volumes: host_volumes,
         workspace_mounts,
-        mcp_catalog,
+        catalogs: CatalogFiles {
+            harness,
+            skills: skill_catalog,
+            mcp: mcp_catalog,
+        },
     })
 }
 
@@ -560,11 +664,19 @@ pub(crate) async fn run_worklet(args: WorkerHostArgs) -> Result<()> {
         supertag_worker_host::ArtifactPeers,
         BTreeMap<String, supertag_workspaces::artifact_volumes::FileVolume>,
         supertag_worker_host::WorkspaceMounts,
-        supertag_worker_host::McpCatalog,
     )> = None;
+    let mut catalog_files = Vec::new();
     for (arguments, args) in sets {
         let limit = args.harness_limit;
         let built = build(args, false).await?;
+        ensure!(
+            built.catalogs.mcp.is_none()
+                || catalog_files
+                    .iter()
+                    .all(|files: &CatalogFiles| files.mcp.is_none()),
+            "only one harness of a Worker Host takes --mcp-catalog"
+        );
+        catalog_files.push(built.catalogs.clone());
         let mut worker_args = vec![OsString::from("__worker")];
         worker_args.extend(arguments);
         harnesses.push(HarnessService {
@@ -586,28 +698,21 @@ pub(crate) async fn run_worklet(args: WorkerHostArgs) -> Result<()> {
                     built.artifact_peers,
                     built.volumes,
                     built.workspace_mounts,
-                    built.mcp_catalog,
                 ))
             }
-            Some((workspaces, .., mcp_catalog)) => {
+            Some((workspaces, ..)) => {
                 ensure!(
                     format!("{workspaces:?}") == format!("{:?}", built.workspaces),
                     "every harness of a Worker Host maps the same Workspaces"
                 );
-                // The Claude Code harness brings the host's MCP catalog; the others have none.
-                let theirs = built.mcp_catalog.capabilities();
-                if !theirs.is_empty() {
-                    ensure!(
-                        mcp_catalog.capabilities().is_empty(),
-                        "only one harness of a Worker Host takes --mcp-catalog"
-                    );
-                    *mcp_catalog = built.mcp_catalog;
-                }
             }
         }
     }
-    let (workspaces, artifact_source, artifact_peers, volumes, workspace_mounts, mcp_catalog) =
+    let (workspaces, artifact_source, artifact_peers, volumes, workspace_mounts) =
         shared.context("a Worker Host runs at least one harness")?;
+    // Stamped before the first read, so an edit made while it reads is read again.
+    let mut watch = CatalogWatch::new(catalog_files);
+    let (reload, catalogs) = tokio::sync::watch::channel(load_catalogs(&watch.files)?);
     let disk_space =
         supertag_worker_host::environment::DiskSpaceSource::Directory(state_directory.clone());
     // Test builds never hold a real sleep assertion unless a test supplies a fake one.
@@ -632,7 +737,7 @@ pub(crate) async fn run_worklet(args: WorkerHostArgs) -> Result<()> {
         artifact_peers,
         volumes,
         workspace_mounts,
-        mcp_catalog,
+        catalogs,
         disk_space,
         keep_awake,
         labels,
@@ -655,9 +760,34 @@ pub(crate) async fn run_worklet(args: WorkerHostArgs) -> Result<()> {
             }
         }
     });
+    // An edited catalog file is read again within a second, and SIGHUP reads them all again
+    // at once. The Worklet runs catalogs that pass their checks for the Task Attempts that
+    // start from then on; one that fails them leaves the ones it runs in place.
+    let mut reloading = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+    let reloader = tokio::spawn(async move {
+        let mut tick = tokio::time::interval(CATALOG_CHECK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            let forced = tokio::select! {
+                signal = reloading.recv() => match signal {
+                    Some(()) => true,
+                    None => return,
+                },
+                _ = tick.tick() => false,
+            };
+            match watch.check(forced, &reload) {
+                None => {}
+                Some(Ok(())) => outln!("Reloaded the host catalogs."),
+                Some(Err(error)) => supertag_protocol::terminal_text::warn(&format!(
+                    "The host catalogs were not reloaded, and the Worker Host keeps the ones it runs: {error:#}"
+                )),
+            }
+        }
+    });
     let result = supertag_worker_host::run(worklet, token, || outln!("ready")).await;
     signal.abort();
     resizer.abort();
+    reloader.abort();
     result
 }
 
@@ -676,7 +806,118 @@ pub(crate) async fn run_worker(args: WorkerHostArgs) -> Result<()> {
         artifact_peers: built.artifact_peers,
         volumes: built.volumes,
         workspace_mounts: built.workspace_mounts,
-        mcp_catalog: built.mcp_catalog,
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    fn write_private(path: &std::path::Path, text: &str) {
+        std::fs::write(path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    fn servers(
+        catalogs: &tokio::sync::watch::Sender<supertag_worker_host::HostCatalogs>,
+    ) -> Vec<String> {
+        catalogs
+            .borrow()
+            .mcp
+            .capabilities()
+            .into_iter()
+            .map(|server| server.name)
+            .collect()
+    }
+
+    /// A reload hands the Worklet catalogs that pass their checks, and keeps the ones it runs
+    /// when either file fails them.
+    #[test]
+    fn a_reload_swaps_valid_catalogs_and_keeps_the_running_ones_otherwise() {
+        let directory = tempfile::tempdir().unwrap();
+        let skills = directory.path().join("skills");
+        std::fs::create_dir_all(skills.join("release")).unwrap();
+        let mcp = directory.path().join("mcp.json");
+        let catalog = |names: &[&str]| {
+            let servers: Vec<_> = names
+                .iter()
+                .map(|name| serde_json::json!({"name": name, "command": ["/bin/cat"]}))
+                .collect();
+            serde_json::json!({"version": 1, "servers": servers}).to_string()
+        };
+        write_private(&mcp, &catalog(&["one"]));
+        let files = [CatalogFiles {
+            harness: HarnessKind::ClaudeCode,
+            skills: Some(skills.clone()),
+            mcp: Some(mcp.clone()),
+        }];
+        let (worklet, _) = tokio::sync::watch::channel(load_catalogs(&files).unwrap());
+        assert_eq!(servers(&worklet), ["one"]);
+        assert_eq!(worklet.borrow().skills.len(), 1);
+
+        write_private(&mcp, &catalog(&["one", "two"]));
+        reload_catalogs(&files, &worklet).unwrap();
+        assert_eq!(servers(&worklet), ["one", "two"]);
+
+        write_private(&mcp, "{\"version\": 1, \"servers\": [");
+        assert!(reload_catalogs(&files, &worklet).is_err());
+        assert_eq!(servers(&worklet), ["one", "two"]);
+
+        // A Skill catalog that fails its checks keeps both catalogs, even a valid MCP one.
+        write_private(&mcp, &catalog(&["three"]));
+        std::os::unix::fs::symlink(directory.path(), skills.join("link")).unwrap();
+        assert!(reload_catalogs(&files, &worklet).is_err());
+        assert_eq!(servers(&worklet), ["one", "two"]);
+
+        std::fs::remove_file(skills.join("link")).unwrap();
+        reload_catalogs(&files, &worklet).unwrap();
+        assert_eq!(servers(&worklet), ["three"]);
+    }
+
+    /// Without SIGHUP, the Worklet reloads the catalogs when a file changes: an edited MCP
+    /// catalog, or a Skill added to a directory catalog. A file that fails its checks is tried,
+    /// and reported, once until it changes again.
+    #[test]
+    fn an_edited_catalog_is_reloaded_without_a_signal() {
+        let directory = tempfile::tempdir().unwrap();
+        let skills = directory.path().join("skills");
+        std::fs::create_dir_all(skills.join("release")).unwrap();
+        let mcp = directory.path().join("mcp.json");
+        let catalog = |name: &str| {
+            serde_json::json!({"version": 1, "servers": [{"name": name, "command": ["/bin/cat"]}]})
+                .to_string()
+        };
+        write_private(&mcp, &catalog("one"));
+        let mut watch = CatalogWatch::new(vec![CatalogFiles {
+            harness: HarnessKind::ClaudeCode,
+            skills: Some(skills.clone()),
+            mcp: Some(mcp.clone()),
+        }]);
+        let (worklet, _) = tokio::sync::watch::channel(load_catalogs(&watch.files).unwrap());
+        assert!(watch.check(false, &worklet).is_none());
+
+        write_private(&mcp, &catalog("second"));
+        assert!(matches!(watch.check(false, &worklet), Some(Ok(()))));
+        assert_eq!(servers(&worklet), ["second"]);
+        assert!(watch.check(false, &worklet).is_none());
+
+        write_private(&mcp, "{\"version\": 1, \"servers\": [");
+        assert!(matches!(watch.check(false, &worklet), Some(Err(_))));
+        assert!(watch.check(false, &worklet).is_none());
+        assert_eq!(servers(&worklet), ["second"]);
+        // SIGHUP tries it again even though nothing changed.
+        assert!(matches!(watch.check(true, &worklet), Some(Err(_))));
+
+        write_private(&mcp, &catalog("third"));
+        assert!(matches!(watch.check(false, &worklet), Some(Ok(()))));
+        assert_eq!(servers(&worklet), ["third"]);
+
+        // A new Skill in the directory catalog is noticed too.
+        std::fs::create_dir(skills.join("review")).unwrap();
+        assert!(matches!(watch.check(false, &worklet), Some(Ok(()))));
+        assert!(watch.check(false, &worklet).is_none());
+    }
 }

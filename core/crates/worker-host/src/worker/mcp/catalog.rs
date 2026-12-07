@@ -17,7 +17,7 @@ use reqwest::{
     Url,
     header::{HeaderMap, HeaderName, HeaderValue},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use supertag_protocol::{
     mcp,
@@ -34,6 +34,17 @@ pub struct McpCatalog {
     pub(super) servers: BTreeMap<String, Server>,
     pub(super) secrets: Vec<String>,
     pub(super) logins: Option<McpLoginStore>,
+    /// What the catalog was read from, which the Worklet hands each Worker it starts.
+    source: Option<std::sync::Arc<McpSource>>,
+}
+
+/// A catalog as its Worklet read it: the file's bytes and the values of the Worker Host
+/// variables it names. A Worker parses it again from these, never from the file, so it runs
+/// with the catalog its Worklet validated and offers.
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct McpSource {
+    bytes: Vec<u8>,
+    variables: BTreeMap<String, String>,
 }
 
 #[derive(Clone)]
@@ -406,29 +417,6 @@ pub struct McpCatalogEntry {
 }
 
 impl McpCatalog {
-    /// The Worker Host variables the catalog at `path` reads: its servers' request headers,
-    /// minted credentials, and stdio environments. Names only, never their values.
-    pub fn variables(path: &Path) -> Result<Vec<String>> {
-        let config = read_config(path)?;
-        Ok(config
-            .servers
-            .iter()
-            .flat_map(|server| {
-                let stdio = server.env.values().filter_map(|source| match source {
-                    EnvSource::Variable(variable) => Some(variable.clone()),
-                    EnvSource::File(_) => None,
-                });
-                server
-                    .header_env
-                    .values()
-                    .cloned()
-                    .chain(server.auth().variables())
-                    .chain(stdio)
-                    .collect::<Vec<_>>()
-            })
-            .collect())
-    }
-
     /// Each server of the catalog at `path`, resolving nothing.
     pub fn entries(path: &Path) -> Result<Vec<McpCatalogEntry>> {
         let config = read_config(path)?;
@@ -516,7 +504,33 @@ impl McpCatalog {
             return Ok(Self::default());
         };
         let bytes = read_private(path)?;
-        let mut catalog = Self::parse(&bytes, |name| std::env::var(name).ok())?;
+        let read = std::cell::RefCell::new(BTreeMap::new());
+        let mut catalog = Self::parse(&bytes, |name| {
+            let value = std::env::var(name).ok()?;
+            read.borrow_mut().insert(name.to_owned(), value.clone());
+            Some(value)
+        })?;
+        catalog.source = Some(std::sync::Arc::new(McpSource {
+            bytes,
+            variables: read.into_inner(),
+        }));
+        catalog.with_logins(logins)
+    }
+
+    /// The catalog its Worklet read, for a Worker.
+    pub(crate) fn received(source: McpSource, logins: Option<McpLoginStore>) -> Result<Self> {
+        let mut catalog = Self::parse(&source.bytes, |name| source.variables.get(name).cloned())?;
+        catalog.source = Some(std::sync::Arc::new(source));
+        catalog.with_logins(logins)
+    }
+
+    /// What the catalog was read from, if it was read from a file.
+    pub(crate) fn source(&self) -> Option<McpSource> {
+        self.source.as_deref().cloned()
+    }
+
+    fn with_logins(mut self, logins: Option<McpLoginStore>) -> Result<Self> {
+        let catalog = &mut self;
         for server in catalog.servers.values() {
             if let Transport::Http(http) = &server.transport
                 && http.oauth
@@ -533,7 +547,7 @@ impl McpCatalog {
             }
         }
         catalog.logins = logins;
-        Ok(catalog)
+        Ok(self)
     }
 
     /// OAuth servers without a current login on this host: never logged in, logged in for

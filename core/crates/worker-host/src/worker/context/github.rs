@@ -386,6 +386,63 @@ fn git(
     Ok(bytes)
 }
 
+/// A catalog as a Worklet hands it to a Worker: every field, its URL included, which a catalog
+/// file never sets.
+pub(super) mod handed {
+    use std::collections::BTreeMap;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::GithubCatalog;
+
+    #[derive(Deserialize, Serialize)]
+    struct Handed {
+        repository: String,
+        path: String,
+        revision: String,
+        skills: Vec<String>,
+        url: String,
+    }
+
+    pub(in super::super) fn serialize<S: Serializer>(
+        catalogs: &BTreeMap<String, GithubCatalog>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        catalogs
+            .iter()
+            .map(|(name, catalog)| {
+                let handed = Handed {
+                    repository: catalog.repository.clone(),
+                    path: catalog.path.clone(),
+                    revision: catalog.revision.clone(),
+                    skills: catalog.skills.clone(),
+                    url: catalog.url.clone(),
+                };
+                (name, handed)
+            })
+            .collect::<BTreeMap<_, _>>()
+            .serialize(serializer)
+    }
+
+    pub(in super::super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BTreeMap<String, GithubCatalog>, D::Error> {
+        Ok(BTreeMap::<String, Handed>::deserialize(deserializer)?
+            .into_iter()
+            .map(|(name, handed)| {
+                let catalog = GithubCatalog {
+                    repository: handed.repository,
+                    path: handed.path,
+                    revision: handed.revision,
+                    skills: handed.skills,
+                    url: handed.url,
+                };
+                (name, catalog)
+            })
+            .collect())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2788,12 +2788,16 @@ Options:
           
           A file path is absolute or starts with ~/. The file must be a regular file, not a symbolic link, owned by the Worker Host's user and not readable or writable by group or others, holding one value (a private key or refresh token JSON may span lines). The Worklet reads it at start, so a missing file stops it, and the Worker reads it again at each use, so a replaced file takes effect without a restart.
           
+          Edits take effect without a restart: the Worklet reads the catalog again when it changes, and SIGHUP forces a reload. It starts added servers, stops removed ones, starts changed ones again, and uses the catalog for the Task Attempts that start afterwards. A catalog that fails its checks leaves the one in use.
+          
           Catalog entries expose tools only when the Task's accepted Permission Sets grant them. Calls requiring approval appear in the operator Inbox. Endpoints must use HTTPS or literal loopback HTTP.
 
       --skill-catalog <SKILL_CATALOG>
           Private host allowlist of Skill packages.
           
           A directory holds one directory per Skill. A JSON file lists them: {"version":1,"skills":[{"id":"review","path":"skills/review","version":"1"}]}. Its "github" list names Skills in a GitHub repository, fetched at an exact commit when a Task needs one: {"repository":"acme/skills","path":"catalog","revision":"main","skills":["review"]}. A new Task pins the revision's current commit and its retries keep it, on this host or another. Git on this host must be able to read the repository.
+          
+          Edits take effect for the Task Attempts that start afterwards: the Worklet reads the catalog again when it changes, and SIGHUP forces a reload. A catalog that fails its checks leaves the one in use.
 
       --attempt-timeout-seconds <ATTEMPT_TIMEOUT_SECONDS>
           Seconds a Task Attempt may run before this host stops it, from 1 through 86400

@@ -41,9 +41,9 @@ use crate::worklet::pool::{OutcomeKind, Serve, WorkerProcess, serve};
 use crate::worklet::recovery::{
     cleanup_terminal, purge_discarded, reclaim, recovery_notice, resolved,
 };
-use crate::worklet::{HostSigner, HostStorage, background, registration, workers};
+use crate::worklet::{HostSigner, HostStorage, background, catalogs, registration, workers};
 use crate::{
-    ArtifactSourceConfig, HostHeaders, McpCatalog, RegisteredHost, WorkerOptions, WorkletOptions,
+    ArtifactSourceConfig, HostCatalogs, HostHeaders, RegisteredHost, WorkerOptions, WorkletOptions,
     artifact_inputs, environment, failures, lifecycle_request, lost_ownership,
     provider_environment_for, request, retryable, wait_for_work,
     worker::{adapter, remote},
@@ -199,18 +199,6 @@ fn validate(options: &WorkletOptions) -> Result<()> {
             "a harness's limit is at least one Task Attempt"
         );
         remote::validate_time_limit(worker.attempt_timeout, worker.remote_provider.as_ref())?;
-        // The host's MCP catalog serves its local Claude Code harness; other harnesses on the
-        // same host offer no catalog tools.
-        let catalog_harness =
-            worker.harness == HarnessKind::ClaudeCode && worker.remote_provider.is_none();
-        ensure!(
-            if catalog_harness {
-                worker.execution_profile.mcp_servers == options.mcp_catalog.capabilities()
-            } else {
-                worker.execution_profile.mcp_servers.is_empty()
-            },
-            "MCP tools require a local Claude Code Worker Host with the matching catalog"
-        );
         provider_environment_for(worker.harness, worker.provider_model.as_deref())?;
         ensure!(
             worker.execution_profile.remote_file_workspace == worker.remote_provider.is_some()
@@ -226,9 +214,21 @@ fn validate(options: &WorkletOptions) -> Result<()> {
                         && !worker.execution_profile.command_sandbox)),
             "invalid Worker Host remote Workspace profile"
         );
+    }
+    validate_catalogs(options, &options.catalogs.borrow())
+}
+
+/// Checks that `catalogs` fit the host's harnesses: one Skill catalog for each, offering Skills
+/// only to a harness that loads them.
+fn validate_catalogs(options: &WorkletOptions, catalogs: &HostCatalogs) -> Result<()> {
+    ensure!(
+        catalogs.skills.len() == options.harnesses.len(),
+        "a Worker Host has one Skill catalog for each harness"
+    );
+    for (harness, skills) in options.harnesses.iter().zip(&catalogs.skills) {
         ensure!(
-            crate::worker::context::harness_loads_skills(worker.harness)
-                || worker.context_catalog.supported_contracts().is_empty(),
+            crate::worker::context::harness_loads_skills(harness.worker.harness)
+                || skills.supported_contracts().is_empty(),
             "the selected harness does not load Skills"
         );
     }
@@ -380,7 +380,7 @@ pub(crate) async fn run(
     // does not need it. A server an earlier Worklet left running when it was killed is stopped
     // first.
     let mcp = {
-        let catalog = options.mcp_catalog.clone();
+        let catalog = options.catalogs.borrow().mcp.clone();
         let processes =
             crate::worklet::journal::Processes::host_mcp_servers(&options.state_directory);
         let processes =
@@ -529,11 +529,16 @@ pub(crate) async fn run(
             .iter()
             .map(|harness| {
                 let profile = harness.worker.execution_profile.clone();
-                let catalog = options.mcp_catalog.clone();
+                let serves = catalogs::serves_mcp(
+                    harness.worker.harness,
+                    harness.worker.remote_provider.is_some(),
+                );
+                let current = options.catalogs.clone();
                 readiness::Harness {
                     kind: harness.worker.harness,
                     profile: Arc::new(move || {
-                        McpCatalog::advertised(&profile, &catalog.lapsed_logins())
+                        let catalog = current.borrow().mcp.clone();
+                        catalogs::advertised(&profile, serves, &catalog)
                     }),
                     limit: harness.limit,
                 }
@@ -564,7 +569,14 @@ pub(crate) async fn run(
         options,
     });
     let worklet_generation = worklet.registration.generation;
+    let reloads = tokio::spawn(reload_mcp_servers(
+        worklet.options.catalogs.clone(),
+        mcp.clone(),
+        shutdown.clone(),
+    ));
     let outcome = pool(worklet.clone()).await;
+    reloads.abort();
+    let _ = reloads.await;
     let mut host = worklet.host.clone();
     let token = worklet.token.clone();
     drop(worklet);
@@ -601,6 +613,29 @@ pub(crate) async fn run(
     match stopped {
         Err(fenced) => Err(fenced),
         Ok(()) => outcome.map_err(|(error, _)| error),
+    }
+}
+
+/// Runs each catalog the Worklet's supervisor reloads: its MCP servers follow it. Task Attempts
+/// that start later take its other changes when their Workers start.
+async fn reload_mcp_servers(
+    mut catalogs: tokio::sync::watch::Receiver<HostCatalogs>,
+    mcp: Arc<crate::worker::mcp::HostMcp>,
+    shutdown: CancellationToken,
+) {
+    loop {
+        tokio::select! {
+            () = shutdown.cancelled() => return,
+            changed = catalogs.changed() => if changed.is_err() {
+                return;
+            },
+        }
+        let catalog = catalogs.borrow_and_update().mcp.clone();
+        if mcp.reload(&catalog).await.is_err() {
+            supertag_protocol::terminal_text::warn(
+                "The reloaded MCP catalog's servers could not be started; the Worker Host keeps the ones it runs.",
+            );
+        }
     }
 }
 
@@ -859,6 +894,7 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                 let operation_id = Uuid::new_v4().to_string();
                 let claim = claim_request(
                     options,
+                    harness,
                     worklet.worker(harness),
                     workspaces,
                     operation_id.clone(),
@@ -898,7 +934,7 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                     claim.operation_id == operation_id,
                     "stored Claim identity differs"
                 );
-                if claim != claim_request(options, worker, workspaces, operation_id) {
+                if claim != claim_request(options, harness, worker, workspaces, operation_id) {
                     // Never submit an unsent Claim with a superseded profile. A
                     // previously allocated reservation expires on its existing lease.
                     journal.clear()?;
@@ -964,8 +1000,9 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                 }
             }
             Entry::Starting { attempt } | Entry::PreparingInputs { attempt, .. } => {
+                let profile = options.catalogs.borrow().profile(worker);
                 let launched = Box::pin(launch(
-                    worker,
+                    (worker.harness, &profile),
                     attempt,
                     workspaces,
                     transfers,
@@ -1752,7 +1789,14 @@ async fn run_worker(
         checkpoint,
         valid_until,
     } = launched;
-    let harness = &worklet.options.harnesses[slot.harness()?];
+    let index = slot.harness()?;
+    let harness = &worklet.options.harnesses[index];
+    // The catalogs current now, which the Worker keeps for its Attempt.
+    let catalogs = worklet
+        .options
+        .catalogs
+        .borrow()
+        .for_worker(index, &harness.worker);
     // The delivery check applies the started Task's path scope to what the turn changed.
     let file_scope = supertag_protocol::file_scope::of_task(&task)
         .map(supertag_protocol::file_scope::Rules::from);
@@ -1826,6 +1870,7 @@ async fn run_worker(
             },
         },
         resume_captures,
+        catalogs,
     };
     // The Attempt credential is the Worker's; the Worklet keeps none of it.
     attempt.attempt_credential.clear();

@@ -288,6 +288,11 @@ at an exact commit when a Task needs one. See
 [Context and permissions](../concepts/context-and-permissions.md) and
 [Skills](../reference/context-resolution.md#skills).
 
+Edits to a catalog take effect for new Task Attempts without a restart: the Worklet notices a
+changed file, or a Skill added to a directory catalog, within a second. SIGHUP (`kill -HUP PID`)
+forces a reload at once. A file that fails its checks leaves the old catalog in use. See
+[Skills and MCP servers](../reference/worker.md#skills-and-mcp-servers).
+
 ## Optional: MCP servers
 
 `--mcp-catalog` names an owner-only JSON catalog of MCP servers that the Worklet offers Claude

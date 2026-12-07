@@ -247,12 +247,14 @@ A Worker starts from an allowlist of its Worklet's environment, never the whole 
 | Transport | `HTTPS_PROXY`, `NO_PROXY` (either case), `SUPERTAG_SERVER_CA_FILE`, `SUPERTAG_CLIENT_CERT_FILE`, `SUPERTAG_CLIENT_KEY_FILE` |
 | SuperTag state | `SUPERTAG_STATE_DIR` |
 | Its own harness | The non-secret provider variables of its harness, such as `CODEX_HOME` for Codex |
-| Its own harness's configuration | Its sandbox provider's variables, the variables its MCP catalog and Workspace mount mappings name, `SUPERTAG_MCP_*` for Claude Code and Cursor, and `GITHUB_TOKEN` and `GIT_CONFIG_GLOBAL` with a Skill catalog |
+| Its own harness's configuration | Its sandbox provider's variables, the variables its Workspace mount mappings name, `SUPERTAG_MCP_*` for Claude Code and Cursor, and `GITHUB_TOKEN` and `GIT_CONFIG_GLOBAL` with a Skill catalog |
 
 Another harness's variables never reach it. Its harness's provider keys and tokens, and the
 network credentials its Task may use, arrive in its assignment instead, never in its environment.
 The assignment also names the other secrets in the Worklet's environment, such as another
-harness's keys, so the Worker can hide them if a harness repeats them. The Worker never uses those
+harness's keys, so the Worker can hide them if a harness repeats them. It also carries the host's
+Skill and MCP catalogs as the Worklet read them, with the values of the variables the MCP catalog
+names, so a Worker never reads the catalog files itself. The Worker never uses those
 values, and the list never includes the host credential.
 
 A Worker is never given the host credential, in its environment, its arguments, or any message.
@@ -483,6 +485,14 @@ GitHub, Slack, Linear, Microsoft Teams, and Lark. A Task sees a catalog tool onl
 Permission Sets grant it, and calls that require approval wait in the operator inbox. An OAuth
 server's login lives on the host: `supertag mcp login NAME`. A Workspace's own `.mcp.json` servers
 run only when the Tag lists them with `--workspace-mcp`.
+
+The Worklet reads both catalogs when it starts, and again within a second of an edit: a changed
+catalog file, or a Skill directory added to or removed from a directory catalog. Edits take effect
+for new Task Attempts, without a restart. SIGHUP (`kill -HUP PID`) forces a reload at once, as a
+supervisor sends SIGUSR1 to change its concurrency. When every catalog passes its checks, the
+Worklet uses them for each Task Attempt that starts from then on. A Task Attempt already running
+keeps the catalogs it started with. When a file fails its checks, the Worklet prints the error once,
+keeps the catalogs it runs, and keeps running. SIGHUP exists on Linux and macOS only.
 
 The Worklet starts each catalog server when it starts and keeps it running for every Tag on the
 host. It starts a failed server again, and stops them all when it stops; see

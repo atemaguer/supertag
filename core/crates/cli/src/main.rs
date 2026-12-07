@@ -66,7 +66,9 @@ mod workspace_mounts;
 
 const SKILL_CATALOG_HELP: &str = r#"Private host allowlist of Skill packages.
 
-A directory holds one directory per Skill. A JSON file lists them: {"version":1,"skills":[{"id":"review","path":"skills/review","version":"1"}]}. Its "github" list names Skills in a GitHub repository, fetched at an exact commit when a Task needs one: {"repository":"acme/skills","path":"catalog","revision":"main","skills":["review"]}. A new Task pins the revision's current commit and its retries keep it, on this host or another. Git on this host must be able to read the repository."#;
+A directory holds one directory per Skill. A JSON file lists them: {"version":1,"skills":[{"id":"review","path":"skills/review","version":"1"}]}. Its "github" list names Skills in a GitHub repository, fetched at an exact commit when a Task needs one: {"repository":"acme/skills","path":"catalog","revision":"main","skills":["review"]}. A new Task pins the revision's current commit and its retries keep it, on this host or another. Git on this host must be able to read the repository.
+
+Edits take effect for the Task Attempts that start afterwards: the Worklet reads the catalog again when it changes, and SIGHUP forces a reload. A catalog that fails its checks leaves the one in use."#;
 
 use std::{
     ffi::OsString,

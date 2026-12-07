@@ -35,8 +35,8 @@ use supertag_protocol::v2::{AttemptExecutionSelection, HarnessExecutionProfile, 
 use crate::{McpCatalog, ProviderConfig, WorkspaceMounts, worklet::journal::Attempt};
 
 /// What a Worker reads to run one Task Attempt: its harness and adapter, the execution profile
-/// it enforces, where its Workspace runs, and its Context Item catalog. The secrets its Attempt
-/// may use come in its `Assign`.
+/// it enforces, and where its Workspace runs. The host catalogs and the secrets its Attempt may
+/// use come in its `Assign`.
 pub struct WorkerOptions {
     pub adapter_guardian: PathBuf,
     pub adapter: PathBuf,
@@ -46,7 +46,6 @@ pub struct WorkerOptions {
     pub execution_profile: HarnessExecutionProfile,
     pub attempt_timeout: Duration,
     pub remote_provider: Option<ProviderConfig>,
-    pub context_catalog: context::ContextCatalog,
 }
 
 /// What a Worker reads: its options, the host state directory the Worklet keeps the Attempt's
@@ -57,6 +56,8 @@ pub(crate) struct Settings<'a> {
     pub(crate) state_directory: &'a PathBuf,
     /// The MCP servers this host offers, with their logins.
     pub(crate) mcp_catalog: &'a McpCatalog,
+    /// The Skills this host offers.
+    pub(crate) context_catalog: &'a context::ContextCatalog,
     /// The credentials the Attempt's egress proxy injects when its network scope names them.
     pub(crate) network_credentials: &'a [egress::HostCredential],
     /// The Volume mounts the Attempt's Workspace copies stage from.
@@ -74,7 +75,11 @@ impl std::ops::Deref for Settings<'_> {
 impl Attempt {
     /// Whether this Worker can still run the Attempt: its harness, execution profile, models,
     /// and MCP servers still match what the Attempt was claimed under.
-    pub(crate) fn can_launch(&self, options: &WorkerOptions) -> Result<bool> {
+    pub(crate) fn can_launch(
+        &self,
+        harness: HarnessKind,
+        profile: &HarnessExecutionProfile,
+    ) -> Result<bool> {
         let Some(selection) = &self.execution_selection else {
             return Ok(false);
         };
@@ -84,17 +89,16 @@ impl Attempt {
             .selection
             .as_ref()
             .and_then(|selection| selection.model.as_ref());
-        Ok(execution.harness_kind == options.harness as i32
-            && execution.remote_file_workspace == options.execution_profile.remote_file_workspace
-            && (!execution.task_artifact_inputs || options.execution_profile.task_artifact_inputs)
+        Ok(execution.harness_kind == harness as i32
+            && execution.remote_file_workspace == profile.remote_file_workspace
+            && (!execution.task_artifact_inputs || profile.task_artifact_inputs)
             && execution
                 .mcp_servers
                 .iter()
-                .all(|server| options.execution_profile.mcp_servers.contains(server))
-            && model.is_none_or(|model| options.execution_profile.model_ids.contains(model))
+                .all(|server| profile.mcp_servers.contains(server))
+            && model.is_none_or(|model| profile.model_ids.contains(model))
             && (!self.requires_unsandboxed_commands
-                || options.execution_profile.allow_unsandboxed_commands
-                || (options.execution_profile.command_sandbox
-                    && options.harness == HarnessKind::ClaudeCode)))
+                || profile.allow_unsandboxed_commands
+                || (profile.command_sandbox && harness == HarnessKind::ClaudeCode)))
     }
 }

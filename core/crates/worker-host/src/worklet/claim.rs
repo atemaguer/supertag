@@ -7,8 +7,9 @@ use prost::Message;
 use supertag_protocol::v2::{Assignment, ClaimTaskRequest, HarnessKind};
 
 use crate::{
-    McpCatalog, WorkerOptions, WorkletOptions,
+    WorkerOptions, WorkletOptions,
     worklet::{
+        catalogs,
         journal::{self, Attempt},
         workspaces,
     },
@@ -16,19 +17,27 @@ use crate::{
 
 pub(crate) fn claim_request(
     options: &WorkletOptions,
+    harness: usize,
     worker: &WorkerOptions,
     workspaces: &workspaces::Workspaces,
     operation_id: String,
 ) -> ClaimTaskRequest {
+    // A copy, so the borrow holds up no reload while lapsed logins are read.
+    let current = options.catalogs.borrow().clone();
     ClaimTaskRequest {
         operation_id,
         workspace_ids: workspaces.ids(),
         gateway_workspace_ids: workspaces.control_plane_ids(),
         harness_kind: worker.harness as i32,
-        context_contracts: worker.context_catalog.supported_contracts(),
-        execution_profile: Some(McpCatalog::advertised(
+        context_contracts: current
+            .skills
+            .get(harness)
+            .map(|skills| skills.supported_contracts())
+            .unwrap_or_default(),
+        execution_profile: Some(catalogs::advertised(
             &worker.execution_profile,
-            &options.mcp_catalog.lapsed_logins(),
+            catalogs::serves_mcp(worker.harness, worker.remote_provider.is_some()),
+            &current.mcp,
         )),
         // `--once` answers whether there is work now; otherwise the Control Plane holds an empty
         // claim until a Task can be claimed.

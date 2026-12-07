@@ -58,11 +58,19 @@ A Task still sees and calls only the tools its Permission Sets grant.
 | A server exits, leaves a request unanswered for 10 seconds, or breaks its stream | Fails the calls in flight on that server and starts it again. |
 | A server says its tool list changed | Lists the tools again. Running Task Attempts keep the tools they started with. |
 | A stdio server's credential file changed | Starts the server again when the next Task Attempt that uses it starts. |
+| The catalog file changes, or the Worklet gets SIGHUP | Reads the catalog again. Starts added servers, stops removed ones, and starts changed ones again; unchanged ones keep running. |
 | The Worklet stops | Stops each stdio server and its process group: SIGTERM, then SIGKILL after 2 seconds. |
 
 A server that ran for a minute starts again at once. Otherwise the Worklet waits 1 second, then
 doubles the wait after each failure in a row, up to 60 seconds. It keeps trying for as long as it
 runs, and prints a line when a server stops and when it runs again.
+
+To change the catalog, edit the file; you don't restart the host. The Worklet notices the edit
+within a second, and Task Attempts that start afterwards use the new catalog. SIGHUP, such as
+`kill -HUP PID` with the Worklet's process ID, forces a reload at once. A Task Attempt already
+running keeps its tool list, but loses the calls of a server the reload removed or changed. When
+the new file fails its checks, the Worklet prints why once and keeps the catalog it runs. SIGHUP
+exists on Linux and macOS only.
 
 A server that is down holds up nothing else. The host still starts, and Tasks that do not need the
 server run. A Task Attempt that needs it asks for a start right away and waits for that one start.

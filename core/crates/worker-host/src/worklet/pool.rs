@@ -545,6 +545,7 @@ mod tests {
             data_endpoint: "http://127.0.0.1:1".into(),
             secrets: Default::default(),
             resume_captures: None,
+            catalogs: Default::default(),
         }
     }
 
@@ -768,6 +769,7 @@ mod tests {
                 redact: vec![],
             },
             resume_captures: None,
+            catalogs: Default::default(),
         };
         // The Assign has no field for it: what the Worker receives is its Attempt's credential
         // and its harness's own secrets.

@@ -30,6 +30,7 @@ pub use worker::process::{DataDialer, WorkerProcessOptions, protect_worker_chann
 pub use worker::remote_provider::{ProviderAuthority, ProviderConfig};
 pub use worker::{WorkerOptions, context, egress};
 pub use worklet::artifact_direct::{ArtifactPeers, ArtifactSourceConfig};
+pub use worklet::catalogs::HostCatalogs;
 pub use worklet::enrollment::{
     EnrolledRole, credential, enroll, enrolled_control_plane, enrolled_host, rotate_own_credential,
 };

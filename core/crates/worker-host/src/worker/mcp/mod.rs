@@ -26,6 +26,7 @@ use tonic::Status;
 
 use crate::worklet::journal::Processes;
 
+pub(crate) use catalog::McpSource;
 pub use catalog::{McpCatalog, McpCatalogEntry};
 pub(crate) use host::{HostMcp, HostServers, McpRequest};
 pub use oauth::{

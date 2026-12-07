@@ -209,6 +209,9 @@ pub(crate) struct Assign {
     pub(crate) secrets: AttemptSecrets,
     /// Set for a Worker that only resumes the captures of an Attempt already Finalizing.
     pub(crate) resume_captures: Option<ResumeCaptures>,
+    /// The host catalogs current when the Worklet started the Worker, which it keeps for its
+    /// Attempt.
+    pub(crate) catalogs: crate::worklet::catalogs::WorkerCatalogs,
 }
 
 /// A change to the Attempt's lease the Worklet observed.

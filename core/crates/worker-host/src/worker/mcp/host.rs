@@ -30,7 +30,6 @@ use serde_json::{Value, json};
 use supertag_protocol::{mcp, v2::Task};
 use tokio::{
     sync::{Mutex, Notify, watch},
-    task::JoinSet,
     time::{self, Instant},
 };
 use tokio_util::sync::CancellationToken;
@@ -135,11 +134,42 @@ impl HostServers for crate::local::WorkletLink {
 
 /// Every host catalog server of one Worklet.
 pub(crate) struct HostMcp {
-    servers: BTreeMap<String, Arc<Server>>,
+    current: std::sync::RwLock<Servers>,
+    /// One reload at a time.
+    reloading: Mutex<()>,
+    processes: Option<Processes>,
+    stop: CancellationToken,
+}
+
+/// The servers of the catalog the Worklet runs now.
+#[derive(Default)]
+struct Servers {
+    servers: BTreeMap<String, Supervised>,
     /// The catalog's fixed credentials, which no result may carry.
     secrets: Vec<String>,
+}
+
+/// A server and the supervisor that keeps it running until its `stop`.
+struct Supervised {
+    server: Arc<Server>,
     stop: CancellationToken,
-    supervisors: Mutex<JoinSet<()>>,
+    supervisor: tokio::task::JoinHandle<()>,
+}
+
+impl Supervised {
+    /// Stops the server by `deadline`: SIGTERM to a stdio server's process group, then SIGKILL.
+    async fn stop(self, deadline: Instant) {
+        self.stop.cancel();
+        let mut supervisor = self.supervisor;
+        if time::timeout_at(deadline, &mut supervisor).await.is_err() {
+            supervisor.abort();
+            let _ = supervisor.await;
+        }
+        // Dropping the server's session kills whatever of its process group is left.
+        self.server
+            .state
+            .send_replace(State::Down { attempt: u64::MAX });
+    }
 }
 
 struct Server {
@@ -210,47 +240,123 @@ impl HostMcp {
         catalog: &McpCatalog,
         processes: Option<Processes>,
     ) -> Result<Arc<Self>, Failure> {
-        let stop = CancellationToken::new();
-        let mut supervisors = JoinSet::new();
-        let mut servers = BTreeMap::new();
-        if !catalog.servers.is_empty() {
-            let client = http::client()?;
-            for (name, config) in &catalog.servers {
-                let server = Arc::new(Server {
-                    name: name.clone(),
-                    config: config.clone(),
-                    logins: catalog.logins.clone(),
-                    client: client.clone(),
-                    processes: processes.clone(),
-                    state: watch::Sender::new(State::Starting),
-                    retry: Notify::new(),
-                });
-                supervisors.spawn(server.clone().supervise(stop.clone()));
-                servers.insert(name.clone(), server);
-            }
+        let host = Self {
+            current: std::sync::RwLock::default(),
+            reloading: Mutex::default(),
+            processes,
+            stop: CancellationToken::new(),
+        };
+        let started = host.supervise(catalog, catalog.servers.keys())?;
+        let mut current = host.write();
+        current.servers = started;
+        current.secrets = catalog.secrets.clone();
+        drop(current);
+        Ok(Arc::new(host))
+    }
+
+    /// Runs `catalog` from now on: starts the servers it adds, stops the ones it removes,
+    /// starts again the ones whose definition changed, and leaves the others running. A
+    /// Task Attempt that uses a server it stops or starts again loses that server.
+    pub(crate) async fn reload(&self, catalog: &McpCatalog) -> Result<(), Failure> {
+        let _reloading = self.reloading.lock().await;
+        let stale: Vec<Supervised> = {
+            let mut current = self.write();
+            let names: Vec<String> = current
+                .servers
+                .iter()
+                .filter(|(name, running)| {
+                    catalog
+                        .servers
+                        .get(*name)
+                        .is_none_or(|config| config.capability != running.server.config.capability)
+                })
+                .map(|(name, _)| name.clone())
+                .collect();
+            names
+                .iter()
+                .filter_map(|name| current.servers.remove(name))
+                .collect()
+        };
+        // A changed server stops before it starts again, so the two never run at once.
+        for supervised in stale {
+            supervised.stop(Instant::now() + STOP_TIMEOUT).await;
         }
-        Ok(Arc::new(Self {
-            servers,
-            secrets: catalog.secrets.clone(),
-            stop,
-            supervisors: Mutex::new(supervisors),
-        }))
+        let added: Vec<String> = {
+            let current = self.read();
+            catalog
+                .servers
+                .keys()
+                .filter(|name| !current.servers.contains_key(*name))
+                .cloned()
+                .collect()
+        };
+        let started = self.supervise(catalog, added.iter())?;
+        let mut current = self.write();
+        current.servers.extend(started);
+        current.secrets = catalog.secrets.clone();
+        Ok(())
+    }
+
+    /// Starts a supervisor for each server of `catalog` named in `names`.
+    fn supervise<'a>(
+        &self,
+        catalog: &McpCatalog,
+        names: impl Iterator<Item = &'a String>,
+    ) -> Result<BTreeMap<String, Supervised>, Failure> {
+        let mut started = BTreeMap::new();
+        let mut client = None;
+        for name in names {
+            let Some(config) = catalog.servers.get(name) else {
+                continue;
+            };
+            let client = match &client {
+                Some(client) => client,
+                None => client.insert(http::client()?),
+            };
+            let server = Arc::new(Server {
+                name: name.clone(),
+                config: config.clone(),
+                logins: catalog.logins.clone(),
+                client: client.clone(),
+                processes: self.processes.clone(),
+                state: watch::Sender::new(State::Starting),
+                retry: Notify::new(),
+            });
+            let stop = self.stop.child_token();
+            let supervisor = tokio::spawn(server.clone().supervise(stop.clone()));
+            started.insert(
+                name.clone(),
+                Supervised {
+                    server,
+                    stop,
+                    supervisor,
+                },
+            );
+        }
+        Ok(started)
+    }
+
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, Servers> {
+        self.current
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
+    fn write(&self) -> std::sync::RwLockWriteGuard<'_, Servers> {
+        self.current
+            .write()
+            .unwrap_or_else(|error| error.into_inner())
     }
 
     /// Stops every server: SIGTERM to a stdio server's process group, then SIGKILL.
     pub(crate) async fn stop(&self) {
+        let _reloading = self.reloading.lock().await;
+        // Every server is told to stop at once, and all of them get the same time.
         self.stop.cancel();
-        let mut supervisors = self.supervisors.lock().await;
-        let stopped = time::timeout(STOP_TIMEOUT, async {
-            while supervisors.join_next().await.is_some() {}
-        })
-        .await;
-        if stopped.is_err() {
-            supervisors.shutdown().await;
-        }
-        // Dropping a server's session kills whatever of its process group is left.
-        for server in self.servers.values() {
-            server.state.send_replace(State::Down { attempt: u64::MAX });
+        let deadline = Instant::now() + STOP_TIMEOUT;
+        let servers = std::mem::take(&mut self.write().servers);
+        for supervised in servers.into_values() {
+            supervised.stop(deadline).await;
         }
     }
 
@@ -272,13 +378,15 @@ impl HostMcp {
 
     /// The catalog server `name`, if `task` was granted one of its tools and its execution
     /// was accepted for this catalog entry.
-    fn admitted(&self, task: &Task, name: &str) -> Result<&Arc<Server>, Failure> {
+    fn admitted(&self, task: &Task, name: &str) -> Result<Arc<Server>, Failure> {
         let granted = mcp::grants(task)
             .filter_map(|(_, grant)| mcp::parse_action(&grant.action))
             .any(|(server, _)| server == name);
         let server = self
+            .read()
             .servers
             .get(name)
+            .map(|running| running.server.clone())
             .filter(|_| granted && !mcp::workspace_servers(task).contains(name))
             .filter(|server| {
                 task.attempt_execution.as_ref().is_some_and(|execution| {
@@ -361,7 +469,8 @@ impl HostMcp {
             .session
             .rpc("tools/call", json!({"name":tool, "arguments":arguments}))
             .await?;
-        let result = sanitized(&result, &[&self.secrets])?;
+        let secrets = self.read().secrets.clone();
+        let result = sanitized(&result, &[&secrets])?;
         // A credential the connection learned since, such as a refreshed access token.
         if has_secret(&result, &running.session.credentials()) {
             return Err(Failure::InvalidResponse);
@@ -370,8 +479,8 @@ impl HostMcp {
     }
 
     #[cfg(test)]
-    fn server(&self, name: &str) -> &Arc<Server> {
-        &self.servers[name]
+    fn server(&self, name: &str) -> Arc<Server> {
+        self.read().servers[name].server.clone()
     }
 }
 
@@ -535,6 +644,8 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
+
+    use tokio::task::JoinSet;
 
     use supertag_protocol::v2::{
         AttemptExecutionSelection, PermissionSet, PolicyPermission, PolicyPermissionTarget,
@@ -1200,5 +1311,69 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
         }
         assert!(requests[4].body.contains("\"tools/call\""));
         fixture.host.stop().await;
+    }
+
+    /// A reloaded catalog starts the servers it adds, stops the ones it removes, starts again
+    /// the ones whose definition changed, and leaves the others running.
+    #[tokio::test]
+    async fn a_reload_runs_only_what_the_catalog_changed() {
+        let directory = tempfile::tempdir().unwrap();
+        let argument = |name: &str| directory.path().join(name);
+        let server = |name: &str, argument: &Path| json!({"name":name, "command":shell_server("cat >/dev/null", argument)});
+        let (kept, changed, removed) = (argument("kept"), argument("changed"), argument("removed"));
+        let before = json!([
+            server("kept", &kept),
+            server("changed", &changed),
+            server("removed", &removed),
+        ]);
+        let after = McpCatalog::parse(
+            json!({"version":1, "servers":[
+                server("kept", &kept),
+                server("changed", &argument("changed-again")),
+                server("added", &argument("added")),
+            ]})
+            .to_string()
+            .as_bytes(),
+            |_| None,
+        )
+        .unwrap();
+        let fixture = Fixture::start(directory, before);
+        let kept_pid = fixture.process("kept").await;
+        let changed_pid = fixture.process("changed").await;
+        let removed_pid = fixture.process("removed").await;
+
+        fixture.host.reload(&after).await.unwrap();
+
+        assert_eq!(fixture.process("kept").await, kept_pid);
+        assert!(alive(kept_pid));
+        let restarted = fixture.process("changed").await;
+        assert_ne!(restarted, changed_pid);
+        assert!(
+            gone(changed_pid).await,
+            "the changed server's old process still runs"
+        );
+        assert!(gone(removed_pid).await, "the removed server still runs");
+        assert!(!fixture.host.read().servers.contains_key("removed"));
+        assert!(alive(fixture.process("added").await));
+        // A Task accepted for the new catalog reaches the added server.
+        let task = Task {
+            attempt_execution: Some(AttemptExecutionSelection {
+                mcp_servers: after.capabilities(),
+                ..Default::default()
+            }),
+            ..fixture.task("tag", &["added/*"])
+        };
+        let open = McpRequest::Open {
+            server: "added".into(),
+        };
+        assert!(matches!(
+            decode(&fixture.host.answer(&task, open).await),
+            Ok(McpReply::Opened(_))
+        ));
+        // Reloading the same catalog changes nothing.
+        fixture.host.reload(&after).await.unwrap();
+        assert_eq!(fixture.process("changed").await, restarted);
+        fixture.host.stop().await;
+        assert!(fixture.host.read().servers.is_empty());
     }
 }
