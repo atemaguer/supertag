@@ -177,6 +177,10 @@ enum Command {
     /// on the same state directory and says to run `supertag up` or `supertag down` instead.
     /// After a supervisor stops without stopping its services, such as when it crashed, the next
     /// one starts once those services have exited.
+    ///
+    /// ~/.supertag always runs a local Control Plane and Gateway: when its supertag.yaml has no
+    /// local Control Plane, up adds the one supertag init writes and prints that it did. A file
+    /// with comments or variables is left alone, and up names the entry to add.
     Up {
         /// Service configuration, otherwise STATE_DIRECTORY/supertag.yaml when present.
         #[arg(short = 'f', long = "file")]
@@ -981,6 +985,12 @@ async fn run(command: Command) -> Result<()> {
             force,
         } => {
             let state_directory = local_config::state_directory(state_directory)?;
+            // ~/.supertag always runs a local Control Plane and Gateway.
+            if file.is_none()
+                && init::default_state_directory(&state_directory, std::env::var_os("HOME"))
+            {
+                init::add_default_plane(&state_directory.join(supertag_local_state::CONFIG))?;
+            }
             let Some(config) = local_config::load(file, &state_directory)? else {
                 anyhow::bail!(
                     "{} Or name a local services file with --file.",

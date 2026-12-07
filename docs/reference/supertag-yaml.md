@@ -117,6 +117,13 @@ secrets:
 The first `supertag up` joins with the key and stores the host's own credential. Later runs use
 that credential and ignore the key, so the key file can be deleted.
 
+`~/.supertag` always runs a local Control Plane and Gateway, so when this file is
+`~/.supertag/supertag.yaml`, `supertag up` first adds the `control-plane` service `supertag init`
+writes, on the first free port from 3434, prints that it added it, and leaves the host as it is.
+A file with comments or `${...}` variables is not rewritten: `supertag up` stops and names the
+entry to add by hand. A file in another state directory, or one named with `-f`, runs only the
+services it lists.
+
 ## Commands
 
 | Command | Does |
