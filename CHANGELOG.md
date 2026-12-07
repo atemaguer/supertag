@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.33] - 2026-12-07
+
 ### Added
 
 - `supertag host bind HOST --tag TAG` and `supertag host unbind HOST --tag TAG` change which Tags an enrolled Worker Host runs without enrolling it again; `--work-sessions-of TAG` binds a Tag for its Work Sessions only. Binding a shared host to a personal Tag lets that Tag run there. Operators only, and audited; `supertag get host` lists the bindings in `tag_ids`, `work_session_tag_ids`, and `all_tags`. The API is `Operator.BindHostTags` and `UnbindHostTags`, behind the `host-tag-bindings` capability.
@@ -2373,7 +2375,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.32...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.33...HEAD
+[0.3.33]: https://github.com/atemaguer/supertag/compare/v0.3.32...v0.3.33
 [0.3.32]: https://github.com/atemaguer/supertag/compare/v0.3.31...v0.3.32
 [0.3.31]: https://github.com/atemaguer/supertag/compare/v0.3.30...v0.3.31
 [0.3.30]: https://github.com/atemaguer/supertag/compare/v0.3.29...v0.3.30
