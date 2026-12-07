@@ -111,12 +111,21 @@ async fn round_trip(from: &str, to: &str) {
             > 10,
         "the populated store spans many tables"
     );
-    // The imported database runs: it reads the Tag and wakes for the Schedule.
+    // The imported database runs: it reads the Tag, its queued Task, and the Schedule's next time.
     let store = Store::open(to).await.unwrap();
     assert_eq!(store.get_tag("lead").await.unwrap().tag_id, "lead");
-    let info = store.server_info().await.unwrap();
-    assert!(info.busy, "the conversation's Task is queued");
-    assert!(info.next_wake_at_ms.is_some());
+    let metrics = store.metrics().await.unwrap();
+    assert_eq!(
+        metrics.tasks.unwrap().queued,
+        1,
+        "the conversation's Task is queued"
+    );
+    let schedules = store
+        .list_schedules(ALICE, &ListSchedulesRequest::default())
+        .await
+        .unwrap()
+        .schedules;
+    assert!(schedules[0].next_due_at_ms.is_some(), "{schedules:?}");
     store.close().await;
 }
 

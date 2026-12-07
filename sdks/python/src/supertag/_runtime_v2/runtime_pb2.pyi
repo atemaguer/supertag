@@ -2414,22 +2414,18 @@ class GetServerInfoRequest(_message.Message):
     def __init__(self) -> None: ...
 
 class ServerInfo(_message.Message):
-    __slots__ = ("release", "protocol", "schema_version", "database", "capabilities", "busy", "next_wake_at_ms")
+    __slots__ = ("release", "protocol", "schema_version", "database", "capabilities")
     RELEASE_FIELD_NUMBER: _ClassVar[int]
     PROTOCOL_FIELD_NUMBER: _ClassVar[int]
     SCHEMA_VERSION_FIELD_NUMBER: _ClassVar[int]
     DATABASE_FIELD_NUMBER: _ClassVar[int]
     CAPABILITIES_FIELD_NUMBER: _ClassVar[int]
-    BUSY_FIELD_NUMBER: _ClassVar[int]
-    NEXT_WAKE_AT_MS_FIELD_NUMBER: _ClassVar[int]
     release: str
     protocol: str
     schema_version: int
     database: str
     capabilities: _containers.RepeatedScalarFieldContainer[str]
-    busy: bool
-    next_wake_at_ms: int
-    def __init__(self, release: _Optional[str] = ..., protocol: _Optional[str] = ..., schema_version: _Optional[int] = ..., database: _Optional[str] = ..., capabilities: _Optional[_Iterable[str]] = ..., busy: _Optional[bool] = ..., next_wake_at_ms: _Optional[int] = ...) -> None: ...
+    def __init__(self, release: _Optional[str] = ..., protocol: _Optional[str] = ..., schema_version: _Optional[int] = ..., database: _Optional[str] = ..., capabilities: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class Organization(_message.Message):
     __slots__ = ("users", "tags", "teams", "truncated")
