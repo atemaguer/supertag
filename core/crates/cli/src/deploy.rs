@@ -34,8 +34,7 @@ use self::{
 };
 use crate::{deployment, network, profiles};
 
-// Reserved for later, so nothing else takes the names: `supertag deploy logs` and
-// `supertag deploy down`.
+// Reserved for later, so nothing else takes the name: `supertag deploy logs`.
 
 /// The deployment's secrets, by the names the secret store is given. Each is written whole, so
 /// each holds only variables that change together.
@@ -127,6 +126,23 @@ enum DeployCommand {
     /// The target is asked each time; this machine's files are only compared with it. Prints
     /// JSON, and fails only when the target cannot be asked.
     Status,
+    /// Stop the deployment, and with --delete-data delete what it keeps.
+    ///
+    /// Stops the services deploy rolled out and removes the Gateway deploy saved for this CLI.
+    /// The secrets, the volume the services keep their state on, and this machine's private
+    /// files for the deployment stay, so `supertag deploy` starts it again as it was. The
+    /// database is yours: it is never touched.
+    Down {
+        /// Also delete the deployment's secrets (the admin Operator Token, the Gateway's
+        /// credential, SUPERTAG_DATABASE_URL, the pushed credentials, and every one set with
+        /// `supertag deploy secret set`), its volume, and this machine's private files for it.
+        /// A later deploy starts a new deployment.
+        #[arg(long)]
+        delete_data: bool,
+        /// Print what would be stopped, deleted, and kept, and stop. Changes nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Set, list, and remove the deployment's secrets in the target's secret store.
     Secret {
         #[command(subcommand)]
@@ -194,6 +210,10 @@ pub async fn run(args: DeployArgs) -> Result<()> {
             outln!("This machine can deploy. Nothing was changed.");
             Ok(())
         }
+        Some(DeployCommand::Down {
+            delete_data,
+            dry_run,
+        }) => down(&path, delete_data, dry_run),
         Some(DeployCommand::Status) => {
             let (config, directory, target) = load(&path)?;
             deployed::run(&config, &directory, target.as_ref()).await
@@ -433,6 +453,104 @@ fn secret(path: &Path, command: SecretCommand) -> Result<()> {
     Ok(())
 }
 
+/// `supertag deploy down`: stops what deploy rolled out and removes the Gateway it saved for this
+/// CLI; with `delete_data`, also deletes the secrets, volumes, and private files deploy keeps.
+/// Each is found by the name deploy gives it, so nothing deploy did not create is touched.
+fn down(path: &Path, delete_data: bool, dry_run: bool) -> Result<()> {
+    let (_, _, target) = load(path)?;
+    let target = target.as_ref();
+    target.prepare()?;
+    let store = store(target)?;
+    let name = target.name();
+    let deployment = target.deployment()?;
+    // Only the secrets deploy and `secret set` create, by their variables' names.
+    let mut secrets: Vec<(String, String)> = store
+        .list()?
+        .into_iter()
+        .filter_map(|secret| variable_of(&secret).map(|(variable, _)| (secret, variable)))
+        .collect();
+    secrets.sort_by(|left, right| left.1.cmp(&right.1));
+    let volumes = target.volumes()?;
+    let urls: Vec<String> = deployment
+        .endpoints
+        .iter()
+        .map(|endpoint| endpoint.url.clone())
+        .collect();
+    let saved = profiles::remove_deployed(&name, &urls, false)?;
+    let private = Some(profiles::deployment_directory(&name)?).filter(|path| path.exists());
+
+    let mut text = format!(
+        "Take down the {} deployment {name}\n",
+        target.platform().name()
+    );
+    let mut line = |kind: &str, action: &str, what: &str| {
+        text.push_str(&format!("  {kind:<13} {action:<8} {what}\n"))
+    };
+    match &deployment.state {
+        Some(state) => line("services", "stop", state),
+        None => line("services", "none", "nothing is deployed"),
+    }
+    if saved {
+        line(
+            "connection",
+            "remove",
+            &format!("the Gateway \"{name}\" deploy saved for this CLI"),
+        );
+    }
+    let action = if delete_data { "delete" } else { "keep" };
+    for (_, variable) in &secrets {
+        line("secret", action, variable);
+    }
+    for volume in &volumes {
+        line("volume", action, volume);
+    }
+    if let Some(private) = &private {
+        line("private files", action, &private.display().to_string());
+    }
+    line("database", "keep", "never touched");
+    if dry_run {
+        out!("{text}");
+        outln!("Dry run: nothing was stopped or deleted.");
+        return Ok(());
+    }
+    crate::terminal::write_stderr(&text);
+
+    if deployment.state.is_some() {
+        target.stop()?;
+        errln!("Stopped {name}.");
+    }
+    if saved {
+        profiles::remove_deployed(&name, &urls, true)?;
+        errln!("Removed the saved Gateway \"{name}\".");
+    }
+    if !delete_data {
+        outln!(
+            "Stopped the deployment {name}. Its secrets, volume, and this machine's private files stay: `supertag deploy` starts it again as it was, and `supertag deploy down --delete-data` deletes them."
+        );
+        return Ok(());
+    }
+    for (secret, variable) in &secrets {
+        store.delete(secret)?;
+        errln!(
+            "Deleted the secret {secret} ({variable}) from {}.",
+            store.describe()
+        );
+    }
+    for volume in &volumes {
+        target.delete_volume(volume)?;
+        errln!("Deleted the volume {volume} and everything on it.");
+    }
+    if let Some(private) = &private {
+        std::fs::remove_dir_all(private)
+            .with_context(|| format!("delete {}", private.display()))?;
+        errln!("Deleted {}.", private.display());
+    }
+    outln!(
+        "Took down the deployment {name} and deleted its data. The database it used is untouched: delete it yourself if it served only this deployment."
+    );
+    Ok(())
+}
+
 /// One secret from standard input: a masked line in a terminal, otherwise everything up to the
 /// end of input, without its final line break.
 fn read_secret(name: &str) -> Result<String> {
@@ -461,6 +579,20 @@ fn operator_file(target: &dyn Target) -> Result<PathBuf> {
 
 fn credential_file_of(target: &dyn Target) -> Result<PathBuf> {
     Ok(private_directory(target)?.join("credentials.json"))
+}
+
+/// The private credential file of the deployment the configuration at `path` describes, which
+/// `supertag deploy secret push` uploads: for `supertag gateway credential store --config`.
+/// Refused when the deployment's services do not read credentials from their environment, as
+/// push refuses it.
+pub(crate) fn credential_file(path: &Path) -> Result<PathBuf> {
+    let (config, _, target) = load(path)?;
+    let backend = credential_vault(&config, target.as_ref());
+    ensure!(
+        backend == "env",
+        "this deployment sets credential-vault: {backend}, so its services do not read credentials pushed from this machine; store the credential in that vault instead"
+    );
+    credential_file_of(target.as_ref())
 }
 
 fn save_operator_token(target: &dyn Target, token: &str) -> Result<PathBuf> {

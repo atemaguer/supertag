@@ -654,6 +654,7 @@ Commands:
   init    Write a starting supertag-deploy.yaml for a deployment target
   check   Check that this machine can deploy, without changing anything
   status  Report what the target runs now: whether it is deployed, its endpoint and health, the running SuperTag release, the names of its secrets, and its TLS mode; with a CA file, whether that file belongs to the deployed certificate
+  down    Stop the deployment, and with --delete-data delete what it keeps
   secret  Set, list, and remove the deployment's secrets in the target's secret store
   help    Print this message or the help of the given subcommand(s)
 
@@ -726,6 +727,29 @@ The target is asked each time; this machine's files are only compared with it. P
 Usage: supertag deploy status [OPTIONS]
 
 Options:
+      --config <FILE>
+          The deployment configuration (default: supertag-deploy.yaml in the current directory)
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+## `supertag deploy down`
+
+```text
+Stop the deployment, and with --delete-data delete what it keeps.
+
+Stops the services deploy rolled out and removes the Gateway deploy saved for this CLI. The secrets, the volume the services keep their state on, and this machine's private files for the deployment stay, so `supertag deploy` starts it again as it was. The database is yours: it is never touched.
+
+Usage: supertag deploy down [OPTIONS]
+
+Options:
+      --delete-data
+          Also delete the deployment's secrets (the admin Operator Token, the Gateway's credential, SUPERTAG_DATABASE_URL, the pushed credentials, and every one set with `supertag deploy secret set`), its volume, and this machine's private files for it. A later deploy starts a new deployment
+
+      --dry-run
+          Print what would be stopped, deleted, and kept, and stop. Changes nothing
+
       --config <FILE>
           The deployment configuration (default: supertag-deploy.yaml in the current directory)
 
@@ -2524,13 +2548,14 @@ Options:
 ```text
 Store or replace a credential from a JSON object of strings on standard input, such as `{"botToken":"...","signingSecret":"..."}` for `surface/slack/<account>`
 
-Usage: supertag gateway credential store <CREDENTIAL_ID>
+Usage: supertag gateway credential store [OPTIONS] <CREDENTIAL_ID>
 
 Arguments:
   <CREDENTIAL_ID>  
 
 Options:
-  -h, --help  Print help
+      --config <FILE>  Use the private credential file of the deployment this supertag-deploy.yaml describes, which `supertag deploy secret push` uploads, instead of the configured vault
+  -h, --help           Print help
 ```
 
 ## `supertag gateway credential delete`
@@ -2538,13 +2563,14 @@ Options:
 ```text
 Delete a credential. Deleting a missing credential succeeds
 
-Usage: supertag gateway credential delete <CREDENTIAL_ID>
+Usage: supertag gateway credential delete [OPTIONS] <CREDENTIAL_ID>
 
 Arguments:
   <CREDENTIAL_ID>  
 
 Options:
-  -h, --help  Print help
+      --config <FILE>  Use the private credential file of the deployment this supertag-deploy.yaml describes, which `supertag deploy secret push` uploads, instead of the configured vault
+  -h, --help           Print help
 ```
 
 ## `supertag gateway credential export`

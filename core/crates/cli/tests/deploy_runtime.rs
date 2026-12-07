@@ -980,25 +980,42 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
         "{refused}"
     );
     let credentials_text = credentials.to_str().context("utf-8 path")?;
-    for (id, value) in [
-        (
-            "surface/slack/acme",
-            r#"{"botToken":"xoxb-private-bot-token"}"#,
-        ),
-        (
+    let store = modal.command(
+        &home,
+        &repository,
+        &["gateway", "credential", "store", "surface/slack/acme"],
+        &[("SUPERTAG_CREDENTIAL_FILE", credentials_text)],
+    );
+    let (success, _, stderr) = modal
+        .run(store, Some(r#"{"botToken":"xoxb-private-bot-token"}"#))
+        .await?;
+    assert!(success, "{stderr}");
+    // With --config, the command finds the deployment's credential file itself, from any
+    // directory.
+    let elsewhere = root.join("elsewhere");
+    std::fs::create_dir(&elsewhere)?;
+    let config_text = config.to_str().context("utf-8 path")?;
+    let store = modal.command(
+        &home,
+        &elsewhere,
+        &[
+            "gateway",
+            "credential",
+            "store",
             "workspace-credential/app",
-            r#"{"token":"private-git-token"}"#,
-        ),
-    ] {
-        let store = modal.command(
-            &home,
-            &repository,
-            &["gateway", "credential", "store", id],
-            &[("SUPERTAG_CREDENTIAL_FILE", credentials_text)],
-        );
-        let (success, _, stderr) = modal.run(store, Some(value)).await?;
-        assert!(success, "{stderr}");
-    }
+            "--config",
+            config_text,
+        ],
+        &[],
+    );
+    let (success, stored, stderr) = modal
+        .run(store, Some(r#"{"token":"private-git-token"}"#))
+        .await?;
+    assert!(success, "{stderr}");
+    let stored: Value = serde_json::from_str(&stored)?;
+    assert_eq!(stored["result"], "stored");
+    assert_eq!(stored["credential_file"], credentials_text);
+    assert!(!stored.to_string().contains("private-"));
     let empty = modal.variables("tags-credentials")?;
     let (pushed, _) = modal.succeed(push(&modal)).await?;
     let pushed: Value = serde_json::from_str(&pushed)?;
@@ -1405,6 +1422,67 @@ async fn status_asks_the_target_what_it_runs(database: String) -> Result<()> {
             .is_some_and(|passed| passed.contains("were not checked")),
         "{elsewhere}"
     );
+
+    // `deploy down --dry-run` names what it would stop, remove, and keep, and changes nothing.
+    let down = |modal: &Workspace, flags: &[&str]| {
+        let mut args = vec!["deploy", "down"];
+        args.extend(flags);
+        modal.command(&home, &repository, &args, &[])
+    };
+    let secrets = modal.snapshot()?;
+    let private = configuration(&home).join("deployments/tags");
+    let gateways = configuration(&home).join("gateways.json");
+    assert!(std::fs::read_to_string(&gateways)?.contains("\"tags\""));
+    modal.take_log()?;
+    let (plan, _) = modal.succeed(down(&modal, &["--dry-run"])).await?;
+    for line in [
+        "  services      stop     deployed\n",
+        "  connection    remove   the Gateway \"tags\" deploy saved for this CLI\n",
+        "  secret        keep     SUPERTAG_DATABASE_URL\n",
+        "  volume        keep     tags-state\n",
+        "  database      keep     never touched\n",
+        "Dry run: nothing was stopped or deleted.",
+    ] {
+        assert!(plan.contains(line), "{line}\n{plan}");
+    }
+    let (plan, _) = modal
+        .succeed(down(&modal, &["--dry-run", "--delete-data"]))
+        .await?;
+    assert!(
+        plan.contains("  secret        delete   SUPERTAG_OPERATOR_TOKEN\n")
+            && plan.contains("  volume        delete   tags-state\n")
+            && plan.contains(&format!("  private files delete   {}\n", private.display())),
+        "{plan}"
+    );
+    let log = modal.take_log()?;
+    assert!(
+        log.iter()
+            .all(|line| !line.contains("stop") && !line.contains("delete")),
+        "{log:?}"
+    );
+    assert_eq!(modal.snapshot()?, secrets);
+    assert!(std::fs::read_to_string(&gateways)?.contains("\"tags\""));
+
+    // Without --delete-data, down stops the app and removes the saved Gateway; the secrets, the
+    // volume, and the private files stay.
+    let (stopped, _) = modal.succeed(down(&modal, &[])).await?;
+    assert!(stopped.contains("Stopped the deployment tags"), "{stopped}");
+    assert_eq!(count(&modal.take_log()?, "app stop tags --yes"), 1);
+    assert!(!modal.fake.join("deployed").exists());
+    assert!(!std::fs::read_to_string(&gateways)?.contains("\"tags\""));
+    assert_eq!(modal.snapshot()?, secrets);
+    assert!(modal.fake.join("volumes/tags-state").exists() && private.exists());
+
+    // A secret another deployment or a person made under the same prefix is not deploy's, so
+    // it stays; --delete-data deletes the rest.
+    std::fs::write(modal.secret("tags-registry"), "{}")?;
+    let (removed, _) = modal.succeed(down(&modal, &["--delete-data"])).await?;
+    assert!(removed.contains("deleted its data"), "{removed}");
+    let log = modal.take_log()?;
+    assert_eq!(count(&log, "app stop"), 0, "{log:?}");
+    assert_eq!(count(&log, "volume delete tags-state --yes"), 1, "{log:?}");
+    assert_eq!(modal.secrets()?, ["tags-registry"]);
+    assert!(!modal.fake.join("volumes/tags-state").exists() && !private.exists());
 
     Ok(())
 }

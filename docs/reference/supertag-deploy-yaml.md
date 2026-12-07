@@ -26,6 +26,8 @@ Relative paths in the file resolve against the file's directory. An unknown key 
 | `supertag deploy` | Runs the check, prints the plan, creates what is missing, rolls out, waits for health, and verifies |
 | `supertag deploy status` | Asks the target and the running Control Plane what is deployed, and reports its `tls_mode` |
 | `supertag deploy secret set`, `list`, `unset`, `push` | Manage the deployment's secrets in the target's secret store |
+| `supertag deploy down` | Stops the deployment and removes the Gateway deploy saved for this CLI. With `--delete-data`, also deletes the secrets, the volume, and this machine's private files. `--dry-run` changes nothing |
+| `supertag gateway credential store ID --config FILE` | Stores a credential in this deployment's `credentials.json`, which `secret push` uploads |
 
 ## Example
 
@@ -138,4 +140,4 @@ the Modal app and its environment: `~/.config/supertag/deployments/NAME` on Linu
 | File | Holds |
 | --- | --- |
 | `operator.env` | The admin Operator Token, on the machine that ran the first deploy or set the token |
-| `credentials.json` | The credentials `supertag deploy secret push` uploads, when `SUPERTAG_CREDENTIAL_FILE` names this file |
+| `credentials.json` | The credentials `supertag deploy secret push` uploads, when `SUPERTAG_CREDENTIAL_FILE` names this file or `supertag gateway credential store --config` wrote them |

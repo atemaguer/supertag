@@ -12,6 +12,7 @@ within the pre-1.0 compatibility policy described in
 ### Added
 
 - `supertag connect URL --name NAME --keep-credential` points a Gateway saved with `supertag connect` at a new URL and keeps its saved credential, reading no secret. It checks the credential at the new URL first, takes TLS files from the flags and variables as a new connection does, and refuses a name that is not saved.
+- `supertag deploy down` stops what `supertag deploy` rolled out and removes the Gateway it saved for this CLI; `--delete-data` also deletes the deployment's secrets, its Modal volume, and this machine's private files for it, and `--dry-run` prints what it would do. `supertag gateway credential store` and `delete` accept `--config FILE` to use that deployment's private `credentials.json`, which `supertag deploy secret push` uploads, without exporting `SUPERTAG_CREDENTIAL_FILE`.
 
 ### Changed
 

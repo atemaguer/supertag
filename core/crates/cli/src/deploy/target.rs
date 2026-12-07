@@ -9,7 +9,8 @@
 //! The command in `deploy.rs` owns everything that is the same everywhere: reading the
 //! configuration, validating it with the per-platform rules of `deployment.rs`, generating
 //! secrets once, issuing the certificate, waiting for health, verifying, and printing the next
-//! steps. An implementation never generates a secret or decides what a setting means.
+//! steps, and for `supertag deploy down`, deciding what to remove. An implementation never
+//! generates a secret or decides what a setting means.
 use std::collections::BTreeMap;
 
 use anyhow::Result;
@@ -117,6 +118,14 @@ pub(crate) trait Target {
     fn roll_out(&self, rollout: &Rollout<'_>) -> Result<Endpoint>;
     /// What the target runs now, asked of the target itself.
     fn deployment(&self) -> Result<Deployment>;
+    /// Stops the deployment's services. Its secrets and volumes stay, so the next rollout
+    /// starts it again as it was.
+    fn stop(&self) -> Result<()>;
+    /// The volumes the services keep their state on that exist now, by the target's names for
+    /// them. A rollout creates them.
+    fn volumes(&self) -> Result<Vec<String>>;
+    /// Deletes one of [`Self::volumes`] and everything on it.
+    fn delete_volume(&self, name: &str) -> Result<()>;
     /// The endpoint the deployment would have at `host`, for asking a host the target did not
     /// predict whether the deployment answers there.
     fn endpoint_at(&self, host: &str) -> Endpoint;

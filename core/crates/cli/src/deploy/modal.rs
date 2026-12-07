@@ -12,6 +12,9 @@
 //! | `modal secret delete NAME --yes` | Delete one secret |
 //! | `modal deploy APP.PY` | Roll out, with the `SUPERTAG_MODAL_*` settings in its environment |
 //! | `modal app list --json` | Whether the app is deployed, for `supertag deploy status` |
+//! | `modal app stop APP --yes` | Stop the app, for `supertag deploy down` |
+//! | `modal volume list --json` | Whether the app's state volume exists |
+//! | `modal volume delete NAME --yes` | Delete it, for `supertag deploy down --delete-data` |
 //!
 //! Each takes `--env NAME` when the configuration names a Modal environment. A secret's values
 //! reach `modal` in a private temporary file, never in its arguments, and Modal never returns
@@ -115,7 +118,7 @@ impl Modal {
         if let Some(environment) = &self.environment
             && matches!(
                 subcommand,
-                ["secret", _] | ["app", _] | ["deploy"] | ["container", "list"]
+                ["secret", _] | ["app", _] | ["volume", _] | ["deploy"] | ["container", "list"]
             )
         {
             command.args(["--env", environment]);
@@ -219,6 +222,12 @@ impl Modal {
         Ok(secret)
     }
 
+    /// The volume `app.py` keeps the services' state on, which it creates on the first
+    /// rollout.
+    fn volume(&self) -> String {
+        format!("{}-state", self.app)
+    }
+
     fn workspace(&self) -> Result<&str> {
         self.workspace
             .as_deref()
@@ -302,23 +311,23 @@ fn signed_in(output: &str) -> Option<String> {
         .filter(|workspace| name(workspace))
 }
 
-/// The names in `modal secret list --json`.
-fn secret_names(output: &str) -> Result<Vec<String>> {
-    let unreadable = "Modal's secret list could not be read";
+/// The names in `modal secret list --json` or `modal volume list --json`.
+fn names(output: &str, what: &str) -> Result<Vec<String>> {
+    let unreadable = format!("Modal's {what} list could not be read");
     let (start, end) = match (output.find('['), output.rfind(']')) {
         (Some(start), Some(end)) if start < end => (start, end),
         _ => bail!(unreadable),
     };
-    let secrets: Vec<serde_json::Value> =
-        serde_json::from_str(&output[start..=end]).context(unreadable)?;
-    secrets
+    let entries: Vec<serde_json::Value> =
+        serde_json::from_str(&output[start..=end]).context(unreadable.clone())?;
+    entries
         .iter()
-        .map(|secret| {
-            secret["name"]
+        .map(|entry| {
+            entry["name"]
                 .as_str()
-                .or_else(|| secret["Name"].as_str())
+                .or_else(|| entry["Name"].as_str())
                 .map(str::to_owned)
-                .context(unreadable)
+                .context(unreadable.clone())
         })
         .collect()
 }
@@ -429,7 +438,7 @@ impl SecretStore for Modal {
             "list the workspace's secrets",
         )?;
         let prefix = self.secret("");
-        Ok(secret_names(&output)?
+        Ok(names(&output, "secret")?
             .into_iter()
             .filter_map(|name| name.strip_prefix(&prefix).map(str::to_owned))
             .collect())
@@ -611,6 +620,34 @@ impl Target for Modal {
         })
     }
 
+    fn stop(&self) -> Result<()> {
+        self.output(
+            self.modal(&["app", "stop"], &[&self.app, "--yes"]),
+            &format!("stop the app {}", self.app),
+        )?;
+        Ok(())
+    }
+
+    fn volumes(&self) -> Result<Vec<String>> {
+        let output = self.output(
+            self.modal(&["volume", "list"], &["--json"]),
+            "list the workspace's volumes",
+        )?;
+        let volume = self.volume();
+        Ok(names(&output, "volume")?
+            .into_iter()
+            .filter(|name| *name == volume)
+            .collect())
+    }
+
+    fn delete_volume(&self, name: &str) -> Result<()> {
+        self.output(
+            self.modal(&["volume", "delete"], &[name, "--yes"]),
+            &format!("delete the volume {name}"),
+        )?;
+        Ok(())
+    }
+
     fn endpoint_at(&self, host: &str) -> Endpoint {
         endpoint(host)
     }
@@ -679,19 +716,20 @@ mod tests {
     }
 
     #[test]
-    fn secret_names_and_the_endpoint_are_read_from_modals_output() -> Result<()> {
+    fn listed_names_and_the_endpoint_are_read_from_modals_output() -> Result<()> {
         assert_eq!(
-            secret_names(
+            names(
                 r#"[
   {"name": "supertag-tls", "created_at": "2026-11-22 10:00 UTC", "created_by": "a", "last_used_at": "-"},
   {"name": "other", "created_at": "x", "created_by": "a", "last_used_at": "-"}
-]"#
+]"#,
+                "secret"
             )?,
             ["supertag-tls", "other"]
         );
-        assert!(secret_names("[]")?.is_empty());
-        assert!(secret_names("Error: not signed in").is_err());
-        assert!(secret_names(r#"[{"id": "x"}]"#).is_err());
+        assert!(names("[]", "secret")?.is_empty());
+        assert!(names("Error: not signed in", "secret").is_err());
+        assert!(names(r#"[{"id": "x"}]"#, "volume").is_err());
 
         let output = "✓ Created objects.\n├── 🔨 Created mount app.py\n└── 🔨 Created web function serve => https://acme--supertag.modal.run\n✓ App deployed in 2.1s! 🎉\n\nView Deployment: https://modal.com/apps/acme/main/deployed/supertag\n";
         assert_eq!(
@@ -772,6 +810,9 @@ mod tests {
             ["acme--api.modal.run", "acme-staging--api.modal.run"]
         );
         assert_eq!(staged.name(), "tags-staging");
+        // `supertag deploy down` deletes the volume `app.py` creates, by the same name.
+        assert_eq!(staged.volume(), "tags-state");
+        assert!(APP.contains(r#"modal.Volume.from_name(f"{app_name}-state""#));
         // Without a configured workspace, the host needs the signed-in one.
         assert!(modal(config::Modal::default()).hosts().is_err());
         for refused in ["", "Upper", "-edge", "under_score", "has space"] {
@@ -798,7 +839,7 @@ mod tests {
 
     /// `--env` goes to the commands that read one, after the subcommand.
     #[test]
-    fn a_named_environment_reaches_the_secret_and_deploy_commands() {
+    fn a_named_environment_reaches_the_secret_app_volume_and_deploy_commands() {
         let arguments = |command: Command| {
             command
                 .get_args()
@@ -820,6 +861,21 @@ mod tests {
         assert_eq!(
             arguments(staged.modal(&["app", "list"], &["--json"])),
             ["app", "list", "--env", "staging", "--json"]
+        );
+        assert_eq!(
+            arguments(staged.modal(&["app", "stop"], &["tags", "--yes"])),
+            ["app", "stop", "--env", "staging", "tags", "--yes"]
+        );
+        assert_eq!(
+            arguments(staged.modal(&["volume", "delete"], &["tags-state", "--yes"])),
+            [
+                "volume",
+                "delete",
+                "--env",
+                "staging",
+                "tags-state",
+                "--yes"
+            ]
         );
         assert_eq!(
             arguments(staged.modal(&["profile", "list"], &["--json"])),

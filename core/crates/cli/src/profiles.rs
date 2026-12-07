@@ -476,6 +476,30 @@ pub fn remove(name: &str) -> Result<(PathBuf, bool)> {
     })
 }
 
+/// Whether the CLI's store saves a Gateway under `name` for one of `urls`, as `supertag deploy`
+/// saves the deployment it rolled out; with `remove`, also removes it, for
+/// `supertag deploy down`. A Gateway saved under that name for another URL stays.
+pub(crate) fn remove_deployed(name: &str, urls: &[String], remove: bool) -> Result<bool> {
+    let origins: Vec<String> = urls
+        .iter()
+        .filter_map(|url| gateway_origin(url).ok())
+        .collect();
+    let mut found = false;
+    update_store(false, |gateways| {
+        let before = gateways.len();
+        gateways.retain(|saved| {
+            saved["name"] != name
+                || !saved["url"]
+                    .as_str()
+                    .and_then(|url| gateway_origin(url).ok())
+                    .is_some_and(|origin| origins.contains(&origin))
+        });
+        found = gateways.len() != before;
+        Ok(found && remove)
+    })?;
+    Ok(found)
+}
+
 /// Changes the CLI's saved Gateways under their lock: reads them, lets `change` edit the list,
 /// and when it reports a change, writes a private staged file and renames it into place.
 /// `create` makes the store's directory when it is missing; otherwise a missing directory is an

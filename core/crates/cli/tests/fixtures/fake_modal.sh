@@ -21,6 +21,16 @@ profile)
   ;;
 app)
   # `modal app list [--env NAME] --json`: the app is listed as deployed once a rollout ran.
+  # `modal app stop [--env NAME] APP --yes` stops it and its containers.
+  if [ "${2:-}" = stop ]; then
+    [ "${4:-}" = --yes ] || { echo "Aborted: no interactive terminal detected." >&2; exit 1; }
+    [ -e "$root/deployed" ] && [ "$(cat "$root/deployed")" = "${3:-}" ] || {
+      echo "App is already stopped." >&2
+      exit 1
+    }
+    rm -f "$root/deployed" "$root"/containers/*
+    exit 0
+  fi
   [ "${2:-}" = list ] || { echo "unexpected: modal $*" >&2; exit 2; }
   if [ -e "$root/deployed" ]; then
     name=$(cat "$root/deployed")
@@ -130,6 +140,32 @@ secret)
     ;;
   esac
   ;;
+volume)
+  # `modal volume list [--env NAME] --json` and `modal volume delete [--env NAME] NAME --yes`.
+  # A rollout creates the app's state volume, as app.py does.
+  case "${2:-}" in
+  list)
+    printf '[\n'
+    first=1
+    for path in "$root"/volumes/*; do
+      [ -e "$path" ] || continue
+      [ "$first" = 1 ] || printf ',\n'
+      first=0
+      printf '  {"name": "%s", "created_at": "2026-11-22 10:00 UTC", "created_by": "test"}' "${path##*/}"
+    done
+    printf '\n]\n'
+    ;;
+  delete)
+    [ "${4:-}" = --yes ] || { echo "Aborted: no interactive terminal detected." >&2; exit 1; }
+    [ -e "$root/volumes/$3" ] || { echo "Volume '$3' not found" >&2; exit 1; }
+    rm "$root/volumes/$3"
+    ;;
+  *)
+    echo "unexpected: modal $*" >&2
+    exit 2
+    ;;
+  esac
+  ;;
 deploy)
   shift
   definition=
@@ -161,6 +197,8 @@ deploy)
     }
   done
   printf '%s' "$SUPERTAG_MODAL_APP" >"$root/deployed"
+  mkdir -p "$root/volumes"
+  : >"$root/volumes/$SUPERTAG_MODAL_APP-state"
   mkdir -p "$root/containers"
   printf '%s' "$SUPERTAG_MODAL_APP" >"$root/containers/ta-$number"
   echo "✓ Created objects."

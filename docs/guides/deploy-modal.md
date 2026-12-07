@@ -313,6 +313,9 @@ machine and upload them:
    ```
 
    On macOS the directory is `~/Library/Application Support/supertag/deployments/supertag`.
+   To store one collaboration surface secret, you can skip the export:
+   `supertag gateway credential store ID --config supertag-deploy.yaml` finds the file from the
+   deployment configuration.
 
 2. Store what the deployment needs, against the deployed Control Plane. Each command works as it
    does on a local setup:
@@ -430,16 +433,25 @@ Plane migrates its database schema when it starts. See
 ## Remove the deployment
 
 ```sh
-modal app stop supertag
-modal volume delete supertag-state
-supertag deploy secret list
+supertag deploy down --dry-run
+supertag deploy down
 ```
 
-Delete each Modal secret the list names with `modal secret delete`: `supertag-operator-token`,
-`supertag-gateway-credential`, `supertag-database-url`, `supertag-credentials`,
-and any `supertag-env-NAME`. Then delete the database if it was dedicated to this deployment,
-and this machine's private directory for it. `modal app list` and `modal volume list` confirm the
-removal.
+`down` stops the Modal app and removes the Gateway that deploy saved for this CLI. The secrets,
+the `supertag-state` Modal volume, and this machine's private directory stay, so
+`supertag deploy` starts the same deployment again. `--dry-run` prints what it would stop,
+delete, and keep, and changes nothing.
+
+To delete the deployment for good, add `--delete-data`:
+
+```sh
+supertag deploy down --delete-data
+```
+
+It also deletes the secrets deploy and `supertag deploy secret set` created, the volume, and
+this machine's private directory. A Modal secret you made yourself, such as
+`modal.registry-secret`, stays. The database is never touched: delete it yourself if it served
+only this deployment. `modal app list` and `modal volume list` confirm the removal.
 
 ## If something goes wrong
 
