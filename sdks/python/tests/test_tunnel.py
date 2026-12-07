@@ -227,7 +227,12 @@ def test_the_bridge_refuses_a_tunnel_that_changed_and_closes_cleanly():
         held = socket.create_connection(("127.0.0.1", bridge.port), timeout=10)
         bridge.close()
         with held:
-            assert held.recv(1) == b""
+            # A connection still in the listen backlog when the listener closes gets a reset on
+            # Linux rather than an orderly end of stream; both mean the bridge closed it.
+            try:
+                assert held.recv(1) == b""
+            except ConnectionResetError:
+                pass
         assert not any(t.name.startswith("supertag-tunnel") for t in threading.enumerate())
         with pytest.raises(OSError):
             socket.create_connection(("127.0.0.1", bridge.port), timeout=1)
