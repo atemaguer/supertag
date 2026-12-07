@@ -1670,22 +1670,24 @@ fn landings(
                 .extend(host.session_branches.clone());
         }
     }
-    // One follower keeps one resume token in the state directory.
+    // Each Control Plane keeps one landing state, named after its URL.
+    let urls: BTreeSet<&str> = remote.keys().map(|(url, _, _)| url.as_str()).collect();
     ensure!(
-        remote.len() + usize::from(!local.is_empty()) <= 1,
-        "this machine lands Sessions for one Control Plane: its hosts' land settings name more than one, or a remote one beside the local one"
+        urls.len() == remote.len(),
+        "hosts that land Sessions for one Control Plane name the same control-plane-ca and operator-token"
     );
     Ok((local, remote))
 }
 
 impl HostServices<'_> {
-    /// Follow the Control Plane whose Sessions the hosts land here.
+    /// Follow each Control Plane whose Sessions the hosts land here, each with its own state.
     fn followers(
         &self,
         definitions: &[crate::local_config::Host],
         environment: &Environment,
     ) -> Result<Vec<tokio::task::JoinHandle<()>>> {
         let (local, remote) = landings(definitions, environment)?;
+        crate::delivery_branches::remove_single_state(self.directory);
         let mut followers = Vec::new();
         if let (Some(endpoint), Some(credentials)) = (self.endpoint, self.credentials)
             && !local.is_empty()
@@ -1694,17 +1696,18 @@ impl HostServices<'_> {
                 endpoint.to_owned(),
                 None,
                 credentials.operator.clone(),
-                self.directory.to_owned(),
+                crate::delivery_branches::state_directory(self.directory, None),
                 local,
                 supervisor_log,
             )));
         }
         for ((url, server_ca, token), branches) in remote {
+            let directory = crate::delivery_branches::state_directory(self.directory, Some(&url));
             followers.push(tokio::spawn(crate::delivery_branches::follow(
                 url,
                 server_ca,
                 token,
-                self.directory.to_owned(),
+                directory,
                 branches,
                 supervisor_log,
             )));

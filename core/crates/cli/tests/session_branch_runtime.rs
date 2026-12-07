@@ -57,7 +57,11 @@ database_tests! {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     a_closed_session_whose_change_was_missed_lands_by_reconciling;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    a_session_closed_before_the_upgrade_lands_after_it;
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     a_session_its_change_merged_is_not_merged_again_by_reconciling;
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    one_supervisor_lands_for_the_local_and_a_remote_control_plane;
 }
 
 struct Credentials {
@@ -612,6 +616,7 @@ async fn checked_session_closed(
             "check": {"command": check, "timeout-seconds": 60},
         }),
         environment,
+        Value::Null,
     )?;
     let started = async {
         let cli = |args: &[&str]| supervisor.cli(args);
@@ -1046,6 +1051,7 @@ async fn a_closed_session_whose_change_was_missed_lands_by_reconciling(
             "check": {"command": "true", "timeout-seconds": 60},
         }),
         &drop_changes,
+        Value::Null,
     )?;
     let result = async {
         timeout(WAIT, async {
@@ -1066,6 +1072,65 @@ async fn a_closed_session_whose_change_was_missed_lands_by_reconciling(
 }
 
 /// A Session its change event merged is merged once: reconciling at the next start finds it
+/// A Session closed to land while an earlier release's supervisor ran still lands after the
+/// upgrade: the old single landing state file is removed unread, and reconciling finds the Session
+/// from its Control Plane.
+async fn a_session_closed_before_the_upgrade_lands_after_it(database: String) -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    let (supervisor, session, _, base) = checked_session_closed(
+        root,
+        &database,
+        serde_json::json!({"merge": "agents"}),
+        "true",
+        "upgraded",
+        async |_: &Path| Ok(()),
+        async |_: &Path| Ok(()),
+        false,
+        &[("SUPERTAG_TEST_DROP_LANDING_EVENTS", "1")],
+    )
+    .await?;
+    supervisor.stop().await;
+    let source = root.join("source");
+    assert_eq!(git(&source, &["rev-parse", "agents"]).await?, base);
+    // The earlier release kept one landing state file with the Session waiting in it.
+    let old = root.join("state").join("session-branches.json");
+    fs::write(
+        &old,
+        serde_json::to_vec(&serde_json::json!({
+            "resume_token": "earlier-release",
+            "pending_merges": {format!("builder {session}"): {}},
+        }))?,
+    )?;
+    let supervisor = Supervisor::start(
+        root,
+        &database,
+        &["--journey"],
+        serde_json::json!({
+            "path": "./source",
+            "land": {"merge": "agents"},
+            "check": {"command": "true", "timeout-seconds": 60},
+        }),
+    )?;
+    let result = async {
+        timeout(WAIT, async {
+            while git(&source, &["rev-parse", "agents"]).await? == base {
+                sleep(Duration::from_millis(100)).await;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        .with_context(|| format!("the Session never landed: {}", supervisor.logs()))??;
+        let text = git(&source, &["show", "agents:workspace.txt"]).await?;
+        ensure!(text.contains("upgraded"), "{text}");
+        ensure!(!old.exists(), "the old landing state file was kept");
+        Ok(())
+    }
+    .await;
+    supervisor.stop().await;
+    result
+}
+
 /// landed and leaves the target where it is.
 async fn a_session_its_change_merged_is_not_merged_again_by_reconciling(
     database: String,
@@ -1117,6 +1182,218 @@ async fn a_session_its_change_merged_is_not_merged_again_by_reconciling(
     result
 }
 
+/// One supervisor lands for its own Control Plane and for a remote one its other host names, each
+/// from its own landing state, and each resumes from its own token after a restart.
+async fn one_supervisor_lands_for_the_local_and_a_remote_control_plane(
+    database: String,
+) -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    let mut bases = Vec::new();
+    for name in ["source", "remote-source"] {
+        let source = root.join(name);
+        fs::create_dir(&source)?;
+        git(&source, &["init", "--quiet", "--initial-branch=main"]).await?;
+        fs::write(source.join("workspace.txt"), "base\n")?;
+        git(&source, &["add", "workspace.txt"]).await?;
+        git(&source, &["commit", "--quiet", "-m", "Base"]).await?;
+        git(&source, &["branch", "agents"]).await?;
+        bases.push(git(&source, &["rev-parse", "HEAD"]).await?);
+    }
+    let credentials = Credentials::new();
+    let mut plane = credentials.command(&["control-plane"]);
+    // The remote Control Plane has its own database; the local one uses `database`.
+    plane.env(
+        "SUPERTAG_DATABASE_URL",
+        database::migrated_sqlite(root, "remote.db").await?,
+    );
+    let (mut plane, public) = service(plane).await?;
+    let remote = async |args: &[&str]| json(credentials.operator(args, &public)).await;
+    let issued = remote(&[
+        "auth-key",
+        "create",
+        "remote",
+        "--role",
+        "host",
+        "--all-tags",
+    ])
+    .await?;
+    let key = field(&issued, "auth_key")?.to_owned();
+    let land = serde_json::json!({
+        "land": {"merge": "agents"},
+        "check": {"command": "true", "timeout-seconds": 60},
+    });
+    let workspace = |path: &str| {
+        let mut workspace = land.clone();
+        workspace["path"] = path.into();
+        workspace
+    };
+    let extra = serde_json::json!({
+        "services": {"remote": {
+            "type": "host",
+            "control-plane": public,
+            "auth-key": "remote-key",
+            "operator-token": "remote-token",
+            "adapter": ADAPTER,
+            "adapter-args": ["--journey"],
+            "workspaces": {"remote-project": workspace("./remote-source")},
+        }},
+        "secrets": {
+            "remote-key": {"environment": "REMOTE_KEY"},
+            "remote-token": {"environment": "REMOTE_TOKEN"},
+        },
+    });
+    let environment = [
+        ("REMOTE_KEY", key.as_str()),
+        ("REMOTE_TOKEN", credentials.operator.as_str()),
+    ];
+    let start = || {
+        Supervisor::start_with(
+            root,
+            &database,
+            &["--journey"],
+            workspace("./source"),
+            &environment,
+            extra.clone(),
+        )
+    };
+    remote(&[
+        "tag",
+        "put",
+        "builder",
+        "--instructions",
+        "Improve the repository",
+        "--allow",
+        "file:write",
+        "--workspace",
+        "remote-project",
+        "--workspace-base",
+        &bases[1],
+    ])
+    .await?;
+    let mut running = Some(start()?);
+    let result = async {
+        json(running.as_ref().context("supervisor")?.cli(&[
+            "tag",
+            "put",
+            "builder",
+            "--instructions",
+            "Improve the repository",
+            "--allow",
+            "file:write",
+            "--workspace",
+            "project",
+            "--workspace-base",
+            &bases[0],
+        ]))
+        .await?;
+        for (round, edit) in ["first", "second"].into_iter().enumerate() {
+            if round == 1 {
+                // Each Control Plane's landing state is its own, and survives a restart.
+                if let Some(stopped) = running.take() {
+                    stopped.stop().await;
+                }
+                let landings = root.join("state").join("landings");
+                let mut tokens = Vec::new();
+                for entry in fs::read_dir(&landings)? {
+                    let state: Value = serde_json::from_slice(&fs::read(
+                        entry?.path().join("session-branches.json"),
+                    )?)?;
+                    tokens.push(field(&state, "resume_token")?.to_owned());
+                }
+                ensure!(
+                    tokens.len() == 2 && tokens.iter().all(|token| !token.is_empty()),
+                    "{tokens:?}"
+                );
+                ensure!(landings.join("local").is_dir());
+                running = Some(start()?);
+            }
+            let supervisor = running.as_ref().context("supervisor")?;
+            for (source, local) in [("source", true), ("remote-source", false)] {
+                let source = root.join(source);
+                let before = git(&source, &["rev-parse", "agents"]).await?;
+                let cli = |args: &[&str]| {
+                    if local {
+                        supervisor.cli(args)
+                    } else {
+                        credentials.operator(args, &public)
+                    }
+                };
+                json(cli(&[
+                    "task",
+                    "submit",
+                    "--tag",
+                    "builder",
+                    "--session",
+                    edit,
+                    &format!("start: Glossary | edit: {edit}"),
+                ]))
+                .await?;
+                let session = timeout(WAIT, async {
+                    loop {
+                        let listed = json(cli(&[
+                            "get",
+                            "sessions",
+                            "--parent-tag",
+                            "builder",
+                            "--parent-session",
+                            edit,
+                        ]))
+                        .await?;
+                        if let Some(work) = listed["work_sessions"].get(0)
+                            && work["latest_task_state"] == "TASK_STATE_SUCCEEDED"
+                        {
+                            return Ok::<_, anyhow::Error>(
+                                field(work, "work_session_id")?.to_owned(),
+                            );
+                        }
+                        sleep(Duration::from_millis(50)).await;
+                    }
+                })
+                .await
+                .with_context(|| {
+                    format!("the Work Session did not finish: {}", supervisor.logs())
+                })??;
+                let branch = supertag_protocol::session_branch("builder", &session);
+                timeout(WAIT, async {
+                    while branch_head(&source, &branch).await?.is_none() {
+                        sleep(Duration::from_millis(50)).await;
+                    }
+                    Ok::<_, anyhow::Error>(())
+                })
+                .await
+                .with_context(|| {
+                    format!("the delivery reached no branch: {}", supervisor.logs())
+                })??;
+                success(cli(&["session", "close", &session])).await?;
+                timeout(WAIT, async {
+                    while git(&source, &["rev-parse", "agents"]).await? == before {
+                        sleep(Duration::from_millis(100)).await;
+                    }
+                    Ok::<_, anyhow::Error>(())
+                })
+                .await
+                .with_context(|| {
+                    format!(
+                        "{edit} never landed in {}: {}",
+                        source.display(),
+                        supervisor.logs()
+                    )
+                })??;
+                let text = git(&source, &["show", "agents:workspace.txt"]).await?;
+                ensure!(text.contains(edit), "{text}");
+            }
+        }
+        Ok(())
+    }
+    .await;
+    if let Some(supervisor) = running {
+        supervisor.stop().await;
+    }
+    plane.kill().await?;
+    result
+}
+
 /// `supertag up --foreground` in `root/state`, with one Worker Host that runs the fixture adapter
 /// and maps `root/source` as the Workspace `project`.
 struct Supervisor {
@@ -1127,16 +1404,18 @@ struct Supervisor {
 
 impl Supervisor {
     fn start(root: &Path, database: &str, adapter_args: &[&str], workspace: Value) -> Result<Self> {
-        Self::start_with(root, database, adapter_args, workspace, &[])
+        Self::start_with(root, database, adapter_args, workspace, &[], Value::Null)
     }
 
-    /// [`Self::start`], with `environment` set for the supervisor.
+    /// [`Self::start`], with `environment` set for the supervisor, and `extra`'s `services` and
+    /// `secrets` added to its file.
     fn start_with(
         root: &Path,
         database: &str,
         adapter_args: &[&str],
         workspace: Value,
         environment: &[(&str, &str)],
+        extra: Value,
     ) -> Result<Self> {
         let state = root.join("state");
         let file = root.join("supertag.yaml");
@@ -1152,20 +1431,23 @@ impl Supervisor {
                 serde_json::json!({}),
             )
         };
-        fs::write(
-            &file,
-            serde_json::to_vec(
-                &serde_json::json!({"version": 1, "secrets": secrets, "services": {
-                    "control-plane": control_plane,
-                    "laptop": {
-                        "type": "host",
-                        "adapter": ADAPTER,
-                        "adapter-args": adapter_args,
-                        "workspaces": {"project": workspace},
-                    },
-                }}),
-            )?,
-        )?;
+        let mut config = serde_json::json!({"version": 1, "secrets": secrets, "services": {
+            "control-plane": control_plane,
+            "laptop": {
+                "type": "host",
+                "adapter": ADAPTER,
+                "adapter-args": adapter_args,
+                "workspaces": {"project": workspace},
+            },
+        }});
+        for section in ["services", "secrets"] {
+            if let Some(entries) = extra[section].as_object() {
+                for (name, value) in entries {
+                    config[section][name] = value.clone();
+                }
+            }
+        }
+        fs::write(&file, serde_json::to_vec(&config)?)?;
         let log = root.join("supervisor.log");
         let mut child = reaped(std::process::Command::new(BINARY))
             .args(["up", "--foreground", "--state-directory"])

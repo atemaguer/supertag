@@ -84,6 +84,10 @@ Control Plane on Modal or Cloudflare. `workspaces` maps each Workspace name to a
 `environment: local-vm` to run Cursor and OpenCode Tasks in containers. See
 [Run Worker Hosts](workers.md) for every option.
 
+The same file can also hold a local Control Plane and its own hosts, such as the ones
+`supertag init` writes. `supertag up` then lands each Control Plane's Sessions into its hosts'
+Workspaces and resumes each one where it stopped after a restart.
+
 ## 4. Start it as a service
 
 ```sh
