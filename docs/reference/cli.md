@@ -36,7 +36,7 @@ Commands:
   context-set       Define reusable Context Sets and apply them at surface locations
   surface-account   Record verified connector accounts for surface policy
   surface-location  Bind a connector account's locations to a Tag and its policy
-  host              Enroll, drain, resume, and revoke Worker Hosts, and rotate their credentials
+  host              Enroll, drain, resume, bind, and revoke Worker Hosts, and rotate their credentials
   placement         Choose which labelled Worker Hosts run a Tag, and explain waiting Tasks
   question          Answer questions Objective Tasks ask the operator
   approval          Approve or deny actions waiting on an operator, or on you for your own personal Tag
@@ -1582,13 +1582,15 @@ Options:
 ## `supertag host`
 
 ```text
-Enroll, drain, resume, and revoke Worker Hosts, and rotate their credentials
+Enroll, drain, resume, bind, and revoke Worker Hosts, and rotate their credentials
 
 Usage: supertag host [OPTIONS] <COMMAND>
 
 Commands:
   drain              Stop assigning new Tasks while the Worker Host finishes current work
   resume             Assign new Tasks to the Worker Host again
+  bind               Bind an enrolled Worker Host to more Tags without enrolling it again. A personal Tag runs only on hosts bound to it, even a host for every Tag
+  unbind             Remove Tags from a Worker Host's bindings. It claims no new Task of them; Task Attempts it already holds run to the end
   enroll             Enroll this installation with a host Auth Key. Its own --control-plane and --state-directory name the Control Plane to enroll with and the new Worker Host's state
   revoke             Revoke a Worker Host and its execution authority
   rotate-credential  Replace a Worker Host's credential: this machine's own stopped host with --host-state-directory, or any host as an operator with HOST and --out. The previous one stops working at once
@@ -1635,6 +1637,54 @@ Arguments:
 Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag host bind`
+
+```text
+Bind an enrolled Worker Host to more Tags without enrolling it again. A personal Tag runs only on hosts bound to it, even a host for every Tag
+
+Usage: supertag host bind [OPTIONS] <--tag <TAG>|--work-sessions-of <TAG>> <HOST_ID>
+
+Arguments:
+  <HOST_ID>  
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --tag <TAG>
+          A Tag the host runs. Repeat for more Tags
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --work-sessions-of <TAG>
+          A Tag whose Work Sessions the host runs, and nothing else of that Tag: not its conversations, inbox, or Objectives. Repeat for more Tags
+      --operation-id <OPERATION_ID>
+          Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
+  -h, --help
+          Print help
+```
+
+## `supertag host unbind`
+
+```text
+Remove Tags from a Worker Host's bindings. It claims no new Task of them; Task Attempts it already holds run to the end
+
+Usage: supertag host unbind [OPTIONS] --tag <TAG> <HOST_ID>
+
+Arguments:
+  <HOST_ID>  
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --tag <TAG>
+          A Tag to unbind. Repeat for more Tags
+      --operation-id <OPERATION_ID>
+          Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
   -h, --help

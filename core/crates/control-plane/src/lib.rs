@@ -438,6 +438,30 @@ impl operator_server::Operator for ControlPlane {
         ))
     }
 
+    async fn bind_host_tags(
+        &self,
+        request: Request<BindHostTagsRequest>,
+    ) -> Result<Response<WorkerHostStatus>, Status> {
+        let principal = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .bind_host_tags(&principal, &request.into_inner())
+                .await?,
+        ))
+    }
+
+    async fn unbind_host_tags(
+        &self,
+        request: Request<UnbindHostTagsRequest>,
+    ) -> Result<Response<WorkerHostStatus>, Status> {
+        let principal = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .unbind_host_tags(&principal, &request.into_inner())
+                .await?,
+        ))
+    }
+
     async fn create_auth_key(
         &self,
         request: Request<CreateAuthKeyRequest>,

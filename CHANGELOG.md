@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- `supertag host bind HOST --tag TAG` and `supertag host unbind HOST --tag TAG` change which Tags an enrolled Worker Host runs without enrolling it again; `--work-sessions-of TAG` binds a Tag for its Work Sessions only. Binding a shared host to a personal Tag lets that Tag run there. Operators only, and audited; `supertag get host` lists the bindings in `tag_ids`, `work_session_tag_ids`, and `all_tags`. The API is `Operator.BindHostTags` and `UnbindHostTags`, behind the `host-tag-bindings` capability.
+
 ### Changed
 
 - Host catalog MCP servers start when the Worklet starts and keep running, shared by every Tag on the Worker Host, so a Task Attempt no longer launches each server and lists its tools before its harness starts. A server that exits or stops answering is started again, waiting from 1 to 60 seconds between tries; a stdio server is started again when its credential file changes. Which tools a Task sees and every per-call check are unchanged. Workspace `.mcp.json` servers still run per Task Attempt.

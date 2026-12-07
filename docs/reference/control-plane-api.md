@@ -169,6 +169,7 @@ rather than guessing from a deployment's address or release. `supertag get serve
 
 | Capability | The Control Plane serves |
 | --- | --- |
+| `host-tag-bindings` | `Operator.BindHostTags` and `UnbindHostTags`, and each Worker Host's bindings in `GetHost` and `ListHosts` |
 | `organization-directory` | `Operator.GetOrganization` |
 | `report-turn-close` | A report turn closing the Work Session it reports |
 | `tag-sponsors` | A Sponsor on shared Tags |

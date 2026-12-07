@@ -677,6 +677,26 @@ impl Operator for Api {
         .await
     }
 
+    async fn bind_host_tags(
+        &self,
+        request: Request<BindHostTagsRequest>,
+    ) -> Result<Response<WorkerHostStatus>, Status> {
+        self.forward(request, |channel, request| async {
+            operator_client(channel).bind_host_tags(request).await
+        })
+        .await
+    }
+
+    async fn unbind_host_tags(
+        &self,
+        request: Request<UnbindHostTagsRequest>,
+    ) -> Result<Response<WorkerHostStatus>, Status> {
+        self.forward(request, |channel, request| async {
+            operator_client(channel).unbind_host_tags(request).await
+        })
+        .await
+    }
+
     async fn create_auth_key(
         &self,
         request: Request<CreateAuthKeyRequest>,

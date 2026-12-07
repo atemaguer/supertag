@@ -165,7 +165,8 @@ phases, and `supertag get KIND ID` prints it as JSON.
 The relationship between Tags and Roles follows that same boundary: `Tag.spec.roles` is desired
 configuration; `supertag get role-assignment` lists the resulting assignments. A Tag's Worker Host
 bindings are not a manifest field: a host that joins with an Auth Key is bound to each of the key's
-Tags, and a host in the same `supertag.yaml` as its Control Plane may run every Tag. A Tag with no
+Tags, and a host in the same `supertag.yaml` as its Control Plane may run every Tag. An operator
+changes an enrolled host's bindings with `supertag host bind` and `supertag host unbind`. A Tag with no
 bound host waits for one. Storage records used to
 preserve policy across admission and recovery are internal implementation details rather than
 additional resources.
@@ -365,8 +366,8 @@ a User's name must not be taken by a Tag already.
 
 The owner picks the harness once, before the Tag first runs; after that the Tag keeps it, like
 every Tag. A personal Tag runs on the owner's own Worker Hosts, the ones enrolled with their invite
-key, or on a shared Worker Host an operator binds to it by name with `supertag auth-key create
-NAME --role host --tag alice`. A host enrolled with `--all-tags` runs shared Tags only, and a
+key, or on a shared Worker Host an operator binds to it by name: `supertag host bind HOST --tag alice`
+for an enrolled host, or `supertag auth-key create NAME --role host --tag alice` for a new one. A host enrolled with `--all-tags` runs shared Tags only, and a
 User's own host runs only their Tags.
 
 ### Sponsors

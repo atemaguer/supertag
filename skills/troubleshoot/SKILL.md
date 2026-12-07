@@ -102,7 +102,7 @@ lack the Tag's `runsOn` labels or do not map its Workspace, none serves the harn
 harness cannot run the Task's actions or load its Skills, the hosts are busy or draining, or an
 uncertain Task Attempt keeps a host's only slot (it names the `supertag task resolve-attempt`
 command that frees it). Fix
-the binding (an Auth Key's `--tag`), the labels (`supertag placement runs-on`), or the host's
+the binding (`supertag host bind HOST --tag TAG`), the labels (`supertag placement runs-on`), or the host's
 harnesses, models, and `workspaces`.
 
 A host that stops with a sign-in error needs `supertag sign-in HARNESS` as the host's user.

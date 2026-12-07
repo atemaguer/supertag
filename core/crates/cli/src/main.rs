@@ -317,7 +317,7 @@ enum Command {
         #[command(subcommand)]
         command: surface_policy::LocationCommand,
     },
-    /// Enroll, drain, resume, and revoke Worker Hosts, and rotate their credentials.
+    /// Enroll, drain, resume, bind, and revoke Worker Hosts, and rotate their credentials.
     Host {
         #[command(flatten)]
         connection: Connection,

@@ -14,6 +14,12 @@ service Operator {
   rpc ListHosts(ListHostsRequest) returns (ListHostsResponse);
   rpc GetHost(GetHostRequest) returns (WorkerHostStatus);
   rpc SetHostDraining(SetHostDrainingRequest) returns (WorkerHostStatus);
+  // Binds an enrolled Worker Host to more Tags without enrolling it again, and returns its
+  // bindings. A personal Tag runs only on hosts bound to it, even a host for every Tag.
+  rpc BindHostTags(BindHostTagsRequest) returns (WorkerHostStatus);
+  // Removes Tags from a Worker Host's bindings. It claims no new Task of them; Task Attempts it
+  // already holds run to the end.
+  rpc UnbindHostTags(UnbindHostTagsRequest) returns (WorkerHostStatus);
   rpc PutTag(PutTagRequest) returns (Tag);
   rpc ListTags(ListTagsRequest) returns (ListTagsResponse);
   rpc SubmitTask(SubmitTaskRequest) returns (Task);
@@ -1138,6 +1144,12 @@ message WorkerHostStatus {
   // What this host's Task Attempts delivered, for crediting the people whose machines did the
   // work. Set by GetHost only; ListHosts leaves it empty.
   HostContribution contribution = 5500;
+  // Whether the host runs every shared Tag. Personal Tags still run only where they are bound.
+  bool all_tags = 7700;
+  // The Tags the host is bound to run in full, in ID order.
+  repeated string tag_ids = 7701;
+  // The Tags whose Work Sessions alone the host is bound to run, in ID order.
+  repeated string work_session_tag_ids = 7702;
 }
 
 message HostContribution {
@@ -1180,6 +1192,27 @@ message GetHostRequest { string host_id = 1; }
 message SetHostDrainingRequest {
   string host_id = 1;
   bool draining = 2;
+}
+
+// Operators only. Names 1 to 256 Tags in all, each in one list. A Tag already bound takes the
+// list it is named in now. Refused for an unknown or revoked host, a Tag that does not exist or
+// is retired, and, on a User's own Worker Host, a Tag that User does not own.
+message BindHostTagsRequest {
+  string operation_id = 1;
+  string host_id = 2;
+  // Tags the host runs in full.
+  repeated string tag_ids = 3;
+  // Tags whose Work Sessions the host runs, and nothing else of them: never their
+  // conversations, inbox, Objective Sessions, reports, or Schedule fires.
+  repeated string work_session_tag_ids = 4;
+}
+
+// Operators only. Names 1 to 256 Tags; a Tag the host is not bound to is left as it is. Refused
+// for an unknown or revoked host.
+message UnbindHostTagsRequest {
+  string operation_id = 1;
+  string host_id = 2;
+  repeated string tag_ids = 3;
 }
 
 // Operator commands and durable history for input directed into a running Task.

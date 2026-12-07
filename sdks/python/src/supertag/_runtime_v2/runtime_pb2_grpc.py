@@ -57,6 +57,16 @@ class OperatorStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetHostDrainingRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkerHostStatus.FromString,
                 _registered_method=True)
+        self.BindHostTags = channel.unary_unary(
+                '/supertag.runtime.v2.Operator/BindHostTags',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.BindHostTagsRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkerHostStatus.FromString,
+                _registered_method=True)
+        self.UnbindHostTags = channel.unary_unary(
+                '/supertag.runtime.v2.Operator/UnbindHostTags',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.UnbindHostTagsRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkerHostStatus.FromString,
+                _registered_method=True)
         self.PutTag = channel.unary_unary(
                 '/supertag.runtime.v2.Operator/PutTag',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.PutTagRequest.SerializeToString,
@@ -170,6 +180,22 @@ class OperatorServicer:
 
     def SetHostDraining(self, request, context):
         """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def BindHostTags(self, request, context):
+        """Binds an enrolled Worker Host to more Tags without enrolling it again, and returns its
+        bindings. A personal Tag runs only on hosts bound to it, even a host for every Tag.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def UnbindHostTags(self, request, context):
+        """Removes Tags from a Worker Host's bindings. It claims no new Task of them; Task Attempts it
+        already holds run to the end.
+        """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
@@ -307,6 +333,16 @@ def add_OperatorServicer_to_server(servicer, server):
             'SetHostDraining': grpc.unary_unary_rpc_method_handler(
                     servicer.SetHostDraining,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetHostDrainingRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkerHostStatus.SerializeToString,
+            ),
+            'BindHostTags': grpc.unary_unary_rpc_method_handler(
+                    servicer.BindHostTags,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.BindHostTagsRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkerHostStatus.SerializeToString,
+            ),
+            'UnbindHostTags': grpc.unary_unary_rpc_method_handler(
+                    servicer.UnbindHostTags,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.UnbindHostTagsRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkerHostStatus.SerializeToString,
             ),
             'PutTag': grpc.unary_unary_rpc_method_handler(
@@ -505,6 +541,60 @@ class Operator:
             target,
             '/supertag.runtime.v2.Operator/SetHostDraining',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetHostDrainingRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkerHostStatus.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def BindHostTags(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Operator/BindHostTags',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.BindHostTagsRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkerHostStatus.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def UnbindHostTags(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Operator/UnbindHostTags',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.UnbindHostTagsRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkerHostStatus.FromString,
             options,
             channel_credentials,

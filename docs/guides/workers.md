@@ -151,7 +151,22 @@ no inbound port. `--once` exits after one Task Attempt, for a disposable runner.
 
 ## Keep a Tag's Tasks on the right hosts
 
-A host carries **labels**, such as `gpu` or `linux`, from the Auth Key it joined with, from
+A host runs the Tags it is bound to. It joins bound to its Auth Key's Tags; change them later
+without enrolling it again:
+
+```sh
+supertag host bind build-1 --tag lead --tag alice --gateway team
+supertag host bind build-1 --work-sessions-of release-bot --gateway team
+supertag host unbind build-1 --tag lead --gateway team
+```
+
+`--work-sessions-of` binds a Tag for its Work Sessions only, as on an Auth Key. Naming a bound Tag
+again moves it to the list you name it in. An unbound host claims no new Task of the Tag, and
+finishes the Task Attempts it holds. `supertag get host build-1` lists the bindings in `tag_ids`
+and `work_session_tag_ids`, and `all_tags` says whether the host runs every shared Tag. A
+personal Tag, such as `alice` above, runs only on hosts bound to it, even a host for every Tag.
+
+A host also carries **labels**, such as `gpu` or `linux`, from the Auth Key it joined with, from
 `--label` on `supertag worklet`, or from its host service's `labels` in supertag.yaml:
 
 ```yaml

@@ -1,5 +1,7 @@
 use sqlx::{Any, Row, Transaction, any::AnyRow};
-use supertag_protocol::v2::{HostRecord, TaskState};
+use supertag_protocol::v2::{
+    BindHostTagsRequest, HostRecord, TaskState, UnbindHostTagsRequest, WorkerHostStatus,
+};
 
 use super::{
     Result, Store, StoreError,
@@ -71,6 +73,156 @@ impl Store {
         .await?;
         Ok(owned.is_some())
     }
+}
+
+/// Most Tags one bind or unbind names.
+const MAX_BINDING_TAGS: usize = 256;
+
+impl Store {
+    /// Binds an enrolled Worker Host to more Tags, in full or for their Work Sessions only,
+    /// without enrolling it again. A Tag already bound takes the list it is named in now.
+    pub async fn bind_host_tags(
+        &self,
+        principal: &str,
+        input: &BindHostTagsRequest,
+    ) -> Result<WorkerHostStatus> {
+        crate::policy::operator(principal)?;
+        name("operation ID", &input.operation_id)?;
+        host_id(&input.host_id)?;
+        let tags = binding_tags(&input.tag_ids)?;
+        let work_tags = binding_tags(&input.work_session_tag_ids)?;
+        if tags.len() + work_tags.len() > MAX_BINDING_TAGS
+            || (tags.is_empty() && work_tags.is_empty())
+        {
+            return Err(StoreError::InvalidArgument(
+                "supply 1–256 Tag IDs to run in full or for their Work Sessions".into(),
+            ));
+        }
+        if let Some(both) = work_tags.iter().find(|tag| tags.contains(tag)) {
+            return Err(StoreError::InvalidArgument(format!(
+                "Tag {both} is run in full or for its Work Sessions, not both"
+            )));
+        }
+        let digest = crate::policy::digest("bind-host-tags", input);
+        let (mut transaction, _) = self.write().await?;
+        if let Some(prior) =
+            crate::policy::replay(&mut transaction, principal, &input.operation_id, &digest).await?
+        {
+            return Ok(prior);
+        }
+        let owner = bindable_host_in(&mut transaction, &input.host_id).await?;
+        for tag in tags.iter().chain(&work_tags) {
+            crate::tags::require_active(&mut transaction, tag).await?;
+            // A User's Worker Host runs only that User's Tags.
+            if let Some(owner) = &owner
+                && super::users::owner_in(&mut transaction, tag)
+                    .await?
+                    .as_ref()
+                    != Some(owner)
+            {
+                return Err(StoreError::FailedPrecondition(format!(
+                    "Worker Host {} belongs to User {owner} and runs only their Tags, not {tag}",
+                    input.host_id
+                )));
+            }
+        }
+        for (tag, work_only) in tags
+            .iter()
+            .map(|tag| (tag, 0))
+            .chain(work_tags.iter().map(|tag| (tag, 1)))
+        {
+            sqlx::query("INSERT INTO supertag_v2_host_tags (host_id,tag_id,work_sessions_only) VALUES ($1,$2,$3) ON CONFLICT (host_id,tag_id) DO UPDATE SET work_sessions_only=excluded.work_sessions_only")
+                .bind(&input.host_id).bind(tag).bind(work_only as i64)
+                .execute(&mut *transaction).await?;
+        }
+        let view =
+            super::readiness::status_in(&mut transaction, &input.host_id, self.execution_now_ms())
+                .await?;
+        crate::policy::receipt(
+            &mut transaction,
+            principal,
+            &input.operation_id,
+            &digest,
+            &view,
+        )
+        .await?;
+        transaction.commit().await?;
+        Ok(view)
+    }
+
+    /// Removes Tags from a Worker Host's bindings. It claims no new Task of them; Task Attempts
+    /// it already holds run to the end. A Tag it is not bound to is left as it is.
+    pub async fn unbind_host_tags(
+        &self,
+        principal: &str,
+        input: &UnbindHostTagsRequest,
+    ) -> Result<WorkerHostStatus> {
+        crate::policy::operator(principal)?;
+        name("operation ID", &input.operation_id)?;
+        host_id(&input.host_id)?;
+        let tags = binding_tags(&input.tag_ids)?;
+        if tags.is_empty() || tags.len() > MAX_BINDING_TAGS {
+            return Err(StoreError::InvalidArgument(
+                "supply 1–256 Tag IDs to unbind".into(),
+            ));
+        }
+        let digest = crate::policy::digest("unbind-host-tags", input);
+        let (mut transaction, _) = self.write().await?;
+        if let Some(prior) =
+            crate::policy::replay(&mut transaction, principal, &input.operation_id, &digest).await?
+        {
+            return Ok(prior);
+        }
+        bindable_host_in(&mut transaction, &input.host_id).await?;
+        for tag in &tags {
+            sqlx::query("DELETE FROM supertag_v2_host_tags WHERE host_id=$1 AND tag_id=$2")
+                .bind(&input.host_id)
+                .bind(tag)
+                .execute(&mut *transaction)
+                .await?;
+        }
+        let view =
+            super::readiness::status_in(&mut transaction, &input.host_id, self.execution_now_ms())
+                .await?;
+        crate::policy::receipt(
+            &mut transaction,
+            principal,
+            &input.operation_id,
+            &digest,
+            &view,
+        )
+        .await?;
+        transaction.commit().await?;
+        Ok(view)
+    }
+}
+
+/// Sorted, distinct, valid Tag IDs.
+fn binding_tags(tags: &[String]) -> Result<Vec<String>> {
+    let mut tags = tags.to_vec();
+    for tag in &tags {
+        name("Tag ID", tag)?;
+    }
+    tags.sort_unstable();
+    tags.dedup();
+    Ok(tags)
+}
+
+/// The User who owns a Worker Host whose bindings may change; refused for an unknown or revoked
+/// host.
+async fn bindable_host_in(
+    transaction: &mut Transaction<'_, Any>,
+    id: &str,
+) -> Result<Option<String>> {
+    let row = host_in(transaction, id)
+        .await?
+        .ok_or_else(|| StoreError::NotFound(format!("Worker Host {id} was not found")))?;
+    if row.try_get::<Option<i64>, _>("revoked_at_ms")?.is_some() {
+        return Err(StoreError::FailedPrecondition(format!(
+            "Worker Host {id} is revoked"
+        )));
+    }
+    Ok(row.try_get("owner_user")?)
 }
 
 impl Store {

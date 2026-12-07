@@ -1547,7 +1547,7 @@ class HostHarnessCapacities(_message.Message):
     def __init__(self, harnesses: _Optional[_Iterable[_Union[HostHarnessCapacity, _Mapping]]] = ...) -> None: ...
 
 class WorkerHostStatus(_message.Message):
-    __slots__ = ("host_id", "generation", "phase", "draining", "capacity", "available_slots", "active_attempts", "reason", "harness_kind", "workspace_ids", "enrolled_at_ms", "last_seen_at_ms", "presence_expires_at_ms", "revoked_at_ms", "execution_profile", "disk_space", "labels", "granted_labels", "ephemeral", "removed_at_ms", "harnesses", "credential_revision", "uncertain_attempts", "total_uncertain_attempts", "contribution")
+    __slots__ = ("host_id", "generation", "phase", "draining", "capacity", "available_slots", "active_attempts", "reason", "harness_kind", "workspace_ids", "enrolled_at_ms", "last_seen_at_ms", "presence_expires_at_ms", "revoked_at_ms", "execution_profile", "disk_space", "labels", "granted_labels", "ephemeral", "removed_at_ms", "harnesses", "credential_revision", "uncertain_attempts", "total_uncertain_attempts", "contribution", "all_tags", "tag_ids", "work_session_tag_ids")
     HOST_ID_FIELD_NUMBER: _ClassVar[int]
     GENERATION_FIELD_NUMBER: _ClassVar[int]
     PHASE_FIELD_NUMBER: _ClassVar[int]
@@ -1573,6 +1573,9 @@ class WorkerHostStatus(_message.Message):
     UNCERTAIN_ATTEMPTS_FIELD_NUMBER: _ClassVar[int]
     TOTAL_UNCERTAIN_ATTEMPTS_FIELD_NUMBER: _ClassVar[int]
     CONTRIBUTION_FIELD_NUMBER: _ClassVar[int]
+    ALL_TAGS_FIELD_NUMBER: _ClassVar[int]
+    TAG_IDS_FIELD_NUMBER: _ClassVar[int]
+    WORK_SESSION_TAG_IDS_FIELD_NUMBER: _ClassVar[int]
     host_id: str
     generation: int
     phase: HostPhase
@@ -1598,7 +1601,10 @@ class WorkerHostStatus(_message.Message):
     uncertain_attempts: _containers.RepeatedCompositeFieldContainer[HostUncertainAttempt]
     total_uncertain_attempts: int
     contribution: HostContribution
-    def __init__(self, host_id: _Optional[str] = ..., generation: _Optional[int] = ..., phase: _Optional[_Union[HostPhase, str]] = ..., draining: _Optional[bool] = ..., capacity: _Optional[int] = ..., available_slots: _Optional[int] = ..., active_attempts: _Optional[int] = ..., reason: _Optional[_Union[HostReadinessReason, str]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., workspace_ids: _Optional[_Iterable[str]] = ..., enrolled_at_ms: _Optional[int] = ..., last_seen_at_ms: _Optional[int] = ..., presence_expires_at_ms: _Optional[int] = ..., revoked_at_ms: _Optional[int] = ..., execution_profile: _Optional[_Union[HarnessExecutionProfile, _Mapping]] = ..., disk_space: _Optional[_Union[HostDiskSpace, _Mapping]] = ..., labels: _Optional[_Iterable[str]] = ..., granted_labels: _Optional[_Iterable[str]] = ..., ephemeral: _Optional[bool] = ..., removed_at_ms: _Optional[int] = ..., harnesses: _Optional[_Iterable[_Union[HostHarnessCapacity, _Mapping]]] = ..., credential_revision: _Optional[int] = ..., uncertain_attempts: _Optional[_Iterable[_Union[HostUncertainAttempt, _Mapping]]] = ..., total_uncertain_attempts: _Optional[int] = ..., contribution: _Optional[_Union[HostContribution, _Mapping]] = ...) -> None: ...
+    all_tags: bool
+    tag_ids: _containers.RepeatedScalarFieldContainer[str]
+    work_session_tag_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, host_id: _Optional[str] = ..., generation: _Optional[int] = ..., phase: _Optional[_Union[HostPhase, str]] = ..., draining: _Optional[bool] = ..., capacity: _Optional[int] = ..., available_slots: _Optional[int] = ..., active_attempts: _Optional[int] = ..., reason: _Optional[_Union[HostReadinessReason, str]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., workspace_ids: _Optional[_Iterable[str]] = ..., enrolled_at_ms: _Optional[int] = ..., last_seen_at_ms: _Optional[int] = ..., presence_expires_at_ms: _Optional[int] = ..., revoked_at_ms: _Optional[int] = ..., execution_profile: _Optional[_Union[HarnessExecutionProfile, _Mapping]] = ..., disk_space: _Optional[_Union[HostDiskSpace, _Mapping]] = ..., labels: _Optional[_Iterable[str]] = ..., granted_labels: _Optional[_Iterable[str]] = ..., ephemeral: _Optional[bool] = ..., removed_at_ms: _Optional[int] = ..., harnesses: _Optional[_Iterable[_Union[HostHarnessCapacity, _Mapping]]] = ..., credential_revision: _Optional[int] = ..., uncertain_attempts: _Optional[_Iterable[_Union[HostUncertainAttempt, _Mapping]]] = ..., total_uncertain_attempts: _Optional[int] = ..., contribution: _Optional[_Union[HostContribution, _Mapping]] = ..., all_tags: _Optional[bool] = ..., tag_ids: _Optional[_Iterable[str]] = ..., work_session_tag_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class HostContribution(_message.Message):
     __slots__ = ("deliveries", "work_session_deliveries", "landed", "last_delivered_at_ms")
@@ -1659,6 +1665,28 @@ class SetHostDrainingRequest(_message.Message):
     host_id: str
     draining: bool
     def __init__(self, host_id: _Optional[str] = ..., draining: _Optional[bool] = ...) -> None: ...
+
+class BindHostTagsRequest(_message.Message):
+    __slots__ = ("operation_id", "host_id", "tag_ids", "work_session_tag_ids")
+    OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    HOST_ID_FIELD_NUMBER: _ClassVar[int]
+    TAG_IDS_FIELD_NUMBER: _ClassVar[int]
+    WORK_SESSION_TAG_IDS_FIELD_NUMBER: _ClassVar[int]
+    operation_id: str
+    host_id: str
+    tag_ids: _containers.RepeatedScalarFieldContainer[str]
+    work_session_tag_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, operation_id: _Optional[str] = ..., host_id: _Optional[str] = ..., tag_ids: _Optional[_Iterable[str]] = ..., work_session_tag_ids: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class UnbindHostTagsRequest(_message.Message):
+    __slots__ = ("operation_id", "host_id", "tag_ids")
+    OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    HOST_ID_FIELD_NUMBER: _ClassVar[int]
+    TAG_IDS_FIELD_NUMBER: _ClassVar[int]
+    operation_id: str
+    host_id: str
+    tag_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, operation_id: _Optional[str] = ..., host_id: _Optional[str] = ..., tag_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class BlobHolder(_message.Message):
     __slots__ = ("host_id", "attempt_id")
