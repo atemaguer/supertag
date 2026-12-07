@@ -62,6 +62,23 @@ pub type Repositories = BTreeMap<String, LocalLanding>;
 
 const STATE: &str = "session-branches.json";
 
+/// Where the supervisor keeps its landing state for one Control Plane: its resume token, the
+/// Sessions waiting to merge, and their checks. The local Control Plane's is `landings/local`;
+/// a remote one's is named after its URL, so each lands and resumes on its own.
+pub fn state_directory(root: &Path, remote: Option<&str>) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let name = remote.map_or_else(
+        || "local".to_owned(),
+        |url| {
+            Sha256::digest(url.as_bytes())[..16]
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        },
+    );
+    root.join("landings").join(name)
+}
+
 /// How often the supervisor reconciles closed Work Sessions with what it merged, so a Session
 /// whose Task change it missed (a stream reconnect, a restart) still lands. It also runs at start.
 const RECONCILE_INTERVAL: Duration = Duration::from_secs(60);
@@ -69,9 +86,10 @@ const RECONCILE_INTERVAL: Duration = Duration::from_secs(60);
 /// How often [`merge_loop`] looks for Sessions to merge.
 const MERGE_INTERVAL: Duration = Duration::from_secs(3);
 
-/// Follow Task changes on the local Control Plane and import each succeeded Task's delivery
-/// into the repository mapped for its Workspace. The resume token survives restarts, so a
-/// delivery made while the supervisor was stopped is imported when it starts again.
+/// Follow Task changes on one Control Plane and import each succeeded Task's delivery into the
+/// repository mapped for its Workspace. `directory` is that Control Plane's
+/// [`state_directory`]; its resume token survives restarts, so a delivery made while the
+/// supervisor was stopped is imported when it starts again.
 pub async fn follow(
     endpoint: String,
     server_ca: Option<PathBuf>,
@@ -80,6 +98,11 @@ pub async fn follow(
     repositories: Repositories,
     log: impl Fn(&str) + Send + Sync + 'static,
 ) {
+    if let Err(error) = create_private_directory(&directory) {
+        log(&format!(
+            "Session landing state directory was not created: {error:#}"
+        ));
+    }
     let state = read_state(&directory);
     let mut resume = state.resume_token;
     let pending: crate::local_landing::Pending =
@@ -429,6 +452,14 @@ struct State {
     resume_token: String,
     #[serde(default)]
     pending_merges: BTreeMap<String, crate::local_landing::PendingMerge>,
+}
+
+fn create_private_directory(directory: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(directory)
 }
 
 fn read_state(directory: &Path) -> State {
