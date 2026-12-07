@@ -199,11 +199,16 @@ fn validate(options: &WorkletOptions) -> Result<()> {
             "a harness's limit is at least one Task Attempt"
         );
         remote::validate_time_limit(worker.attempt_timeout, worker.remote_provider.as_ref())?;
+        // The host's MCP catalog serves its local Claude Code harness; other harnesses on the
+        // same host offer no catalog tools.
+        let catalog_harness =
+            worker.harness == HarnessKind::ClaudeCode && worker.remote_provider.is_none();
         ensure!(
-            worker.execution_profile.mcp_servers == options.mcp_catalog.capabilities()
-                && (worker.execution_profile.mcp_servers.is_empty()
-                    || (worker.harness == HarnessKind::ClaudeCode
-                        && worker.remote_provider.is_none())),
+            if catalog_harness {
+                worker.execution_profile.mcp_servers == options.mcp_catalog.capabilities()
+            } else {
+                worker.execution_profile.mcp_servers.is_empty()
+            },
             "MCP tools require a local Claude Code Worker Host with the matching catalog"
         );
         provider_environment_for(worker.harness, worker.provider_model.as_deref())?;

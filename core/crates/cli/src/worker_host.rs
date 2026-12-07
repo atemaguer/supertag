@@ -351,6 +351,13 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
         mcp_catalog_path.as_deref(),
         supertag_worker_host::McpLoginStore::default_location().ok(),
     )?;
+    // MCP catalog tools serve Claude Code Tasks run on this host. Another harness on the same
+    // Worker Host (a harness set) runs without the catalog rather than refusing it.
+    ensure!(
+        mcp_catalog_path.is_none()
+            || (harness == HarnessKind::ClaudeCode && remote_provider.is_none()),
+        "an MCP catalog serves local Claude Code Tasks; give --mcp-catalog to the Claude Code harness only"
+    );
     execution_profile.mcp_servers = mcp_catalog.capabilities();
     execution_profile.task_artifact_inputs = !workspaces.is_empty()
         && supertag_protocol::task_artifact_inputs::supports_harness(harness);
@@ -571,7 +578,7 @@ pub(crate) async fn run_worklet(args: WorkerHostArgs) -> Result<()> {
             network_credentials: built.network_credentials,
             limit,
         });
-        match &shared {
+        match &mut shared {
             None => {
                 shared = Some((
                     built.workspaces,
@@ -582,10 +589,21 @@ pub(crate) async fn run_worklet(args: WorkerHostArgs) -> Result<()> {
                     built.mcp_catalog,
                 ))
             }
-            Some((workspaces, ..)) => ensure!(
-                format!("{workspaces:?}") == format!("{:?}", built.workspaces),
-                "every harness of a Worker Host maps the same Workspaces"
-            ),
+            Some((workspaces, .., mcp_catalog)) => {
+                ensure!(
+                    format!("{workspaces:?}") == format!("{:?}", built.workspaces),
+                    "every harness of a Worker Host maps the same Workspaces"
+                );
+                // The Claude Code harness brings the host's MCP catalog; the others have none.
+                let theirs = built.mcp_catalog.capabilities();
+                if !theirs.is_empty() {
+                    ensure!(
+                        mcp_catalog.capabilities().is_empty(),
+                        "only one harness of a Worker Host takes --mcp-catalog"
+                    );
+                    *mcp_catalog = built.mcp_catalog;
+                }
+            }
         }
     }
     let (workspaces, artifact_source, artifact_peers, volumes, workspace_mounts, mcp_catalog) =

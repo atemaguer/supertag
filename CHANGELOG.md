@@ -17,6 +17,10 @@ within the pre-1.0 compatibility policy described in
 - `supertag init` works outside a Git repository: it sets up the local Control Plane, Gateway, and Worker Host with no Workspace or lead Tag, and inside a repository it offers that repository's Workspace and a lead Tag, defaulting to yes. On a machine already set up, it no longer asks to keep or replace `supertag.yaml`: it adds only what is missing, such as a local Worker Host beside hosts of a shared Control Plane, this repository's Workspace, and a lead Tag, prints what it added, and leaves every other service as it is.
 - One `supertag up` lands Sessions for every Control Plane its hosts name: a local Worker Host with a Workspace beside hosts that land for a remote Control Plane no longer stops it from starting. Each Control Plane keeps its own landing state under `landings/` in the state directory, so each resumes on its own after a restart; the single landing state file of earlier releases is removed, and Sessions it held waiting still land from their Control Plane.
 
+### Fixed
+
+- A Worker Host that runs Claude Code beside another harness can take an MCP catalog: give `--mcp-catalog` to the Claude Code harness of the harness set, and the others run without it. Before, the Worklet exited with "MCP tools require a local Claude Code Worker Host with the matching catalog".
+
 ## [0.3.32] - 2026-12-06
 
 ### Added
