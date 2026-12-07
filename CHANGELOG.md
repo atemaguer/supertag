@@ -17,6 +17,10 @@ within the pre-1.0 compatibility policy described in
 
 - `supertag operator-token create NAME` for a name that already exists, as after a try whose answer was lost, now succeeds without issuing anything: it prints that token without its secret and says to rotate it for a new one. A revoked name is still refused, since names are never reused.
 
+### Fixed
+
+- Codex Tasks now store a trace, and a Codex Tag's native memory now reaches its turns. The Codex adapter read only a fixed list of variables from its Worker, and the list left out the trace directory and the memory working copy, so both were silently skipped.
+
 ## [0.3.33] - 2026-12-07
 
 ### Added

@@ -1104,8 +1104,8 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
                 {"name":"good", "command":shell_server("cat >/dev/null", &unused)},
             ]),
         );
-        // Starting the servers waits for none of them.
-        assert!(started.elapsed() < Duration::from_secs(2));
+        // Starting the servers waits for none of them: a start may take START_TIMEOUT.
+        assert!(started.elapsed() < START_TIMEOUT / 2);
         let good = fixture.task("tag", &["good/*"]);
         let attempt = fixture.attempt(&good).await.unwrap().unwrap();
         assert_eq!(tools(&attempt), ["look"]);

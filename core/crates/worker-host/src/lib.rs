@@ -25,6 +25,7 @@ pub use worker::mcp::{
     McpCatalog, McpCatalogEntry, McpLogin, McpLoginOptions, McpLoginState, McpLoginStore,
     VARIABLE_PREFIX as MCP_VARIABLE_PREFIX, login_command as mcp_login_command, run_mcp_login,
 };
+pub use worker::native_memory::DIRECTORY as NATIVE_MEMORY_DIRECTORY;
 pub use worker::process::{DataDialer, WorkerProcessOptions, protect_worker_channel, run_worker};
 pub use worker::remote_provider::{ProviderAuthority, ProviderConfig};
 pub use worker::{WorkerOptions, context, egress};

@@ -749,6 +749,24 @@ pub struct CodexAdapterArgs {
     timeout_seconds: u64,
 }
 
+/// The variables the Codex adapter reads of those its Worker gave it. It takes no other: a
+/// directory the Worker names for the adapter must be listed here, or the adapter never sees it.
+fn codex_adapter_variables() -> impl Iterator<Item = &'static str> {
+    provider_environment(HarnessKind::Codex)
+        .iter()
+        .copied()
+        .chain(["PATH", "TMPDIR", "LANG"])
+        // The Attempt's egress proxy, for a Task with a network scope.
+        .chain(supertag_worker_host::egress::ADAPTER_VARIABLES)
+        // A remote Workspace's executor socket, where Codex runs commands and file operations.
+        .chain([supertag_protocol::CODEX_EXEC_SOCKET])
+        // Where the adapter leaves the turn's trace, and the Tag's Codex memory working copy.
+        .chain([
+            supertag_protocol::traces::DIRECTORY,
+            supertag_worker_host::NATIVE_MEMORY_DIRECTORY,
+        ])
+}
+
 pub async fn run_codex(args: CodexAdapterArgs) -> Result<()> {
     const MAX_BOOTSTRAP: usize = 4096;
     let mut bytes = Vec::new();
@@ -767,14 +785,7 @@ pub async fn run_codex(args: CodexAdapterArgs) -> Result<()> {
     let workspace = std::env::var_os(WORKSPACE_DIRECTORY)
         .map(PathBuf::from)
         .context("guarded Codex workspace is required")?;
-    let environment = provider_environment(HarnessKind::Codex)
-        .iter()
-        .copied()
-        .chain(["PATH", "TMPDIR", "LANG"])
-        // The Attempt's egress proxy, for a Task with a network scope.
-        .chain(supertag_worker_host::egress::ADAPTER_VARIABLES)
-        // A remote Workspace's executor socket, where Codex runs commands and file operations.
-        .chain([supertag_protocol::CODEX_EXEC_SOCKET])
+    let environment = codex_adapter_variables()
         .filter_map(|name| std::env::var_os(name).map(|value| (OsString::from(name), value)))
         .collect();
     supertag_codex_adapter::run(
@@ -795,6 +806,20 @@ pub async fn run_codex(args: CodexAdapterArgs) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Worker names these directories in the adapter's environment; the Codex adapter
+    /// reads only the variables it lists, and left no trace and no memory when it listed
+    /// neither.
+    #[test]
+    fn the_codex_adapter_reads_the_directories_its_worker_names() {
+        let variables: Vec<_> = codex_adapter_variables().collect();
+        for name in [
+            "SUPERTAG_TRACE_DIRECTORY",
+            "SUPERTAG_NATIVE_MEMORY_DIRECTORY",
+        ] {
+            assert!(variables.contains(&name), "{name}");
+        }
+    }
     use clap::Parser;
     use std::os::unix::fs::{PermissionsExt, symlink};
     #[derive(Parser)]

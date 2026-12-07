@@ -32,7 +32,7 @@ use sha2::{Digest, Sha256};
 use supertag_protocol::v2::{HarnessKind, NativeMemoryGrant, NativeMemorySeed};
 
 /// The environment variable naming the Attempt's working copy for the adapter.
-pub(crate) const DIRECTORY: &str = "SUPERTAG_NATIVE_MEMORY_DIRECTORY";
+pub const DIRECTORY: &str = "SUPERTAG_NATIVE_MEMORY_DIRECTORY";
 pub(crate) const MAX_FILES: usize = 1_000;
 pub(crate) const MAX_BYTES: u64 = 4 * 1024 * 1024;
 pub(crate) const MAX_FILE_BYTES: u64 = 256 * 1024;
