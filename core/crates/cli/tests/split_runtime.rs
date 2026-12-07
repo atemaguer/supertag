@@ -2719,7 +2719,9 @@ async fn control_plane_partition_expires_execution_and_requires_audited_retry_be
     let mut command = credentials.command();
     command
         .arg("control-plane")
-        .env("SUPERTAG_DATABASE_URL", &database);
+        .env("SUPERTAG_DATABASE_URL", &database)
+        // This test checks what happens when the lease lapses; no partition grace delays it.
+        .env("SUPERTAG_PARTITION_GRACE_SECONDS", "0");
     let mut control_plane =
         Process::spawn(command, directory.path(), "partition-control-plane", true)?;
     let private_endpoint = control_plane.endpoint().await?;

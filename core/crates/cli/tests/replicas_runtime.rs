@@ -226,7 +226,9 @@ fn control_plane(
     let mut command = credentials.command();
     command
         .args(["control-plane", "--listen", listen])
-        .env("SUPERTAG_DATABASE_URL", database);
+        .env("SUPERTAG_DATABASE_URL", database)
+        // A killed replica's Attempts must expire on the lease alone, with no partition grace.
+        .env("SUPERTAG_PARTITION_GRACE_SECONDS", "0");
     Process::spawn(command, directory, "control-plane", true)
 }
 
