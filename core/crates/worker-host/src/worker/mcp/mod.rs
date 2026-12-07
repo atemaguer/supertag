@@ -1,5 +1,6 @@
 mod auth;
 mod catalog;
+mod host;
 mod http;
 mod oauth;
 mod stdio;
@@ -11,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use supertag_protocol::{
@@ -25,6 +27,7 @@ use tonic::Status;
 use crate::worklet::journal::Processes;
 
 pub use catalog::{McpCatalog, McpCatalogEntry};
+pub(crate) use host::{HostMcp, HostServers, McpRequest};
 pub use oauth::{
     LoginOptions as McpLoginOptions, McpLogin, McpLoginState, McpLoginStore, login_command,
     run_login as run_mcp_login,
@@ -36,8 +39,8 @@ const SCHEMA_BYTES: usize = 16 * 1024;
 const DISCOVERY_PAGES: usize = 16;
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Failure {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub(crate) enum Failure {
     Denied,
     InvalidArguments,
     InvalidResponse,
@@ -74,10 +77,10 @@ pub(crate) struct AttemptMcp {
     secrets: Vec<String>,
 }
 
-/// One server's connection for an Attempt: HTTP, or a stdio process the Worker Host launched.
+/// One server's connection: HTTP, or a stdio process the Worker Host launched.
 enum Session {
-    Http(http::Session),
-    Stdio(stdio::Session),
+    Http(Box<http::Session>),
+    Stdio(Box<stdio::Session>),
 }
 
 /// The Worker Host's private provider connection to a remote Workspace's staged sandbox.
@@ -92,73 +95,98 @@ impl Session {
         (name, server): (&str, &catalog::Server),
         logins: Option<&McpLoginStore>,
         sandbox: Option<&SandboxConnection>,
-        processes: &Processes,
+        processes: Option<&Processes>,
     ) -> Result<Self, Failure> {
         Ok(match &server.transport {
-            catalog::Transport::Http(http) => {
-                Self::Http(http::Session::new(client.clone(), http.clone(), logins))
-            }
+            catalog::Transport::Http(http) => Self::Http(Box::new(http::Session::new(
+                client.clone(),
+                http.clone(),
+                logins,
+            ))),
             catalog::Transport::Stdio(stdio) if stdio.sandboxed => {
                 // A sandboxed server never receives a Worker Host variable.
                 if !stdio.env.is_empty() || !stdio.env_files.is_empty() || stdio.cwd.is_some() {
                     return Err(Failure::Denied);
                 }
-                Self::Stdio(stdio::Session::start_sandbox(
+                Self::Stdio(Box::new(stdio::Session::start_sandbox(
                     sandbox.ok_or(Failure::Unavailable)?,
                     name,
                     &stdio.command,
-                )?)
+                )?))
             }
             catalog::Transport::Stdio(stdio) => {
-                Self::Stdio(stdio::Session::start(stdio, Some(processes))?)
+                Self::Stdio(Box::new(stdio::Session::start(stdio, processes)?))
             }
         })
     }
 
-    async fn initialize(&mut self) -> Result<(), Failure> {
+    async fn initialize(&self) -> Result<(), Failure> {
         match self {
             Self::Http(session) => session.initialize().await,
             Self::Stdio(session) => session.initialize().await,
         }
     }
 
-    async fn rpc(&mut self, method: &str, params: Value) -> Result<Value, Failure> {
+    async fn rpc(&self, method: &str, params: Value) -> Result<Value, Failure> {
         match self {
             Self::Http(session) => session.rpc(method, params).await,
             Self::Stdio(session) => session.rpc(method, params).await,
         }
     }
 
-    /// Credentials this connection learned: an HTTP session ID and OAuth access tokens.
+    /// Credentials this connection learned: an HTTP session ID, OAuth access tokens and minted
+    /// credentials, or the values of a stdio server's credential files.
     fn credentials(&self) -> Vec<String> {
         match self {
-            Self::Http(session) => session
-                .session_id()
-                .map(str::to_owned)
-                .into_iter()
-                .chain(session.tokens.iter().cloned())
-                .collect(),
+            Self::Http(session) => session.credentials(),
             Self::Stdio(session) => session.secrets.clone(),
         }
     }
 
-    fn unconfirmed_call(&mut self) -> &mut bool {
-        match self {
-            Self::Http(session) => &mut session.unconfirmed_call,
-            Self::Stdio(session) => &mut session.unconfirmed_call,
-        }
-    }
-
-    async fn close(&mut self) {
+    async fn close(&self) {
         match self {
             Self::Http(session) => session.close().await,
             Self::Stdio(session) => session.close().await,
         }
     }
+
+    /// Completes once the connection can carry no further request.
+    async fn failed(&self) {
+        match self {
+            Self::Http(session) => session.failed().await,
+            Self::Stdio(session) => session.failed().await,
+        }
+    }
+
+    fn is_failed(&self) -> bool {
+        match self {
+            Self::Http(session) => session.is_failed(),
+            Self::Stdio(session) => session.is_failed(),
+        }
+    }
+
+    /// Completes each time the server's tool list may have changed.
+    async fn changed(&self) {
+        match self {
+            Self::Http(session) => session.changed().await,
+            Self::Stdio(session) => session.changed().await,
+        }
+    }
+}
+
+/// How an Attempt reaches one of its servers.
+enum Connection {
+    /// A Workspace server, which this Attempt opened and closes.
+    Own(Arc<Session>),
+    /// A host catalog server, which the Worklet keeps running for every Attempt on the host.
+    Host(Arc<dyn HostServers>),
 }
 
 struct AttemptServer {
-    session: Arc<Mutex<Session>>,
+    connection: Connection,
+    /// Held for each call, so one runs at a time; set once a call of this Attempt went
+    /// unconfirmed, after which the Attempt sends the server no other.
+    unconfirmed: Mutex<bool>,
     resources: BTreeMap<String, Vec<McpResourceRule>>,
     tools: BTreeMap<String, HarnessMcpTool>,
     provider_binding: String,
@@ -170,21 +198,38 @@ pub(crate) struct AdmittedCall {
     pub(crate) requires_approval: bool,
 }
 
+/// Where an Attempt's servers come from besides the host catalog's configuration.
+pub(crate) struct Sources<'a> {
+    /// The Workspace servers this Attempt resolved and recorded with the Control Plane.
+    pub(crate) workspace: Option<&'a WorkspaceMcp>,
+    /// The sandbox a remote Workspace's stdio servers run in.
+    pub(crate) sandbox: Option<&'a SandboxConnection>,
+    /// The host catalog servers the Worklet keeps running.
+    pub(crate) host: Option<&'a Arc<dyn HostServers>>,
+}
+
 impl AttemptMcp {
     /// The resolved credentials of this Attempt's servers, which no text may carry upstream.
     pub(crate) fn secrets(&self) -> &[String] {
         &self.secrets
     }
 
-    /// Opens each granted server: a Workspace server from `workspace`, which this Attempt
-    /// already recorded with the Control Plane, and any other from the host catalog.
+    /// Prepares each granted server. A Workspace server, which this Attempt already recorded
+    /// with the Control Plane, is opened here and closed with the Attempt. A host catalog
+    /// server already runs: the Attempt takes the tool list its Worklet holds and keeps only
+    /// the tools its own grants cover.
     pub(crate) async fn prepare(
         catalog: &McpCatalog,
-        (workspace, sandbox): (Option<&WorkspaceMcp>, Option<&SandboxConnection>),
+        sources: Sources<'_>,
         task: &Task,
         processes: &Processes,
         cancel: &CancellationToken,
     ) -> Result<Option<Self>, Status> {
+        let Sources {
+            workspace,
+            sandbox,
+            host,
+        } = sources;
         let names = mcp::grants(task)
             .map(|(_, permission)| mcp::parse_action(&permission.action).map(|(server, _)| server))
             .collect::<Option<BTreeSet<_>>>()
@@ -202,12 +247,14 @@ impl AttemptMcp {
                 .cloned()
                 .collect(),
         };
-        let client = http::client()?;
+        // Only a Workspace HTTP server needs a client of this Attempt's own.
+        let mut client = None;
         let discovery_deadline = Instant::now() + DISCOVERY_TIMEOUT;
         let mut bytes = 0usize;
         let mut count = 0usize;
         for name in names {
-            let config = if workspace_names.contains(name) {
+            let own = workspace_names.contains(name);
+            let config = if own {
                 workspace
                     .and_then(|workspace| workspace.servers.get(name))
                     .filter(|config| {
@@ -226,29 +273,81 @@ impl AttemptMcp {
                 attempt.close().await;
                 return Err(Failure::Denied.into());
             };
-            let mut session = match Session::open(
-                &client,
-                (name, config),
-                catalog.logins.as_ref(),
-                sandbox,
-                processes,
-            ) {
-                Ok(session) => session,
-                Err(failure) => {
-                    attempt.close().await;
-                    return Err(failure.into());
+            let provider_binding = config
+                .capability
+                .provider_binding
+                .clone()
+                .expect("verified provider binding");
+            let (connection, credentials, tools) = if own {
+                let opened = match &client {
+                    Some(client) => Ok(client),
+                    None => http::client().map(|built| &*client.insert(built)),
                 }
+                .and_then(|client| {
+                    Session::open(
+                        client,
+                        (name, config),
+                        catalog.logins.as_ref(),
+                        sandbox,
+                        Some(processes),
+                    )
+                });
+                let session = match opened {
+                    Ok(session) => session,
+                    Err(failure) => {
+                        attempt.close().await;
+                        return Err(failure.into());
+                    }
+                };
+                let credentials = || session.credentials();
+                let discovery = async {
+                    session.initialize().await?;
+                    let pages = Pages::Live(&session);
+                    discover(pages, &credentials, task, (name, config), &attempt.secrets).await
+                };
+                let tools = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => Err(Failure::Cancelled),
+                    result = time::timeout_at(discovery_deadline, discovery) => result.unwrap_or(Err(Failure::Unavailable)),
+                };
+                let credentials = session.credentials();
+                if tools.is_err() {
+                    session.close().await;
+                }
+                (Connection::Own(Arc::new(session)), credentials, tools)
+            } else {
+                let opening = async {
+                    let host = host.ok_or(Failure::Unavailable)?;
+                    Ok((host, host.open(name).await?))
+                };
+                let opened = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => Err(Failure::Cancelled),
+                    result = time::timeout_at(discovery_deadline, opening) => result.unwrap_or(Err(Failure::Unavailable)),
+                };
+                let (host, opened) = match opened {
+                    // The Worklet runs the server this Task's execution was accepted for.
+                    Ok((_, opened)) if opened.provider_binding != provider_binding => {
+                        attempt.close().await;
+                        return Err(Failure::Denied.into());
+                    }
+                    Ok(opened) => opened,
+                    Err(failure) => {
+                        attempt.close().await;
+                        return Err(failure.into());
+                    }
+                };
+                let tools = {
+                    let credentials = || opened.credentials.clone();
+                    let pages = Pages::Held(opened.pages.iter());
+                    discover(pages, &credentials, task, (name, config), &attempt.secrets).await
+                };
+                (Connection::Host(host.clone()), opened.credentials, tools)
             };
-            let tools = tokio::select! {
-                biased;
-                _ = cancel.cancelled() => Err(Failure::Cancelled),
-                result = time::timeout_at(discovery_deadline, discover(&mut session, task, name, config, &attempt.secrets)) => result.unwrap_or(Err(Failure::Unavailable)),
-            };
-            attempt.secrets.extend(session.credentials());
+            attempt.secrets.extend(credentials);
             let tools = match tools {
                 Ok(tools) => tools,
                 Err(failure) => {
-                    session.close().await;
                     attempt.close().await;
                     return Err(failure.into());
                 }
@@ -267,14 +366,11 @@ impl AttemptMcp {
             attempt.servers.insert(
                 name.into(),
                 AttemptServer {
-                    session: Arc::new(Mutex::new(session)),
+                    connection,
+                    unconfirmed: Mutex::new(false),
                     resources: config.resources.clone(),
                     tools,
-                    provider_binding: config
-                        .capability
-                        .provider_binding
-                        .clone()
-                        .expect("verified provider binding"),
+                    provider_binding,
                 },
             );
             if bytes > MAX_MESSAGE_BYTES / 2 || count > mcp::MAX_TOOLS {
@@ -343,59 +439,83 @@ impl AttemptMcp {
         tool: &str,
         arguments: Value,
     ) -> Result<String, Status> {
+        let name = server;
         let server = self.servers.get(server).ok_or(Failure::Denied)?;
-        let mut session = server.session.lock().await;
-        if *session.unconfirmed_call() {
+        let mut unconfirmed = server.unconfirmed.lock().await;
+        if *unconfirmed {
             return Err(Failure::UnconfirmedCall.into());
         }
-        *session.unconfirmed_call() = true;
-        let result = session
-            .rpc("tools/call", json!({"name":tool, "arguments":arguments}))
-            .await?;
-        let content = result
-            .get("content")
-            .and_then(Value::as_array)
-            .ok_or(Failure::InvalidResponse)?;
-        if result
-            .get("isError")
-            .is_some_and(|value| !value.is_boolean())
-            || result
-                .get("structuredContent")
-                .is_some_and(|value| !value.is_object())
-        {
-            return Err(Failure::InvalidResponse.into());
-        }
-        // An upstream server can reflect a header or session ID. Check decoded strings as well
-        // as raw JSON, and withhold the whole result rather than alter structured content.
-        let mut sanitized = json!({"content":content});
-        if let Some(value) = result.get("isError") {
-            sanitized["isError"] = value.clone();
-        }
-        if let Some(value) = result.get("structuredContent") {
-            sanitized["structuredContent"] = value.clone();
-        }
-        // A refreshed OAuth access token is as private as the catalog's own credentials.
-        if has_secret(&sanitized, &self.secrets) || has_secret(&sanitized, &session.credentials()) {
-            return Err(Failure::InvalidResponse.into());
-        }
-        *session.unconfirmed_call() = false;
-        Ok(sanitized.to_string())
+        *unconfirmed = true;
+        let result = match &server.connection {
+            Connection::Own(session) => {
+                let result = session
+                    .rpc("tools/call", json!({"name":tool, "arguments":arguments}))
+                    .await?;
+                // A refreshed OAuth access token is as private as the catalog's own credentials.
+                sanitized(&result, &[&self.secrets, &session.credentials()])?
+            }
+            // The Worklet withholds a result that carries the shared server's credentials.
+            Connection::Host(host) => {
+                let result = host.call(name, tool, arguments).await?;
+                if has_secret(&result, &self.secrets) {
+                    return Err(Failure::InvalidResponse.into());
+                }
+                result
+            }
+        };
+        *unconfirmed = false;
+        Ok(result.to_string())
     }
 
+    /// Closes the servers this Attempt opened. Host catalog servers keep running.
     pub(crate) async fn close(&self) {
         let mut closing = JoinSet::new();
         for server in self.servers.values() {
-            let session = server.session.clone();
+            let Connection::Own(session) = &server.connection else {
+                continue;
+            };
+            let session = session.clone();
             closing.spawn(async move {
                 // A stdio server gets its grace period before SIGKILL.
-                let _ = tokio::time::timeout(Duration::from_secs(5), async {
-                    session.lock().await.close().await;
-                })
-                .await;
+                let _ = tokio::time::timeout(Duration::from_secs(5), session.close()).await;
             });
         }
         while closing.join_next().await.is_some() {}
     }
+}
+
+/// What a `tools/call` result may carry to a Task: its content, error flag, and structured
+/// content. An upstream server can reflect a header or session ID, so decoded strings are
+/// checked as well as raw JSON, and the whole result is withheld rather than altered when it
+/// carries one of `secrets`.
+fn sanitized(result: &Value, secrets: &[&[String]]) -> Result<Value, Failure> {
+    let content = result
+        .get("content")
+        .and_then(Value::as_array)
+        .ok_or(Failure::InvalidResponse)?;
+    if result
+        .get("isError")
+        .is_some_and(|value| !value.is_boolean())
+        || result
+            .get("structuredContent")
+            .is_some_and(|value| !value.is_object())
+    {
+        return Err(Failure::InvalidResponse);
+    }
+    let mut sanitized = json!({"content":content});
+    if let Some(value) = result.get("isError") {
+        sanitized["isError"] = value.clone();
+    }
+    if let Some(value) = result.get("structuredContent") {
+        sanitized["structuredContent"] = value.clone();
+    }
+    if secrets
+        .iter()
+        .any(|secrets| has_secret(&sanitized, secrets))
+    {
+        return Err(Failure::InvalidResponse);
+    }
+    Ok(sanitized)
 }
 
 fn matches<'a>(
@@ -409,25 +529,78 @@ fn matches<'a>(
     })
 }
 
+/// The pages of a server's `tools/list`: asked of the server, or the pages the Worklet holds
+/// for a host catalog server it keeps running.
+enum Pages<'a> {
+    Live(&'a Session),
+    Held(std::slice::Iter<'a, Value>),
+}
+
+impl Pages<'_> {
+    async fn next(&mut self, cursor: Option<String>) -> Result<Value, Failure> {
+        match self {
+            Self::Live(session) => {
+                session
+                    .rpc(
+                        "tools/list",
+                        cursor.map_or_else(|| json!({}), |cursor| json!({"cursor": cursor})),
+                    )
+                    .await
+            }
+            // The Worklet followed the same cursors, so a page it does not hold never came.
+            Self::Held(pages) => pages.next().cloned().ok_or(Failure::Unavailable),
+        }
+    }
+}
+
+/// Lists every page of a server's tools, following its cursors as [`discover`] reads them.
+async fn list_pages(session: &Session) -> Result<Vec<Value>, Failure> {
+    let mut pages = Vec::new();
+    let mut cursor = None;
+    let mut cursors = BTreeSet::new();
+    while pages.len() < DISCOVERY_PAGES {
+        let page = Pages::Live(session).next(cursor).await?;
+        let next = next_cursor(&page, &mut cursors);
+        pages.push(page);
+        match next {
+            Ok(Some(next)) => cursor = Some(next),
+            // The last page, or a cursor each Attempt refuses when it reads this page.
+            Ok(None) | Err(_) => break,
+        }
+    }
+    Ok(pages)
+}
+
+/// The cursor of the page after `page`, which must be new, or `None` on the last page.
+fn next_cursor(page: &Value, seen: &mut BTreeSet<String>) -> Result<Option<String>, Failure> {
+    let Some(next) = page.get("nextCursor") else {
+        return Ok(None);
+    };
+    let next = next
+        .as_str()
+        .filter(|cursor| !cursor.is_empty() && cursor.len() <= 1024)
+        .ok_or(Failure::InvalidResponse)?;
+    if !seen.insert(next.to_owned()) {
+        return Err(Failure::InvalidResponse);
+    }
+    Ok(Some(next.to_owned()))
+}
+
+/// The tools of server `name` that `task`'s grants cover, from `pages`. `credentials` are the
+/// connection's own, which no definition may carry.
 async fn discover(
-    session: &mut Session,
+    mut pages: Pages<'_>,
+    credentials: &dyn Fn() -> Vec<String>,
     task: &Task,
-    name: &str,
-    config: &catalog::Server,
+    (name, config): (&str, &catalog::Server),
     secrets: &[String],
 ) -> Result<BTreeMap<String, HarnessMcpTool>, Failure> {
-    session.initialize().await?;
     let mut tools = BTreeMap::new();
     let mut names = BTreeSet::new();
     let mut cursor = None;
     let mut cursors = BTreeSet::new();
     for _ in 0..DISCOVERY_PAGES {
-        let page = session
-            .rpc(
-                "tools/list",
-                cursor.map_or_else(|| json!({}), |cursor| json!({"cursor": cursor})),
-            )
-            .await?;
+        let page = pages.next(cursor).await?;
         let definitions = page
             .get("tools")
             .and_then(Value::as_array)
@@ -458,7 +631,7 @@ async fn discover(
             if input_schema_json.len() > SCHEMA_BYTES || description.len() > 2048 {
                 return Err(Failure::ResponseTooLarge);
             }
-            if has_secret(definition, secrets) || has_secret(definition, &session.credentials()) {
+            if has_secret(definition, secrets) || has_secret(definition, &credentials()) {
                 return Err(Failure::InvalidResponse);
             }
             tools.insert(
@@ -471,17 +644,10 @@ async fn discover(
                 },
             );
         }
-        let Some(next) = page.get("nextCursor") else {
-            return Ok(tools);
-        };
-        let next = next
-            .as_str()
-            .filter(|cursor| !cursor.is_empty() && cursor.len() <= 1024)
-            .ok_or(Failure::InvalidResponse)?;
-        if !cursors.insert(next.to_owned()) {
-            return Err(Failure::InvalidResponse);
+        match next_cursor(&page, &mut cursors)? {
+            Some(next) => cursor = Some(next),
+            None => return Ok(tools),
         }
-        cursor = Some(next.to_owned());
     }
     Err(Failure::ResponseTooLarge)
 }
@@ -510,7 +676,7 @@ pub(crate) async fn sandbox_round_trip(
     name: &str,
     command: &[String],
 ) -> Result<Vec<String>, Status> {
-    let mut session = stdio::Session::start_sandbox(connection, name, command)?;
+    let session = stdio::Session::start_sandbox(connection, name, command)?;
     session.initialize().await?;
     let listed = session.rpc("tools/list", json!({})).await?;
     let tool = listed["tools"][0]["name"]

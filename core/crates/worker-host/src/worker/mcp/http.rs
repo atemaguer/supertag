@@ -1,7 +1,15 @@
-use std::time::Duration;
+use std::{
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
 use reqwest::{Client, Method, Response, StatusCode, header};
 use serde_json::{Value, json};
+use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 
 use super::{
     Failure,
@@ -10,6 +18,8 @@ use super::{
 };
 
 pub(super) const PROTOCOL_VERSION: &str = "2025-11-25";
+/// The notification a server sends when the tools it offers changed.
+pub(super) const TOOLS_CHANGED: &str = "notifications/tools/list_changed";
 const SESSION: &str = "mcp-session-id";
 const PROTOCOL: &str = "mcp-protocol-version";
 const HTTP_BYTES: usize = 256 * 1024;
@@ -25,21 +35,38 @@ pub(super) fn client() -> Result<Client, Failure> {
         .map_err(|_| Failure::Unavailable)
 }
 
+/// One server's HTTP connection. Any number of callers share it: each request is its own POST
+/// with its own JSON-RPC ID, sent with the credentials current when it leaves.
 pub(super) struct Session {
     client: Client,
     server: HttpServer,
+    login: Option<McpLoginStore>,
+    next_id: AtomicU64,
+    state: Mutex<State>,
+    /// One renewal of the credentials at a time.
+    renewing: tokio::sync::Mutex<()>,
+    /// Cancelled once a request got no answer or the server forgot the session.
+    failed: CancellationToken,
+    /// Notified when the server says its tool list changed, or refused the credentials.
+    changed: Notify,
+}
+
+struct State {
     version: &'static str,
     session_id: Option<header::HeaderValue>,
-    next_id: u64,
-    pub(super) unconfirmed_call: bool,
-    login: Option<McpLoginStore>,
+    credentials: Credentials,
+    /// Every credential this session sent; all are withheld from Task-visible output.
+    tokens: Vec<String>,
+}
+
+/// The credentials a request carries besides the catalog's fixed headers.
+#[derive(Clone, Default, PartialEq)]
+struct Credentials {
     access_token: Option<header::HeaderValue>,
-    /// Headers a minted form supplied for this Attempt.
-    minted: Box<header::HeaderMap>,
-    /// Headers read from the server's `headerFile` files for this Attempt.
-    files: Box<header::HeaderMap>,
-    /// Every access token this session sent; all are withheld from Task-visible output.
-    pub(super) tokens: Vec<String>,
+    /// Headers a minted form supplied.
+    minted: header::HeaderMap,
+    /// Headers read from the server's `headerFile` files.
+    files: header::HeaderMap,
 }
 
 pub(super) fn accepted_version(initialized: &Value) -> Result<&'static str, Failure> {
@@ -57,16 +84,22 @@ impl Session {
         Self {
             client,
             server,
-            version: PROTOCOL_VERSION,
-            session_id: None,
-            next_id: 1,
-            unconfirmed_call: false,
             login,
-            access_token: None,
-            minted: Box::default(),
-            files: Box::default(),
-            tokens: Vec::new(),
+            next_id: AtomicU64::new(1),
+            state: Mutex::new(State {
+                version: PROTOCOL_VERSION,
+                session_id: None,
+                credentials: Credentials::default(),
+                tokens: Vec::new(),
+            }),
+            renewing: tokio::sync::Mutex::default(),
+            failed: CancellationToken::new(),
+            changed: Notify::new(),
         }
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|error| error.into_inner())
     }
 
     /// Whether this server's credentials can be fetched again after a refusal.
@@ -75,27 +108,26 @@ impl Session {
     }
 
     /// Reads this server's header files again.
-    fn read_files(&mut self) -> Result<(), Failure> {
+    fn read_files(&self) -> Result<(), Failure> {
         let mut files = header::HeaderMap::new();
+        let mut secrets = Vec::new();
         for (name, file) in &self.server.header_files {
             let value = file.read().map_err(|_| Failure::Unavailable)?;
             files.insert(
                 name.clone(),
                 header_value(&value).map_err(|_| Failure::Unavailable)?,
             );
-            for secret in header_secrets(&value) {
-                if !secret.is_empty() && !self.tokens.contains(&secret) {
-                    self.tokens.push(secret);
-                }
-            }
+            secrets.extend(header_secrets(&value));
         }
-        *self.files = files;
+        let mut state = self.state();
+        state.remember(secrets);
+        state.credentials.files = files;
         Ok(())
     }
 
     /// Mints this server's headers and reads its header files again: again when the server
     /// refused `rejected`.
-    async fn mint(&mut self, rejected: Option<&str>) -> Result<(), Failure> {
+    async fn mint(&self, rejected: Option<&str>) -> Result<(), Failure> {
         self.read_files()?;
         let Some(minted) = self.server.minted.clone() else {
             return Ok(());
@@ -109,18 +141,15 @@ impl Session {
             )
             .await
             .map_err(|_| Failure::Unavailable)?;
-        for secret in minted.secrets {
-            if !secret.is_empty() && !self.tokens.contains(&secret) {
-                self.tokens.push(secret);
-            }
-        }
-        *self.minted = minted.headers;
+        let mut state = self.state();
+        state.remember(minted.secrets);
+        state.credentials.minted = minted.headers;
         Ok(())
     }
 
     /// Takes the access token from this host's login, refreshing it when it expires or when
     /// the server refused `rejected`.
-    async fn authorize(&mut self, rejected: Option<&str>) -> Result<(), Failure> {
+    async fn authorize(&self, rejected: Option<&str>) -> Result<(), Failure> {
         let Some(login) = &self.login else {
             return if self.server.oauth {
                 Err(Failure::Unavailable)
@@ -152,34 +181,47 @@ impl Session {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        for secret in std::iter::once(token).chain(stored) {
-            if !secret.is_empty() && !self.tokens.contains(&secret) {
-                self.tokens.push(secret);
-            }
-        }
-        self.access_token = Some(value);
+        let mut state = self.state();
+        state.remember(std::iter::once(token).chain(stored));
+        state.credentials.access_token = Some(value);
         Ok(())
     }
 
-    fn request(&self, method: Method) -> reqwest::RequestBuilder {
+    /// Fetches this server's credentials again, as each Task Attempt that uses the server does
+    /// when it starts: the login's access token, the minted headers, and the header files.
+    /// Returns whether any value a request carries changed.
+    pub(super) async fn renew(&self) -> Result<bool, Failure> {
+        let _renewing = self.renewing.lock().await;
+        let before = self.state().credentials.clone();
+        if self.server.oauth {
+            self.authorize(None).await?;
+        }
+        self.mint(None).await?;
+        Ok(self.state().credentials != before)
+    }
+
+    /// A request with the credentials current now, which it returns for a later refusal.
+    fn request(&self, method: Method) -> (reqwest::RequestBuilder, Credentials) {
+        let state = self.state();
+        let credentials = state.credentials.clone();
         let mut request = self
             .client
             .request(method, self.server.endpoint.clone())
             .headers(self.server.headers.clone())
-            .headers((*self.files).clone())
-            .headers((*self.minted).clone())
+            .headers(credentials.files.clone())
+            .headers(credentials.minted.clone())
             .header(header::ACCEPT, "application/json, text/event-stream")
-            .header(PROTOCOL, self.version);
-        if let Some(token) = &self.access_token {
+            .header(PROTOCOL, state.version);
+        if let Some(token) = &credentials.access_token {
             request = request.header(header::AUTHORIZATION, token.clone());
         }
-        if let Some(session) = &self.session_id {
+        if let Some(session) = &state.session_id {
             request = request.header(SESSION, session.clone());
         }
-        request
+        (request, credentials)
     }
 
-    pub(super) async fn initialize(&mut self) -> Result<(), Failure> {
+    pub(super) async fn initialize(&self) -> Result<(), Failure> {
         if self.server.oauth {
             self.authorize(None).await?;
         }
@@ -189,7 +231,7 @@ impl Session {
             "capabilities": {},
             "clientInfo": {"name":"supertag-worker-host", "version":env!("CARGO_PKG_VERSION")}
         })).await?;
-        self.version = accepted_version(&initialized)?;
+        self.state().version = accepted_version(&initialized)?;
         if !initialized
             .get("capabilities")
             .and_then(|value| value.get("tools"))
@@ -199,6 +241,7 @@ impl Session {
         }
         let response = self
             .request(Method::POST)
+            .0
             .json(&json!({"jsonrpc":"2.0", "method":"notifications/initialized"}))
             .send()
             .await
@@ -209,16 +252,22 @@ impl Session {
         self.validate_session(&response, false)
     }
 
-    pub(super) async fn rpc(&mut self, method: &str, params: Value) -> Result<Value, Failure> {
-        let id = self.next_id;
-        self.next_id = id.checked_add(1).ok_or(Failure::InvalidResponse)?;
+    /// Sends `body`, which got no answer when the request cannot be sent or times out.
+    async fn post(&self, body: &Value) -> Result<(Response, Credentials), Failure> {
+        let (request, credentials) = self.request(Method::POST);
+        match request.json(body).send().await {
+            Ok(response) => Ok((response, credentials)),
+            Err(_) => {
+                self.failed.cancel();
+                Err(Failure::Unavailable)
+            }
+        }
+    }
+
+    pub(super) async fn rpc(&self, method: &str, params: Value) -> Result<Value, Failure> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let body = json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params});
-        let mut response = self
-            .request(Method::POST)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|_| Failure::Unavailable)?;
+        let (mut response, sent) = self.post(&body).await?;
         // A refused access token (401, or 403 from servers that answer so for an expired token)
         // means the request was not processed: refresh the login once and resend. A refused
         // refresh marks the login lapsed.
@@ -227,35 +276,42 @@ impl Session {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
         ) && self.renewable()
         {
-            if self.login.is_some() {
-                let rejected = self.access_token_text();
-                self.authorize(rejected.as_deref()).await?;
-                self.read_files()?;
-            } else {
-                let rejected = self.minted_token_text();
-                self.mint(Some(&rejected)).await?;
+            {
+                let _renewing = self.renewing.lock().await;
+                // Another request may have renewed the credentials this one was refused with.
+                if self.state().credentials == sent {
+                    if self.login.is_some() {
+                        let rejected = sent.access_token_text();
+                        self.authorize(rejected.as_deref()).await?;
+                        self.read_files()?;
+                    } else {
+                        self.mint(Some(&sent.minted_token_text())).await?;
+                    }
+                    // Other credentials may see another tool list.
+                    self.changed.notify_one();
+                }
             }
-            response = self
-                .request(Method::POST)
-                .json(&body)
-                .send()
-                .await
-                .map_err(|_| Failure::Unavailable)?;
+            response = self.post(&body).await?.0;
         }
         if response.status() != StatusCode::OK {
+            // The server forgot the session: only a new one can carry a request.
+            if response.status() == StatusCode::NOT_FOUND && method != "initialize" {
+                self.failed.cancel();
+            }
             return Err(Failure::Unavailable);
         }
         self.validate_session(&response, method == "initialize")?;
-        read_response(response, id).await
+        read_response(response, id, (&self.changed, &self.failed)).await
     }
 
-    fn validate_session(&mut self, response: &Response, initializing: bool) -> Result<(), Failure> {
+    fn validate_session(&self, response: &Response, initializing: bool) -> Result<(), Failure> {
         let mut headers = response.headers().get_all(SESSION).iter();
         let received = headers.next();
         if headers.next().is_some() {
             return Err(Failure::InvalidResponse);
         }
         if let Some(received) = received {
+            let mut state = self.state();
             if initializing {
                 let valid = received.as_bytes();
                 if valid.is_empty()
@@ -266,15 +322,61 @@ impl Session {
                 }
                 let mut session_id = received.clone();
                 session_id.set_sensitive(true);
-                self.session_id = Some(session_id);
-            } else if self.session_id.as_ref() != Some(received) {
+                state.session_id = Some(session_id);
+            } else if state.session_id.as_ref() != Some(received) {
                 return Err(Failure::InvalidResponse);
             }
         }
         Ok(())
     }
 
-    /// The access token this session last sent.
+    /// The session ID and every credential this session sent.
+    pub(super) fn credentials(&self) -> Vec<String> {
+        let state = self.state();
+        state
+            .session_id
+            .as_ref()
+            .and_then(|session| session.to_str().ok())
+            .map(str::to_owned)
+            .into_iter()
+            .chain(state.tokens.iter().cloned())
+            .collect()
+    }
+
+    /// Completes once a request got no answer or the server forgot the session.
+    pub(super) async fn failed(&self) {
+        self.failed.cancelled().await;
+    }
+
+    pub(super) fn is_failed(&self) -> bool {
+        self.failed.is_cancelled()
+    }
+
+    /// Completes each time the tool list may have changed.
+    pub(super) async fn changed(&self) {
+        self.changed.notified().await;
+    }
+
+    pub(super) async fn close(&self) {
+        let (request, _) = self.request(Method::DELETE);
+        if self.state().session_id.is_some() {
+            let _ = request.timeout(Duration::from_secs(2)).send().await;
+        }
+    }
+}
+
+impl State {
+    fn remember(&mut self, secrets: impl IntoIterator<Item = String>) {
+        for secret in secrets {
+            if !secret.is_empty() && !self.tokens.contains(&secret) {
+                self.tokens.push(secret);
+            }
+        }
+    }
+}
+
+impl Credentials {
+    /// The access token of the login.
     fn access_token_text(&self) -> Option<String> {
         self.access_token
             .as_ref()?
@@ -284,7 +386,7 @@ impl Session {
             .map(str::to_owned)
     }
 
-    /// The bearer token a minted form last supplied, or empty for other headers.
+    /// The bearer token a minted form supplied, or empty for other headers.
     fn minted_token_text(&self) -> String {
         self.minted
             .get(header::AUTHORIZATION)
@@ -293,28 +395,19 @@ impl Session {
             .unwrap_or_default()
             .to_owned()
     }
-
-    pub(super) fn session_id(&self) -> Option<&str> {
-        self.session_id.as_ref()?.to_str().ok()
-    }
-
-    pub(super) async fn close(&self) {
-        if self.session_id.is_some() {
-            let _ = self
-                .request(Method::DELETE)
-                .timeout(Duration::from_secs(2))
-                .send()
-                .await;
-        }
-    }
 }
 
-pub(super) fn decode(bytes: &[u8], id: u64) -> Result<Option<Value>, Failure> {
+/// The result of the response to request `id` in `bytes`, or `None` for a notification, which
+/// notifies `changed` when it says the tool list changed.
+fn decode(bytes: &[u8], id: u64, changed: &Notify) -> Result<Option<Value>, Failure> {
     let value: Value = serde_json::from_slice(bytes).map_err(|_| Failure::InvalidResponse)?;
     if value.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
         return Err(Failure::InvalidResponse);
     }
     if value.get("id").is_none() && value.get("method").is_some_and(Value::is_string) {
+        if value.get("method").and_then(Value::as_str) == Some(TOOLS_CHANGED) {
+            changed.notify_one();
+        }
         return Ok(None);
     }
     if value.get("id").and_then(Value::as_u64) != Some(id) || value.get("method").is_some() {
@@ -331,7 +424,13 @@ pub(super) fn decode(bytes: &[u8], id: u64) -> Result<Option<Value>, Failure> {
         .ok_or(Failure::InvalidResponse)
 }
 
-async fn read_response(mut response: Response, id: u64) -> Result<Value, Failure> {
+/// Reads the answer to request `id`. A body that stops arriving got no answer, which cancels
+/// `failed`.
+async fn read_response(
+    mut response: Response,
+    id: u64,
+    (changed, failed): (&Notify, &CancellationToken),
+) -> Result<Value, Failure> {
     let media = response
         .headers()
         .get(header::CONTENT_TYPE)
@@ -347,7 +446,10 @@ async fn read_response(mut response: Response, id: u64) -> Result<Value, Failure
     let mut event = Vec::new();
     let mut line_start = 0;
     let mut scanned = 0;
-    while let Some(chunk) = response.chunk().await.map_err(|_| Failure::Unavailable)? {
+    while let Some(chunk) = response.chunk().await.map_err(|_| {
+        failed.cancel();
+        Failure::Unavailable
+    })? {
         total = total
             .checked_add(chunk.len())
             .filter(|total| *total <= HTTP_BYTES)
@@ -364,7 +466,7 @@ async fn read_response(mut response: Response, id: u64) -> Result<Value, Failure
             scanned = line_start;
             if line.is_empty() && !event.is_empty() {
                 event.pop();
-                if let Some(result) = decode(&event, id)? {
+                if let Some(result) = decode(&event, id, changed)? {
                     return Ok(result);
                 }
                 event.clear();
@@ -380,7 +482,7 @@ async fn read_response(mut response: Response, id: u64) -> Result<Value, Failure
     if streaming {
         return Err(Failure::InvalidResponse);
     }
-    decode(&buffer, id)?.ok_or(Failure::InvalidResponse)
+    decode(&buffer, id, changed)?.ok_or(Failure::InvalidResponse)
 }
 
 #[cfg(test)]
@@ -438,7 +540,7 @@ mod tests {
         else {
             panic!("HTTP server expected");
         };
-        let mut session = Session::new(client().unwrap(), server, None);
+        let session = Session::new(client().unwrap(), server, None);
         assert_eq!(session.initialize().await, Err(Failure::Unavailable));
         serve.await.unwrap();
         assert!(
@@ -517,13 +619,17 @@ mod tests {
         else {
             panic!("HTTP server expected");
         };
-        let mut session = Session::new(client().unwrap(), server, Some(&store));
+        let session = Session::new(client().unwrap(), server, Some(&store));
         session.initialize().await.unwrap();
         // The server refuses the request after the file was replaced: the resend carries the
         // refreshed login and the file's new value.
         write("api-key-value-two\n");
         session.rpc("tools/list", json!({})).await.unwrap();
-        assert!(session.tokens.contains(&"api-key-value-two".to_owned()));
+        assert!(
+            session
+                .credentials()
+                .contains(&"api-key-value-two".to_owned())
+        );
         let requests = served.await.unwrap();
         assert!(
             requests[2]
@@ -592,10 +698,10 @@ mod tests {
         else {
             panic!("HTTP server expected");
         };
-        let mut session = Session::new(client().unwrap(), server, Some(&store));
+        let session = Session::new(client().unwrap(), server, Some(&store));
         session.initialize().await.unwrap();
         assert_eq!(
-            session.tokens,
+            session.credentials(),
             ["access-1", "refresh-1", "client-secret-value", "access-2"]
         );
         let requests = served.await.unwrap();

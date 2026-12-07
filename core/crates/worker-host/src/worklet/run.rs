@@ -94,6 +94,8 @@ struct Worklet {
     slots: Arc<readiness::Slots>,
     /// The running Workers, as `supertag ps` lists them.
     workers: workers::Workers,
+    /// The host catalog MCP servers, which run for as long as the Worklet does.
+    mcp: Arc<crate::worker::mcp::HostMcp>,
     keep_awake: Arc<environment::KeepAwake>,
     reported: tokio::sync::watch::Receiver<bool>,
     ready: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -368,6 +370,19 @@ pub(crate) async fn run(
         None => enrollment::host_token(&journal, &options.control_plane)?,
     };
     failures::remember_credential(&token);
+    // The host catalog's MCP servers start now and run until the Worklet stops. None is waited
+    // for: one that does not start is retried, and holds up neither the host nor a Task that
+    // does not need it. A server an earlier Worklet left running when it was killed is stopped
+    // first.
+    let mcp = {
+        let catalog = options.mcp_catalog.clone();
+        let processes =
+            crate::worklet::journal::Processes::host_mcp_servers(&options.state_directory);
+        let processes =
+            tokio::task::spawn_blocking(move || processes.reclaim().map(|_| processes)).await??;
+        crate::worker::mcp::HostMcp::start(&catalog, Some(processes))
+            .map_err(|_| anyhow::anyhow!("the host catalog's MCP servers could not be started"))?
+    };
     let incarnation_id = journal.incarnation()?;
     let channel = options.control_plane.clone().connect_lazy();
     let Some((registration, protocol)) = registration::register(
@@ -536,6 +551,7 @@ pub(crate) async fn run(
         landings,
         slots: slots.clone(),
         workers: workers::Workers::open(&options.state_directory),
+        mcp: mcp.clone(),
         keep_awake: keep_awake.clone(),
         reported: presence.reported(),
         ready: std::sync::Mutex::new(Some(Box::new(ready))),
@@ -548,6 +564,8 @@ pub(crate) async fn run(
     let token = worklet.token.clone();
     drop(worklet);
     drop(serving);
+    // Every Worker has exited: stop the MCP servers they shared, each with its process group.
+    mcp.stop().await;
     memory_shutdown.cancel();
     if let Some(endpoint) = memory_endpoint {
         let _ = endpoint.await;
@@ -1747,6 +1765,11 @@ async fn run_worker(
             value: credential.value().to_owned(),
         })
         .collect();
+    // What the Worklet checks the Worker's MCP requests against: the Task it assigns it.
+    let granted = supertag_protocol::mcp::grants(&task)
+        .next()
+        .is_some()
+        .then(|| Arc::new(task.clone()));
     let process = WorkerProcess::spawn(&harness.launch, &worklet.token)?;
     worklet.workers.started(workers::RunningWorker {
         pid: process.pid(),
@@ -1807,6 +1830,7 @@ async fn run_worker(
         attempt,
         workspace,
         file_scope,
+        task: granted,
     };
     let end = serve(
         process,
@@ -1841,6 +1865,8 @@ struct Serving<'a> {
     workspace: Option<workspaces::PreparedWorkspace>,
     /// The started Task's path scope, which the delivery check applies.
     file_scope: Option<supertag_protocol::file_scope::Rules>,
+    /// The assigned Task, when it holds an MCP grant: what its Worker's MCP requests may reach.
+    task: Option<Arc<supertag_protocol::v2::Task>>,
 }
 
 impl Serving<'_> {
@@ -2042,9 +2068,18 @@ impl Serve for Serving<'_> {
         let token = self.worklet.token.clone();
         let storage = self.worklet.storage.clone();
         let transfers = self.worklet.transfers.clone();
+        let mcp = self.worklet.mcp.clone();
+        let task = self.task.clone();
         Box::pin(async move {
             let encoded = |message: &dyn EncodeMessage| Bytes(message.encode());
             match call {
+                HostCall::Mcp(request) => {
+                    let answer = match &task {
+                        Some(task) => Ok(Bytes(mcp.answer(task, request).await)),
+                        None => Err(Status::permission_denied("Task has no admitted MCP tools")),
+                    };
+                    (answer, None)
+                }
                 HostCall::Renew(Proto(attempt)) => {
                     let result = match lifecycle_request(attempt, &token) {
                         Ok(request) => host

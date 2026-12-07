@@ -1,16 +1,31 @@
-//! A stdio MCP server the Worker Host launches for one Task Attempt.
+//! A stdio MCP server the Worker Host launches: a host catalog server once, when the Worklet
+//! starts, and a Workspace server for one Task Attempt.
 //!
 //! The process gets a minimal environment plus its catalog `env`, nothing else of the Worker
 //! Host's; its stderr is discarded so server output cannot carry that environment into logs. It
 //! runs in its own process group, which closing terminates: SIGTERM, then SIGKILL.
 //!
+//! Any number of callers share one connection. Each request has its own JSON-RPC ID and waits
+//! only for the answer with that ID, so a slow call delays no other and no answer reaches
+//! another caller. A request that goes unanswered, or a stream that ends or stops being valid,
+//! fails every waiting request and the connection: nothing more is sent on it.
+//!
 //! A Workspace server of a remote Workspace runs inside the Task's sandbox instead, from the
 //! provider's trusted copy of the base commit. Its stdin and stdout cross the Worker Host's
 //! private provider stream; ending that stream stops the server, never the sandbox.
 
-use std::{collections::BTreeMap, process::Stdio, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    process::Stdio,
+    sync::{
+        Arc,
+        atomic::{AtomicI32, Ordering},
+    },
+    time::Duration,
+};
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use supertag_protocol::{
     MAX_MESSAGE_BYTES, authenticated_request,
     v2::{
@@ -22,16 +37,17 @@ use supertag_protocol::{
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     process::{Child, Command},
-    sync::mpsc,
+    sync::{Mutex, Notify, mpsc, oneshot},
     task::JoinHandle,
     time,
 };
 use tokio_stream::wrappers::ReceiverStream;
+use tokio_util::sync::CancellationToken;
 
 use super::{
     Failure, SandboxConnection,
     catalog::{StdioServer, TRACKED_ENV_VALUE_BYTES},
-    http::{PROTOCOL_VERSION, accepted_version, decode},
+    http::{PROTOCOL_VERSION, TOOLS_CHANGED, accepted_version},
 };
 
 type Input = Box<dyn AsyncWrite + Send + Unpin>;
@@ -48,19 +64,59 @@ const TERMINATE_GRACE: Duration = Duration::from_secs(2);
 const SANDBOX_CHUNK_BYTES: usize = 64 * 1024;
 
 pub(super) struct Session {
-    child: Option<Child>,
-    /// The server's process ID, which is also its process group ID.
-    pid: Option<libc::pid_t>,
+    child: Mutex<Option<Child>>,
+    /// The server's process ID, which is also its process group ID; zero once it is stopped
+    /// or for a sandbox server.
+    pid: AtomicI32,
     /// A sandbox server's stream pump. It ends when the provider call does.
-    sandbox: Option<JoinHandle<()>>,
-    stdin: Option<Input>,
-    stdout: Output,
-    next_id: u64,
-    /// Set once the stream failed or a request went unanswered; nothing more is sent.
-    broken: bool,
-    pub(super) unconfirmed_call: bool,
+    sandbox: std::sync::Mutex<Option<JoinHandle<()>>>,
+    stdin: Arc<Mutex<Option<Input>>>,
+    calls: Arc<std::sync::Mutex<Calls>>,
+    /// Reads the server's output and gives each response to the request that waits for it.
+    reader: JoinHandle<()>,
+    /// Cancelled once the stream failed or a request went unanswered; nothing more is sent.
+    failed: CancellationToken,
+    /// Notified when the server says its tool list changed.
+    changed: Arc<Notify>,
     /// Values this launch read from the server's credential files, withheld from Task output.
     pub(super) secrets: Vec<String>,
+    /// A digest of every credential file value this launch read, when the server names any.
+    pub(super) credential_files: Option<[u8; 32]>,
+}
+
+/// The requests waiting for an answer on one connection. Each has an ID no other request of
+/// the connection ever has, so an answer reaches only the request it is for.
+struct Calls {
+    next_id: u64,
+    waiting: HashMap<u64, oneshot::Sender<Result<Value, Failure>>>,
+    /// Why the stream stopped carrying requests.
+    failure: Option<Failure>,
+}
+
+/// Forgets a request whose caller stopped waiting; its late answer is dropped.
+struct Waiting<'a> {
+    calls: &'a std::sync::Mutex<Calls>,
+    id: u64,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        lock(self.calls).waiting.remove(&self.id);
+    }
+}
+
+fn lock(calls: &std::sync::Mutex<Calls>) -> std::sync::MutexGuard<'_, Calls> {
+    calls.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+/// Stops the stream carrying requests and fails every request that waits on it.
+fn fail(calls: &std::sync::Mutex<Calls>, failed: &CancellationToken, failure: Failure) {
+    let mut calls = lock(calls);
+    calls.failure.get_or_insert(failure);
+    for (_, waiting) in calls.waiting.drain() {
+        let _ = waiting.send(Err(failure));
+    }
+    failed.cancel();
 }
 
 /// The base environment every stdio server receives.
@@ -74,6 +130,31 @@ pub(super) fn base_environment() -> impl Iterator<Item = (&'static str, String)>
     })
 }
 
+impl StdioServer {
+    /// The current value of each credential file, by the variable it supplies.
+    pub(super) fn read_files(&self) -> Result<BTreeMap<&String, String>, Failure> {
+        let mut files = BTreeMap::new();
+        for (variable, file) in &self.env_files {
+            files.insert(variable, file.read().map_err(|_| Failure::Unavailable)?);
+        }
+        Ok(files)
+    }
+
+    /// A digest of the credential file values, or `None` for a server that names no file.
+    pub(super) fn files_digest(files: &BTreeMap<&String, String>) -> Option<[u8; 32]> {
+        (!files.is_empty()).then(|| {
+            let mut digest = Sha256::new();
+            for (variable, value) in files {
+                digest.update((variable.len() as u64).to_be_bytes());
+                digest.update(variable.as_bytes());
+                digest.update((value.len() as u64).to_be_bytes());
+                digest.update(value.as_bytes());
+            }
+            digest.finalize().into()
+        })
+    }
+}
+
 impl Session {
     /// Starts a host stdio server in its own process group, recorded in `processes` first so a
     /// restarted host can prove it stopped.
@@ -82,10 +163,7 @@ impl Session {
         processes: Option<&crate::worklet::journal::Processes>,
     ) -> Result<Self, Failure> {
         // Credential files are read at each launch, so a rotated file takes effect.
-        let mut files = BTreeMap::new();
-        for (variable, file) in &server.env_files {
-            files.insert(variable, file.read().map_err(|_| Failure::Unavailable)?);
-        }
+        let files = server.read_files()?;
         let secrets = files
             .values()
             .filter(|value| value.len() >= TRACKED_ENV_VALUE_BYTES)
@@ -120,17 +198,43 @@ impl Session {
         let pid = child.id().and_then(|pid| libc::pid_t::try_from(pid).ok());
         let stdin = child.stdin.take().ok_or(Failure::Unavailable)?;
         let stdout = child.stdout.take().ok_or(Failure::Unavailable)?;
-        Ok(Self {
-            child: Some(child),
-            pid,
-            sandbox: None,
-            stdin: Some(Box::new(stdin)),
-            stdout: BufReader::new(Box::new(stdout)),
+        let mut session = Self::connect(Box::new(stdin), Box::new(stdout));
+        session.child = Mutex::new(Some(child));
+        session.pid = AtomicI32::new(pid.unwrap_or_default());
+        session.secrets = secrets;
+        session.credential_files = StdioServer::files_digest(&files);
+        Ok(session)
+    }
+
+    /// A session over `stdin` and `stdout`, whose reader runs until the output ends.
+    fn connect(stdin: Input, stdout: Box<dyn AsyncRead + Send + Unpin>) -> Self {
+        let stdin = Arc::new(Mutex::new(Some(stdin)));
+        let calls = Arc::new(std::sync::Mutex::new(Calls {
             next_id: 1,
-            broken: false,
-            unconfirmed_call: false,
-            secrets,
-        })
+            waiting: HashMap::new(),
+            failure: None,
+        }));
+        let failed = CancellationToken::new();
+        let changed = Arc::new(Notify::new());
+        let reader = tokio::spawn(read(
+            BufReader::new(stdout),
+            stdin.clone(),
+            calls.clone(),
+            failed.clone(),
+            changed.clone(),
+        ));
+        Self {
+            child: Mutex::new(None),
+            pid: AtomicI32::new(0),
+            sandbox: std::sync::Mutex::new(None),
+            stdin,
+            calls,
+            reader,
+            failed,
+            changed,
+            secrets: Vec::new(),
+            credential_files: None,
+        }
     }
 
     /// Starts `command` inside the Task's sandbox, in the provider's trusted copy, with no
@@ -203,20 +307,15 @@ impl Session {
                 () = async { forward_input.await; std::future::pending::<()>().await } => {}
             }
         });
-        Ok(Self {
-            child: None,
-            pid: None,
-            sandbox: Some(pump),
-            stdin: Some(Box::new(input)),
-            stdout: BufReader::new(Box::new(output)),
-            next_id: 1,
-            broken: false,
-            unconfirmed_call: false,
-            secrets: Vec::new(),
-        })
+        let session = Self::connect(Box::new(input), Box::new(output));
+        *session
+            .sandbox
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(pump);
+        Ok(session)
     }
 
-    pub(super) async fn initialize(&mut self) -> Result<(), Failure> {
+    pub(super) async fn initialize(&self) -> Result<(), Failure> {
         let initialized = self
             .rpc(
                 "initialize",
@@ -239,133 +338,110 @@ impl Session {
             .await
     }
 
-    async fn send(&mut self, message: &Value) -> Result<(), Failure> {
-        let stdin = self.stdin.as_mut().ok_or(Failure::Unavailable)?;
-        let mut line = message.to_string();
-        line.push('\n');
-        let written = async {
-            stdin.write_all(line.as_bytes()).await?;
-            stdin.flush().await
+    async fn send(&self, message: &Value) -> Result<(), Failure> {
+        let sent = write(&self.stdin, message).await;
+        if sent.is_err() {
+            fail(&self.calls, &self.failed, Failure::Unavailable);
+        }
+        sent
+    }
+
+    /// Sends one request and waits for its answer. Requests of any number of callers share
+    /// the connection: each waits only for its own answer, for at most [`REQUEST_TIMEOUT`].
+    pub(super) async fn rpc(&self, method: &str, params: Value) -> Result<Value, Failure> {
+        let (id, answered) = {
+            let mut calls = lock(&self.calls);
+            if let Some(failure) = calls.failure {
+                return Err(failure);
+            }
+            let id = calls.next_id;
+            calls.next_id = id.checked_add(1).ok_or(Failure::InvalidResponse)?;
+            let (answer, answered) = oneshot::channel();
+            calls.waiting.insert(id, answer);
+            (id, answered)
         };
-        match time::timeout(REQUEST_TIMEOUT, written).await {
-            Ok(Ok(())) => Ok(()),
-            _ => {
-                self.broken = true;
+        let _waiting = Waiting {
+            calls: &self.calls,
+            id,
+        };
+        self.send(&json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params}))
+            .await?;
+        match time::timeout(REQUEST_TIMEOUT, answered).await {
+            Ok(Ok(result)) => result,
+            // A closed or silent stream cannot carry a later answer reliably, and an
+            // unanswered request may still run: never send another on this stream.
+            Ok(Err(_)) | Err(_) => {
+                fail(&self.calls, &self.failed, Failure::Unavailable);
                 Err(Failure::Unavailable)
             }
         }
     }
 
-    /// One newline-delimited message, bounded so a server cannot exhaust Worker memory.
-    async fn read_message(&mut self) -> Result<Value, Failure> {
-        let mut line = Vec::new();
-        loop {
-            let available = self
-                .stdout
-                .fill_buf()
-                .await
-                .map_err(|_| Failure::Unavailable)?;
-            if available.is_empty() {
-                return Err(Failure::Unavailable);
-            }
-            let end = available.iter().position(|byte| *byte == b'\n');
-            let chunk = &available[..end.unwrap_or(available.len())];
-            if line.len() + chunk.len() > MESSAGE_BYTES {
-                return Err(Failure::ResponseTooLarge);
-            }
-            line.extend_from_slice(chunk);
-            let consumed = end.map_or(chunk.len(), |end| end + 1);
-            self.stdout.consume(consumed);
-            if end.is_none() {
-                continue;
-            }
-            if line.iter().all(u8::is_ascii_whitespace) {
-                line.clear();
-                continue;
-            }
-            return serde_json::from_slice(&line).map_err(|_| Failure::InvalidResponse);
-        }
+    /// The server's process ID, or zero once it is stopped.
+    #[cfg(test)]
+    pub(super) fn pid(&self) -> libc::pid_t {
+        self.pid.load(Ordering::Acquire)
     }
 
-    pub(super) async fn rpc(&mut self, method: &str, params: Value) -> Result<Value, Failure> {
-        if self.broken {
-            return Err(Failure::Unavailable);
-        }
-        let id = self.next_id;
-        self.next_id = id.checked_add(1).ok_or(Failure::InvalidResponse)?;
-        self.send(&json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params}))
-            .await?;
-        let result = time::timeout(REQUEST_TIMEOUT, self.response(id)).await;
-        // A malformed, closed, or silent stream cannot carry a later answer reliably, and an
-        // unanswered request may still run: never send another on this stream.
-        let result = result.unwrap_or(Err(Failure::Unavailable));
-        if result.is_err() {
-            self.broken = true;
-        }
-        result
+    /// Completes once the stream failed or a request went unanswered.
+    pub(super) async fn failed(&self) {
+        self.failed.cancelled().await;
     }
 
-    async fn response(&mut self, id: u64) -> Result<Value, Failure> {
-        loop {
-            let message = self.read_message().await?;
-            let bytes = serde_json::to_vec(&message).map_err(|_| Failure::InvalidResponse)?;
-            if let (Some(request), Some(method)) = (
-                message
-                    .get("id")
-                    .filter(|_| message.get("method").is_some()),
-                message.get("method").and_then(Value::as_str),
-            ) {
-                // A server request. The Worker offers no client capabilities, so answer each
-                // except ping with method-not-found.
-                let reply = if method == "ping" {
-                    json!({"jsonrpc":"2.0", "id":request, "result":{}})
-                } else {
-                    json!({"jsonrpc":"2.0", "id":request, "error":{"code":-32601, "message":"Method not found"}})
-                };
-                self.send(&reply).await?;
-                continue;
-            }
-            if let Some(result) = decode(&bytes, id)? {
-                return Ok(result);
-            }
-        }
+    pub(super) fn is_failed(&self) -> bool {
+        self.failed.is_cancelled()
+    }
+
+    /// Completes each time the server says its tool list changed.
+    pub(super) async fn changed(&self) {
+        self.changed.notified().await;
     }
 
     /// Ends the server: closes its input, then signals its process group.
-    pub(super) async fn close(&mut self) {
-        self.broken = true;
-        drop(self.stdin.take());
-        if let Some(mut pump) = self.sandbox.take() {
+    pub(super) async fn close(&self) {
+        fail(&self.calls, &self.failed, Failure::Unavailable);
+        // A write the server never reads holds the input; stopping the server releases it.
+        if let Ok(mut stdin) = time::timeout(Duration::from_millis(500), self.stdin.lock()).await {
+            drop(stdin.take());
+        }
+        let pump = self
+            .sandbox
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        if let Some(mut pump) = pump {
             // End of input lets the server exit; ending the call makes the provider stop it.
             if time::timeout(TERMINATE_GRACE, &mut pump).await.is_err() {
                 pump.abort();
                 let _ = pump.await;
             }
         }
-        let Some(mut child) = self.child.take() else {
-            return;
-        };
-        let exited = matches!(
-            time::timeout(Duration::from_millis(500), child.wait()).await,
-            Ok(Ok(_))
-        );
-        if !exited {
-            self.signal(libc::SIGTERM);
-            if !matches!(
-                time::timeout(TERMINATE_GRACE, child.wait()).await,
+        let child = self.child.lock().await.take();
+        if let Some(mut child) = child {
+            let exited = matches!(
+                time::timeout(Duration::from_millis(500), child.wait()).await,
                 Ok(Ok(_))
-            ) {
-                self.signal(libc::SIGKILL);
-                let _ = child.wait().await;
+            );
+            if !exited {
+                self.signal(libc::SIGTERM);
+                if !matches!(
+                    time::timeout(TERMINATE_GRACE, child.wait()).await,
+                    Ok(Ok(_))
+                ) {
+                    self.signal(libc::SIGKILL);
+                    let _ = child.wait().await;
+                }
             }
+            // Descendants that outlived the leader belong to the same group.
+            self.signal(libc::SIGKILL);
+            self.pid.store(0, Ordering::Release);
         }
-        // Descendants that outlived the leader belong to the same group.
-        self.signal(libc::SIGKILL);
-        self.pid = None;
+        self.reader.abort();
     }
 
     fn signal(&self, signal: libc::c_int) {
-        if let Some(pid) = self.pid {
+        let pid = self.pid.load(Ordering::Acquire);
+        if pid > 0 {
             // SAFETY: the group was created for this server by process_group(0).
             unsafe {
                 libc::killpg(pid, signal);
@@ -377,10 +453,142 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.signal(libc::SIGKILL);
-        if let Some(pump) = self.sandbox.take() {
+        self.reader.abort();
+        let pump = self
+            .sandbox
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        if let Some(pump) = pump {
             pump.abort();
         }
     }
+}
+
+async fn write(stdin: &Mutex<Option<Input>>, message: &Value) -> Result<(), Failure> {
+    let mut line = message.to_string();
+    line.push('\n');
+    let written = async {
+        let mut stdin = stdin.lock().await;
+        let stdin = stdin.as_mut().ok_or(std::io::ErrorKind::BrokenPipe)?;
+        stdin.write_all(line.as_bytes()).await?;
+        stdin.flush().await
+    };
+    match time::timeout(REQUEST_TIMEOUT, written).await {
+        Ok(Ok(())) => Ok(()),
+        _ => Err(Failure::Unavailable),
+    }
+}
+
+/// One newline-delimited message, bounded so a server cannot exhaust Worker Host memory.
+async fn read_message(stdout: &mut Output) -> Result<Value, Failure> {
+    let mut line = Vec::new();
+    loop {
+        let available = stdout.fill_buf().await.map_err(|_| Failure::Unavailable)?;
+        if available.is_empty() {
+            return Err(Failure::Unavailable);
+        }
+        let end = available.iter().position(|byte| *byte == b'\n');
+        let chunk = &available[..end.unwrap_or(available.len())];
+        if line.len() + chunk.len() > MESSAGE_BYTES {
+            return Err(Failure::ResponseTooLarge);
+        }
+        line.extend_from_slice(chunk);
+        let consumed = end.map_or(chunk.len(), |end| end + 1);
+        stdout.consume(consumed);
+        if end.is_none() {
+            continue;
+        }
+        if line.iter().all(u8::is_ascii_whitespace) {
+            line.clear();
+            continue;
+        }
+        return serde_json::from_slice(&line).map_err(|_| Failure::InvalidResponse);
+    }
+}
+
+/// Reads the server's output until it ends or stops being a valid stream, which fails every
+/// waiting request.
+async fn read(
+    mut stdout: Output,
+    stdin: Arc<Mutex<Option<Input>>>,
+    calls: Arc<std::sync::Mutex<Calls>>,
+    failed: CancellationToken,
+    changed: Arc<Notify>,
+) {
+    let failure = loop {
+        let message = match read_message(&mut stdout).await {
+            Ok(message) => message,
+            Err(failure) => break failure,
+        };
+        match route(&message, &calls, &changed) {
+            Ok(None) => {}
+            Ok(Some(reply)) => {
+                if write(&stdin, &reply).await.is_err() {
+                    break Failure::Unavailable;
+                }
+            }
+            Err(failure) => break failure,
+        }
+    };
+    fail(&calls, &failed, failure);
+}
+
+/// Gives a response to the request that waits for it, and returns the reply a server request
+/// needs. A message that is neither, or answers a request this connection never sent, fails
+/// the stream.
+fn route(
+    message: &Value,
+    calls: &std::sync::Mutex<Calls>,
+    changed: &Notify,
+) -> Result<Option<Value>, Failure> {
+    let method = message.get("method");
+    if let (Some(request), Some(method)) = (
+        message.get("id").filter(|_| method.is_some()),
+        method.and_then(Value::as_str),
+    ) {
+        // A server request. The Worker Host offers no client capabilities, so it answers
+        // each except ping with method-not-found, and passes none to a Task.
+        return Ok(Some(if method == "ping" {
+            json!({"jsonrpc":"2.0", "id":request, "result":{}})
+        } else {
+            json!({"jsonrpc":"2.0", "id":request, "error":{"code":-32601, "message":"Method not found"}})
+        }));
+    }
+    if message.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return Err(Failure::InvalidResponse);
+    }
+    if message.get("id").is_none() && method.is_some_and(Value::is_string) {
+        if method.and_then(Value::as_str) == Some(TOOLS_CHANGED) {
+            changed.notify_one();
+        }
+        return Ok(None);
+    }
+    let id = message
+        .get("id")
+        .and_then(Value::as_u64)
+        .filter(|_| method.is_none())
+        .ok_or(Failure::InvalidResponse)?;
+    let mut calls = lock(calls);
+    let Some(waiting) = calls.waiting.remove(&id) else {
+        // The caller of an earlier request stopped waiting; an ID never sent is no answer.
+        return if id < calls.next_id {
+            Ok(None)
+        } else {
+            Err(Failure::InvalidResponse)
+        };
+    };
+    let result = if message.get("error").is_some() {
+        Err(Failure::Unavailable)
+    } else {
+        message
+            .get("result")
+            .filter(|result| result.is_object())
+            .cloned()
+            .ok_or(Failure::InvalidResponse)
+    };
+    let _ = waiting.send(result);
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -446,7 +654,7 @@ mod tests {
     async fn launches_with_only_its_env_answers_server_requests_and_stops_on_close() {
         let directory = tempfile::tempdir().unwrap();
         let journal = directory.path().join("calls.jsonl");
-        let mut session = Session::start(&server(&journal, "normal"), None).unwrap();
+        let session = Session::start(&server(&journal, "normal"), None).unwrap();
         session.initialize().await.unwrap();
         let tools = session.rpc("tools/list", json!({})).await.unwrap();
         assert_eq!(tools["tools"].as_array().unwrap().len(), 4);
@@ -506,7 +714,7 @@ mod tests {
     async fn times_out_a_hung_call_once_and_kills_a_server_that_ignores_sigterm() {
         let directory = tempfile::tempdir().unwrap();
         let journal = directory.path().join("calls.jsonl");
-        let mut session = Session::start(&server(&journal, "hung"), None).unwrap();
+        let session = Session::start(&server(&journal, "hung"), None).unwrap();
         session.initialize().await.unwrap();
         let call = json!({"name":"list_docs","arguments":{"owner":"acme","repo":"docs"}});
         assert_eq!(
@@ -537,7 +745,7 @@ mod tests {
             let directory = tempfile::tempdir().unwrap();
             let journal = directory.path().join("calls.jsonl");
             let started = Instant::now();
-            let mut session = Session::start(&server(&journal, mode), None).unwrap();
+            let session = Session::start(&server(&journal, mode), None).unwrap();
             assert_eq!(session.initialize().await, Err(failure), "{mode}");
             assert!(started.elapsed() < Duration::from_secs(3), "{mode}");
             session.close().await;
@@ -563,7 +771,7 @@ mod tests {
             cwd: None,
             sandboxed: false,
         };
-        let mut session = Session::start(&server, None).unwrap();
+        let session = Session::start(&server, None).unwrap();
         let mut child = None;
         for _ in 0..200 {
             if let Ok(text) = std::fs::read_to_string(&pid_file)
@@ -617,7 +825,7 @@ mod tests {
         for value in ["stdio-file-value-one", "stdio-file-value-two"] {
             write(&format!("{value}\n"));
             let _ = std::fs::remove_file(&output);
-            let mut session = Session::start(&server, None).unwrap();
+            let session = Session::start(&server, None).unwrap();
             // The value this launch read is withheld from Task-visible output.
             assert_eq!(session.secrets, [value]);
             let mut seen = None;

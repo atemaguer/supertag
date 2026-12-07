@@ -550,13 +550,19 @@ impl Worker<'_> {
             .map(remote_provider::RemoteProvider::mcp_connection);
         let mcp = if supertag_protocol::mcp::grants(&task).next().is_some() {
             let cancel = shutdown.child_token();
+            // The host catalog's servers run in the Worklet, for every Attempt on the host.
+            let host: Arc<dyn mcp::HostServers> = Arc::new(authority.link().clone());
             match authority
                 .keep(
                     &attempt,
                     &cancel,
                     mcp::AttemptMcp::prepare(
                         options.mcp_catalog,
-                        (workspace_mcp.as_ref(), sandbox.as_ref()),
+                        mcp::Sources {
+                            workspace: workspace_mcp.as_ref(),
+                            sandbox: sandbox.as_ref(),
+                            host: Some(&host),
+                        },
                         &task,
                         &processes,
                         &cancel,

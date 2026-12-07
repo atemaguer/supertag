@@ -153,6 +153,13 @@ A Tag that says it has no web access lacks `web:fetch`. Add
 `{ target: runtime, action: web:fetch }` to one of its Permission Sets to let it read web pages
 and its commands reach the network; see [Current action vocabulary](../reference/iam.md#current-action-vocabulary).
 
+A Task that fails with `Task MCP tools could not be resolved safely` needed an MCP server that
+was not running. The Worklet's log says `MCP server NAME did not start` when a catalog server
+fails. Run `supertag mcp list --mcp-catalog PATH` to see a missing variable or credential file,
+and run the server's command yourself to see its own error. The Worklet keeps trying, so the next
+Task works once the server starts; see
+[Servers run for the whole host](../surfaces/worker-tools.md#servers-run-for-the-whole-host).
+
 ## 7. Check the run and the reply
 
 ```sh

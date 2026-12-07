@@ -295,8 +295,10 @@ granted tool.
 
 ### How the Worker enforces grants
 
-When a Task Attempt starts, its Worker lists the tools of each granted server and keeps the
-granted ones. The harness reaches the server only through the per-Task policy proxy on the Worker
+The Worklet keeps each host catalog server running and holds its tool list; every Tag on the host
+shares the server. When a Task Attempt starts, its Worker takes that list and keeps the granted
+tools. For a Workspace's `.mcp.json` server, the Worker starts the server and lists its tools
+itself. The harness reaches a server only through the per-Task policy proxy on the Worker
 Host. The harness's own MCP configuration is never read. For every call, the proxy checks in
 order:
 
@@ -312,6 +314,11 @@ separator. A gated call without a reachable Control Plane returns "approval pend
 requirement limited to a resource also applies to a call whose resource the proxy cannot
 determine.
 
+Sharing a server changes none of these checks. A Worker reaches a shared server only through its
+Worklet, which checks the grant and the resource again against the Task it assigned that Worker.
+A Task with no `target: mcp` grant reaches no server. Each call's answer returns only to the Task
+Attempt that made it.
+
 ### Resource mappings
 
 A resource mapping tells the proxy which arguments of a tool name a resource. For example, a
@@ -326,7 +333,7 @@ Which granted servers a Task needs depends on whether it has a Workspace:
 
 | Task | Needs |
 | --- | --- |
-| With a Workspace, such as a work Session Task | Every server its grants name. A server comes from the host, which carries the label `mcp:NAME`, or from the Workspace's `.mcp.json` servers the Tag lists in [`workspace.mcp`](../guides/workspaces.md#select-repository-skills-and-mcp-servers). |
+| With a Workspace, such as a work Session Task | Every server its grants name. A server comes from the host, which carries the label `mcp:NAME` for each server its catalog declares, running or not, or from the Workspace's `.mcp.json` servers the Tag lists in [`workspace.mcp`](../guides/workspaces.md#select-repository-skills-and-mcp-servers). |
 | Without a Workspace, such as a conversation turn | Only the granted servers a bound Worker Host declares. |
 
 A conversation turn stays light. A granted server that no bound host declares, such as one only a

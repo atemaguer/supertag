@@ -484,12 +484,21 @@ Permission Sets grant it, and calls that require approval wait in the operator i
 server's login lives on the host: `supertag mcp login NAME`. A Workspace's own `.mcp.json` servers
 run only when the Tag lists them with `--workspace-mcp`.
 
+The Worklet starts each catalog server when it starts and keeps it running for every Tag on the
+host. It starts a failed server again, and stops them all when it stops; see
+[Servers run for the whole host](../surfaces/worker-tools.md#servers-run-for-the-whole-host). A
+Workspace's `.mcp.json` servers still start and stop with each Task Attempt.
+
 Each MCP catalog credential names a Worker Host variable (`headerEnv`, `clientSecretEnv`,
 `privateKeyEnv`) or a file through the matching `File` field (`headerFile`, `clientSecretFile`,
 `privateKeyFile`); a stdio server's `env` value is a variable name or `{"file": PATH}`. A file path
 is absolute or starts with `~/`, and the file must be a regular file you own with no group or
 other permissions, such as mode `0600`. The host reads it again for each Task Attempt and after a
-401 or 403, so a replaced file takes effect without a restart. MCP credentials never reach the
+401 or 403, so a replaced file takes effect without restarting the host. An HTTP server's request
+carries the new value from then on. A stdio server reads its environment only when it launches, so
+the Worklet starts it again when a Task Attempt that uses it starts and the file's value differs.
+That ends the calls other Task Attempts have in flight on that server. Each Task Attempt also
+mints an HTTP server's token again, or runs its helper again. MCP credentials never reach the
 Control Plane or a sandbox.
 
 ## Artifacts

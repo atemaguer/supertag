@@ -65,9 +65,10 @@ pub(super) struct HttpServer {
     pub(super) github_api: Box<Url>,
 }
 
-/// A server the Worker Host launches for each Task Attempt. Only `env`, resolved from the
-/// Worker Host environment when the catalog loads, `env_files`, read at each launch, and a
-/// minimal default environment reach it.
+/// A server the Worker Host launches: a host catalog server once, when the Worklet starts, and
+/// a Workspace server for each Task Attempt. Only `env`, resolved from the Worker Host
+/// environment when the catalog loads, `env_files`, read at each launch, and a minimal default
+/// environment reach it.
 #[derive(Clone)]
 pub(super) struct StdioServer {
     pub(super) command: Vec<String>,

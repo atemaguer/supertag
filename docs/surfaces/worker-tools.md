@@ -28,7 +28,7 @@ The catalog is an owner-only JSON file that the Worklet reads with `--mcp-catalo
 
 Each `headerEnv` value names a Worker Host environment variable that holds the full header value,
 such as `Bearer TOKEN`. Use credentials restricted by the provider to the repositories and
-channels the Tags need. The Worklet injects the headers for each Task Attempt; the agent and its
+channels the Tags need. The Worklet sends the headers with each request; the agent and its
 shell never receive them.
 
 ```sh
@@ -43,6 +43,44 @@ printing them. A server can also sign in with OAuth (`"oauth": true`, then
 `supertag mcp login NAME --mcp-catalog PATH`), or mint credentials per Task Attempt from a refresh
 token, client credentials, a GitHub App, or a helper command. See
 [`supertag worklet`](../reference/cli.md#supertag-worklet) for every catalog form.
+
+## Servers run for the whole host
+
+The Worklet, the program that connects a Worker Host and runs its work, starts every catalog
+server when it starts. It keeps each one running and stops them when it stops. Every Tag on the
+host shares the one server: a stdio server is one process, and an HTTP server is one session.
+A Task still sees and calls only the tools its Permission Sets grant.
+
+| Event | What the Worklet does |
+| --- | --- |
+| The Worklet starts | Starts each server and lists its tools once. It waits for none of them. |
+| A Task Attempt starts | Gives it the tool list it holds, filtered by the Task's grants. Nothing is launched. |
+| A server exits, leaves a request unanswered for 10 seconds, or breaks its stream | Fails the calls in flight on that server and starts it again. |
+| A server says its tool list changed | Lists the tools again. Running Task Attempts keep the tools they started with. |
+| A stdio server's credential file changed | Starts the server again when the next Task Attempt that uses it starts. |
+| The Worklet stops | Stops each stdio server and its process group: SIGTERM, then SIGKILL after 2 seconds. |
+
+A server that ran for a minute starts again at once. Otherwise the Worklet waits 1 second, then
+doubles the wait after each failure in a row, up to 60 seconds. It keeps trying for as long as it
+runs, and prints a line when a server stops and when it runs again.
+
+A server that is down holds up nothing else. The host still starts, and Tasks that do not need the
+server run. A Task Attempt that needs it asks for a start right away and waits for that one start.
+If the start fails, the Task Attempt fails before its harness starts. A call made while the server
+restarts waits up to 5 seconds for it.
+
+One Task Attempt's slow call does not delay another's. Each call waits only for its own answer,
+and no answer reaches another Task Attempt. A call that got no answer may still have run, so its
+Task Attempt sends that server no further call.
+
+Because Tags share a server, they share what the server itself remembers between calls, such as
+an open browser page. Give Tags that must not share such state separate Worker Hosts.
+
+The Worklet signs in to an `"oauth": true` server when it starts. A login the server refuses
+lapses then, and Tasks that need the server wait for `supertag mcp login NAME`.
+
+A Worklet that was killed can leave stdio servers running. The next Worklet of that host stops
+them before it starts its own.
 
 ## Grant the tools
 
@@ -97,8 +135,8 @@ Lark's server runs only over stdio. The `lark` preset runs `lark-mcp`, from the
 { "name": "lark", "preset": "lark", "env": { "APP_ID": "LARK_APP_ID", "APP_SECRET": "LARK_APP_SECRET" } }
 ```
 
-The Worker starts the server for its Task Attempt with only the variables its `env` names, and
-stops it when the Task Attempt ends. A chat-scoped grant names `chat:ID`.
+The Worklet starts the server with only the variables its `env` names, and keeps it running
+[for the whole host](#servers-run-for-the-whole-host). A chat-scoped grant names `chat:ID`.
 
 ## Other servers
 

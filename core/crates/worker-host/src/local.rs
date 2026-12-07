@@ -16,8 +16,9 @@
 //!   `Reply` to each of the Worker's requests.
 //! - Worker → Worklet: `State` (starting, executing, finalizing), `Milestone`s the Worklet
 //!   journals before it answers, the `Outcome` it finishes the Attempt with, and `Request`s for
-//!   host-signed calls. The Worklet makes a host-signed call only for the requesting Worker's own
-//!   Attempt.
+//!   host-signed calls and for the host catalog MCP servers the Worklet keeps running. The
+//!   Worklet makes a host-signed call only for the requesting Worker's own Attempt, and an MCP
+//!   request only within the grants of the Task it assigned that Worker.
 //!
 //! The Worker is never handed the host credential: not in its environment, its arguments, or any
 //! message here. That is no boundary between processes of one OS user: the host's state directory
@@ -338,6 +339,9 @@ pub(crate) enum HostCall {
     ReviewDelivery(Proto<GetReviewArtifactRequest>),
     MintGitAccess(Proto<MintWorkspaceGitAccessRequest>),
     VerifyOutputRemote(Proto<VerifyWorkspaceOutputRemoteRequest>),
+    /// A request to a host catalog MCP server the Worklet keeps running. It names no Attempt:
+    /// the Worklet answers it for the Task it assigned the requesting Worker.
+    Mcp(crate::worker::mcp::McpRequest),
 }
 
 impl HostCall {
@@ -353,7 +357,7 @@ impl HostCall {
             Self::ReviewDelivery(request) => request.0.attempt.as_ref(),
             Self::MintGitAccess(request) => request.0.attempt.as_ref(),
             Self::VerifyOutputRemote(request) => request.0.attempt.as_ref(),
-            Self::AuthorizeArtifactTransfer(_) => return None,
+            Self::AuthorizeArtifactTransfer(_) | Self::Mcp(_) => return None,
         })
     }
 
@@ -577,6 +581,16 @@ impl WorkletLink {
             .map_err(|_| Status::data_loss("the Worklet sent an invalid answer"))
     }
 
+    /// A request to a host catalog MCP server, which the Worklet answers for this Worker's
+    /// Task. The answer is the Worklet's encoding of the result or its refusal.
+    pub(crate) async fn mcp(
+        &self,
+        request: crate::worker::mcp::McpRequest,
+    ) -> Result<Vec<u8>, Status> {
+        let call = HostCall::Mcp(request);
+        Ok(self.ask(|id| FromWorker::Request { id, call }).await?.0)
+    }
+
     /// Reports a stage, and waits until the Worklet journaled it.
     pub(crate) async fn milestone(&self, milestone: Milestone) -> Result<()> {
         self.ask(|id| FromWorker::Milestone { id, milestone })
@@ -680,6 +694,16 @@ mod tests {
             landing.check(&own).is_err(),
             "a Worker cannot push a landing"
         );
+        // An MCP request names no Attempt: the Worklet answers it for the Task it assigned.
+        let open = HostCall::Mcp(crate::worker::mcp::McpRequest::Open {
+            server: "docs".into(),
+        });
+        assert!(open.check(&own).is_ok());
+        let text = serde_json::to_string(&open).unwrap();
+        assert!(matches!(
+            serde_json::from_str::<HostCall>(&text).unwrap(),
+            HostCall::Mcp(crate::worker::mcp::McpRequest::Open { server }) if server == "docs"
+        ));
     }
 
     #[test]

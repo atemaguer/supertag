@@ -931,6 +931,9 @@ enum ProcessRecord {
     None,
     Recorded {
         group: i32,
+        /// When the group's leader started, which tells it from a later process with its ID.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started: Option<u64>,
     },
 }
 
@@ -990,7 +993,102 @@ pub(crate) struct PendingProcess {
     directory: PathBuf,
 }
 
+/// Where the Worklet records the process groups of the MCP servers it keeps running.
+const HOST_MCP_PROCESSES: &str = "mcp-server-processes";
+
 impl Processes {
+    /// The record of the host catalog MCP servers the Worklet of the host whose state
+    /// directory is `state_directory` keeps running. They belong to no Attempt.
+    pub(crate) fn host_mcp_servers(state_directory: &Path) -> Self {
+        Self {
+            directory: state_directory.join(HOST_MCP_PROCESSES),
+            attempt_id: "host-mcp-servers".into(),
+        }
+    }
+
+    /// Stops every process group an earlier Worklet recorded here and left running, then
+    /// starts an empty record. Returns the groups it stopped.
+    ///
+    /// A group is stopped only when this host, user, and PID namespace recorded it, and its
+    /// leader is the process recorded or is gone while the group still has members: a
+    /// group's ID is not given to another process while the group exists.
+    pub(crate) fn reclaim(&self) -> Result<Vec<i32>> {
+        let mut stopped = Vec::new();
+        let ours = read_private(&self.directory.join("attempt"))
+            .ok()
+            .and_then(|owner| serde_json::from_slice::<ProcessOwner>(&owner).ok())
+            == Some(ProcessOwner::current(&self.attempt_id, true)?);
+        if ours {
+            for (_, record) in self.records()? {
+                let ProcessRecord::Recorded { group, started } = record else {
+                    continue;
+                };
+                let leader = process_started(group);
+                if group > 1 && !group_gone(group) && (leader.is_none() || leader == started) {
+                    // SAFETY: the group was created for a server this host's Worklet started.
+                    unsafe { libc::killpg(group, libc::SIGKILL) };
+                    stopped.push(group);
+                }
+            }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while stopped.iter().any(|group| !group_gone(*group))
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+        self.begin(true)?;
+        Ok(stopped)
+    }
+
+    /// Forgets the records of process groups that are gone, and of spawns that failed.
+    pub(crate) fn forget_stopped(&self) -> Result<()> {
+        for (path, record) in self.records()? {
+            let gone = match record {
+                ProcessRecord::None => true,
+                ProcessRecord::Recorded { group, .. } => group > 1 && group_gone(group),
+                ProcessRecord::Pending => false,
+            };
+            if gone {
+                fs::remove_file(path)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Every readable process record.
+    fn records(&self) -> Result<Vec<(PathBuf, ProcessRecord)>> {
+        let mut records = Vec::new();
+        let entries = match fs::read_dir(&self.directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(records),
+            Err(error) => return Err(error.into()),
+        };
+        for entry in entries {
+            let path = entry?.path();
+            let named = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("process-") && name.ends_with(".json"));
+            if let Some(record) = read_private(&path)
+                .ok()
+                .filter(|_| named)
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            {
+                records.push((path, record));
+            }
+        }
+        Ok(records)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(directory: &Path) -> Self {
+        Self {
+            directory: directory.to_owned(),
+            attempt_id: "test".into(),
+        }
+    }
+
     /// Start an empty record before the Attempt can start any process. `colocated` is false
     /// when the Attempt also runs commands off this host.
     pub(crate) fn begin(&self, colocated: bool) -> Result<()> {
@@ -1070,7 +1168,7 @@ impl Processes {
             };
             match serde_json::from_slice::<ProcessRecord>(&bytes) {
                 Ok(ProcessRecord::None) => {}
-                Ok(ProcessRecord::Recorded { group }) if group > 1 && group_gone(group) => {
+                Ok(ProcessRecord::Recorded { group, .. }) if group > 1 && group_gone(group) => {
                     groups.push(group);
                 }
                 _ => return Ok(None),
@@ -1096,7 +1194,10 @@ impl PendingProcess {
     /// Record the started process group, or that the spawn failed (`None`).
     pub(crate) fn record(self, group: Option<u32>) -> Result<()> {
         let record = match group.map(i32::try_from) {
-            Some(Ok(group)) => ProcessRecord::Recorded { group },
+            Some(Ok(group)) => ProcessRecord::Recorded {
+                group,
+                started: process_started(group),
+            },
             Some(Err(_)) => anyhow::bail!("process group out of range"),
             None => ProcessRecord::None,
         };
@@ -1117,6 +1218,36 @@ fn group_gone(group: i32) -> bool {
     // SAFETY: signal 0 only checks whether the process group exists.
     let result = unsafe { libc::kill(-group, 0) };
     result != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+/// When the live process `pid` started, in a unit of its platform, or `None` when it is gone.
+#[cfg(target_os = "linux")]
+fn process_started(pid: i32) -> Option<u64> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // `pid (command) state ... starttime ...`: the command may hold spaces and parentheses.
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// When the live process `pid` started, in a unit of its platform, or `None` when it is gone.
+#[cfg(target_os = "macos")]
+fn process_started(pid: i32) -> Option<u64> {
+    // SAFETY: a zeroed proc_bsdinfo is a valid value of this plain C struct.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = libc::c_int::try_from(std::mem::size_of::<libc::proc_bsdinfo>()).ok()?;
+    // SAFETY: proc_pidinfo writes at most `size` bytes into `info`.
+    let written =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    (written == size && info.pbi_status != libc::SZOMB).then(|| {
+        info.pbi_start_tvsec
+            .saturating_mul(1_000_000)
+            .saturating_add(info.pbi_start_tvusec)
+    })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn process_started(_pid: i32) -> Option<u64> {
+    None
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
