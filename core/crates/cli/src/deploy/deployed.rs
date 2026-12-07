@@ -11,7 +11,7 @@ use std::{net::IpAddr, path::Path, time::Duration};
 use anyhow::Result;
 use serde_json::json;
 use supertag_protocol::{
-    negotiation::{PROTOCOL_MINOR, PROTOCOL_VERSIONS, build_version},
+    negotiation::{LEGACY_PROTOCOL_MAJOR, LEGACY_PROTOCOL_MINOR, PROTOCOL, build_version},
     v2::{
         NegotiateProtocolRequest, ServiceRole,
         protocol_negotiation_client::ProtocolNegotiationClient,
@@ -172,9 +172,10 @@ pub(super) async fn run(config: &Config, directory: &Path, target: &dyn Target) 
                 }
                 let mut request = tonic::Request::new(NegotiateProtocolRequest {
                     role: ServiceRole::Client as i32,
-                    protocol_versions: PROTOCOL_VERSIONS.to_vec(),
-                    protocol_minor: PROTOCOL_MINOR,
+                    protocol_versions: vec![LEGACY_PROTOCOL_MAJOR],
+                    protocol_minor: LEGACY_PROTOCOL_MINOR,
                     build_version: build_version().into(),
+                    protocol: PROTOCOL.to_string(),
                 });
                 request.set_timeout(Duration::from_secs(15));
                 if let Ok(answer) = ProtocolNegotiationClient::new(channel)

@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file supertag/runtime/v2/negotiation.proto.
  */
 export const file_supertag_runtime_v2_negotiation: GenFile = /*@__PURE__*/
-  fileDesc("CiVzdXBlcnRhZy9ydW50aW1lL3YyL25lZ290aWF0aW9uLnByb3RvEhNzdXBlcnRhZy5ydW50aW1lLnYyIpQBChhOZWdvdGlhdGVQcm90b2NvbFJlcXVlc3QSLgoEcm9sZRgBIAEoDjIgLnN1cGVydGFnLnJ1bnRpbWUudjIuU2VydmljZVJvbGUSGQoRcHJvdG9jb2xfdmVyc2lvbnMYAiADKA0SFQoNYnVpbGRfdmVyc2lvbhgDIAEoCRIWCg5wcm90b2NvbF9taW5vchgEIAEoDSKvAQoZTmVnb3RpYXRlUHJvdG9jb2xSZXNwb25zZRIuCgRyb2xlGAEgASgOMiAuc3VwZXJ0YWcucnVudGltZS52Mi5TZXJ2aWNlUm9sZRIYChBwcm90b2NvbF92ZXJzaW9uGAIgASgNEhkKEXByb3RvY29sX3ZlcnNpb25zGAMgAygNEhUKDWJ1aWxkX3ZlcnNpb24YBCABKAkSFgoOcHJvdG9jb2xfbWlub3IYBSABKA0qnAEKC1NlcnZpY2VSb2xlEhwKGFNFUlZJQ0VfUk9MRV9VTlNQRUNJRklFRBAAEh4KGlNFUlZJQ0VfUk9MRV9DT05UUk9MX1BMQU5FEAESGAoUU0VSVklDRV9ST0xFX0dBVEVXQVkQAhIcChhTRVJWSUNFX1JPTEVfV09SS0VSX0hPU1QQAxIXChNTRVJWSUNFX1JPTEVfQ0xJRU5UEAQygQEKE1Byb3RvY29sTmVnb3RpYXRpb24SagoJTmVnb3RpYXRlEi0uc3VwZXJ0YWcucnVudGltZS52Mi5OZWdvdGlhdGVQcm90b2NvbFJlcXVlc3QaLi5zdXBlcnRhZy5ydW50aW1lLnYyLk5lZ290aWF0ZVByb3RvY29sUmVzcG9uc2ViBnByb3RvMw");
+  fileDesc("CiVzdXBlcnRhZy9ydW50aW1lL3YyL25lZ290aWF0aW9uLnByb3RvEhNzdXBlcnRhZy5ydW50aW1lLnYyIqYBChhOZWdvdGlhdGVQcm90b2NvbFJlcXVlc3QSLgoEcm9sZRgBIAEoDjIgLnN1cGVydGFnLnJ1bnRpbWUudjIuU2VydmljZVJvbGUSGQoRcHJvdG9jb2xfdmVyc2lvbnMYAiADKA0SFQoNYnVpbGRfdmVyc2lvbhgDIAEoCRIWCg5wcm90b2NvbF9taW5vchgEIAEoDRIQCghwcm90b2NvbBgFIAEoCSLPAgoZTmVnb3RpYXRlUHJvdG9jb2xSZXNwb25zZRIuCgRyb2xlGAEgASgOMiAuc3VwZXJ0YWcucnVudGltZS52Mi5TZXJ2aWNlUm9sZRIYChBwcm90b2NvbF92ZXJzaW9uGAIgASgNEhkKEXByb3RvY29sX3ZlcnNpb25zGAMgAygNEhUKDWJ1aWxkX3ZlcnNpb24YBCABKAkSFgoOcHJvdG9jb2xfbWlub3IYBSABKA0SEAoIcHJvdG9jb2wYBiABKAkSMwoGc3RhdHVzGAcgASgOMiMuc3VwZXJ0YWcucnVudGltZS52Mi5Qcm90b2NvbFN0YXR1cxIZCgxzdW5zZXRfYXRfbXMYCCABKANIAIgBARIXCg9taW5pbXVtX3ZlcnNpb24YCSABKAkSEgoKdXBncmFkZV90bxgKIAEoCUIPCg1fc3Vuc2V0X2F0X21zKpwBCgtTZXJ2aWNlUm9sZRIcChhTRVJWSUNFX1JPTEVfVU5TUEVDSUZJRUQQABIeChpTRVJWSUNFX1JPTEVfQ09OVFJPTF9QTEFORRABEhgKFFNFUlZJQ0VfUk9MRV9HQVRFV0FZEAISHAoYU0VSVklDRV9ST0xFX1dPUktFUl9IT1NUEAMSFwoTU0VSVklDRV9ST0xFX0NMSUVOVBAEKo8BCg5Qcm90b2NvbFN0YXR1cxIfChtQUk9UT0NPTF9TVEFUVVNfVU5TUEVDSUZJRUQQABIbChdQUk9UT0NPTF9TVEFUVVNfQ1VSUkVOVBABEh4KGlBST1RPQ09MX1NUQVRVU19ERVBSRUNBVEVEEAISHwobUFJPVE9DT0xfU1RBVFVTX1VOU1VQUE9SVEVEEAMygQEKE1Byb3RvY29sTmVnb3RpYXRpb24SagoJTmVnb3RpYXRlEi0uc3VwZXJ0YWcucnVudGltZS52Mi5OZWdvdGlhdGVQcm90b2NvbFJlcXVlc3QaLi5zdXBlcnRhZy5ydW50aW1lLnYyLk5lZ290aWF0ZVByb3RvY29sUmVzcG9uc2ViBnByb3RvMw");
 
 /**
  * @generated from message supertag.runtime.v2.NegotiateProtocolRequest
@@ -24,7 +24,7 @@ export type NegotiateProtocolRequest = Message<"supertag.runtime.v2.NegotiatePro
   role: ServiceRole;
 
   /**
-   * Every protocol major the connecting service can speak.
+   * Every legacy protocol major the connecting service can speak.
    *
    * @generated from field: repeated uint32 protocol_versions = 2;
    */
@@ -38,12 +38,20 @@ export type NegotiateProtocolRequest = Message<"supertag.runtime.v2.NegotiatePro
   buildVersion: string;
 
   /**
-   * The connecting service's minor of its newest major. A service from a
-   * release before minors existed omits it, which reads as 0.
+   * The connecting service's legacy minor of its newest legacy major. A
+   * service from a release before minors existed omits it, which reads as 0.
    *
    * @generated from field: uint32 protocol_minor = 4;
    */
   protocolMinor: number;
+
+  /**
+   * The connecting service's protocol version, such as `0.1.0`. A release
+   * before protocol versions omits it.
+   *
+   * @generated from field: string protocol = 5;
+   */
+  protocol: string;
 };
 
 /**
@@ -65,14 +73,14 @@ export type NegotiateProtocolResponse = Message<"supertag.runtime.v2.NegotiatePr
   role: ServiceRole;
 
   /**
-   * The highest protocol major both services speak.
+   * The highest legacy protocol major both services speak.
    *
    * @generated from field: uint32 protocol_version = 2;
    */
   protocolVersion: number;
 
   /**
-   * Every protocol major the answering service can speak.
+   * Every legacy protocol major the answering service can speak.
    *
    * @generated from field: repeated uint32 protocol_versions = 3;
    */
@@ -84,13 +92,52 @@ export type NegotiateProtocolResponse = Message<"supertag.runtime.v2.NegotiatePr
   buildVersion: string;
 
   /**
-   * The answering service's own minor of its newest major, not the lower of
-   * the two: each side takes the lower itself. A service from a release before
-   * minors existed omits it, which reads as 0.
+   * The answering service's own legacy minor of its newest legacy major, not
+   * the lower of the two: each side takes the lower itself. A service from a
+   * release before minors existed omits it, which reads as 0.
    *
    * @generated from field: uint32 protocol_minor = 5;
    */
   protocolMinor: number;
+
+  /**
+   * The answering service's own protocol version, such as `0.1.0`, not the
+   * lower of the two. A release before protocol versions omits it.
+   *
+   * @generated from field: string protocol = 6;
+   */
+  protocol: string;
+
+  /**
+   * What the answering service says about the connecting peer's version.
+   *
+   * @generated from field: supertag.runtime.v2.ProtocolStatus status = 7;
+   */
+  status: ProtocolStatus;
+
+  /**
+   * When a deprecated version stops working, in milliseconds since the Unix
+   * epoch. Absent when no date is set.
+   *
+   * @generated from field: optional int64 sunset_at_ms = 8;
+   */
+  sunsetAtMs?: bigint | undefined;
+
+  /**
+   * The lowest protocol version the answering service accepts from the
+   * connecting peer's role, such as `0.1.0`. Empty when it sets none.
+   *
+   * @generated from field: string minimum_version = 9;
+   */
+  minimumVersion: string;
+
+  /**
+   * The release to install, in free text, such as `SuperTag 0.4.0`. May be
+   * empty.
+   *
+   * @generated from field: string upgrade_to = 10;
+   */
+  upgradeTo: string;
 };
 
 /**
@@ -140,17 +187,68 @@ export const ServiceRoleSchema: GenEnum<ServiceRole> = /*@__PURE__*/
   enumDesc(file_supertag_runtime_v2_negotiation, 0);
 
 /**
+ * What the answering service says about the connecting peer's protocol
+ * version. A service from a release before statuses omits it, which reads as
+ * current.
+ *
+ * @generated from enum supertag.runtime.v2.ProtocolStatus
+ */
+export enum ProtocolStatus {
+  /**
+   * @generated from enum value: PROTOCOL_STATUS_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Nothing to do.
+   *
+   * @generated from enum value: PROTOCOL_STATUS_CURRENT = 1;
+   */
+  CURRENT = 1,
+
+  /**
+   * It works for now. `sunset_at_ms` says when it stops, and `upgrade_to`
+   * names the release to install.
+   *
+   * @generated from enum value: PROTOCOL_STATUS_DEPRECATED = 2;
+   */
+  DEPRECATED = 2,
+
+  /**
+   * Below `minimum_version`: the peer must upgrade before it can connect.
+   *
+   * @generated from enum value: PROTOCOL_STATUS_UNSUPPORTED = 3;
+   */
+  UNSUPPORTED = 3,
+}
+
+/**
+ * Describes the enum supertag.runtime.v2.ProtocolStatus.
+ */
+export const ProtocolStatusSchema: GenEnum<ProtocolStatus> = /*@__PURE__*/
+  enumDesc(file_supertag_runtime_v2_negotiation, 1);
+
+/**
  * Each service and operator connection begins with this exchange. A peer that
  * shares no protocol version, or that connects in the wrong role, is refused
  * before it can register, claim, forward work, or make an operator call. The
  * exchange carries no credentials.
  *
- * A protocol version is MAJOR.MINOR. `protocol_versions` and `protocol_version`
- * carry majors: peers must share one. `protocol_minor` counts the additions
- * made since that major began. Peers with different minors connect, and what
- * they may both use is the lower of the two.
+ * A protocol version is MAJOR.MINOR.PATCH, such as 0.1.0, carried in
+ * `protocol`. It follows the release of neither peer. Before 1.0.0, 0.MINOR is
+ * the unit of compatibility: 0.1.x and 0.2.x do not connect, and PATCH counts
+ * additions and fixes. From 1.0.0, MAJOR is the unit, MINOR counts additions,
+ * and PATCH counts fixes. Peers in one unit connect, and what they may both
+ * use is the lower of the two versions.
  *
- * After negotiating, the client sends the selected major in the
+ * `protocol_versions`, `protocol_version`, and `protocol_minor` carry the
+ * legacy numbering that releases before protocol versions read (SuperTag
+ * 0.3.32 and earlier). The legacy major names the compatibility unit and
+ * changes only when the unit does: it is 8 for all of 0.1.x. A peer that omits
+ * `protocol` is such a release, and is compatible when it shares the legacy
+ * major.
+ *
+ * After negotiating, the client sends the selected legacy major in the
  * `x-supertag-protocol` metadata header on every other call. The Control Plane
  * and Gateway refuse a call without it, or naming a version they do not
  * speak, with FAILED_PRECONDITION. Only this service and the standard gRPC

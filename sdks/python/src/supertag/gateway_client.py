@@ -38,6 +38,7 @@ __all__ = [
     "GatewayProtocolError",
     "Negotiation",
     "ProtocolMinorError",
+    "ReachedControlPlaneError",
     "artifacts",
     "policy",
     "runtime",
@@ -122,72 +123,128 @@ def _connection(url: str, token: str, *, ca: bytes | None, identity: tuple[bytes
     return _Connection(target, transport, credentials, options, bridge)
 
 
-# Every call names the protocol major this client negotiated with the Gateway, which
-# refuses a call without it.
+# This client's SuperTag protocol version, MAJOR.MINOR.PATCH. Before 1.0.0, 0.MINOR is the unit
+# of compatibility; from 1.0.0, MAJOR is.
+_PROTOCOL = "0.1.0"
+# The legacy major of this version's unit, which Gateways before protocol versions read. Every
+# call names it, and the Gateway refuses a call without it. It changes only when the unit does.
+_LEGACY_PROTOCOL_MAJOR = 8
+# The legacy minor this client sends, frozen at the last legacy minor.
+_LEGACY_PROTOCOL_MINOR = 8
 _PROTOCOL_HEADER = "x-supertag-protocol"
-_PROTOCOL_VERSIONS = (8,)
-# This client's minor of its newest major: the additions to the protocol since it began.
-_PROTOCOL_MINOR = 8
 _BUILD_VERSION = "supertag-python"
 _NEGOTIATION_TIMEOUT = 5.0
+_VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
+
+
+def _parse_version(text: str) -> tuple[int, int, int] | None:
+    match = _VERSION.fullmatch(text)
+    if match is None:
+        return None
+    major, minor, patch = (int(part) for part in match.groups())
+    return major, minor, patch
+
+
+def _unit(version: tuple[int, int, int]) -> tuple[int, int]:
+    """The unit of compatibility: 0.MINOR before 1.0.0, and MAJOR from then on."""
+    return (0, version[1]) if version[0] == 0 else (version[0], 0)
+
+
+_OURS = _parse_version(_PROTOCOL)
 
 
 class GatewayProtocolError(RuntimeError):
-    """The Gateway runs an incompatible SuperTag release or refused this client's role."""
+    """The Gateway speaks an incompatible SuperTag protocol version or refused this client."""
 
 
 class ProtocolMinorError(GatewayProtocolError):
-    """A call needs a newer protocol minor than this client and the Gateway agreed. Retrying
-    cannot help: the message names both versions, both releases, and which side to upgrade."""
+    """A call needs a newer legacy protocol minor than this client and the Gateway agreed, which
+    only a Gateway from a release before protocol versions lacks. Retrying cannot help: the
+    message names both versions, both releases, and which side to upgrade."""
+
+
+class ReachedControlPlaneError(GatewayProtocolError):
+    """The URL is a SuperTag Control Plane's address, not a Gateway's. Clients connect to the
+    deployment's Gateway, typically the same URL plus ``/gateway``."""
+
+    def __init__(self, endpoint: str) -> None:
+        self.endpoint = endpoint
+        self.gateway_url = f"{endpoint}/gateway"
+        super().__init__(
+            f"{endpoint} is the SuperTag Control Plane's address, but this client needs a "
+            "Gateway. Clients connect to the deployment's Gateway, typically the same URL plus "
+            f"/gateway: {self.gateway_url}"
+        )
 
 
 class Negotiation(NamedTuple):
     """What this client and the Gateway agreed while negotiating."""
 
     major: int
-    """The protocol major every call names."""
+    """The legacy protocol major every call names."""
     minor: int
-    """The minor both sides may use: the lower of this client's and the Gateway's."""
+    """The legacy minor both sides may use: the lower of this client's and the Gateway's."""
     gateway_minor: int
-    """The Gateway's own minor; 0 for a release before minors existed."""
+    """The Gateway's own legacy minor; 0 for a release before minors existed."""
     gateway_build: str
     """The Gateway's SuperTag release, such as ``0.3.17``."""
     endpoint: str
     """The Gateway URL this client was given."""
+    protocol: str | None = None
+    """The protocol version both sides may use, such as ``0.1.0``: the lower of this client's
+    and the Gateway's. ``None`` for a Gateway from a release before protocol versions."""
+    gateway_protocol: str | None = None
+    """The Gateway's own protocol version; ``None`` for a release before protocol versions."""
+    status: str = "current"
+    """What the Gateway says about this client's version: ``current``, or ``deprecated``, which
+    works until ``sunset_at_ms``. A Gateway before statuses says nothing, which reads as
+    ``current``. An unsupported version raises GatewayProtocolError instead."""
+    sunset_at_ms: int | None = None
+    """When a deprecated version stops working, in milliseconds since the Unix epoch."""
+    minimum_version: str | None = None
+    """The lowest protocol version the Gateway accepts from clients, when it sets one."""
+    upgrade_to: str | None = None
+    """The release the Gateway says to install, when it names one."""
 
     @property
     def version(self) -> str:
-        """The agreed version, such as ``8.1``."""
-        return f"{self.major}.{self.minor}"
+        """The agreed version, such as ``0.1.0``; ``legacy 8.1`` for a Gateway from a release
+        before protocol versions."""
+        return self.protocol or f"legacy {self.major}.{self.minor}"
 
     def require_minor(self, minor: int, what: str = "this call") -> None:
-        """Raises ProtocolMinorError unless both sides speak ``minor`` of the agreed major.
-        ``what`` names the caller in the error, such as ``"this command"``. Check it before a
-        call an older Gateway would answer UNIMPLEMENTED, or before relying on a field it would
-        ignore."""
+        """Raises ProtocolMinorError unless both sides speak legacy ``minor`` of the agreed
+        legacy major. ``what`` names the caller in the error, such as ``"this command"``. Check
+        it before a call an older Gateway would answer UNIMPLEMENTED, or before relying on a
+        field it would ignore."""
         if self.minor >= minor:
             return
-        old_client, old_gateway = _PROTOCOL_MINOR < minor, self.gateway_minor < minor
+        old_client, old_gateway = _LEGACY_PROTOCOL_MINOR < minor, self.gateway_minor < minor
         if old_client and old_gateway:
             fix = "Upgrade both."
         elif old_client:
             fix = "Upgrade this client."
         else:
             fix = "Upgrade the Gateway."
+        gateway = (
+            f"protocol {self.gateway_protocol}"
+            if self.gateway_protocol
+            else f"legacy protocol {self.major}.{self.gateway_minor}"
+        )
         raise ProtocolMinorError(
-            f"This client ({_BUILD_VERSION}) speaks SuperTag protocol "
-            f"{self.major}.{_PROTOCOL_MINOR}, but the Gateway at {self.endpoint} runs SuperTag "
-            f"{self.gateway_build} (protocol {self.major}.{self.gateway_minor}), and {what} "
-            f"needs protocol {self.major}.{minor}. {fix}"
+            f"This client ({_BUILD_VERSION}) speaks SuperTag protocol {_PROTOCOL}, but the "
+            f"Gateway at {self.endpoint} runs SuperTag {self.gateway_build} ({gateway}), and "
+            f"{what} needs legacy protocol {self.major}.{minor}. {fix}"
         )
 
 
 def _negotiation_request() -> negotiation_pb2.NegotiateProtocolRequest:
     return negotiation_pb2.NegotiateProtocolRequest(
         role=negotiation_pb2.SERVICE_ROLE_CLIENT,
-        protocol_versions=_PROTOCOL_VERSIONS,
+        protocol_versions=(_LEGACY_PROTOCOL_MAJOR,),
         build_version=_BUILD_VERSION,
-        protocol_minor=_PROTOCOL_MINOR,
+        protocol_minor=_LEGACY_PROTOCOL_MINOR,
+        protocol=_PROTOCOL,
     )
 
 
@@ -195,6 +252,12 @@ def _printable(build: str) -> str:
     """Up to 64 visible ASCII characters of a peer's release, as the Rust client keeps them."""
     kept = "".join(c for c in build if " " < c < "\x7f")[:64]
     return kept or "unknown"
+
+
+def _text(value: str) -> str | None:
+    """Up to 128 characters of a Gateway's text, without control characters."""
+    kept = "".join(c for c in value if c.isprintable())[:128].strip()
+    return kept or None
 
 
 def _refusal(error: grpc.RpcError) -> Exception:
@@ -223,23 +286,51 @@ def _protocol_refusal(code: grpc.StatusCode | None, details: str | None) -> bool
 
 
 def _selected(answer: negotiation_pb2.NegotiateProtocolResponse, endpoint: str) -> Negotiation:
+    endpoint = endpoint.rstrip("/")
+    if answer.role == negotiation_pb2.SERVICE_ROLE_CONTROL_PLANE:
+        raise ReachedControlPlaneError(endpoint)
     if answer.role != negotiation_pb2.SERVICE_ROLE_GATEWAY:
         raise GatewayProtocolError(
             "this operator client expected a SuperTag Gateway but reached another service"
         )
     version = answer.protocol_version
-    if version not in _PROTOCOL_VERSIONS or version not in answer.protocol_versions:
+    theirs = _parse_version(answer.protocol)
+    if theirs is not None and _unit(theirs) != _unit(_OURS):
+        fix = "the Gateway" if _unit(theirs) < _unit(_OURS) else "this client"
         raise GatewayProtocolError(
-            "incompatible SuperTag protocol: the Gateway selected protocol "
-            f"{version}; run the same SuperTag release on the Gateway and this client"
+            f"incompatible SuperTag protocol: this client speaks protocol {_PROTOCOL}, but the "
+            f"Gateway at {endpoint} runs SuperTag {_printable(answer.build_version)} (protocol "
+            f"{answer.protocol}); upgrade {fix}"
         )
-    # A Gateway from a release before minors existed omits its minor, which reads as 0.
+    if version != _LEGACY_PROTOCOL_MAJOR or version not in answer.protocol_versions:
+        raise GatewayProtocolError(
+            "incompatible SuperTag protocol: the Gateway selected legacy protocol "
+            f"{version}; upgrade the older of the Gateway and this client"
+        )
+    minimum, upgrade_to = _text(answer.minimum_version), _text(answer.upgrade_to)
+    if answer.status == negotiation_pb2.PROTOCOL_STATUS_UNSUPPORTED:
+        install = f": install {upgrade_to}" if upgrade_to else ""
+        raise GatewayProtocolError(
+            f"The Gateway at {endpoint} no longer accepts this client's protocol {_PROTOCOL}: it "
+            f"needs protocol {minimum or 'unknown'} or later. Upgrade this client{install}."
+        )
+    deprecated = answer.status == negotiation_pb2.PROTOCOL_STATUS_DEPRECATED
+    # A Gateway from a release before minors existed omits its legacy minor, which reads as 0;
+    # one before protocol versions omits its version and status, which reads as current.
     return Negotiation(
         major=version,
-        minor=min(_PROTOCOL_MINOR, answer.protocol_minor),
+        minor=min(_LEGACY_PROTOCOL_MINOR, answer.protocol_minor),
         gateway_minor=answer.protocol_minor,
         gateway_build=_printable(answer.build_version),
-        endpoint=endpoint.rstrip("/"),
+        endpoint=endpoint,
+        protocol=None if theirs is None else (answer.protocol if theirs < _OURS else _PROTOCOL),
+        gateway_protocol=None if theirs is None else answer.protocol,
+        status="deprecated" if deprecated else "current",
+        sunset_at_ms=(
+            answer.sunset_at_ms if deprecated and answer.HasField("sunset_at_ms") else None
+        ),
+        minimum_version=minimum,
+        upgrade_to=upgrade_to if deprecated else None,
     )
 
 

@@ -6,7 +6,7 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use supertag_protocol::{
-    negotiation::{ProtocolChannel, connect, connect_any},
+    negotiation::{Negotiated, NegotiationError, ProtocolChannel, connect_any},
     v2::ServiceRole,
 };
 use supertag_transport::{KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT, Proxy, Subprotocol, Target, Tls};
@@ -88,22 +88,68 @@ fn keepalive(server: Server) -> Server {
 /// directly, so an operator can still reach one when its Gateway is down.
 pub async fn operator_channel(target: &Target) -> Result<ProtocolChannel> {
     let channel = target.connect().await?;
-    connect_any(
+    let (channel, negotiated) = connect_any(
         channel,
         ServiceRole::Client,
         &[ServiceRole::Gateway, ServiceRole::ControlPlane],
     )
     .await
-    .map(|(channel, _)| channel)
-    .map_err(|error| error.at(target.url()).speaking_as("This CLI").into())
+    .map_err(|error| error.at(target.url()).speaking_as("This CLI"))?;
+    warn_deprecated(negotiated, target);
+    Ok(channel)
 }
 
-/// Connects to a Gateway as an operator client, for its test notification.
-pub async fn gateway_operator_channel(target: &Target) -> Result<ProtocolChannel> {
+/// Connects to a Gateway as an operator client, for its test notification. Given a
+/// deployment's root `https://` address, where its Control Plane answers, it tries the same URL
+/// plus `/gateway` once, where a deployment usually serves its Gateway.
+pub async fn gateway_operator_channel(url: String) -> Result<ProtocolChannel> {
+    let target = endpoint(url.clone()).await?;
+    let error = match gateway_channel(&target).await? {
+        Ok(channel) => return Ok(channel),
+        Err(error) => error,
+    };
+    if matches!(error, NegotiationError::ReachedControlPlane(_))
+        && let Some(gateway) = gateway_beside(&url)
+        && let Ok(Ok(channel)) = gateway_channel(&endpoint(gateway).await?).await
+    {
+        return Ok(channel);
+    }
+    Err(error.at(target.url()).speaking_as("This CLI").into())
+}
+
+/// Negotiates with `target` as an operator client that needs a Gateway. The outer error is a
+/// connection failure; the inner one, what negotiation refused.
+async fn gateway_channel(target: &Target) -> Result<Result<ProtocolChannel, NegotiationError>> {
     let channel = target.connect().await?;
-    connect(channel, ServiceRole::Client, ServiceRole::Gateway)
-        .await
-        .map_err(|error| error.at(target.url()).speaking_as("This CLI").into())
+    Ok(
+        match connect_any(channel, ServiceRole::Client, &[ServiceRole::Gateway]).await {
+            Ok((channel, negotiated)) => {
+                warn_deprecated(negotiated, target);
+                Ok(channel)
+            }
+            Err(error) => Err(error),
+        },
+    )
+}
+
+/// `https://example.com/gateway` for an `https://` URL with no path, such as a deployment's root
+/// address.
+fn gateway_beside(url: &str) -> Option<String> {
+    let parsed = url::Url::parse(url).ok()?;
+    (parsed.scheme() == "https" && matches!(parsed.path(), "" | "/"))
+        .then(|| format!("{}/gateway", url.trim_end_matches('/')))
+}
+
+/// Prints, once per command, that the peer deprecates this CLI's protocol version.
+fn warn_deprecated(negotiated: Negotiated, target: &Target) {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    if let Some(warning) = negotiated
+        .at(target.url())
+        .speaking_as("This CLI")
+        .deprecation()
+    {
+        WARNED.call_once(|| errln!("Warning: {warning}"));
+    }
 }
 
 pub async fn endpoint(uri: String) -> Result<Target> {
@@ -251,5 +297,24 @@ async fn read_file(path: Option<&PathBuf>) -> Result<Option<Vec<u8>>> {
                 .with_context(|| format!("read {}", path.display()))?,
         )),
         None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gateway_beside;
+
+    #[test]
+    fn only_a_root_https_address_has_a_gateway_beside_it() {
+        assert_eq!(
+            gateway_beside("https://supertag.example.com").as_deref(),
+            Some("https://supertag.example.com/gateway")
+        );
+        assert_eq!(
+            gateway_beside("https://supertag.example.com/").as_deref(),
+            Some("https://supertag.example.com/gateway")
+        );
+        assert_eq!(gateway_beside("https://supertag.example.com/gateway"), None);
+        assert_eq!(gateway_beside("http://127.0.0.1:3434"), None);
     }
 }

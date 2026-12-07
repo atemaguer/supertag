@@ -3155,12 +3155,13 @@ mod tests {
             "services": { machine_name(): remote.clone() },
             "secrets": { "laptop-key": { "file": key } },
         });
-        let added = merge_services(&mut file, &document(&codex_answers(None), None));
+        let mut added = merge_services(&mut file, &document(&codex_answers(None), None));
         let local = format!("{}-2", machine_name());
-        assert_eq!(
-            added,
-            [format!("host {local}"), "the Control Plane".to_owned()]
-        );
+        // Services merge in name order, which depends on this machine's name.
+        added.sort();
+        let mut expected = [format!("host {local}"), "the Control Plane".to_owned()];
+        expected.sort();
+        assert_eq!(added, expected);
         assert_eq!(file["services"][machine_name()], remote);
         assert_eq!(local_hosts(&file), std::slice::from_ref(&local));
         // A second run adds nothing.

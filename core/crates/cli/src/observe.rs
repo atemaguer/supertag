@@ -941,6 +941,9 @@ pub async fn watch(connection: Connection, args: WatchArgs) -> Result<()> {
                     Some(
                         supertag_protocol::negotiation::NegotiationError::Incompatible(_)
                             | supertag_protocol::negotiation::NegotiationError::Mismatch(_)
+                            | supertag_protocol::negotiation::NegotiationError::ReachedControlPlane(
+                                _
+                            )
                     )
                 ) {
                     return Err(error);

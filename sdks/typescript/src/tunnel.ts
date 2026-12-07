@@ -387,17 +387,15 @@ export class TunnelSocket extends Duplex {
     _encoding: BufferEncoding,
     callback: (error?: Error | null) => void,
   ) {
-    {
-      for (let offset = 0; offset < chunk.length; offset += TUNNEL_MAX_MESSAGE) {
-        const end = Math.min(chunk.length, offset + TUNNEL_MAX_MESSAGE);
-        this.#send(
-          OP_BINARY,
-          chunk.subarray(offset, end),
-          end === chunk.length ? callback : undefined,
-        );
-      }
-      if (chunk.length === 0) callback();
+    for (let offset = 0; offset < chunk.length; offset += TUNNEL_MAX_MESSAGE) {
+      const end = Math.min(chunk.length, offset + TUNNEL_MAX_MESSAGE);
+      this.#send(
+        OP_BINARY,
+        chunk.subarray(offset, end),
+        end === chunk.length ? callback : undefined,
+      );
     }
+    if (chunk.length === 0) callback();
   }
 
   override _read() {

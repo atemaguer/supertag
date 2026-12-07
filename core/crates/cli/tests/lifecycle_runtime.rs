@@ -270,12 +270,13 @@ fn background_up_runs_until_down_and_reports_through_ps_logs_status_and_version(
     assert_eq!(version["cli"], env!("CARGO_PKG_VERSION"));
     assert_eq!(version["local_services"]["running"], true);
     assert_eq!(version["local_services"]["matches_cli"], true);
-    assert_eq!(version["protocol"], "8.8");
+    let protocol = supertag_protocol::negotiation::PROTOCOL.to_string();
+    assert_eq!(version["protocol"], protocol.as_str());
     let text = machine.ok(&["version"])?;
     let cli = env!("CARGO_PKG_VERSION");
     assert!(
         text.starts_with(&format!(
-            "supertag {cli} (protocol 8.8)\nLocal services: {cli} (protocol 8.8), process "
+            "supertag {cli} (protocol {protocol})\nLocal services: {cli} (protocol {protocol}), process "
         )),
         "{text}"
     );
@@ -658,6 +659,8 @@ fn restart_unless_stopped_installs_a_launchd_unit_that_down_stops_and_removes() 
     // it through launchd and starts the unit again with this build.
     let object = status.as_object_mut().context("status")?;
     object.remove("protocols");
+    object.remove("protocol_minor");
+    object.remove("protocol");
     object.remove("executable");
     let template = machine.home.join("old-status.json");
     fs::write(&template, serde_json::to_vec(&status)?)?;
@@ -674,9 +677,10 @@ fn restart_unless_stopped_installs_a_launchd_unit_that_down_stops_and_removes() 
         "the old supervisor did not stop cleanly"
     );
     let version = env!("CARGO_PKG_VERSION");
+    let protocol = supertag_protocol::negotiation::PROTOCOL;
     assert!(
         upgraded.contains(&format!(
-            "Restarted SuperTag: {version} (protocol 2) → {version} (protocol 8.8)."
+            "Restarted SuperTag: {version} (legacy protocol 2) → {version} (protocol {protocol})."
         )) && upgraded.contains("under its service unit"),
         "{upgraded}"
     );
@@ -1752,6 +1756,8 @@ fn down_and_up_replace_services_from_an_older_release() -> Result<()> {
     // What SuperTag 0.3.0 recorded: the same settings, without its protocols or executable.
     let object = status.as_object_mut().context("status")?;
     object.remove("protocols");
+    object.remove("protocol_minor");
+    object.remove("protocol");
     object.remove("executable");
     let template = machine.home.join("old-status.json");
     fs::write(&template, serde_json::to_vec(&status)?)?;
@@ -1767,8 +1773,9 @@ fn down_and_up_replace_services_from_an_older_release() -> Result<()> {
     assert_eq!(version["local_services"]["matches_cli"], false, "{version}");
     let down = machine.ok(&["down"])?;
     let version = env!("CARGO_PKG_VERSION");
+    let protocol = supertag_protocol::negotiation::PROTOCOL;
     assert!(
-        down.contains(&format!("Stopped SuperTag {version} services (protocol 2) without draining through the Control Plane, because this CLI speaks protocol 8.8.")),
+        down.contains(&format!("Stopped SuperTag {version} services (legacy protocol 2) without draining through the Control Plane, because this CLI speaks protocol {protocol}.")),
         "{down}"
     );
     ensure!(
@@ -1851,8 +1858,10 @@ fn down_and_up_replace_services_from_an_older_release() -> Result<()> {
     for expected in [
         format!("SuperTag {version} runs in"),
         "a different build than this CLI, so it restarts with this one.".to_owned(),
-        format!("Stopped SuperTag {version} services (protocol 2) without draining"),
-        format!("Restarted SuperTag: {version} (protocol 2) → {version} (protocol 8.8)."),
+        format!("Stopped SuperTag {version} services (legacy protocol 2) without draining"),
+        format!(
+            "Restarted SuperTag: {version} (legacy protocol 2) → {version} (protocol {protocol})."
+        ),
         "Started SuperTag in the background".to_owned(),
         format!(
             "Migrated the database schema from version {} to {latest}.",

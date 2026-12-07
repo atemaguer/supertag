@@ -5,7 +5,10 @@
 
 use anyhow::{Context, Result};
 use supertag_protocol::{
-    negotiation::{PROTOCOL_MINOR, PROTOCOL_VERSIONS, ProtocolChannel, bind, build_version},
+    negotiation::{
+        LEGACY_PROTOCOL_MAJOR, LEGACY_PROTOCOL_MINOR, PROTOCOL, ProtocolChannel, bind,
+        build_version,
+    },
     v2::{
         NegotiateProtocolRequest, ServiceRole,
         protocol_negotiation_client::ProtocolNegotiationClient,
@@ -22,9 +25,10 @@ pub async fn negotiated(channel: Channel) -> Result<ProtocolChannel> {
     let mut client = ProtocolNegotiationClient::new(channel.clone());
     let offer = |role: ServiceRole| NegotiateProtocolRequest {
         role: role as i32,
-        protocol_versions: PROTOCOL_VERSIONS.to_vec(),
-        protocol_minor: PROTOCOL_MINOR,
+        protocol_versions: vec![LEGACY_PROTOCOL_MAJOR],
+        protocol_minor: LEGACY_PROTOCOL_MINOR,
         build_version: build_version().into(),
+        protocol: PROTOCOL.to_string(),
     };
     let answer = match client.negotiate(offer(ServiceRole::Client)).await {
         Err(status) if status.code() == Code::PermissionDenied => {

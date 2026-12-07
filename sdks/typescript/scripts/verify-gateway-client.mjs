@@ -15,11 +15,13 @@ import {
   Code,
   ConnectError,
   createGatewayClient,
-  PROTOCOL_MINOR,
-  PROTOCOL_VERSIONS,
+  LEGACY_PROTOCOL_MINOR,
+  LEGACY_PROTOCOL_VERSIONS,
+  PROTOCOL,
   PrincipalRole,
   ProtocolMinorError,
   ProtocolMismatchError,
+  ReachedControlPlaneError,
 } from "supertag-ai/gateway-client";
 import { openHarness, TaskState } from "supertag-ai/harness";
 
@@ -80,9 +82,15 @@ assert.throws(
   () => createGatewayClient({ url: loopback, token, buildVersion: "x".repeat(65) }),
   /Build version/,
 );
-assert.deepEqual([...PROTOCOL_VERSIONS], [8]);
-assert.ok(Object.isFrozen(PROTOCOL_VERSIONS));
-assert.equal(PROTOCOL_MINOR, 8);
+assert.match(PROTOCOL, /^[0-9]+\.[0-9]+\.[0-9]+$/u);
+assert.deepEqual([...LEGACY_PROTOCOL_VERSIONS], [8]);
+assert.ok(Object.isFrozen(LEGACY_PROTOCOL_VERSIONS));
+assert.equal(LEGACY_PROTOCOL_MINOR, 8);
+const [major, minor, patch] = PROTOCOL.split(".").map(Number);
+/** This client's version with its minor, or before 1.0.0 its patch, raised: the same unit. */
+const laterPatch = major === 0 ? `0.${minor}.${patch + 1}` : `${major}.${minor + 1}.0`;
+/** The version a breaking change would bring: another unit. */
+const nextUnit = major === 0 ? `0.${minor + 1}.0` : `${major + 1}.0.0`;
 
 /** A loopback server that accepts connections and never answers them. */
 async function silentServer() {
@@ -120,10 +128,23 @@ try {
   silent.close();
 }
 
+/** A non-negative integer as a protobuf varint. */
+function varint(value) {
+  const bytes = [];
+  let rest = BigInt(value);
+  do {
+    const low = Number(rest & 0x7fn);
+    rest >>= 7n;
+    bytes.push(rest > 0n ? low | 0x80 : low);
+  } while (rest > 0n);
+  return bytes;
+}
+
 /**
  * A cleartext HTTP/2 server that answers protocol negotiation as another SuperTag release:
  * `answer` is a NegotiateProtocolResponse, or a refusal message. Without `minor`, the answer has
- * no `protocol_minor` field, as every release through 0.3.17 sends it.
+ * no `protocol_minor` field, as every release through 0.3.17 sends it; without `protocol` and
+ * `status`, none of the fields releases before protocol versions lacked.
  */
 async function negotiationServer(answer) {
   const server = createHttp2Server();
@@ -148,9 +169,11 @@ async function negotiationServer(answer) {
         return;
       }
       const build = Buffer.from(answer.build);
+      const text = (tag, value) =>
+        value === undefined ? [] : [tag, Buffer.byteLength(value), ...Buffer.from(value)];
       const message = Buffer.from([
         0x08,
-        2, // role: Gateway
+        answer.role ?? 2, // role: Gateway
         0x10,
         answer.version,
         0x1a,
@@ -160,6 +183,11 @@ async function negotiationServer(answer) {
         build.length,
         ...build,
         ...(answer.minor === undefined ? [] : [0x28, answer.minor]),
+        ...text(0x32, answer.protocol),
+        ...(answer.status === undefined ? [] : [0x38, answer.status]),
+        ...(answer.sunsetAtMs === undefined ? [] : [0x40, ...varint(answer.sunsetAtMs)]),
+        ...text(0x4a, answer.minimumVersion),
+        ...text(0x52, answer.upgradeTo),
       ]);
       const frame = Buffer.alloc(5);
       frame.writeUInt32BE(message.length, 1);
@@ -185,7 +213,7 @@ for (const [answer, expected] of [
     {
       peerBuild: "0.3.1",
       peerVersions: [2],
-      text: "runs SuperTag 0.3.1 (protocol 2). Upgrade the Gateway.",
+      text: "runs SuperTag 0.3.1 (legacy protocol 2). Upgrade the Gateway.",
     },
   ],
   [
@@ -193,7 +221,26 @@ for (const [answer, expected] of [
     {
       peerBuild: "9.0.0",
       peerVersions: [9, 10],
-      text: "runs SuperTag 9.0.0 (protocols 9, 10). Upgrade this client.",
+      text: "runs SuperTag 9.0.0 (legacy protocols 9, 10). Upgrade this client.",
+    },
+  ],
+  [
+    `incompatible SuperTag protocol: this Gateway (SuperTag 9.1.0) speaks protocol versions [9] (protocol ${nextUnit}), but the connecting operator client (SuperTag supertag-ai, protocol ${PROTOCOL}) offered [8]; upgrade the connecting operator client`,
+    {
+      peerBuild: "9.1.0",
+      peerVersions: [9],
+      peerProtocol: nextUnit,
+      text: `runs SuperTag 9.1.0 (protocol ${nextUnit}). Upgrade this client.`,
+    },
+  ],
+  // A Gateway in another unit that still shares the legacy major is refused all the same.
+  [
+    { version: 8, versions: [8], build: "9.2.0", minor: 8, protocol: nextUnit, status: 1 },
+    {
+      peerBuild: "9.2.0",
+      peerVersions: [8],
+      peerProtocol: nextUnit,
+      text: `runs SuperTag 9.2.0 (protocol ${nextUnit}). Upgrade this client.`,
     },
   ],
   [
@@ -217,11 +264,12 @@ for (const [answer, expected] of [
     assert.equal(error.code, Code.FailedPrecondition);
     assert.equal(error.peerBuild, expected.peerBuild);
     assert.deepEqual(error.peerVersions && [...error.peerVersions], expected.peerVersions);
-    assert.deepEqual([...error.ourVersions], [8]);
+    assert.equal(error.peerProtocol, expected.peerProtocol);
+    assert.equal(error.ourProtocol, PROTOCOL);
     assert.equal(error.endpoint, fake.url);
     assert.ok(
       error.rawMessage.startsWith(
-        `This client speaks SuperTag protocol 8.8, but the Gateway at ${fake.url} `,
+        `This client speaks SuperTag protocol ${PROTOCOL}, but the Gateway at ${fake.url} `,
       ),
       error.rawMessage,
     );
@@ -235,8 +283,17 @@ for (const [answer, expected] of [
     fake.close();
   }
 }
-// A 0.3.17 Gateway answers without a minor: this client connects, and both may use 8.0. A call
-// that needs a newer minor names both sides and which to upgrade.
+// A 0.3.17 Gateway answers without a legacy minor or a version: this client connects, and both
+// may use legacy 8.0. A call that needs a newer legacy minor names both sides and which to
+// upgrade.
+const legacyAnswer = {
+  protocol: undefined,
+  gatewayProtocol: undefined,
+  status: "current",
+  sunsetAtMs: undefined,
+  minimumVersion: undefined,
+  upgradeTo: undefined,
+};
 for (const [answer, expected] of [
   [
     { version: 8, versions: [8], build: "0.3.17" },
@@ -244,7 +301,7 @@ for (const [answer, expected] of [
       agreed: 0,
       gateway: 0,
       text: (url) =>
-        `This client (SuperTag 0.4.0) speaks SuperTag protocol 8.8, but the Gateway at ${url} runs SuperTag 0.3.17 (protocol 8.0), and this command needs protocol 8.1. Upgrade the Gateway.`,
+        `This client (SuperTag 0.4.0) speaks SuperTag protocol ${PROTOCOL}, but the Gateway at ${url} runs SuperTag 0.3.17 (legacy protocol 8.0), and this command needs legacy protocol 8.1. Upgrade the Gateway.`,
       required: 1,
     },
   ],
@@ -254,7 +311,7 @@ for (const [answer, expected] of [
       agreed: 8,
       gateway: 9,
       text: (url) =>
-        `This client (SuperTag 0.4.0) speaks SuperTag protocol 8.8, but the Gateway at ${url} runs SuperTag 0.4.2 (protocol 8.9), and this command needs protocol 8.9. Upgrade this client.`,
+        `This client (SuperTag 0.4.0) speaks SuperTag protocol ${PROTOCOL}, but the Gateway at ${url} runs SuperTag 0.4.2 (legacy protocol 8.9), and this command needs legacy protocol 8.9. Upgrade this client.`,
       required: 9,
     },
   ],
@@ -262,8 +319,9 @@ for (const [answer, expected] of [
   const fake = await negotiationServer(answer);
   const client = createGatewayClient({ url: fake.url, token, buildVersion: "0.4.0" });
   try {
-    assert.equal(await client.negotiate(), 8);
+    assert.equal(await client.negotiate(), undefined);
     assert.deepEqual(await client.negotiation(), {
+      ...legacyAnswer,
       protocolVersion: 8,
       protocolMinor: expected.agreed,
       gatewayProtocolMinor: expected.gateway,
@@ -287,8 +345,93 @@ for (const [answer, expected] of [
     fake.close();
   }
 }
+// A Gateway on a later version of this unit connects, both use this client's version, and its
+// deprecation reaches the caller.
+{
+  const fake = await negotiationServer({
+    version: 8,
+    versions: [8],
+    build: "0.5.0",
+    minor: 8,
+    protocol: laterPatch,
+    status: 2,
+    sunsetAtMs: 1_800_000_000_000,
+    minimumVersion: PROTOCOL,
+    upgradeTo: "SuperTag 0.5.0\u0007",
+  });
+  const client = createGatewayClient({ url: fake.url, token, buildVersion: "0.4.0" });
+  try {
+    assert.equal(await client.negotiate(), PROTOCOL);
+    assert.deepEqual(await client.negotiation(), {
+      protocol: PROTOCOL,
+      gatewayProtocol: laterPatch,
+      status: "deprecated",
+      sunsetAtMs: 1_800_000_000_000,
+      minimumVersion: PROTOCOL,
+      upgradeTo: "SuperTag 0.5.0",
+      protocolVersion: 8,
+      protocolMinor: 8,
+      gatewayProtocolMinor: 8,
+      gatewayBuild: "0.5.0",
+    });
+  } finally {
+    client.close();
+    fake.close();
+  }
+}
+// A Gateway that no longer accepts this version refuses it, naming the minimum.
+{
+  const fake = await negotiationServer({
+    version: 8,
+    versions: [8],
+    build: "0.5.0",
+    minor: 8,
+    protocol: laterPatch,
+    status: 3,
+    minimumVersion: laterPatch,
+    upgradeTo: "SuperTag 0.5.0",
+  });
+  const client = createGatewayClient({ url: fake.url, token, buildVersion: "0.4.0" });
+  try {
+    await assert.rejects(client.negotiate(), {
+      code: Code.FailedPrecondition,
+      rawMessage: `The Gateway at ${fake.url} no longer accepts this client's protocol ${PROTOCOL}: it needs protocol ${laterPatch} or later. Upgrade this client: install SuperTag 0.5.0.`,
+    });
+  } finally {
+    client.close();
+    fake.close();
+  }
+}
+// A Control Plane where a Gateway was expected names the Gateway's usual address.
+{
+  const fake = await negotiationServer({
+    role: 1,
+    version: 8,
+    versions: [8],
+    build: "0.5.0",
+    minor: 8,
+    protocol: PROTOCOL,
+    status: 1,
+  });
+  const client = createGatewayClient({ url: fake.url, token, buildVersion: "0.4.0" });
+  try {
+    const error = await client.negotiate().then(
+      () => assert.fail("a Control Plane was accepted as a Gateway"),
+      (error) => error,
+    );
+    assert.ok(error instanceof ReachedControlPlaneError, String(error));
+    assert.equal(error.gatewayUrl, `${fake.url}/gateway`);
+    assert.equal(
+      error.rawMessage,
+      `${fake.url} is the SuperTag Control Plane's address, but this client needs a Gateway. Clients connect to the deployment's Gateway, typically the same URL plus /gateway: ${fake.url}/gateway`,
+    );
+  } finally {
+    client.close();
+    fake.close();
+  }
+}
 console.log(
-  "Gateway client URL, token, connect timeout, protocol mismatch and minor checks passed.",
+  "Gateway client URL, token, connect timeout, protocol mismatch, status, and minor checks passed.",
 );
 
 /**
@@ -481,10 +624,10 @@ async function verifyTunnels(
   const tunnelUrl = `http://${tunnelAddress}/supertag/tunnel`;
   const tunnel = createGatewayClient({ url: tunnelUrl, token });
   try {
-    assert.deepEqual(await tunnel.negotiate(), 8);
+    assert.equal(await tunnel.negotiate(), PROTOCOL);
     const agreed = await tunnel.negotiation();
-    assert.equal(agreed.protocolMinor, PROTOCOL_MINOR);
-    assert.equal(agreed.gatewayProtocolMinor, PROTOCOL_MINOR);
+    assert.equal(agreed.protocolMinor, LEGACY_PROTOCOL_MINOR);
+    assert.equal(agreed.gatewayProtocolMinor, LEGACY_PROTOCOL_MINOR);
     const watch = tunnel.events.watch({}, { timeoutMs: 10_000 })[Symbol.asyncIterator]();
     assert.equal((await watch.next()).value.update.case, "heartbeat");
     await watch.return?.();
@@ -516,7 +659,7 @@ async function verifyTunnels(
   // The native listener answers no upgrade, so the client dials native gRPC on its origin.
   const native = createGatewayClient({ url: `${nativeUrl}/t`, token });
   try {
-    assert.equal(await native.negotiate(), 8);
+    assert.equal(await native.negotiate(), PROTOCOL);
   } finally {
     native.close();
   }
@@ -635,7 +778,7 @@ async function verifyTunnels(
       }
       const secure = createGatewayClient({ url, token, ca: certificates.ca });
       try {
-        assert.equal(await secure.negotiate(), 8);
+        assert.equal(await secure.negotiate(), PROTOCOL);
         await verifyServices(secure, taskId);
       } finally {
         secure.close();

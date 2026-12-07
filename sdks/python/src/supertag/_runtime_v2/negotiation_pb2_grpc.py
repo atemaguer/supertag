@@ -31,12 +31,21 @@ class ProtocolNegotiationStub:
     before it can register, claim, forward work, or make an operator call. The
     exchange carries no credentials.
 
-    A protocol version is MAJOR.MINOR. `protocol_versions` and `protocol_version`
-    carry majors: peers must share one. `protocol_minor` counts the additions
-    made since that major began. Peers with different minors connect, and what
-    they may both use is the lower of the two.
+    A protocol version is MAJOR.MINOR.PATCH, such as 0.1.0, carried in
+    `protocol`. It follows the release of neither peer. Before 1.0.0, 0.MINOR is
+    the unit of compatibility: 0.1.x and 0.2.x do not connect, and PATCH counts
+    additions and fixes. From 1.0.0, MAJOR is the unit, MINOR counts additions,
+    and PATCH counts fixes. Peers in one unit connect, and what they may both
+    use is the lower of the two versions.
 
-    After negotiating, the client sends the selected major in the
+    `protocol_versions`, `protocol_version`, and `protocol_minor` carry the
+    legacy numbering that releases before protocol versions read (SuperTag
+    0.3.32 and earlier). The legacy major names the compatibility unit and
+    changes only when the unit does: it is 8 for all of 0.1.x. A peer that omits
+    `protocol` is such a release, and is compatible when it shares the legacy
+    major.
+
+    After negotiating, the client sends the selected legacy major in the
     `x-supertag-protocol` metadata header on every other call. The Control Plane
     and Gateway refuse a call without it, or naming a version they do not
     speak, with FAILED_PRECONDITION. Only this service and the standard gRPC
@@ -62,12 +71,21 @@ class ProtocolNegotiationServicer:
     before it can register, claim, forward work, or make an operator call. The
     exchange carries no credentials.
 
-    A protocol version is MAJOR.MINOR. `protocol_versions` and `protocol_version`
-    carry majors: peers must share one. `protocol_minor` counts the additions
-    made since that major began. Peers with different minors connect, and what
-    they may both use is the lower of the two.
+    A protocol version is MAJOR.MINOR.PATCH, such as 0.1.0, carried in
+    `protocol`. It follows the release of neither peer. Before 1.0.0, 0.MINOR is
+    the unit of compatibility: 0.1.x and 0.2.x do not connect, and PATCH counts
+    additions and fixes. From 1.0.0, MAJOR is the unit, MINOR counts additions,
+    and PATCH counts fixes. Peers in one unit connect, and what they may both
+    use is the lower of the two versions.
 
-    After negotiating, the client sends the selected major in the
+    `protocol_versions`, `protocol_version`, and `protocol_minor` carry the
+    legacy numbering that releases before protocol versions read (SuperTag
+    0.3.32 and earlier). The legacy major names the compatibility unit and
+    changes only when the unit does: it is 8 for all of 0.1.x. A peer that omits
+    `protocol` is such a release, and is compatible when it shares the legacy
+    major.
+
+    After negotiating, the client sends the selected legacy major in the
     `x-supertag-protocol` metadata header on every other call. The Control Plane
     and Gateway refuse a call without it, or naming a version they do not
     speak, with FAILED_PRECONDITION. Only this service and the standard gRPC
@@ -102,12 +120,21 @@ class ProtocolNegotiation:
     before it can register, claim, forward work, or make an operator call. The
     exchange carries no credentials.
 
-    A protocol version is MAJOR.MINOR. `protocol_versions` and `protocol_version`
-    carry majors: peers must share one. `protocol_minor` counts the additions
-    made since that major began. Peers with different minors connect, and what
-    they may both use is the lower of the two.
+    A protocol version is MAJOR.MINOR.PATCH, such as 0.1.0, carried in
+    `protocol`. It follows the release of neither peer. Before 1.0.0, 0.MINOR is
+    the unit of compatibility: 0.1.x and 0.2.x do not connect, and PATCH counts
+    additions and fixes. From 1.0.0, MAJOR is the unit, MINOR counts additions,
+    and PATCH counts fixes. Peers in one unit connect, and what they may both
+    use is the lower of the two versions.
 
-    After negotiating, the client sends the selected major in the
+    `protocol_versions`, `protocol_version`, and `protocol_minor` carry the
+    legacy numbering that releases before protocol versions read (SuperTag
+    0.3.32 and earlier). The legacy major names the compatibility unit and
+    changes only when the unit does: it is 8 for all of 0.1.x. A peer that omits
+    `protocol` is such a release, and is compatible when it shares the legacy
+    major.
+
+    After negotiating, the client sends the selected legacy major in the
     `x-supertag-protocol` metadata header on every other call. The Control Plane
     and Gateway refuse a call without it, or naming a version they do not
     speak, with FAILED_PRECONDITION. Only this service and the standard gRPC

@@ -103,8 +103,14 @@ unreachable keeps using direct gRPC; create a new client after the Gateway comes
 Gateway's own TLS inside the tunnel and raises `ConnectionError` for a tunnel without it.
 The first call negotiates the
 SuperTag protocol version with the Gateway and raises `GatewayProtocolError` when the
-Gateway runs an incompatible release. `negotiation()` returns what was agreed, such as
-`version == "8.1"`. Before a call that needs a newer minor, `negotiation().require_minor(2,
+Gateway speaks an incompatible version. Compatibility follows the protocol version, never the
+release. A Control Plane's address raises `ReachedControlPlaneError`, whose `gateway_url` is
+where the deployment's Gateway typically answers: the same URL plus `/gateway`.
+`negotiation()` returns what was agreed, such as `version == "0.1.0"`, and what the Gateway
+says about this client's version: `status` is `current` or `deprecated`, with `sunset_at_ms`,
+`minimum_version`, and `upgrade_to`. A Gateway that no longer accepts this version raises
+`GatewayProtocolError` naming the minimum. Before a call that needs a newer legacy minor,
+which only a Gateway before protocol versions lacks, `negotiation().require_minor(2,
 "this command")` raises `ProtocolMinorError`, which names both versions and which side to
 upgrade.
 

@@ -5463,7 +5463,7 @@ export type ServerInfo = Message<"supertag.runtime.v2.ServerInfo"> & {
   release: string;
 
   /**
-   * The protocol version it speaks, `MAJOR.MINOR`.
+   * The protocol version it speaks, `MAJOR.MINOR.PATCH`, such as `0.1.0`.
    *
    * @generated from field: string protocol = 2;
    */

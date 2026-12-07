@@ -511,7 +511,7 @@ export function withoutLead() {
 
 /** The sample Gateway's release: the app's own, or `build` when the preview names another. */
 export function previewRelease(build?: string | null): GatewayRelease {
-  return { build: build || APP_VERSION, protocol: 8, protocolMinor: 1 };
+  return { build: build || APP_VERSION, protocol: "0.1.0" };
 }
 
 /** A fixed status for `?preview&update=STATE`, so each state can be seen without a release. */

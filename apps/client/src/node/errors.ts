@@ -12,7 +12,12 @@ export const CONNECTION_CHANGED = "The connection changed. Refresh this view.";
 export const UNREACHABLE =
   "Could not connect to the Gateway. Check its address and TLS certificate.";
 export const INCOMPATIBLE =
-  "This Gateway runs an incompatible SuperTag release. Use the same release for the Gateway and this app.";
+  "This Gateway speaks an incompatible SuperTag protocol version. Upgrade the older of the Gateway and this app.";
+
+/** The address is a Control Plane's: the deployment's Gateway is usually at `gatewayUrl`. */
+export function controlPlaneAddress(gatewayUrl: string): string {
+  return `This is the SuperTag Control Plane's address, not a Gateway's. Connect to the deployment's Gateway, typically the same address plus /gateway: ${gatewayUrl}`;
+}
 export const INVALID_TOKEN = "Enter a valid operator token or Auth Key.";
 
 /** A failed call's gRPC code. A connection the Gateway reset or refused is Unavailable. */

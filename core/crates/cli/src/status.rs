@@ -6,7 +6,7 @@ use clap::Args;
 use serde::Serialize;
 use supertag_protocol::{
     MAX_MESSAGE_BYTES,
-    negotiation::Version,
+    negotiation::PROTOCOL,
     v2::{
         HostPhase, ListHostsRequest, ListInboxItemsRequest, ListObjectivesRequest, ListTagsRequest,
         ObjectiveStatus, inbox_client::InboxClient, objectives_client::ObjectivesClient,
@@ -493,7 +493,7 @@ pub struct VersionArgs {
 #[derive(Serialize)]
 struct VersionReport {
     cli: String,
-    /// The protocol version this CLI speaks, such as `8.1`.
+    /// The protocol version this CLI speaks, such as `0.1.0`.
     protocol: String,
     local_services: LocalVersion,
 }
@@ -503,7 +503,7 @@ struct LocalVersion {
     running: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<String>,
-    /// Their release and protocol, such as `0.3.18 (protocol 8.1)`, for the text output.
+    /// Their release and protocol, such as `0.3.32 (protocol 0.1.0)`, for the text output.
     #[serde(skip)]
     release: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -534,7 +534,7 @@ pub fn version(args: VersionArgs) -> Result<()> {
     };
     let report = VersionReport {
         cli,
-        protocol: Version::current().to_string(),
+        protocol: PROTOCOL.to_string(),
         local_services,
     };
     match args.output {

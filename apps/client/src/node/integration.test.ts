@@ -44,7 +44,7 @@ import {
   tlsEdge,
 } from "./fixture";
 import { readLocalGateway } from "./local";
-import { createGatewayClient, PROTOCOL_MINOR, PROTOCOL_VERSIONS } from "./sdk";
+import { createGatewayClient, LEGACY_PROTOCOL_VERSIONS, PROTOCOL } from "./sdk";
 import { Session } from "./session";
 import { GatewayState, type GatewayStateOptions, type Subscriber } from "./state";
 import { runWatch } from "./watch";
@@ -122,14 +122,14 @@ function collect<U>(): { received: U[]; subscriber: Subscriber<U>; ended: () => 
 
 /** A Gateway stand-in that only negotiates, as another release would. */
 async function negotiationServer(
-  answer: { build: string; versions: number[] } | { refuse: string },
+  answer: { build: string; versions: number[]; role?: ServiceRole } | { refuse: string },
 ): Promise<{ url: string; server: Http2Server }> {
   const routes = (router: ConnectRouter) =>
     router.service(ProtocolNegotiation, {
       negotiate() {
         if ("refuse" in answer) throw new ServerError(answer.refuse, ServerCode.FailedPrecondition);
         return {
-          role: ServiceRole.GATEWAY,
+          role: answer.role ?? ServiceRole.GATEWAY,
           protocolVersion: answer.versions[0] ?? 0,
           protocolVersions: answer.versions,
           buildVersion: answer.build,
@@ -166,8 +166,7 @@ describe.skipIf(CLI === undefined)(
         // The Gateway names its release while negotiating: the built CLI's own.
         expect(first.release).toEqual({
           build: expect.stringMatching(/^\d+\.\d+\.\d+/u),
-          protocol: PROTOCOL_VERSIONS[0],
-          protocolMinor: PROTOCOL_MINOR,
+          protocol: PROTOCOL,
         });
         const tags = await client.tags(id);
         expect(tags).toHaveLength(1);
@@ -407,17 +406,25 @@ describe.skipIf(CLI === undefined)(
       const older = await negotiationServer({ build: "0.3.0", versions: [2] });
       const newer = await negotiationServer({ build: "9.0.0", versions: [99] });
       const refusing = await negotiationServer({ refuse: "incompatible SuperTag protocol" });
+      const plane = await negotiationServer({
+        build: "0.4.0",
+        versions: [...LEGACY_PROTOCOL_VERSIONS],
+        role: ServiceRole.CONTROL_PLANE,
+      });
       try {
         const state = app(home);
-        const ours = `${PROTOCOL_VERSIONS.join(", ")}.${PROTOCOL_MINOR}`;
         await expect(state.saveGateway(older.url, "Old", "operator-test-token")).rejects.toBe(
-          `This app speaks SuperTag protocol ${ours}, but the Gateway at ${older.url} runs SuperTag 0.3.0 (protocol 2). Upgrade the Gateway.`,
+          `This app speaks SuperTag protocol ${PROTOCOL}, but the Gateway at ${older.url} runs SuperTag 0.3.0 (legacy protocol 2). Upgrade the Gateway.`,
         );
         await expect(state.saveGateway(newer.url, "New", "operator-test-token")).rejects.toBe(
-          `This app speaks SuperTag protocol ${ours}, but the Gateway at ${newer.url} runs SuperTag 9.0.0 (protocol 99). Upgrade this client.`,
+          `This app speaks SuperTag protocol ${PROTOCOL}, but the Gateway at ${newer.url} runs SuperTag 9.0.0 (legacy protocol 99). Upgrade this client.`,
         );
         await expect(state.saveGateway(refusing.url, "Odd", "operator-test-token")).rejects.toBe(
-          "This Gateway runs an incompatible SuperTag release. Use the same release for the Gateway and this app.",
+          "This Gateway speaks an incompatible SuperTag protocol version. Upgrade the older of the Gateway and this app.",
+        );
+        // A Control Plane's address is its own case, naming where the Gateway usually is.
+        await expect(state.saveGateway(plane.url, "Plane", "operator-test-token")).rejects.toBe(
+          `This is the SuperTag Control Plane's address, not a Gateway's. Connect to the deployment's Gateway, typically the same address plus /gateway: ${plane.url}/gateway`,
         );
         const closed = older.url.replace(/:[0-9]+$/u, ":1");
         await expect(state.saveGateway(closed, "Closed", "operator-test-token")).rejects.toBe(
@@ -425,7 +432,7 @@ describe.skipIf(CLI === undefined)(
         );
         await expect(stat(path.join(home, "config", "gateways.json"))).rejects.toThrow();
       } finally {
-        for (const { server } of [older, newer, refusing]) server.close();
+        for (const { server } of [older, newer, refusing, plane]) server.close();
       }
     });
 
@@ -669,20 +676,36 @@ describe.skipIf(CLI === undefined)(
 
 /** A scripted Watch, as `watch/tests.rs` serves it: a token to resume from, then a resync. */
 it("keeps the release a compatible Gateway names while negotiating", async () => {
-  const fake = await negotiationServer({ build: "0.3.3", versions: [...PROTOCOL_VERSIONS] });
+  const fake = await negotiationServer({ build: "0.3.3", versions: [...LEGACY_PROTOCOL_VERSIONS] });
   try {
     const session = await Session.connect(endpoint(fake.url), "operator-token", {
       buildVersion: "test",
     });
     session.close();
-    // A release before minors existed names none: both use minor 0.
+    // A release before protocol versions and minors names neither: both use legacy minor 0.
     expect(session.release).toEqual({
       build: "0.3.3",
-      protocol: PROTOCOL_VERSIONS[0],
-      protocolMinor: 0,
+      protocol: `legacy ${LEGACY_PROTOCOL_VERSIONS[0]}.0`,
     });
   } finally {
     fake.server.close();
+  }
+});
+
+it("tells a Control Plane's address apart from an incompatible Gateway", async () => {
+  const plane = await negotiationServer({
+    build: "0.4.0",
+    versions: [...LEGACY_PROTOCOL_VERSIONS],
+    role: ServiceRole.CONTROL_PLANE,
+  });
+  try {
+    await expect(
+      Session.connect(endpoint(plane.url), "operator-token", { buildVersion: "test" }),
+    ).rejects.toBe(
+      `This is the SuperTag Control Plane's address, not a Gateway's. Connect to the deployment's Gateway, typically the same address plus /gateway: ${plane.url}/gateway`,
+    );
+  } finally {
+    plane.server.close();
   }
 });
 
@@ -698,8 +721,8 @@ describe("the Watch against a scripted Gateway", () => {
       router.service(ProtocolNegotiation, {
         negotiate: () => ({
           role: ServiceRole.GATEWAY,
-          protocolVersion: PROTOCOL_VERSIONS[0] ?? 0,
-          protocolVersions: [...PROTOCOL_VERSIONS],
+          protocolVersion: LEGACY_PROTOCOL_VERSIONS[0] ?? 0,
+          protocolVersions: [...LEGACY_PROTOCOL_VERSIONS],
           buildVersion: "scripted",
         }),
       });

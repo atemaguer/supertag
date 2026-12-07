@@ -51,13 +51,19 @@ certificate. Connecting times out after 30 seconds for an `https://` URL, or 5 f
 Besides the operator services, the client has `enrollments` (`whoAmI`, and `enroll` with an
 Auth Key), for operators `users` (`inviteUser`, `listUsers`, `removeUser`, and the rest of
 User management), `memories`, `networkLogs`, `schedules`, `taskFiles`, and, for operators, `spend`
-(`getSpend`, recorded spend by Objective, Tag, Team, or day) and `metrics` (`getMetrics`). A Gateway from a SuperTag
-release that speaks none of this client's protocol versions (`PROTOCOL_VERSIONS`) rejects every
-call with `ProtocolMismatchError`, whose `peerVersions` and `peerBuild` name the Gateway's
-release when it gave them. `client.negotiate()` checks this without sending the token, and
-`client.negotiation()` also returns the Gateway's release (`gatewayBuild`) and the protocol minor
-both sides may use (`protocolMinor`). Gateways with the same major connect whatever their minor
-(`PROTOCOL_MINOR` is this client's). Before a call that needs a newer minor,
+(`getSpend`, recorded spend by Objective, Tag, Team, or day) and `metrics` (`getMetrics`). A Gateway whose
+protocol version is incompatible with this client's (`PROTOCOL`) rejects every call with
+`ProtocolMismatchError`, whose `peerProtocol` and `peerBuild` name the Gateway's version and
+release when it gave them. Compatibility follows the protocol version, never the release. A
+Control Plane's address rejects with `ReachedControlPlaneError`: clients connect to the
+deployment's Gateway, typically the same URL plus `/gateway`, and a client given an `https://`
+URL with no path tries that address once by itself. `client.negotiate()` checks all of this
+without sending the token. `client.negotiation()` also returns the version both sides use
+(`protocol`), the Gateway's version and release (`gatewayProtocol`, `gatewayBuild`), and what
+the Gateway says about this client's version: `status` is `current` or `deprecated`, with
+`sunsetAtMs`, `minimumVersion`, and `upgradeTo`. A Gateway that no longer accepts this version
+rejects negotiation with an error naming the minimum. Before a call that needs a newer legacy
+minor, which only a Gateway before protocol versions lacks,
 `client.requireProtocolMinor(minor, "this command")` rejects with `ProtocolMinorError`, which
 names both versions and which side to upgrade. `buildVersion` names your application's release
 to the Gateway.

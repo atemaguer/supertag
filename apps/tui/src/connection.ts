@@ -57,6 +57,7 @@ import {
   forgetWithCli,
   GatewayState,
   gatewayOrigin,
+  LEGACY_PROTOCOL_VERSIONS,
   type LocalDiscovery,
   type LocalUpgrade,
   listHarnessMemoryWithCli,
@@ -65,7 +66,6 @@ import {
   localUpgrade,
   openUrl,
   type Peer,
-  PROTOCOL_VERSIONS,
   probeGateway,
   type RestartStep,
   readEntry,
@@ -347,7 +347,12 @@ export class Connections {
     const probe =
       this.options.probe ??
       ((url: string, token: string) => probeGateway(url, token, this.options.buildVersion));
-    return localUpgrade(local, probe, PROTOCOL_VERSIONS, this.options.release ?? "this release");
+    return localUpgrade(
+      local,
+      probe,
+      LEGACY_PROTOCOL_VERSIONS,
+      this.options.release ?? "this release",
+    );
   }
 
   /**

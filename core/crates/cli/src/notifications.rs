@@ -44,8 +44,7 @@ pub async fn run(command: TestCommand) -> Result<()> {
             state_directory,
         )?)?,
     };
-    let channel =
-        crate::network::gateway_operator_channel(&crate::network::endpoint(url).await?).await?;
+    let channel = crate::network::gateway_operator_channel(url).await?;
     let response = OperatorNotificationTestClient::new(channel)
         .max_decoding_message_size(MAX_MESSAGE_BYTES)
         .max_encoding_message_size(MAX_MESSAGE_BYTES)

@@ -14,11 +14,14 @@ import pytest
 
 from supertag._runtime_v2 import negotiation_pb2, negotiation_pb2_grpc, runtime_pb2_grpc
 from supertag.gateway_client import (
+    _PROTOCOL,
     GatewayClient,
     GatewayClientSync,
     GatewayProtocolError,
     Negotiation,
     ProtocolMinorError,
+    ReachedControlPlaneError,
+    _selected,
     artifacts,
     runtime,
 )
@@ -192,14 +195,16 @@ def test_a_0_3_17_gateway_connects_at_minor_0_and_a_newer_call_names_the_fix():
         assert agreed == Negotiation(
             major=8, minor=0, gateway_minor=0, gateway_build="fixture", endpoint=url
         )
-        assert agreed.version == "8.0"
+        assert agreed.version == "legacy 8.0"
+        assert agreed.protocol is None
+        assert agreed.status == "current"
         agreed.require_minor(0)
         with pytest.raises(ProtocolMinorError) as refused:
             agreed.require_minor(1, "this command")
         assert str(refused.value) == (
-            f"This client (supertag-python) speaks SuperTag protocol 8.8, but the Gateway at "
-            f"{url} runs SuperTag fixture (protocol 8.0), and this command needs protocol 8.1. "
-            "Upgrade the Gateway."
+            f"This client (supertag-python) speaks SuperTag protocol {_PROTOCOL}, but the "
+            f"Gateway at {url} runs SuperTag fixture (legacy protocol 8.0), and this command "
+            "needs legacy protocol 8.1. Upgrade the Gateway."
         )
         assert isinstance(refused.value, GatewayProtocolError)
 
@@ -207,7 +212,7 @@ def test_a_0_3_17_gateway_connects_at_minor_0_and_a_newer_call_names_the_fix():
 async def test_async_client_reports_the_negotiated_version():
     with replaced_gateway() as (url, _):
         async with GatewayClient(url, TOKEN) as client:
-            assert (await client.negotiation()).version == "8.0"
+            assert (await client.negotiation()).version == "legacy 8.0"
 
 
 @pytest.mark.parametrize(
@@ -228,9 +233,98 @@ def test_a_call_that_needs_a_newer_minor_names_which_side_to_upgrade(gateway_min
     with pytest.raises(ProtocolMinorError) as refused:
         agreed.require_minor(required)
     assert str(refused.value) == (
-        "This client (supertag-python) speaks SuperTag protocol 8.8, but the Gateway at "
-        f"https://gateway.test runs SuperTag 0.4.0 (protocol 8.{gateway_minor}), and this "
-        f"call needs protocol 8.{required}. {fix}"
+        f"This client (supertag-python) speaks SuperTag protocol {_PROTOCOL}, but the Gateway "
+        f"at https://gateway.test runs SuperTag 0.4.0 (legacy protocol 8.{gateway_minor}), and "
+        f"this call needs legacy protocol 8.{required}. {fix}"
+    )
+
+
+def _answer(**fields) -> negotiation_pb2.NegotiateProtocolResponse:
+    return negotiation_pb2.NegotiateProtocolResponse(
+        **{
+            "role": negotiation_pb2.SERVICE_ROLE_GATEWAY,
+            "protocol_version": 8,
+            "protocol_versions": [8],
+            "protocol_minor": 8,
+            "build_version": "0.5.0",
+            **fields,
+        }
+    )
+
+
+_MAJOR, _MINOR, _PATCH = (int(part) for part in _PROTOCOL.split("."))
+_LATER = f"0.{_MINOR}.{_PATCH + 1}" if _MAJOR == 0 else f"{_MAJOR}.{_MINOR + 1}.0"
+_NEXT_UNIT = f"0.{_MINOR + 1}.0" if _MAJOR == 0 else f"{_MAJOR + 1}.0.0"
+
+
+def test_a_gateway_that_deprecates_this_version_says_when_and_what_to_install():
+    agreed = _selected(
+        _answer(
+            protocol=_LATER,
+            status=negotiation_pb2.PROTOCOL_STATUS_DEPRECATED,
+            sunset_at_ms=1_800_000_000_000,
+            minimum_version=_PROTOCOL,
+            upgrade_to="SuperTag 0.5.0\x07",
+        ),
+        "https://gateway.test/",
+    )
+    assert agreed == Negotiation(
+        major=8,
+        minor=8,
+        gateway_minor=8,
+        gateway_build="0.5.0",
+        endpoint="https://gateway.test",
+        protocol=_PROTOCOL,
+        gateway_protocol=_LATER,
+        status="deprecated",
+        sunset_at_ms=1_800_000_000_000,
+        minimum_version=_PROTOCOL,
+        upgrade_to="SuperTag 0.5.0",
+    )
+    assert agreed.version == _PROTOCOL
+    current = _selected(
+        _answer(protocol=_PROTOCOL, status=negotiation_pb2.PROTOCOL_STATUS_CURRENT),
+        "https://gateway.test",
+    )
+    assert (current.status, current.sunset_at_ms, current.upgrade_to) == ("current", None, None)
+
+
+def test_a_gateway_that_no_longer_accepts_this_version_names_the_minimum():
+    with pytest.raises(GatewayProtocolError) as refused:
+        _selected(
+            _answer(
+                protocol=_LATER,
+                status=negotiation_pb2.PROTOCOL_STATUS_UNSUPPORTED,
+                minimum_version=_LATER,
+                upgrade_to="SuperTag 0.5.0",
+            ),
+            "https://gateway.test",
+        )
+    assert str(refused.value) == (
+        f"The Gateway at https://gateway.test no longer accepts this client's protocol "
+        f"{_PROTOCOL}: it needs protocol {_LATER} or later. Upgrade this client: install "
+        "SuperTag 0.5.0."
+    )
+
+
+def test_a_gateway_in_another_unit_is_refused_even_on_the_same_legacy_major():
+    with pytest.raises(
+        GatewayProtocolError, match=f"protocol {_NEXT_UNIT}\\); upgrade this client"
+    ):
+        _selected(_answer(protocol=_NEXT_UNIT), "https://gateway.test")
+
+
+def test_a_control_plane_address_names_where_the_gateway_usually_is():
+    with pytest.raises(ReachedControlPlaneError) as reached:
+        _selected(
+            _answer(role=negotiation_pb2.SERVICE_ROLE_CONTROL_PLANE, protocol=_PROTOCOL),
+            "https://supertag.example.com/",
+        )
+    assert reached.value.gateway_url == "https://supertag.example.com/gateway"
+    assert str(reached.value) == (
+        "https://supertag.example.com is the SuperTag Control Plane's address, but this client "
+        "needs a Gateway. Clients connect to the deployment's Gateway, typically the same URL "
+        "plus /gateway: https://supertag.example.com/gateway"
     )
 
 
@@ -304,7 +398,7 @@ async def test_gateway_clients_replay_task_and_stream_events(deployment):
         assert rejected.value.code() == grpc.StatusCode.UNAUTHENTICATED
 
     with GatewayClientSync(gateway_url, TOKEN) as client:
-        assert client.negotiation().version == "8.8"
+        assert client.negotiation().version == _PROTOCOL
         tags = client.operator.ListTags(runtime.ListTagsRequest(), timeout=3)
         assert not tags.tags
         with pytest.raises(grpc.RpcError) as missing:
@@ -447,7 +541,7 @@ def _gateway(deployment: Deployment, env: dict[str, str]):
 
 
 def _verify(client: GatewayClientSync) -> None:
-    assert client.negotiation().version == "8.8"
+    assert client.negotiation().version == _PROTOCOL
     client.operator.PutTag(
         runtime.PutTagRequest(tag_id="tunnel", instructions="Cross the tunnel."), timeout=10
     )
@@ -574,6 +668,6 @@ async def test_a_tls_gateway_serves_calls_through_a_tls_tunnel(deployment, tmp_p
                 assert (client._bridge is None) == (target == native)
                 _verify(client)
         async with GatewayClient(url, TOKEN, ca=ca) as client:
-            assert (await client.negotiation()).version == "8.8"
+            assert (await client.negotiation()).version == _PROTOCOL
             tags = await client.operator.ListTags(runtime.ListTagsRequest(), timeout=10)
             assert [tag.tag_id for tag in tags.tags] == ["tunnel"]

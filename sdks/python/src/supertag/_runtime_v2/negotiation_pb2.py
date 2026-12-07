@@ -24,19 +24,21 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n%supertag/runtime/v2/negotiation.proto\x12\x13supertag.runtime.v2\"\x94\x01\n\x18NegotiateProtocolRequest\x12.\n\x04role\x18\x01 \x01(\x0e\x32 .supertag.runtime.v2.ServiceRole\x12\x19\n\x11protocol_versions\x18\x02 \x03(\r\x12\x15\n\rbuild_version\x18\x03 \x01(\t\x12\x16\n\x0eprotocol_minor\x18\x04 \x01(\r\"\xaf\x01\n\x19NegotiateProtocolResponse\x12.\n\x04role\x18\x01 \x01(\x0e\x32 .supertag.runtime.v2.ServiceRole\x12\x18\n\x10protocol_version\x18\x02 \x01(\r\x12\x19\n\x11protocol_versions\x18\x03 \x03(\r\x12\x15\n\rbuild_version\x18\x04 \x01(\t\x12\x16\n\x0eprotocol_minor\x18\x05 \x01(\r*\x9c\x01\n\x0bServiceRole\x12\x1c\n\x18SERVICE_ROLE_UNSPECIFIED\x10\x00\x12\x1e\n\x1aSERVICE_ROLE_CONTROL_PLANE\x10\x01\x12\x18\n\x14SERVICE_ROLE_GATEWAY\x10\x02\x12\x1c\n\x18SERVICE_ROLE_WORKER_HOST\x10\x03\x12\x17\n\x13SERVICE_ROLE_CLIENT\x10\x04\x32\x81\x01\n\x13ProtocolNegotiation\x12j\n\tNegotiate\x12-.supertag.runtime.v2.NegotiateProtocolRequest\x1a..supertag.runtime.v2.NegotiateProtocolResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n%supertag/runtime/v2/negotiation.proto\x12\x13supertag.runtime.v2\"\xa6\x01\n\x18NegotiateProtocolRequest\x12.\n\x04role\x18\x01 \x01(\x0e\x32 .supertag.runtime.v2.ServiceRole\x12\x19\n\x11protocol_versions\x18\x02 \x03(\r\x12\x15\n\rbuild_version\x18\x03 \x01(\t\x12\x16\n\x0eprotocol_minor\x18\x04 \x01(\r\x12\x10\n\x08protocol\x18\x05 \x01(\t\"\xcf\x02\n\x19NegotiateProtocolResponse\x12.\n\x04role\x18\x01 \x01(\x0e\x32 .supertag.runtime.v2.ServiceRole\x12\x18\n\x10protocol_version\x18\x02 \x01(\r\x12\x19\n\x11protocol_versions\x18\x03 \x03(\r\x12\x15\n\rbuild_version\x18\x04 \x01(\t\x12\x16\n\x0eprotocol_minor\x18\x05 \x01(\r\x12\x10\n\x08protocol\x18\x06 \x01(\t\x12\x33\n\x06status\x18\x07 \x01(\x0e\x32#.supertag.runtime.v2.ProtocolStatus\x12\x19\n\x0csunset_at_ms\x18\x08 \x01(\x03H\x00\x88\x01\x01\x12\x17\n\x0fminimum_version\x18\t \x01(\t\x12\x12\n\nupgrade_to\x18\n \x01(\tB\x0f\n\r_sunset_at_ms*\x9c\x01\n\x0bServiceRole\x12\x1c\n\x18SERVICE_ROLE_UNSPECIFIED\x10\x00\x12\x1e\n\x1aSERVICE_ROLE_CONTROL_PLANE\x10\x01\x12\x18\n\x14SERVICE_ROLE_GATEWAY\x10\x02\x12\x1c\n\x18SERVICE_ROLE_WORKER_HOST\x10\x03\x12\x17\n\x13SERVICE_ROLE_CLIENT\x10\x04*\x8f\x01\n\x0eProtocolStatus\x12\x1f\n\x1bPROTOCOL_STATUS_UNSPECIFIED\x10\x00\x12\x1b\n\x17PROTOCOL_STATUS_CURRENT\x10\x01\x12\x1e\n\x1aPROTOCOL_STATUS_DEPRECATED\x10\x02\x12\x1f\n\x1bPROTOCOL_STATUS_UNSUPPORTED\x10\x03\x32\x81\x01\n\x13ProtocolNegotiation\x12j\n\tNegotiate\x12-.supertag.runtime.v2.NegotiateProtocolRequest\x1a..supertag.runtime.v2.NegotiateProtocolResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'supertag._runtime_v2.negotiation_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_SERVICEROLE']._serialized_start=392
-  _globals['_SERVICEROLE']._serialized_end=548
+  _globals['_SERVICEROLE']._serialized_start=570
+  _globals['_SERVICEROLE']._serialized_end=726
+  _globals['_PROTOCOLSTATUS']._serialized_start=729
+  _globals['_PROTOCOLSTATUS']._serialized_end=872
   _globals['_NEGOTIATEPROTOCOLREQUEST']._serialized_start=63
-  _globals['_NEGOTIATEPROTOCOLREQUEST']._serialized_end=211
-  _globals['_NEGOTIATEPROTOCOLRESPONSE']._serialized_start=214
-  _globals['_NEGOTIATEPROTOCOLRESPONSE']._serialized_end=389
-  _globals['_PROTOCOLNEGOTIATION']._serialized_start=551
-  _globals['_PROTOCOLNEGOTIATION']._serialized_end=680
+  _globals['_NEGOTIATEPROTOCOLREQUEST']._serialized_end=229
+  _globals['_NEGOTIATEPROTOCOLRESPONSE']._serialized_start=232
+  _globals['_NEGOTIATEPROTOCOLRESPONSE']._serialized_end=567
+  _globals['_PROTOCOLNEGOTIATION']._serialized_start=875
+  _globals['_PROTOCOLNEGOTIATION']._serialized_end=1004
 # @@protoc_insertion_point(module_scope)
