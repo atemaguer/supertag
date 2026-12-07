@@ -554,7 +554,8 @@ enum Command {
     /// Save a Gateway under a name for `--gateway NAME`. Reads one secret from
     /// SUPERTAG_OPERATOR_TOKEN, or from standard input when that is not set, with a masked prompt
     /// in a terminal: an operator token is checked and saved; a User's invite key (stak_...)
-    /// enrolls this device as client:NAME and saves only the resulting credential.
+    /// enrolls this device as client:NAME and saves only the resulting credential. With
+    /// --keep-credential it reads no secret and points a saved Gateway at a new URL.
     Connect {
         /// The Gateway URL, such as https://supertag.example.com, with a path when it sits under one.
         url: String,
@@ -562,11 +563,16 @@ enum Command {
         #[arg(long)]
         name: String,
         /// The client name this device enrolls as with an Auth Key. Defaults to its host name.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "keep_credential")]
         client_name: Option<String>,
         /// Replace a Gateway already saved under this name for the same origin.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "keep_credential")]
         replace: bool,
+        /// Point the Gateway saved under this name at URL and keep its saved credential, as
+        /// after the Gateway moves. The credential is checked at URL first. TLS files come from
+        /// the flags and variables below, as for a new connection, not from the saved Gateway.
+        #[arg(long)]
+        keep_credential: bool,
         /// PEM file of the certificate authority that signed the Gateway's TLS certificate.
         /// Default: SUPERTAG_SERVER_CA_FILE.
         #[arg(long)]
@@ -1099,6 +1105,7 @@ async fn run(command: Command) -> Result<()> {
             name,
             client_name,
             replace,
+            keep_credential,
             server_ca_file,
             client_cert_file,
             client_key_file,
@@ -1124,7 +1131,13 @@ async fn run(command: Command) -> Result<()> {
                     client_key_file,
                 },
                 client_name,
-                replace,
+                if keep_credential {
+                    profiles::Saving::Repoint
+                } else if replace {
+                    profiles::Saving::Replace
+                } else {
+                    profiles::Saving::New
+                },
             )
             .await?;
         }
@@ -2663,18 +2676,23 @@ fn local_state_of(connection: &Connection) -> Result<Option<PathBuf>> {
 
 /// Reads one secret and saves the Control Plane by name. An operator token is proven against the
 /// Control Plane and saved; a User's invite key enrolls this device and only the enrolled
-/// credential is saved.
+/// credential is saved. Repointing reads no secret: it proves the saved credential at the new
+/// URL and saves it there.
 async fn connect_control_plane(
     mut saved: profiles::NewGateway,
     client_name: Option<String>,
-    replace: bool,
+    saving: profiles::Saving,
 ) -> Result<()> {
-    saved.token = match std::env::var("SUPERTAG_OPERATOR_TOKEN") {
-        Ok(token) => token,
-        Err(_) => read_operator_token()?,
-    }
-    .trim()
-    .to_owned();
+    saved.token = if saving == profiles::Saving::Repoint {
+        profiles::saved_credential(&saved.name)?
+    } else {
+        match std::env::var("SUPERTAG_OPERATOR_TOKEN") {
+            Ok(token) => token,
+            Err(_) => read_operator_token()?,
+        }
+        .trim()
+        .to_owned()
+    };
     ensure!(
         !saved.token.is_empty(),
         "the operator token or Auth Key must not be empty"
@@ -2728,7 +2746,7 @@ async fn connect_control_plane(
             .split_once(':')
             .map_or("", |(role, _)| role)
     );
-    let store = profiles::save(&saved, replace)?;
+    let store = profiles::save(&saved, saving)?;
     crate::terminal::print_json(&json!({
         "name": saved.name,
         "saved_in": store.display().to_string(),

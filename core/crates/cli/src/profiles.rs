@@ -377,9 +377,21 @@ pub fn checked_origin(saved: &NewGateway) -> Result<String> {
     Ok(check(saved)?.url)
 }
 
-/// Saves `saved` in the CLI's store. A name already saved for this origin is replaced only with
-/// `replace`; a name saved for another origin is refused.
-pub fn save(saved: &NewGateway, replace: bool) -> Result<PathBuf> {
+/// How `save` treats a name that is already saved.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Saving {
+    /// Refuse a name already saved.
+    New,
+    /// Replace a name already saved for the same origin.
+    Replace,
+    /// Point a saved name at any origin, keeping its credential: the name must still be saved
+    /// with the credential `save` is given.
+    Repoint,
+}
+
+/// Saves `saved` in the CLI's store. A name saved for another origin is refused unless
+/// `saving` repoints it.
+pub fn save(saved: &NewGateway, saving: Saving) -> Result<PathBuf> {
     let name = saved.name.as_str();
     let Checked {
         url,
@@ -398,24 +410,55 @@ pub fn save(saved: &NewGateway, replace: bool) -> Result<PathBuf> {
         }
     }
     update_store(true, |gateways| {
-        match gateways.iter_mut().find(|saved| saved["name"] == name) {
-            Some(saved) => {
-                let origin = saved["url"].as_str().map(gateway_origin);
+        let existing = gateways.iter_mut().find(|saved| saved["name"] == name);
+        if saving == Saving::Repoint {
+            // The credential was read before it was proven at the new origin; one removed or
+            // changed since then is left alone.
+            let existing = existing
+                .filter(|existing| existing["token"] == saved.token.as_str())
+                .with_context(|| {
+                    format!("Gateway {name:?} changed while it was being repointed; try again")
+                })?;
+            *existing = entry;
+            return Ok(true);
+        }
+        match existing {
+            Some(existing) => {
+                let origin = existing["url"].as_str().map(gateway_origin);
                 ensure!(
                     matches!(origin, Some(Ok(ref origin)) if origin == &url),
-                    "this name belongs to another Gateway URL"
+                    "this name belongs to another Gateway URL; pass --keep-credential to point it at this one"
                 );
                 ensure!(
-                    replace,
+                    saving == Saving::Replace,
                     "Gateway {name:?} is already saved; pass --replace to replace it"
                 );
-                *saved = entry;
+                *existing = entry;
             }
             None => gateways.push(entry),
         }
         Ok(true)
     })
     .map(|(path, _)| path)
+}
+
+/// The credential of the Gateway saved under `name` in the CLI's store, for repointing it. A
+/// name saved only in the desktop app is the app's to change.
+pub fn saved_credential(name: &str) -> Result<String> {
+    let found = match read_private(&cli_store()?, CLI_DIRECTORY_MASK)? {
+        Some(bytes) => cli_matches(&bytes, name)?,
+        None => Vec::new(),
+    };
+    let Some(saved) = found.into_iter().next() else {
+        bail!(
+            "no Gateway is saved under {name:?} with supertag connect; save it first with supertag connect URL --name {name}"
+        );
+    };
+    ensure!(
+        valid_token(&saved.token),
+        "saved Gateway {name:?} has an invalid credential"
+    );
+    Ok(saved.token)
 }
 
 /// Removes the Gateway saved under `name` from the CLI's store, for `supertag disconnect`.
@@ -540,7 +583,7 @@ pub fn replace_token(name: &str, token: &str) -> Result<PathBuf> {
             client_cert_file: saved.client_cert_file,
             client_key_file: saved.client_key_file,
         },
-        true,
+        Saving::Replace,
     )
 }
 

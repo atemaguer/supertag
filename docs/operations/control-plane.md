@@ -163,7 +163,9 @@ supertag operator-token revoke laptop-2 --gateway team
 supertag get operator-token --gateway team
 ```
 
-Each command that issues a token prints its secret once. A token expires 90 days after it is
+Each command that issues a token prints its secret once. Creating a name that already exists
+prints that token without its secret and issues nothing; rotate it for a new secret. Names are
+never reused, so a revoked name is refused. A token expires 90 days after it is
 created or rotated; `supertag get operator-token` shows `expires_at_ms`, and for its last 7 days
 `supertag status` and the operator inbox warn about it. Only the admin operator manages Operator
 Tokens.

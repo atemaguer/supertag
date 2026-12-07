@@ -71,7 +71,7 @@ supertag deploy
   `platform` on Modal. A deployment moved from an earlier generated certificate: the next deploy
   deletes the stored certificate; delete `supertag-deploy-ca.pem` and every `control-plane-ca`
   or `--server-ca-file` naming it, and save the CLI's connection again with
-  `supertag connect URL --name NAME --replace`.
+  `supertag connect URL --name NAME --keep-credential`, which keeps the saved credential.
 
 ## Configure, check, deploy, verify
 

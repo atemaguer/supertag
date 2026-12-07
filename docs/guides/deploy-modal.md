@@ -392,8 +392,9 @@ certificate and key nothing reads any more, and names the old CA file. Then:
 
 1. Delete `supertag-deploy-ca.pem` from the repository and from any CI `paths` filter.
 2. On each Worker Host, remove `control-plane-ca` from `supertag.yaml` and run `supertag up`.
-3. On each machine that saved the deployment with a CA file, save it again without one:
-   `supertag connect https://WORKSPACE--LABEL.modal.run --name NAME --replace`.
+3. On each machine that saved the deployment with a CA file, save it again without one, at its
+   `https://` endpoint and with the credential it has:
+   `supertag connect https://WORKSPACE--LABEL.modal.run --name NAME --keep-credential`.
 
 ## Upgrade
 

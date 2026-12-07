@@ -20,7 +20,9 @@ pub enum OperatorTokenCommand {
     /// Issue a named Operator Token and print its secret once.
     ///
     /// Calls made with it act as the operator token:NAME. It expires 90 days after it is created
-    /// or rotated. Names are never reused. Only the admin operator token manages Operator Tokens.
+    /// or rotated. Names are never reused: creating a name that exists prints the token without
+    /// its secret, and a revoked name is refused. Only the admin operator token manages Operator
+    /// Tokens.
     Create { name: String },
     /// Replace the secret, print the new one once, and refuse the old one from now on.
     Rotate { name: String },
@@ -101,16 +103,37 @@ pub async fn run_tokens(connection: Connection, command: OperatorTokenCommand) -
             let created = access
                 .create_operator_token(request(
                     CreateOperatorTokenRequest {
-                        name,
+                        name: name.clone(),
                         operation_id: Uuid::new_v4().to_string(),
                         secret_digest: Sha256::digest(secret.as_bytes()).to_vec(),
                     },
                     &token,
                 )?)
-                .await
-                .map_err(admin_only)?
-                .into_inner();
-            with_secret(&created, secret)
+                .await;
+            match created {
+                Ok(created) => with_secret(&created.into_inner(), secret),
+                // Creating a name again, as after a try whose answer was lost, succeeds with
+                // the token as it is. Its secret was shown once and is not known here.
+                Err(error) if error.code() == Code::AlreadyExists => {
+                    let existing = access
+                        .get_operator_token(request(
+                            GetOperatorTokenRequest { name: name.clone() },
+                            &token,
+                        )?)
+                        .await
+                        .map_err(admin_only)?
+                        .into_inner();
+                    ensure!(
+                        existing.phase() != OperatorTokenPhase::Revoked,
+                        "Operator Token {name:?} was revoked, and names are never reused; choose another name"
+                    );
+                    errln!(
+                        "Operator Token {name:?} already exists; its secret was shown only when it was created or last rotated. Run supertag operator-token rotate {name} for a new one."
+                    );
+                    token_json(&existing)
+                }
+                Err(error) => return Err(admin_only(error)),
+            }
         }
         OperatorTokenCommand::Rotate { name } => {
             let secret = secret();

@@ -296,7 +296,7 @@ async fn revoked_token_is_refused_by_a_running_control_plane(database: &str) -> 
             &public,
             &["operator-token", "create", "laptop-2"]
         )?
-        .contains("never reused")
+        .contains("was revoked, and names are never reused")
     );
 
     // Rotation refuses the previous secret at once and accepts the new one.
@@ -455,6 +455,22 @@ async fn revoked_token_is_refused_by_a_running_control_plane(database: &str) -> 
         )?
         .contains("No audit entries match.")
     );
+
+    // Creating a name again, as after a try whose answer was lost, prints the token as it is,
+    // without a secret, and mints nothing.
+    let again = json(&cli(
+        &credentials,
+        &admin,
+        &public,
+        &["operator-token", "create", "ci"],
+    )?)?;
+    assert_eq!(again["name"], "ci");
+    assert_eq!(again["phase"], "active");
+    assert_eq!(again["secret_revision"], 2);
+    assert!(again.get("secret").is_none(), "{again}");
+    operator
+        .list_tags(request(ListTagsRequest::default(), &new)?)
+        .await?;
     Ok(())
 }
 

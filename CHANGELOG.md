@@ -9,6 +9,14 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- `supertag connect URL --name NAME --keep-credential` points a Gateway saved with `supertag connect` at a new URL and keeps its saved credential, reading no secret. It checks the credential at the new URL first, takes TLS files from the flags and variables as a new connection does, and refuses a name that is not saved.
+
+### Changed
+
+- `supertag operator-token create NAME` for a name that already exists, as after a try whose answer was lost, now succeeds without issuing anything: it prints that token without its secret and says to rotate it for a new one. A revoked name is still refused, since names are never reused.
+
 ## [0.3.33] - 2026-12-07
 
 ### Added

@@ -440,7 +440,9 @@ supertag get objective --gateway team
 ```
 
 Commands also read the names the desktop app saves. Add `--server-ca-file` when the
-Control Plane's certificate comes from a private CA. `supertag disconnect team` forgets the
+Control Plane's certificate comes from a private CA. When the Gateway moves to a new URL,
+`supertag connect NEW_URL --name team --keep-credential` points the saved name there with the
+credential it has, after checking it at the new URL. `supertag disconnect team` forgets the
 Gateway and its credential on this device. See
 [Manage a remote Control Plane](control-plane.md#manage-a-remote-control-plane).
 

@@ -57,7 +57,7 @@ Commands:
   client            Revoke client devices and rotate their credentials
   auth-key          Create and revoke Auth Keys that enroll Worker Hosts and Gateways
   user              Admit people as Users: one invite key joins all of a User's devices and Worker Hosts
-  connect           Save a Gateway under a name for `--gateway NAME`. Reads one secret from SUPERTAG_OPERATOR_TOKEN, or from standard input when that is not set, with a masked prompt in a terminal: an operator token is checked and saved; a User's invite key (stak_...) enrolls this device as client:NAME and saves only the resulting credential
+  connect           Save a Gateway under a name for `--gateway NAME`. Reads one secret from SUPERTAG_OPERATOR_TOKEN, or from standard input when that is not set, with a masked prompt in a terminal: an operator token is checked and saved; a User's invite key (stak_...) enrolls this device as client:NAME and saves only the resulting credential. With --keep-credential it reads no secret and points a saved Gateway at a new URL
   disconnect        Forget a Gateway saved with `supertag connect`: remove it and its credential from this device. Its enrolled client stays until an operator revokes it. A Gateway saved in the desktop app is removed there
   tag               Set up and retire Tags
   task              Submit, cancel, and steer Tasks, and read their events, usage, and published results
@@ -2070,7 +2070,7 @@ Options:
 ```text
 Issue a named Operator Token and print its secret once.
 
-Calls made with it act as the operator token:NAME. It expires 90 days after it is created or rotated. Names are never reused. Only the admin operator token manages Operator Tokens.
+Calls made with it act as the operator token:NAME. It expires 90 days after it is created or rotated. Names are never reused: creating a name that exists prints the token without its secret, and a revoked name is refused. Only the admin operator token manages Operator Tokens.
 
 Usage: supertag operator-token create [OPTIONS] <NAME>
 
@@ -3010,7 +3010,7 @@ Options:
 ## `supertag connect`
 
 ```text
-Save a Gateway under a name for `--gateway NAME`. Reads one secret from SUPERTAG_OPERATOR_TOKEN, or from standard input when that is not set, with a masked prompt in a terminal: an operator token is checked and saved; a User's invite key (stak_...) enrolls this device as client:NAME and saves only the resulting credential
+Save a Gateway under a name for `--gateway NAME`. Reads one secret from SUPERTAG_OPERATOR_TOKEN, or from standard input when that is not set, with a masked prompt in a terminal: an operator token is checked and saved; a User's invite key (stak_...) enrolls this device as client:NAME and saves only the resulting credential. With --keep-credential it reads no secret and points a saved Gateway at a new URL
 
 Usage: supertag connect [OPTIONS] --name <NAME> <URL>
 
@@ -3024,6 +3024,8 @@ Options:
           The client name this device enrolls as with an Auth Key. Defaults to its host name
       --replace
           Replace a Gateway already saved under this name for the same origin
+      --keep-credential
+          Point the Gateway saved under this name at URL and keep its saved credential, as after the Gateway moves. The credential is checked at URL first. TLS files come from the flags and variables below, as for a new connection, not from the saved Gateway
       --server-ca-file <SERVER_CA_FILE>
           PEM file of the certificate authority that signed the Gateway's TLS certificate. Default: SUPERTAG_SERVER_CA_FILE
       --client-cert-file <CLIENT_CERT_FILE>

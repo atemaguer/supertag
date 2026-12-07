@@ -86,7 +86,8 @@ A deployment that an earlier release ran with a generated certificate moves on i
 `supertag deploy`. Deploy deletes the stored certificate and key, and names the old
 `supertag-deploy-ca.pem` if it is still beside the configuration. Remove that file, and the
 `control-plane-ca` or `--server-ca-file` that names it on each Worker Host and client. Run
-`supertag connect URL --name NAME --replace` to save the Control Plane again without it.
+`supertag connect URL --name NAME --keep-credential` to save the Control Plane again without it,
+keeping its saved credential.
 `--renew-certificate` is refused in `platform` mode: the platform renews its own certificate.
 
 ## Settings for the Modal target

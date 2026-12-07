@@ -1095,7 +1095,7 @@ fn save_gateway(
             client_cert_file: None,
             client_key_file: None,
         },
-        true,
+        profiles::Saving::Replace,
     );
     match saved {
         Ok(_) => Some(name),

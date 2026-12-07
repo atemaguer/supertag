@@ -600,6 +600,43 @@ async fn connect_saves_a_proven_token_for_later_commands(database: String) -> Re
     let profiles: Value = serde_json::from_slice(&std::fs::read(&store)?)?;
     assert_eq!(profiles["gateways"].as_array().map(Vec::len), Some(1));
 
+    // --keep-credential points a saved Gateway at a new URL with the credential it has, reading
+    // no secret: this command has no token in its environment and nothing on standard input.
+    let repoint = |name: &str, url: &str| {
+        let mut command = binary(&["connect", url, "--name", name, "--keep-credential"]);
+        command.env("HOME", home.path());
+        async move {
+            let output = timeout(WAIT, command.output()).await??;
+            anyhow::Ok((
+                output.status.success(),
+                String::from_utf8_lossy(&output.stdout).into_owned(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ))
+        }
+    };
+    let mut moved: Value = serde_json::from_slice(&std::fs::read(&store)?)?;
+    moved["gateways"][0]["url"] = "http://127.0.0.2:1".into();
+    std::fs::write(&store, serde_json::to_vec(&moved)?)?;
+    let (saved, _, stderr) = repoint("prod", "http://127.0.0.3:1").await?;
+    ensure!(!saved && stderr.contains("could not reach"), "{stderr}");
+    let profiles: Value = serde_json::from_slice(&std::fs::read(&store)?)?;
+    assert_eq!(profiles["gateways"][0]["url"], "http://127.0.0.2:1");
+    let (saved, stdout, stderr) = repoint("prod", &services.public).await?;
+    ensure!(saved, "{stderr}");
+    ensure!(
+        !stdout.contains(token.as_str()),
+        "the credential was printed"
+    );
+    let profiles: Value = serde_json::from_slice(&std::fs::read(&store)?)?;
+    assert_eq!(profiles["gateways"].as_array().map(Vec::len), Some(1));
+    assert_eq!(profiles["gateways"][0]["url"], services.public.as_str());
+    assert_eq!(profiles["gateways"][0]["token"], token.as_str());
+    let (saved, _, stderr) = repoint("missing", &services.public).await?;
+    ensure!(
+        !saved && stderr.contains("no Gateway is saved under \"missing\""),
+        "{stderr}"
+    );
+
     // In a terminal the token is read from a masked prompt: the terminal never shows it.
     let (terminal, input) = pseudo_terminal()?;
     let mut prompted = binary(&["connect", &services.public, "--name", "typed"]);
