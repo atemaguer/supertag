@@ -16,13 +16,102 @@ use uuid::Uuid;
 
 const BASE: i64 = 1_790_000_000_000;
 const LEASE: i64 = 30_000;
+/// The default partition grace a running Attempt's lease adds to [`LEASE`].
+const GRACE: i64 = 300_000;
 
+/// A Store as tests open it: without partition grace, so a running lease lasts [`LEASE`].
 async fn open(url: &str, clock: &Arc<AtomicI64>) -> Store {
     let clock = clock.clone();
     Store::open(url)
         .await
         .unwrap()
         .with_execution_clock(move || clock.load(Ordering::SeqCst))
+}
+
+/// A Store with the Control Plane's default partition grace.
+async fn open_with_grace(url: &str, clock: &Arc<AtomicI64>) -> Store {
+    open(url, clock)
+        .await
+        .with_partition_grace(std::time::Duration::from_millis(GRACE as u64))
+}
+
+/// A Worker Host cut off from the Control Plane for two minutes keeps its running Attempt: the
+/// Control Plane neither reclaims nor redelivers it, and the late renewal resumes it. Past the
+/// grace it counts as lost: the host's renewal ends its authority, and once the Attempt is
+/// settled and another host claims the Task, the old host's calls are refused.
+async fn partition_contract(url: &str) {
+    let clock = Arc::new(AtomicI64::new(BASE));
+    let store = open_with_grace(url, &clock).await;
+    let host = support::register_host(&store, "partitioned").await;
+    let other = support::register_host(&store, "standby").await;
+    store
+        .put_tag("reviewer", "Check the patch", vec![])
+        .await
+        .unwrap();
+
+    // A two-minute partition mid-Attempt: the Attempt resumes and completes.
+    let task = store
+        .submit_task("operator:alice", &turn("partitioned", "partition"))
+        .await
+        .unwrap();
+    let claim = store
+        .claim_task(&host, "partitioned")
+        .await
+        .unwrap()
+        .unwrap();
+    let attempt = inspect(&claim);
+    store.start_task(&host, &start(&attempt)).await.unwrap();
+    clock.store(BASE + 120_000, Ordering::SeqCst);
+    assert_eq!(store.sweep_expired_attempts().await.unwrap(), 0);
+    assert_eq!(
+        store.get_task(&task.task_id).await.unwrap().state(),
+        TaskState::Running
+    );
+    assert!(store.claim_task(&other, "standby").await.unwrap().is_none());
+    let renewed = store.renew_attempt(&host, &attempt).await.unwrap();
+    assert_eq!(renewed.task.unwrap().state(), TaskState::Running);
+    assert_eq!(renewed.valid_for_ms, (LEASE + GRACE) as u64);
+    let done = store.finish_task(&host, &finish(&attempt)).await.unwrap();
+    assert_eq!(done.state(), TaskState::Succeeded);
+
+    // Out of touch past the grace: the Attempt is lost and the Task goes to another host.
+    let start_at = BASE + 120_000;
+    let task = store
+        .submit_task("operator:alice", &turn("lost", "partition"))
+        .await
+        .unwrap();
+    let claim = store.claim_task(&host, "lost").await.unwrap().unwrap();
+    let lost = inspect(&claim);
+    store.start_task(&host, &start(&lost)).await.unwrap();
+    clock.store(start_at + LEASE + GRACE - 1, Ordering::SeqCst);
+    assert_eq!(store.sweep_expired_attempts().await.unwrap(), 0);
+    clock.store(start_at + LEASE + GRACE, Ordering::SeqCst);
+    assert_eq!(store.sweep_expired_attempts().await.unwrap(), 1);
+    assert_eq!(
+        store.get_task(&task.task_id).await.unwrap().state(),
+        TaskState::Uncertain
+    );
+    // The reconnected Worker learns its authority ended, stops its harness, and reports so.
+    let ended = store.renew_attempt(&host, &lost).await.unwrap();
+    assert_eq!(ended.valid_for_ms, 0);
+    assert_eq!(ended.task.unwrap().state(), TaskState::Uncertain);
+    store.finish_task(&host, &finish(&lost)).await.unwrap();
+    // The stopped, effect-free Attempt is redelivered after the automatic grace, to any host.
+    clock.store(start_at + LEASE + GRACE + 60_000 + 30_000, Ordering::SeqCst);
+    assert_eq!(store.sweep_expired_attempts().await.unwrap(), 1);
+    // After the first redelivery's 5 second backoff.
+    clock.store(start_at + LEASE + GRACE + 60_000 + 35_000, Ordering::SeqCst);
+    let taken = store
+        .claim_task(&other, "takeover")
+        .await
+        .unwrap()
+        .expect("the redelivered Task is claimed by another host");
+    assert_eq!(taken.task.as_ref().unwrap().task_id, task.task_id);
+    assert!(matches!(
+        store.renew_attempt(&host, &lost).await,
+        Err(StoreError::PermissionDenied)
+    ));
+    store.close().await;
 }
 
 async fn version_two_inflight_upgrade(url: &str, sqlite: bool) {
@@ -584,6 +673,44 @@ async fn sqlite_execution_authority_contract() {
     );
     version_two_inflight_upgrade(&url, true).await;
     authority_contract(&url).await;
+}
+
+#[tokio::test]
+async fn sqlite_partition_contract() {
+    let directory = tempfile::tempdir().unwrap();
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        directory.path().join("partition.db").display()
+    );
+    partition_contract(&url).await;
+}
+
+#[tokio::test]
+#[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL test server"]
+async fn postgres_partition_contract() {
+    let path = std::env::var_os("SUPERTAG_RUST_TEST_POSTGRES_URL_FILE")
+        .expect("PostgreSQL test URL file required");
+    let admin_url = std::fs::read_to_string(path).unwrap();
+    let name = format!("supertag_rust_partition_{}", Uuid::new_v4().simple());
+    let mut admin = sqlx::PgConnection::connect(admin_url.trim()).await.unwrap();
+    admin
+        .execute(format!("CREATE DATABASE {name}").as_str())
+        .await
+        .unwrap();
+    let mut url = url::Url::parse(admin_url.trim()).unwrap();
+    url.set_path(&name);
+    let local = tokio::task::LocalSet::new();
+    let outcome = local
+        .run_until(async move {
+            tokio::task::spawn_local(async move { partition_contract(url.as_str()).await }).await
+        })
+        .await;
+    admin
+        .execute(format!("DROP DATABASE {name} WITH (FORCE)").as_str())
+        .await
+        .unwrap();
+    admin.close().await.unwrap();
+    outcome.expect("PostgreSQL partition contract failed");
 }
 
 #[tokio::test]

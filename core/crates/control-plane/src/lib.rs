@@ -129,7 +129,11 @@ impl ControlPlane {
             "the admin operator principal must be operator:ID"
         );
         Ok(Self {
-            store: Store::open(database_url).await?,
+            store: Store::open(database_url).await?.with_partition_grace(
+                std::time::Duration::from_millis(
+                    store::authority::DEFAULT_PARTITION_GRACE_MS as u64,
+                ),
+            ),
             internal_token: Arc::new(internal_token),
             admin_operator: Arc::new(admin_operator),
             slow_sweep: Arc::default(),
@@ -162,6 +166,13 @@ impl ControlPlane {
     pub fn with_time_zone(mut self, zone: &str) -> anyhow::Result<Self> {
         self.store = self.store.with_time_zone(zone)?;
         Ok(self)
+    }
+
+    /// Keeps a running Task Attempt whose Worker Host is out of touch for `grace` past its 30
+    /// second lease; see [`Store::with_partition_grace`].
+    pub fn with_partition_grace(mut self, grace: std::time::Duration) -> Self {
+        self.store = self.store.with_partition_grace(grace);
+        self
     }
 
     /// Keeps the organization's traces in `store`; see [`Store::with_trace_store`].

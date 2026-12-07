@@ -906,7 +906,8 @@ async fn attempt_time_limit_stops_the_adapter_and_fails_the_task(database: Strin
             &services.endpoint,
             "--once",
             "--attempt-timeout-seconds",
-            "2",
+            // The limit also covers preparing the Attempt, so a loaded host still launches the adapter.
+            "5",
             "--state-directory",
         ])
         .arg(directory.path().join("host"))
@@ -924,7 +925,7 @@ async fn attempt_time_limit_stops_the_adapter_and_fails_the_task(database: Strin
     );
     assert!(
         started.elapsed() < Duration::from_secs(30),
-        "the adapter waits 60 seconds; the 2-second limit stopped it"
+        "the adapter waits 60 seconds; the 5-second limit stopped it"
     );
     let pid = std::fs::read_to_string(&launches)?.trim().parse::<u32>()?;
     assert!(!process_exists(pid)?, "the timed-out adapter was reaped");

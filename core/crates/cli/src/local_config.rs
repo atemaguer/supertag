@@ -89,6 +89,10 @@ enum Service {
         /// `Europe/Berlin`; the machine's zone when unset.
         #[serde(default, rename = "time-zone")]
         time_zone: Option<String>,
+        /// How many seconds a running Task Attempt's Worker Host may be out of touch, beyond the
+        /// 30 second lease, before the Attempt counts as lost; 300 when unset.
+        #[serde(default, rename = "partition-grace-seconds")]
+        partition_grace_seconds: Option<u64>,
     },
     Host {
         #[serde(default, rename = "control-plane")]
@@ -341,6 +345,8 @@ pub struct Plane {
     pub database: Option<Database>,
     /// The Control Plane's time zone for Schedules, when set.
     pub time_zone: Option<String>,
+    /// The Control Plane's partition grace in seconds, when set.
+    pub partition_grace_seconds: Option<u64>,
 }
 /// The control-plane service's `database`: a PostgreSQL URL without a password, and the
 /// named secret that holds the password.
@@ -573,6 +579,7 @@ pub(crate) fn parse(
             logging,
             traces,
             time_zone,
+            partition_grace_seconds,
         } = service
         {
             ensure!(plane.is_none(), "configure at most one local Control Plane");
@@ -700,6 +707,7 @@ pub(crate) fn parse(
                 },
                 database,
                 time_zone: time_zone.clone(),
+                partition_grace_seconds: *partition_grace_seconds,
             });
             plane_name = Some(name.clone());
         }
@@ -2255,6 +2263,18 @@ secrets:
         ] {
             assert!(validate_endpoint(value).is_err(), "{value}");
         }
+    }
+
+    #[test]
+    fn control_plane_partition_grace_is_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = parse(
+            b"services: {cp: {type: control-plane, partition-grace-seconds: 600}}",
+            temp.path(),
+            |_| None,
+        )
+        .unwrap();
+        assert_eq!(config.plane.unwrap().partition_grace_seconds, Some(600));
     }
 
     #[test]

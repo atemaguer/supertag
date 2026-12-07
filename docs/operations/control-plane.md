@@ -20,6 +20,12 @@ The Control Plane reads Schedule times that name no time zone in its own time zo
 machine's, or `SUPERTAG_TIME_ZONE` for a hosted Control Plane. Each is an IANA name such as
 `Europe/Berlin`. Without either, it uses the machine's time zone, or UTC when that is unknown.
 
+A running [Task Attempt](../reference/glossary.md#task-attempt) survives its Worker Host losing
+contact with the Control Plane for up to 5 minutes; see
+[Losing contact with the Control Plane](../reference/scheduling-and-recovery.md#losing-contact-with-the-control-plane).
+The `control-plane` service's `partition-grace-seconds` in `supertag.yaml`, or
+`SUPERTAG_PARTITION_GRACE_SECONDS` for a hosted Control Plane, changes that.
+
 A Gateway can carry the data calls of running [Task Attempts](../reference/glossary.md#task-attempt), such as their events and streamed
 text. Set `SUPERTAG_DATA_ENDPOINT` to that Gateway's URL (`https://`, or a loopback
 `http://`). The Control Plane refuses to start with any other form. It names the URL to

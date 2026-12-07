@@ -143,6 +143,8 @@ struct Children {
     traces: Option<String>,
     /// The Control Plane's time zone for Schedules.
     time_zone: Option<String>,
+    /// The Control Plane's partition grace in seconds.
+    partition_grace_seconds: Option<u64>,
 }
 
 /// A PostgreSQL database for the local Control Plane, and the password it connects with.
@@ -205,6 +207,7 @@ impl Children {
             audit_log: None,
             traces: None,
             time_zone: None,
+            partition_grace_seconds: None,
         })
     }
 
@@ -265,6 +268,9 @@ impl Children {
         }
         if let Some(zone) = &self.time_zone {
             plane.env("SUPERTAG_TIME_ZONE", zone);
+        }
+        if let Some(seconds) = self.partition_grace_seconds {
+            plane.env("SUPERTAG_PARTITION_GRACE_SECONDS", seconds.to_string());
         }
         let gateway_url = format!("http://{gateway_listen}");
         if let Some(endpoint) = data_endpoint(vault, Some(&gateway_url)) {
@@ -1130,6 +1136,7 @@ pub async fn configured(
             base.audit_log.clone_from(&plane.audit_log);
             base.traces.clone_from(&plane.traces);
             base.time_zone.clone_from(&plane.time_zone);
+            base.partition_grace_seconds = plane.partition_grace_seconds;
             let endpoint = base
                 .start_base(
                     &executable,
