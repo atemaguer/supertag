@@ -34,7 +34,7 @@ attach to the Tag across harness sessions and execution processes.
 
 Terms used on this page (see the [glossary](../reference/glossary.md)):
 
-- A **Role** describes how a Tag works and what it may do.
+- A **Role** describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do.
 - A **Team** is a group of member Tags and people.
 - A **Session** groups Tasks from the same conversation.
 - A **Context Set** selects reusable knowledge that may be added to a Task; a **Permission Set**

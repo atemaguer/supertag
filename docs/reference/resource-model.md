@@ -49,7 +49,9 @@ and [execution environments](glossary.md#execution-environment).
   A permission can carry `approvalRequired: true`, and `spec.approvers` lists the operators
   (`operator:<id>`) and [Users](#users) (`user:<name>`) that may decide. See [IAM approval](iam.md#approval).
 - **Context Set** — reusable knowledge and [Skills](glossary.md#skill) that may enter a Task.
-- **Role** — passive reusable policy for a responsibility, combining instructions, Context Sets, and Permission Sets.
+- **Role** — a reusable job description: a purpose, ordered responsibilities, instructions (how
+  the Tag works), what success looks like, Context Sets, and Permission Sets. A Tag can hold
+  several. See [Role responsibilities](#role-responsibilities).
 - **Volume** — a named storage location, a directory or an S3 bucket prefix: a Workspace Volume
   whose data Tasks receive as copies, or an artifact Volume that holds artifact copies; see
   [Volumes](#volumes).
@@ -580,6 +582,48 @@ on another Worker Host, such as one serving Codex, or waits. See
 `runsOn` is set in a Tag manifest or with `supertag placement runs-on TAG LABEL...`. Each label is its own
 entry under the [field manager rules](#field-managers-and-apply-sets), so a label that one apply
 set adds survives another set's apply. Per-Objective and per-Task labels are not supported yet.
+
+## Role responsibilities
+
+A Role's `spec.responsibilities` lists its ongoing duties in order, and `spec.success` says what
+success looks like. The Tag reads both on every Task, with the purpose and with `spec.instructions`
+under "How you work". An entry is plain text, or an object with these fields:
+
+| Field | Value | Meaning |
+| --- | --- | --- |
+| `text` | Up to 1,000 characters | The duty. Required, and unique within the Role. |
+| `standing` | `true` or `false` (default) | Each Tag that holds the Role owns an ongoing Objective for it. |
+| `id` | A [resource ID](#resource-ids) | The responsibility's key within the Role. Unique. |
+
+```yaml
+apiVersion: supertag/v1
+kind: Role
+metadata:
+  name: maintainer
+spec:
+  purpose: Keep the project healthy.
+  responsibilities:
+    - Answer new issues within a day.
+    - id: main-green
+      text: Keep main green.
+      standing: true
+  instructions: Read the CI logs before changing code.
+  success: Main stays green and no issue waits a day for an answer.
+```
+
+A Role takes at most 64 responsibilities, and `success` at most 8 KiB.
+
+For each Tag that holds an active Role, the Control Plane keeps one open, ongoing Objective per
+standing responsibility, owned by the Tag and created by whoever changed the Role or its holders.
+It reconciles in the same transaction as the change: assigning or removing the Role, putting or
+applying the Role, and retiring the Tag. A new standing responsibility opens an Objective, and one
+that is removed or no longer standing has its Objective cancelled, which keeps it as history.
+The Control Plane links each Objective to the Role's ID and the responsibility's `id`, so repeating
+a change opens nothing new. A standing responsibility without an `id` gets the first 12 hex digits
+of the SHA-256 of its text, which `supertag get role` shows; rewording it then replaces its
+Objective, so give it an `id` to keep one. An open standing Objective does not block retiring its
+Tag; retiring cancels it. The `role-responsibilities` capability in `GetServerInfo` says a Control
+Plane supports these fields.
 
 ## Execution settings
 

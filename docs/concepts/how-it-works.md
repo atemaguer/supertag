@@ -116,7 +116,7 @@ other replicas see the reply when it is recorded.
 ## How identity and access are decided
 
 A Tag is a non-human identity in SuperTag's access model. Its configured locations determine where
-it can be invoked. Roles describe how a Tag works and what it may do. Context Sets declare reusable
+it can be invoked. Roles describe the jobs a Tag holds: purpose, responsibilities, how it works, and what it may do. Context Sets declare reusable
 knowledge that may enter a Task, and Permission Sets declare surface-backed or runtime actions
 the Tag may take.
 

@@ -759,9 +759,19 @@ impl<'a> Catalog<'a> {
                         value.purpose.as_bytes().to_vec(),
                     ),
                     field(
+                        "spec.responsibilities",
+                        old.map(|v| messages(&v.responsibilities)),
+                        messages(&value.responsibilities),
+                    ),
+                    field(
                         "spec.instructions",
                         old.map(|v| v.instructions.as_bytes().to_vec()),
                         value.instructions.as_bytes().to_vec(),
+                    ),
+                    field(
+                        "spec.success",
+                        old.map(|v| v.success.as_bytes().to_vec()),
+                        value.success.as_bytes().to_vec(),
                     ),
                     field(
                         "spec.permissionSets",

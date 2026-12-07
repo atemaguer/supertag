@@ -328,6 +328,7 @@ async def test_created_worker_orchestrates_and_normalizes_lifecycle() -> None:
     assert instructions[0].content == (
         "You are acting in the Security Reviewer Role.\n"
         "Purpose: Review customer data changes.\n"
+        "How you work:\n"
         "State unresolved risk."
     )
     assert hook.values == [("task-1", "session_state-1")]

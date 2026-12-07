@@ -20,8 +20,10 @@ whole system rather than another first-class resource.
   which the desktop app shows first. At most one Tag is the lead. It is the default Tag that
   clients open first, and has nothing to do with a Team's [lead](#lead). See
   [the Tag fields](resource-model.md).
-- <a id="role"></a>**Role** — a reusable description of how a Tag works and what it may do. It can include a purpose, instructions,
-  reusable knowledge, and allowed actions. See [Roles](../concepts/roles.md).
+- <a id="role"></a>**Role** — a reusable job description a Tag holds. It can include a purpose,
+  responsibilities, instructions (how the Tag works), what success looks like, reusable knowledge,
+  and allowed actions. Each Tag that holds it owns an ongoing Objective for each of its standing
+  responsibilities. A Tag can hold several Roles. See [Roles](../concepts/roles.md).
 - <a id="objective"></a>**Objective** — an outcome a Tag owns, with a budget, a deadline and a
   status. It talks in the thread it was created in, and the work happens in Sessions started
   beneath it. Ongoing responsibilities can be declared in a [manifest](#manifest). See

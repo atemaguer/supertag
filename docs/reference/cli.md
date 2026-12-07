@@ -30,7 +30,7 @@ Commands:
   apply             Apply an organization manifest through the Control Plane
   workspace         Add local git repositories as Workspaces, declare remote Workspaces on any git server and their Workspace Credentials, and check them
   reply             Resolve uncertain connector replies from provider evidence
-  role              Define reusable Roles: purpose, instructions, Permission Sets, and Context Sets
+  role              Define reusable Roles: purpose, responsibilities, instructions, success, Permission Sets, and Context Sets
   role-assignment   Assign Roles to Tags and deactivate assignments
   permission-set    Define reusable Permission Sets and apply them at surface locations
   context-set       Define reusable Context Sets and apply them at surface locations
@@ -1172,7 +1172,7 @@ Options:
 ## `supertag role`
 
 ```text
-Define reusable Roles: purpose, instructions, Permission Sets, and Context Sets
+Define reusable Roles: purpose, responsibilities, instructions, success, Permission Sets, and Context Sets
 
 Usage: supertag role [OPTIONS] <COMMAND>
 

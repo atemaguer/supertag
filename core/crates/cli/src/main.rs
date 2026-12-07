@@ -277,7 +277,8 @@ enum Command {
         #[command(subcommand)]
         command: replies::ReplyCommand,
     },
-    /// Define reusable Roles: purpose, instructions, Permission Sets, and Context Sets.
+    /// Define reusable Roles: purpose, responsibilities, instructions, success, Permission Sets, and
+    /// Context Sets.
     Role {
         #[command(flatten)]
         connection: Connection,

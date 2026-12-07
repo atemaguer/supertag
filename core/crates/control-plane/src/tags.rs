@@ -527,6 +527,8 @@ async fn retire_unused_in(
     .bind(RoleAssignmentStatus::Active as i64)
     .execute(&mut **tx)
     .await?;
+    // Without Roles the Tag wants no standing Objective, so this only closes them.
+    crate::standing_objectives::reconcile_tag_in(tx, "", tag_id, now_ms).await?;
     let row = sqlx::query(
         "UPDATE supertag_v2_tags SET retired_at_ms=$1,revision=revision+1
          WHERE tag_id=$2 RETURNING *",
@@ -694,7 +696,9 @@ async fn blockers(tx: &mut Transaction<'_, Any>, tag_id: &str) -> Result<Vec<Str
               WHERE w.latest_task_id=t.task_id AND w.parent_tag_id=$1))
            UNION ALL
            SELECT 'Objective ' || objective_id || ' (owner)'
-           FROM supertag_v2_objectives WHERE owner_tag_id=$1 AND status NOT IN ($6,$7)
+           FROM supertag_v2_objectives o WHERE owner_tag_id=$1 AND status NOT IN ($6,$7)
+             AND NOT EXISTS (SELECT 1 FROM supertag_v2_standing_objectives s
+               WHERE s.objective_id=o.objective_id AND s.released_at_ms IS NULL)
            UNION ALL
            SELECT 'Team ' || team_id || ' (member)' FROM supertag_v2_team_members WHERE tag_id=$1
          ) refs ORDER BY reason LIMIT 10",

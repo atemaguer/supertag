@@ -69,7 +69,7 @@ The example needs one host service that runs Claude Code with `claude-opus-5-5` 
 
 ## 1. Write the Roles and the voice
 
-A **Role** describes how a Tag works and what it may do. Its instructions apply to every **Task**,
+A **Role** describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do. Its instructions apply to every **Task**,
 one turn of a Tag's work. The example has one Role per function, and one shared Role every Tag
 holds:
 

@@ -160,7 +160,7 @@ impl Store {
                     .bind(&input.name).bind(&display).bind(&input.role)
                     .bind(serde_json::to_string(&tags)?).bind(now).bind(principal)
                     .execute(&mut *tx).await?;
-                personal_tag_in(&mut tx, &input.name, &input.role).await?;
+                personal_tag_in(&mut tx, (principal, now), &input.name, &input.role).await?;
                 user_in(&mut tx, &input.name)
                     .await?
                     .ok_or_else(|| StoreError::Conflict("the User was not recorded".into()))?
@@ -439,7 +439,12 @@ impl Store {
 /// Creates a new User's personal Tag: named after them, owned by them, with their Role, or the
 /// Control Plane's `personal` Role when the operator defined one. The owner chooses its harness
 /// and Workspace later.
-async fn personal_tag_in(tx: &mut Transaction<'_, Any>, user: &str, role: &str) -> Result<()> {
+async fn personal_tag_in(
+    tx: &mut Transaction<'_, Any>,
+    by: (&str, i64),
+    user: &str,
+    role: &str,
+) -> Result<()> {
     Store::put_tag_in(
         tx,
         PutTagRequest {
@@ -453,9 +458,9 @@ async fn personal_tag_in(tx: &mut Transaction<'_, Any>, user: &str, role: &str) 
         .execute(&mut **tx)
         .await?;
     if role.is_empty() {
-        crate::policy::assign_new_tag_role_in(tx, PERSONAL_ROLE, user, false).await?;
+        crate::policy::assign_new_tag_role_in(tx, by, PERSONAL_ROLE, user, false).await?;
     } else {
-        crate::policy::assign_new_tag_role_in(tx, role, user, true).await?;
+        crate::policy::assign_new_tag_role_in(tx, by, role, user, true).await?;
     }
     Ok(())
 }

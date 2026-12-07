@@ -463,8 +463,28 @@ def _role_instruction_inputs(spec: TaskAttemptSpec) -> tuple[InstructionInput, .
             continue
         seen.add(key)
         details = [f"You are acting in the {name} Role.", f"Purpose: {purpose}"]
+        responsibilities = role.get("responsibilities", [])
+        if not isinstance(responsibilities, list):
+            raise ValueError("Role snapshot is invalid")
+        if responsibilities:
+            details.append("Responsibilities:")
+        for item in responsibilities:
+            text = item.get("text") if isinstance(item, Mapping) else None
+            if not isinstance(text, str) or not text:
+                raise ValueError("Role snapshot is invalid")
+            standing = item.get("standing") is True
+            details.append(
+                f"- {text} (standing: an ongoing Objective you own tracks it)"
+                if standing
+                else f"- {text}"
+            )
         if instructions.strip():
-            details.append(instructions.strip())
+            details.append(f"How you work:\n{instructions.strip()}")
+        success = role.get("success", "")
+        if not isinstance(success, str):
+            raise ValueError("Role snapshot is invalid")
+        if success.strip():
+            details.append(f"What success looks like:\n{success.strip()}")
         inputs.append(
             InstructionInput(
                 id=f"role:{role_id}:{revision}",

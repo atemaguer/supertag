@@ -355,7 +355,7 @@ async fn receipt_in(
     Ok(())
 }
 
-async fn next_order(tx: &mut Transaction<'_, Any>) -> Result<i64> {
+pub(crate) async fn next_order(tx: &mut Transaction<'_, Any>) -> Result<i64> {
     Ok(sqlx::query_scalar("UPDATE supertag_v2_write_order SET revision=revision+1 WHERE singleton=1 RETURNING revision").fetch_one(&mut **tx).await?)
 }
 
@@ -1192,17 +1192,7 @@ pub(crate) async fn objective_action_in(
             if record.value.status == ObjectiveStatus::Completed as i32 {
                 return Err(refused("a completed Objective cannot be cancelled"));
             }
-            if record.value.status != ObjectiveStatus::Cancelled as i32 {
-                record.cancelled_at_ms = Some(now_ms);
-                record.cancellation_reason =
-                    (!input.reason.is_empty()).then(|| input.reason.clone());
-                record.value.cancelled_at_ms = record.cancelled_at_ms;
-                record.value.cancellation_reason = record.cancellation_reason.clone();
-                record.change_status(ObjectiveStatus::Cancelled, now_ms);
-            }
-            cancel_open_in(tx, &input.objective_id, None).await?;
-            crate::schedules::close_objective_in(tx, &input.objective_id, now_ms).await?;
-            crate::work_sessions::close_objective_in(tx, &input.objective_id, now_ms).await?;
+            cancel_record_in(tx, &mut record, &input.reason, now_ms).await?;
         }
         _ => return Err(invalid("unknown Objective action")),
     }
@@ -1216,6 +1206,43 @@ pub(crate) async fn objective_action_in(
     )
     .await?;
     Ok(record.value)
+}
+
+/// Cancels an open Objective with `reason`, and the work it has open.
+async fn cancel_record_in(
+    tx: &mut Transaction<'_, Any>,
+    record: &mut Record,
+    reason: &str,
+    now_ms: i64,
+) -> Result<()> {
+    let objective_id = record.value.objective_id.clone();
+    if record.value.status != ObjectiveStatus::Cancelled as i32 {
+        record.cancelled_at_ms = Some(now_ms);
+        record.cancellation_reason = (!reason.is_empty()).then(|| reason.into());
+        record.value.cancelled_at_ms = record.cancelled_at_ms;
+        record.value.cancellation_reason = record.cancellation_reason.clone();
+        record.change_status(ObjectiveStatus::Cancelled, now_ms);
+    }
+    cancel_open_in(tx, &objective_id, None).await?;
+    crate::schedules::close_objective_in(tx, &objective_id, now_ms).await?;
+    crate::work_sessions::close_objective_in(tx, &objective_id, now_ms).await?;
+    Ok(())
+}
+
+/// Closes an Objective the Control Plane opened, by cancelling it with `reason`; a closed one
+/// stays as it is.
+pub(crate) async fn close_in(
+    tx: &mut Transaction<'_, Any>,
+    objective_id: &str,
+    reason: &str,
+    now_ms: i64,
+) -> Result<()> {
+    let mut record = get_in(tx, objective_id).await?;
+    if record.closed() {
+        return Ok(());
+    }
+    cancel_record_in(tx, &mut record, reason, now_ms).await?;
+    save_in(tx, &record).await
 }
 
 /// Approve or request changes inside the caller's transaction. Callers authorize

@@ -32,7 +32,7 @@ Objective: the outcome to achieve, owned by one Tag
           +-- Task: one turn of that Session
 
 Team: a flat list of member Tags that message each other
-Role: how a Tag works and what it may do
+Role: a job a Tag holds: purpose, responsibilities, how it works, success
 Workstream: a Team's shared record of posts
 Mailbox: a Tag's inbox for messages from other Tags
 ```
@@ -44,19 +44,22 @@ start separate work Sessions. The same Tag keeps its configuration, open assignm
 across those Sessions and when the model changes. A Tag keeps one harness; its work Sessions may
 run another.
 
-A [Role](roles.md) describes how a Tag works and what it may do, such as the standards and
-permissions for release management or security review. Assign a Role to a Tag when the same
-standards should guide that actor across all of its work. What the Tag must achieve or maintain
-is an Objective.
+A [Role](roles.md) describes a job, like a job description: its purpose, its responsibilities,
+how the Tag works in it, and what success looks like, with access through Permission Sets and
+knowledge through Context Sets. Release management and security review are examples. A Tag can
+hold several Roles, and the Tag reads them on every Task. The live, tracked work is an Objective.
+A Role's **standing** responsibilities become Objectives: each Tag that holds the Role owns one
+ongoing Objective per standing responsibility for as long as it holds the Role.
 
 Each concept answers one question:
 
 | Concept | Question |
 | --- | --- |
 | Tag | Who is acting? |
-| Role | How do they work, and to what standards? |
+| Role | What job do they hold: its purpose, responsibilities, ways of working, and success? |
 | Permission Set | What may they do? |
-| Objective | What must they achieve or maintain? |
+| Context Set | What do they know? |
+| Objective | What outcome are they achieving or maintaining, and how is it going? |
 | Task | What are they doing right now? |
 
 ## Give the organization direction

@@ -81,7 +81,7 @@ Read these in order when you want the complete mental model:
 
 1. A [Tag](concepts/tags.md) is a persistent, proactive, multiplayer AI actor that holds Roles, owns Objectives, and
    performs work under delegated authority.
-2. A [Role](concepts/roles.md) describes how a Tag works and what it may do.
+2. A [Role](concepts/roles.md) describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do.
 3. An [Objective](guides/objectives.md) is a desired outcome with a budget, a deadline, and a
    status. A Session is one Tag's thread of work, and a [Task](concepts/tasks.md) is one turn of
    it.

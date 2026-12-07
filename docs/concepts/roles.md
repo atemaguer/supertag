@@ -1,9 +1,10 @@
 # Roles
 
-> **A Role describes how a Tag works and what it may do.**
+> **A Role describes a job: what it is for, what it keeps up, how it is done, and what it may do.**
 
 A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work
-history. A **Role** is a reusable description of how that actor works: its standards, its
+history. A **Role** is a reusable job description for that actor, like one a company writes for
+an employee: its purpose, its responsibilities, how it works, what success looks like, its
 knowledge, and its permissions. Other terms on this page (see the
 [glossary](../reference/glossary.md)): a **Task** is one accepted assignment; a
 **Mailbox** is the Tag's inbox for messages from other Tags; a **Team** is a flat list of member
@@ -13,22 +14,47 @@ pursue different Objectives but share one Control Plane, its rules, and its reco
 
 A Role can include:
 
-- a purpose and trusted instructions;
+- a **purpose**: one sentence on what the job is for;
+- **responsibilities**: the ongoing duties of the job, in order;
+- **instructions**: how the Tag works in the job, its standards and habits;
+- **success**: what success looks like;
 - **Context Sets** that add approved knowledge or reusable instruction packages called **Skills**; and
 - **Permission Sets** that authorize collaboration surface and runtime actions.
+
+The Tag reads its Roles' purpose, responsibilities, instructions (as "how you work"), and success
+at the start of every Task.
 
 A Role does not act on its own. It cannot own Tasks, receive mail, run an agent system, or belong to
 a Team. The Tag still performs the work. Team membership places the Tag in the organization, and
 each Task tells it what to do now.
 
-A Role says how a Tag works. What the Tag must achieve or maintain is an **Objective**. A
-`Reliability Engineer` Role holds the standards and permissions for reliability work; an ongoing
-Objective such as "keep main green" names the outcome, and the alerts and reports that reach it
-wake the Tag. A Role alone never starts work. If a statement would make sense on two Tags, put it
-in a Role; if it has a trigger or a status, make it an Objective.
+A Role describes the job. The live, tracked work is an **Objective**: an outcome a Tag owns, with
+a status. A `Reliability Engineer` Role lists "keep main green" among its responsibilities and
+holds the standards and permissions for reliability work. If a statement would make sense on two
+Tags, put it in a Role; if it has a deadline, a budget, or a status of its own, make it an
+Objective.
 
-All active Roles listed on a Tag apply to all of that Tag's work. Assign only Roles that can
-coexist. Two Roles that set one execution setting, such as the model, to different values
+### Standing responsibilities
+
+Most responsibilities only describe the job. Mark one **standing** when every Tag in the job
+should track it as live work. For each Tag that holds the Role, the Control Plane keeps one open,
+ongoing Objective per standing responsibility, owned by that Tag:
+
+- Assigning the Role, or adding or marking a standing responsibility, opens the Objective. Like any
+  new Objective, it starts a first turn of the Tag.
+- Removing the Role from the Tag, or removing or unmarking the responsibility, cancels the
+  Objective. It is closed, not deleted, so its history stays.
+- Changing the Role again changes nothing for responsibilities that stay.
+
+The Control Plane finds a standing responsibility's Objective by the Role and the responsibility's
+ID. Give a standing responsibility an `id` to keep its Objective when you reword it; without one,
+its ID comes from its text, so rewording it cancels the old Objective and opens a new one. An
+Objective keeps the outcome text it started with. If you cancel a standing Objective yourself, the
+Control Plane does not reopen it until the Tag loses and regains the responsibility. A standing
+Objective does not keep its Tag from retiring: retiring the Tag cancels it.
+
+A Tag can hold several Roles, as a person can hold more than one job. All active Roles listed on
+a Tag apply to all of that Tag's work. Assign only Roles that can coexist. Two Roles that set one execution setting, such as the model, to different values
 conflict, and SuperTag refuses the assignment unless the Tag sets that value itself. A Tag's
 permissions are those of all its Roles together: `supertag describe tag` lists each permission
 with the Roles and Permission Sets that grant it, and `supertag apply` and
@@ -38,8 +64,8 @@ changes affect later Tasks without changing work already accepted.
 ## When to use a Tag or a Role
 
 Create a **Tag** when you need a distinct actor with its own name, Mailbox, Task history, Team
-membership, or accountability. Create a **Role** when you need standards and permissions that can
-guide one or more existing actors.
+membership, or accountability. Create a **Role** when you need a job description, with its
+standards and permissions, that can guide one or more existing actors.
 
 | Need | Use | Example |
 | --- | --- | --- |
@@ -66,7 +92,13 @@ metadata:
 spec:
   displayName: Security Reviewer
   purpose: Review changes that affect customer data.
+  responsibilities:
+    - Review every change that touches customer data before it merges.
+    - id: dependency-audit
+      text: Keep the dependency audit free of known high-severity vulnerabilities.
+      standing: true
   instructions: Require evidence and state unresolved risk.
+  success: No change reaches customers with an unreviewed data path.
   contextSets:
     - security-guidelines
   permissionSets:
@@ -100,7 +132,8 @@ medium or high effort. A Tag's own settings override its Roles'. See
 [execution settings](../reference/resource-model.md#execution-settings).
 
 Apply the Tag manifest again whenever its Role list changes. Removing a Role from `Tag.spec.roles`
-removes its instructions and sets from future Tasks. A Role's status shows which Tags use it, but you edit
+removes its instructions and sets from future Tasks, and cancels the Tag's Objectives for the
+Role's standing responsibilities. A Role's status shows which Tags use it, but you edit
 the Tags to change that list.
 
 ## How a Role carries knowledge and permissions

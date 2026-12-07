@@ -758,6 +758,11 @@ mod tests {
                        "execution": {"models": ["m"]}}),
             ),
             (
+                "Role",
+                json!({"purpose": "p", "success": "s", "responsibilities":
+                       ["plain", {"text": "t", "standing": true}, {"id": "k", "text": "u"}]}),
+            ),
+            (
                 "PermissionSet",
                 json!({"setId": "n", "permissions": [{"target": "surface", "action": "post",
                        "surfaceAccountId": "s", "approvalRequired": true}]}),
@@ -793,6 +798,10 @@ mod tests {
             ("Role", json!({"purpose": "p", "permission_set_ids": ["a"]})),
             ("Role", json!({"purpose": "p", "permissionSetIds": ["a"]})),
             ("Role", json!({"purpose": "p", "context_set_ids": ["a"]})),
+            (
+                "Role",
+                json!({"purpose": "p", "responsibilities": [{"text": "t", "recurring": true}]}),
+            ),
             ("PermissionSet", json!({"set_id": "n"})),
             (
                 "PermissionSet",

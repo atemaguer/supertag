@@ -241,8 +241,15 @@ pub(crate) struct RoleSpec {
     /// The name clients show; defaults to the current one, or the ID for a new resource.
     pub(crate) display_name: Option<String>,
     purpose: String,
+    /// Ongoing duties, in order: a plain string, or `{text, standing, id}`.
+    #[serde(default)]
+    responsibilities: Vec<ResponsibilitySpec>,
+    /// How the Tag works in this Role.
     #[serde(default)]
     instructions: String,
+    /// What success looks like in this Role.
+    #[serde(default)]
+    success: String,
     #[serde(default, rename = "permissionSets")]
     permission_set_ids: Vec<String>,
     #[serde(default, rename = "contextSets")]
@@ -250,6 +257,40 @@ pub(crate) struct RoleSpec {
     #[serde(default)]
     status: RoleState,
     execution: Option<ExecutionSpec>,
+}
+
+/// One responsibility: its text alone, or the text with a standing flag and an optional ID.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ResponsibilitySpec {
+    Text(String),
+    Detailed(DetailedResponsibility),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DetailedResponsibility {
+    #[serde(default)]
+    id: String,
+    text: String,
+    #[serde(default)]
+    standing: bool,
+}
+
+impl From<ResponsibilitySpec> for RoleResponsibility {
+    fn from(spec: ResponsibilitySpec) -> Self {
+        match spec {
+            ResponsibilitySpec::Text(text) => Self {
+                text,
+                ..Default::default()
+            },
+            ResponsibilitySpec::Detailed(item) => Self {
+                id: item.id,
+                text: item.text,
+                standing: item.standing,
+            },
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -278,7 +319,9 @@ impl From<RoleSpec> for Role {
             role_id: spec.role_id,
             name: spec.display_name.unwrap_or_default(),
             purpose: spec.purpose,
+            responsibilities: spec.responsibilities.into_iter().map(Into::into).collect(),
             instructions: spec.instructions,
+            success: spec.success,
             permission_set_ids: spec.permission_set_ids,
             context_set_ids: spec.context_set_ids,
             status: match spec.status {
@@ -596,7 +639,9 @@ pub(crate) fn context_json(set: ContextSet) -> Result<Value> {
 
 pub(crate) fn role_json(role: Role) -> Value {
     json!({
-        "role_id":role.role_id, "name":role.name, "purpose":role.purpose, "instructions":role.instructions,
+        "role_id":role.role_id, "name":role.name, "purpose":role.purpose,
+        "responsibilities":role.responsibilities.iter().map(|item| json!({"id":item.id, "text":item.text, "standing":item.standing})).collect::<Vec<_>>(),
+        "instructions":role.instructions, "success":role.success,
         "permission_set_ids":role.permission_set_ids, "context_set_ids":role.context_set_ids,
         "status":role.status().as_str_name().trim_start_matches("ROLE_STATUS_").to_ascii_lowercase(), "revision":role.revision,
         "execution":role.execution.map(|execution| json!({ "harness":execution.harness, "models":execution.models, "efforts":execution.efforts})),

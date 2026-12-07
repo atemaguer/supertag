@@ -1,7 +1,7 @@
 # Maintain an ongoing responsibility
 
 A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Role**
-describes how a Tag works and what it may do. An **Objective** is an outcome owned by a Tag, with a
+describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do. An **Objective** is an outcome owned by a Tag, with a
 budget, a deadline, and a status; it works in **Sessions**, threads of **Tasks** with one Task per
 turn. A **Team** is a group of member Tags and people, and its **Workstream** is the Team's shared record
 of posts. A **Worker Host** is a machine or sandbox that runs work. See the
@@ -87,6 +87,30 @@ supertag objective create support-policy \
 
 **Check:** `supertag describe objective support-policy` shows `working` and the manager's first
 turn under **Work**. `supertag get team support` lists both members.
+
+### When every Tag in a job keeps the same responsibility
+
+If every Tag that holds a Role should keep the same responsibility, mark it **standing** in the
+Role instead of declaring one Objective per Tag:
+
+```yaml
+apiVersion: supertag/v1
+kind: Role
+metadata:
+  name: support-policy-owner
+spec:
+  displayName: Support Policy Owner
+  purpose: Keep the support response policy current.
+  responsibilities:
+    - id: response-policy
+      text: Maintain the support response policy as overdue tickets reveal gaps.
+      standing: true
+```
+
+Each Tag that holds the Role then owns one ongoing Objective for it, opened when it gets the Role
+and cancelled when it loses it. Such an Objective has no budget or deadline; declare the Objective
+yourself, as above, when it needs them. See
+[standing responsibilities](../concepts/roles.md#standing-responsibilities).
 
 ## 2. Deliver evidence to the Objective
 

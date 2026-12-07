@@ -92,7 +92,11 @@ metadata: { name: builder }
 spec:
   displayName: Builder
   purpose: Implement bounded changes with tests.
+  responsibilities:
+    - Keep each change small enough to review in one sitting.
+    - { id: main-green, text: Keep main green., standing: true }
   instructions: Run the project's checks before reporting, and report the exact commands.
+  success: Every change lands with passing checks and a test that covers it.
   permissionSets: [engineering-access]
   execution: { harness: claude-code }
 ---
@@ -109,6 +113,13 @@ supertag apply -f team.yaml
 ```
 
 A grant with `approvalRequired: true` waits in the operator inbox for each call.
+
+A Role reads like a job description: `purpose`, ordered `responsibilities`, `instructions` (how
+the Tag works), and `success`; the Tag reads them on every Task. A Tag can hold several Roles. A
+`standing: true` responsibility gives every Tag holding the Role one ongoing Objective for it,
+opened on assignment and cancelled when the Role or the responsibility goes. Give a standing
+responsibility an `id` so rewording it keeps its Objective. See
+[Role responsibilities](../../docs/reference/resource-model.md#role-responsibilities).
 
 A Context Set's `supertag/skill` item loads Skills (SuperTag's reusable instruction packages).
 `config.reference` names one Skill, or is `"*"` for every Skill the Task's Worker Host has: the

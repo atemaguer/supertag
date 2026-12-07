@@ -18,7 +18,7 @@ model. A **Context Set** selects reusable knowledge that may be included, a **Pe
 selects allowed actions, and a **Task** is one turn of work that records the policy that
 applies to it.
 
-A **Role** describes how a Tag works and what it may do. A **Team** is a flat list of member
+A **Role** describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do. A **Team** is a flat list of member
 Tags, and its shared record of posts is its **Workstream**. An **Objective** is an outcome a Tag
 owns. A **Mailbox** is a Tag's inbox for messages from other Tags. Together, your Teams of Tags make up an **autonomous
 organization**: Teams may pursue different Objectives but share one Control Plane, its rules, and

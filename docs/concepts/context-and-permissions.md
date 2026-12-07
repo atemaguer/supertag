@@ -16,7 +16,7 @@ runs on; the **Control Plane** stores the **autonomous organization**, all your 
 their shared rules and record of the work, and applies its policy; a **collaboration surface**
 links SuperTag to an external work tool.
 
-A [Role](roles.md) describes how a Tag works and what it may do. It can combine both kinds of
+A [Role](roles.md) describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do. It can combine both kinds of
 set with a purpose and behavioral instructions. Each Role listed on a Tag contributes its sets to
 that Tag's work.
 

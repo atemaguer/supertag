@@ -193,7 +193,7 @@ async fn apply(
                 RoleAssignmentStatus::Inactive
             }
             .into();
-            save_assignment(tx, &assignment).await?;
+            save_assignment(tx, &assignment, principal, now).await?;
         }
         Kind::RunsOn => {
             let mut labels = crate::placement::runs_on_in(tx, tag).await?;

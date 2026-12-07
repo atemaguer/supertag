@@ -82,7 +82,7 @@ branches. A Tag's `runsOn` names the label its host must carry; see
 
 ## 1. Give each function a Role and a Permission Set
 
-A **Role** describes how a Tag works and what it may do. The example has one Role per function:
+A **Role** describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do. The example has one Role per function:
 `engineering-lead`, `team-lead`, `builder`, `reviewer`, `security-reviewer`, `verifier`,
 `reliability-owner`, `support-triage`, and `release-manager`. Each holds the function's
 instructions and standards, its allowed models and efforts, and its Permission Sets. For example:

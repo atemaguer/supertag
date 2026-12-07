@@ -49,6 +49,7 @@ mod review_artifacts;
 mod schedules;
 mod session_inputs;
 mod spend;
+mod standing_objectives;
 mod start_rates;
 mod store;
 mod surface_objectives;
