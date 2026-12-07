@@ -57,6 +57,8 @@ database_tests! {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     a_closed_session_whose_change_was_missed_lands_by_reconciling;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    a_session_closed_before_the_upgrade_lands_after_it;
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     a_session_its_change_merged_is_not_merged_again_by_reconciling;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     one_supervisor_lands_for_the_local_and_a_remote_control_plane;
@@ -1070,6 +1072,65 @@ async fn a_closed_session_whose_change_was_missed_lands_by_reconciling(
 }
 
 /// A Session its change event merged is merged once: reconciling at the next start finds it
+/// A Session closed to land while an earlier release's supervisor ran still lands after the
+/// upgrade: the old single landing state file is removed unread, and reconciling finds the Session
+/// from its Control Plane.
+async fn a_session_closed_before_the_upgrade_lands_after_it(database: String) -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    let (supervisor, session, _, base) = checked_session_closed(
+        root,
+        &database,
+        serde_json::json!({"merge": "agents"}),
+        "true",
+        "upgraded",
+        async |_: &Path| Ok(()),
+        async |_: &Path| Ok(()),
+        false,
+        &[("SUPERTAG_TEST_DROP_LANDING_EVENTS", "1")],
+    )
+    .await?;
+    supervisor.stop().await;
+    let source = root.join("source");
+    assert_eq!(git(&source, &["rev-parse", "agents"]).await?, base);
+    // The earlier release kept one landing state file with the Session waiting in it.
+    let old = root.join("state").join("session-branches.json");
+    fs::write(
+        &old,
+        serde_json::to_vec(&serde_json::json!({
+            "resume_token": "earlier-release",
+            "pending_merges": {format!("builder {session}"): {}},
+        }))?,
+    )?;
+    let supervisor = Supervisor::start(
+        root,
+        &database,
+        &["--journey"],
+        serde_json::json!({
+            "path": "./source",
+            "land": {"merge": "agents"},
+            "check": {"command": "true", "timeout-seconds": 60},
+        }),
+    )?;
+    let result = async {
+        timeout(WAIT, async {
+            while git(&source, &["rev-parse", "agents"]).await? == base {
+                sleep(Duration::from_millis(100)).await;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        .with_context(|| format!("the Session never landed: {}", supervisor.logs()))??;
+        let text = git(&source, &["show", "agents:workspace.txt"]).await?;
+        ensure!(text.contains("upgraded"), "{text}");
+        ensure!(!old.exists(), "the old landing state file was kept");
+        Ok(())
+    }
+    .await;
+    supervisor.stop().await;
+    result
+}
+
 /// landed and leaves the target where it is.
 async fn a_session_its_change_merged_is_not_merged_again_by_reconciling(
     database: String,

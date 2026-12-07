@@ -1596,6 +1596,7 @@ impl HostServices<'_> {
         environment: &Environment,
     ) -> Result<Vec<tokio::task::JoinHandle<()>>> {
         let (local, remote) = landings(definitions, environment)?;
+        crate::delivery_branches::remove_single_state(self.directory);
         let mut followers = Vec::new();
         if let (Some(endpoint), Some(credentials)) = (self.endpoint, self.credentials)
             && !local.is_empty()

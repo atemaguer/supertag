@@ -62,6 +62,12 @@ pub type Repositories = BTreeMap<String, LocalLanding>;
 
 const STATE: &str = "session-branches.json";
 
+/// Remove the single landing state file of earlier releases. Nothing reads it: reconciling finds
+/// each closed Work Session that has not landed from its Control Plane.
+pub fn remove_single_state(root: &Path) {
+    let _ = std::fs::remove_file(root.join(STATE));
+}
+
 /// Where the supervisor keeps its landing state for one Control Plane: its resume token, the
 /// Sessions waiting to merge, and their checks. The local Control Plane's is `landings/local`;
 /// a remote one's is named after its URL, so each lands and resumes on its own.
