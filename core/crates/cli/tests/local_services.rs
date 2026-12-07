@@ -966,6 +966,7 @@ async fn env_file_credentials_reach_only_the_services_and_harnesses_that_need_th
         "NO_PROXY",
         "PATH",
         "SUPERTAG_LOCAL_SERVICE_LIFELINE",
+        "SUPERTAG_LOCAL_SERVICE_LOCK",
     ];
     let expected = |extra: &[&'static str]| {
         let mut names = base.iter().chain(extra).copied().collect::<Vec<_>>();
@@ -1683,7 +1684,15 @@ async fn shared_host_runs_harnesses_concurrently(database: String) -> Result<()>
     let (worklet, command) = shared.worklet()?;
     if let Some(environment) = host_environment(worklet)? {
         let mut names = names(&environment);
-        names.retain(|name| !["HOME", "PATH", "SUPERTAG_LOCAL_SERVICE_LIFELINE"].contains(name));
+        names.retain(|name| {
+            ![
+                "HOME",
+                "PATH",
+                "SUPERTAG_LOCAL_SERVICE_LIFELINE",
+                "SUPERTAG_LOCAL_SERVICE_LOCK",
+            ]
+            .contains(name)
+        });
         assert_eq!(names, Vec::<&str>::new(), "{command}");
     }
     assert!(command.contains("--harness-set"), "{command}");
