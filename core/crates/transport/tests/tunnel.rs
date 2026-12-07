@@ -200,8 +200,15 @@ async fn a_forwarded_path_relays_to_a_tls_back_end_that_ends_the_tls() -> Result
     // The back end alone checks client certificates: none, or a rogue one, is refused.
     ensure!(refused(&fixture.target(&url("/gateway"), None)?).await);
     ensure!(refused(&fixture.target(&url("/gateway"), Some(&fixture.rogue_client))?).await);
+    // A path below the forward's reaches the back end too, as a Trigger's endpoint does.
+    let below = fixture.target(&url("/gateway/triggers/ci"), Some(&fixture.client))?;
+    exercise(
+        &mut RemoteWorkspaceProviderClient::new(below.connect().await?)
+            .max_decoding_message_size(4 << 20),
+    )
+    .await?;
     // Every other path reaches the front, whose TLS the client refuses.
-    for path in ["/", "/gateway/", "/gatewayx", "/other"] {
+    for path in ["/", "/gatewayx", "/other"] {
         ensure!(
             refused(&fixture.target(&url(path), Some(&fixture.client))?).await,
             "{path} reached the back end"
