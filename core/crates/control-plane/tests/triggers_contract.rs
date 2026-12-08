@@ -21,7 +21,7 @@ fn put(id: &str, session: Option<&str>) -> PutTriggerRequest {
         trigger_id: id.into(),
         tag_id: "captain".into(),
         session_id: session.map(Into::into),
-        secret_file: "/etc/supertag/ci.secret".into(),
+        secret: "/etc/supertag/ci.secret".into(),
         dedupe: Some("$.id".into()),
         prompt: "CI reported a failure. Find the cause: {{event}}".into(),
         filter: Some(r#"$.conclusion == "failure""#.into()),
@@ -76,7 +76,7 @@ async fn contract(url: String) {
     assert!(store.put_trigger(ALICE, &missing).await.is_err());
     let trigger = store.put_trigger(ALICE, &put("ci", None)).await.unwrap();
     assert_eq!(trigger.revision, 1);
-    assert_eq!(trigger.secret_file, "/etc/supertag/ci.secret");
+    assert_eq!(trigger.secret, "/etc/supertag/ci.secret");
     let again = store.put_trigger(ALICE, &put("ci", None)).await.unwrap();
     assert_eq!(again.revision, 2);
     assert_eq!(again.created_at_ms, trigger.created_at_ms);

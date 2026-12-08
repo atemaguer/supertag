@@ -976,7 +976,7 @@ impl<'a> Catalog<'a> {
                         .filter(|value| !value.is_empty())
                         .map(str::to_owned)
                 };
-                let secret_file = match &spec.secret {
+                let secret = match &spec.secret {
                     TriggerSecretSpec::File(file) => file
                         .to_str()
                         .context("the Trigger secret file path must be UTF-8")?
@@ -989,7 +989,7 @@ impl<'a> Catalog<'a> {
                     trigger_id: name.into(),
                     tag_id: spec.tag,
                     session_id: trimmed(&spec.session),
-                    secret_file,
+                    secret,
                     dedupe: trimmed(&spec.dedupe),
                     prompt: spec.prompt.trim().to_owned(),
                     filter: trimmed(&spec.filter),
@@ -1010,8 +1010,8 @@ impl<'a> Catalog<'a> {
                     ),
                     field(
                         "spec.secret",
-                        old.map(|v| v.secret_file.as_bytes().to_vec()),
-                        desired.secret_file.as_bytes().to_vec(),
+                        old.map(|v| v.secret.as_bytes().to_vec()),
+                        desired.secret.as_bytes().to_vec(),
                     ),
                     field(
                         "spec.dedupe",
@@ -1037,7 +1037,7 @@ impl<'a> Catalog<'a> {
                 let unchanged = old.is_some_and(|value| {
                     value.tag_id == desired.tag_id
                         && value.session_id == desired.session_id
-                        && value.secret_file == desired.secret_file
+                        && value.secret == desired.secret
                         && value.dedupe == desired.dedupe
                         && value.prompt == desired.prompt
                         && value.filter == desired.filter

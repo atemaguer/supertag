@@ -1,12 +1,12 @@
 -- A Trigger lets another system wake a Tag: a Gateway checks a signed event against the secret in
--- `secret_file`, a path on its own machine (the database never holds the secret), and the Control
+-- `secret`, a path on its own machine (the database never holds the secret), and the Control
 -- Plane records each delivery and queues an ordinary Task for an accepted one. `session_id` is the
 -- Session every event continues, NULL for a new Session per event. `enabled` is 0 or 1.
 CREATE TABLE supertag_v2_triggers (
     trigger_id TEXT PRIMARY KEY,
     tag_id TEXT NOT NULL REFERENCES supertag_v2_tags(tag_id),
     session_id TEXT,
-    secret_file TEXT NOT NULL,
+    secret TEXT NOT NULL,
     dedupe TEXT,
     prompt TEXT NOT NULL,
     filter TEXT,

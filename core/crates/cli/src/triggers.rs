@@ -110,7 +110,7 @@ async fn test(
         body.len() <= MAX_TRIGGER_EVENT_BYTES,
         "a Trigger event holds at most 64 KB"
     );
-    let secret = match TriggerSecret::parse(&trigger.secret_file) {
+    let secret = match TriggerSecret::parse(&trigger.secret) {
         Some(TriggerSecret::File(path)) => supertag_gateway::triggers::read_secret_file(path)
             .await
             .with_context(|| {
@@ -131,7 +131,7 @@ async fn test(
         }
         None => anyhow::bail!(
             "the Trigger names neither a secret file nor a credential: {}",
-            crate::terminal::text(&trigger.secret_file)
+            crate::terminal::text(&trigger.secret)
         ),
     };
     let url = format!("{}/triggers/{trigger_id}", target.url.trim_end_matches('/'));
@@ -227,7 +227,7 @@ fn trigger_json(trigger: &Trigger) -> Value {
         "trigger_id": trigger.trigger_id,
         "tag_id": trigger.tag_id,
         "session_id": trigger.session_id,
-        "secret": secret_json(&trigger.secret_file),
+        "secret": secret_json(&trigger.secret),
         "dedupe": trigger.dedupe,
         "prompt": trigger.prompt,
         "filter": trigger.filter,

@@ -1,6 +1,6 @@
 //! Triggers: another system wakes a Tag by posting a signed JSON event to a Gateway.
 //!
-//! The Gateway checks the event's HMAC-SHA256 signature with the secret `secret_file` names, a
+//! The Gateway checks the event's HMAC-SHA256 signature with the secret `secret` names, a
 //! file on its own machine or a credential in its credential store, and delivers the event here.
 //! The database holds only that reference, never the secret. Each delivery is recorded; an accepted one queues an ordinary Task in the Tag's
 //! Session through the Session input queue, as a surface event does, so the queue, the Objective's
@@ -179,10 +179,10 @@ fn validate(input: &PutTriggerRequest) -> Result<PutTriggerRequest> {
             ));
         }
     }
-    let secret_file = input.secret_file.trim();
-    if supertag_protocol::TriggerSecret::parse(secret_file).is_none() {
+    let secret = input.secret.trim();
+    if supertag_protocol::TriggerSecret::parse(secret).is_none() {
         return Err(invalid(
-            "secret_file must be an absolute path on the Gateway's machine or credential:NAME, a credential in the Gateway's credential store",
+            "secret must be an absolute path on the Gateway's machine or credential:NAME, a credential in the Gateway's credential store",
         ));
     }
     let dedupe = optional(&input.dedupe).map(str::to_owned);
@@ -210,7 +210,7 @@ fn validate(input: &PutTriggerRequest) -> Result<PutTriggerRequest> {
         trigger_id: input.trigger_id.clone(),
         tag_id: input.tag_id.clone(),
         session_id,
-        secret_file: secret_file.to_owned(),
+        secret: secret.to_owned(),
         dedupe,
         prompt: prompt.to_owned(),
         filter: filter_text,
@@ -223,7 +223,7 @@ fn trigger_row(row: &AnyRow) -> Result<Trigger> {
         trigger_id: row.try_get("trigger_id")?,
         tag_id: row.try_get("tag_id")?,
         session_id: row.try_get("session_id")?,
-        secret_file: row.try_get("secret_file")?,
+        secret: row.try_get("secret")?,
         dedupe: row.try_get("dedupe")?,
         prompt: row.try_get("prompt")?,
         filter: row.try_get("filter")?,
@@ -317,13 +317,13 @@ impl Store {
         crate::tags::require_active(&mut tx, &input.tag_id).await?;
         let enabled = i64::from(input.enabled);
         if revision_in(&mut tx, &input.trigger_id).await?.is_some() {
-            sqlx::query("UPDATE supertag_v2_triggers SET tag_id=$1,session_id=$2,secret_file=$3,dedupe=$4,prompt=$5,filter=$6,enabled=$7,revision=revision+1,updated_at_ms=$8 WHERE trigger_id=$9")
-                .bind(&input.tag_id).bind(&input.session_id).bind(&input.secret_file).bind(&input.dedupe)
+            sqlx::query("UPDATE supertag_v2_triggers SET tag_id=$1,session_id=$2,secret=$3,dedupe=$4,prompt=$5,filter=$6,enabled=$7,revision=revision+1,updated_at_ms=$8 WHERE trigger_id=$9")
+                .bind(&input.tag_id).bind(&input.session_id).bind(&input.secret).bind(&input.dedupe)
                 .bind(&input.prompt).bind(&input.filter).bind(enabled).bind(now).bind(&input.trigger_id)
                 .execute(&mut *tx).await?;
         } else {
-            sqlx::query("INSERT INTO supertag_v2_triggers (trigger_id,tag_id,session_id,secret_file,dedupe,prompt,filter,enabled,revision,created_at_ms,updated_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,$9,$9)")
-                .bind(&input.trigger_id).bind(&input.tag_id).bind(&input.session_id).bind(&input.secret_file)
+            sqlx::query("INSERT INTO supertag_v2_triggers (trigger_id,tag_id,session_id,secret,dedupe,prompt,filter,enabled,revision,created_at_ms,updated_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,$9,$9)")
+                .bind(&input.trigger_id).bind(&input.tag_id).bind(&input.session_id).bind(&input.secret)
                 .bind(&input.dedupe).bind(&input.prompt).bind(&input.filter).bind(enabled).bind(now)
                 .execute(&mut *tx).await?;
         }
@@ -690,7 +690,7 @@ mod tests {
             trigger_id: "ci-failures".into(),
             tag_id: "release-captain".into(),
             session_id: Some(" ".into()),
-            secret_file: "/home/me/ci.secret".into(),
+            secret: "/home/me/ci.secret".into(),
             dedupe: Some("$.id".into()),
             prompt: " CI failed: {{event}} ".into(),
             filter: Some(r#"$.conclusion == "failure""#.into()),
@@ -699,9 +699,9 @@ mod tests {
         let checked = validate(&good).unwrap();
         assert_eq!(checked.session_id, None);
         let mut credential = good.clone();
-        credential.secret_file = "credential:trigger/ci".into();
+        credential.secret = "credential:trigger/ci".into();
         assert_eq!(
-            validate(&credential).unwrap().secret_file,
+            validate(&credential).unwrap().secret,
             "credential:trigger/ci"
         );
         assert_eq!(checked.prompt, "CI failed: {{event}}");
@@ -711,9 +711,9 @@ mod tests {
             assert!(validate(&input).is_err());
         };
         refuse(|input| input.trigger_id = "CI".into());
-        refuse(|input| input.secret_file = "ci.secret".into());
-        refuse(|input| input.secret_file = "credential:".into());
-        refuse(|input| input.secret_file = "credential:trigger ci".into());
+        refuse(|input| input.secret = "ci.secret".into());
+        refuse(|input| input.secret = "credential:".into());
+        refuse(|input| input.secret = "credential:trigger ci".into());
         refuse(|input| input.dedupe = Some("id".into()));
         refuse(|input| input.filter = Some("$.a == b".into()));
         refuse(|input| input.prompt = "{{event}} {{event}}".into());

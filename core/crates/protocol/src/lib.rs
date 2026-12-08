@@ -123,7 +123,7 @@ pub const MAX_TRIGGER_EVENT_BYTES: usize = 64 * 1024;
 /// body under the Trigger's secret.
 pub const TRIGGER_SIGNATURE_HEADER: &str = "x-supertag-signature";
 
-/// Where a Trigger's secret is, as `Trigger.secret_file` names it: an absolute path on the
+/// Where a Trigger's secret is, as `Trigger.secret` names it: an absolute path on the
 /// Gateway's machine, or `credential:NAME`, the credential `NAME` in the Gateway's credential
 /// store, whose `secret` field holds it. Either way the secret itself never reaches the Control
 /// Plane.
@@ -134,7 +134,7 @@ pub enum TriggerSecret<'a> {
 }
 
 impl<'a> TriggerSecret<'a> {
-    /// How `secret_file` names a credential.
+    /// How `secret` names a credential.
     pub const CREDENTIAL_PREFIX: &'static str = "credential:";
     /// The credential field that holds the secret.
     pub const CREDENTIAL_FIELD: &'static str = "secret";
@@ -156,7 +156,7 @@ impl<'a> TriggerSecret<'a> {
             .then_some(Self::File(value))
     }
 
-    /// The reference as `secret_file` carries it.
+    /// The reference as `secret` carries it.
     pub fn reference(self) -> String {
         match self {
             Self::File(path) => path.to_owned(),

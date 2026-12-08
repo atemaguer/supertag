@@ -33,7 +33,7 @@ message Trigger {
   optional string session_id = 3;
   // Where the Gateway reads the shared secret: the absolute path of a file on its machine, or
   // `credential:NAME`, the `secret` field of the credential NAME in its credential store.
-  string secret_file = 4;
+  string secret = 4;
   // A JSON path such as `$.id` to the source's event ID. An event whose ID an accepted event
   // already carried within 7 days is a duplicate. Unset: no deduplication.
   optional string dedupe = 5;
@@ -51,14 +51,14 @@ message Trigger {
   int64 updated_at_ms = 11;
 }
 
-// `trigger_id` is 1 to 63 lowercase letters, digits, and hyphens. `secret_file` is an absolute
+// `trigger_id` is 1 to 63 lowercase letters, digits, and hyphens. `secret` is an absolute
 // path or `credential:NAME`, where NAME is 3 to 201 letters, digits, `/`, `_`, and `-`, starting
 // with a letter or digit. `prompt` holds at most 4,000 characters.
 message PutTriggerRequest {
   string trigger_id = 1;
   string tag_id = 2;
   optional string session_id = 3;
-  string secret_file = 4;
+  string secret = 4;
   optional string dedupe = 5;
   string prompt = 6;
   optional string filter = 7;

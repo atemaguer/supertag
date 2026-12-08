@@ -204,13 +204,13 @@ impl TriggerIngress {
         if !trigger.enabled {
             return reply(StatusCode::NOT_FOUND, "disabled");
         }
-        let secret = match read_secret(&trigger.secret_file).await {
+        let secret = match read_secret(&trigger.secret).await {
             Ok(secret) => secret,
             Err(error) => {
                 // terminal-safe: control characters are removed from the path and the error.
                 eprintln!(
                     "Trigger {id} refused an event: its secret {} could not be read: {error}",
-                    crate::sanitized(&trigger.secret_file),
+                    crate::sanitized(&trigger.secret),
                     error = crate::sanitized(&error.to_string()),
                 );
                 return reply(StatusCode::SERVICE_UNAVAILABLE, "secret_unavailable");
