@@ -3126,6 +3126,10 @@ Options:
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --allow <ALLOW>
           Action the Tag may take, such as files:read. Repeat for each action
+      --permission-set <SET>
+          A Permission Set the Tag holds itself, by ID or name: it applies to all the Tag's work, as if a Role it holds named it. Repeat for each; the list replaces the Tag's own Permission Sets, and none removes them. Omit to keep them as they are
+      --context-set <SET>
+          A Context Set the Tag holds itself, by ID or name, as --permission-set describes
       --require-workstream-approval
           Require approval before this Tag posts to a Team Workstream
       --workstream-approver <WORKSTREAM_APPROVER>

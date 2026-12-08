@@ -12,6 +12,7 @@ within the pre-1.0 compatibility policy described in
 ### Added
 
 - Stored traces can be searched by their words. `supertag task search "words"` finds the steps of any turn for an operator, and the `search_traces` tool lets a Tag's turn search the traces `read_trace` already lets it read. The Worker sends bounded, redacted text of each step to a full-text index in the Control Plane's database (SQLite FTS5 or a PostgreSQL GIN index), whichever store holds the trace. Traces stored before this release are not indexed. It adds migration 0148, the `trace-search` capability and protocol 0.1.2.
+- A Tag can hold Permission Sets and Context Sets itself, without a Role written for it: `supertag tag put TAG --permission-set SET --context-set SET`, or `spec.permissionSets` and `spec.contextSets` in a Tag manifest. They apply to all the Tag's work exactly as a Role's sets do, so one Tag can get one MCP server or a few Skills directly; Roles stay the reusable path. `supertag describe tag` names them as `Tag via PermissionSet/SET`, removing one revokes its actions from running Tasks, and a set a Tag holds cannot be deleted. The API adds `PutTagRequest.permission_sets` and `context_sets` (omitted keeps the Tag's) and `Tag.permission_set_ids` and `context_set_ids`, behind the `tag-policy-sets` capability, with migration 0149.
 
 ### Fixed
 

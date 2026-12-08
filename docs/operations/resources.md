@@ -153,7 +153,7 @@ a network scope is in [Network scopes](../reference/iam.md#network-scopes).
 | `PermissionSet` | Allowed actions: `target` (`runtime`, `surface`, or `mcp`), `action`, and optionally `resource`, `reference`, `surfaceAccountId`, `scope`, and `approvalRequired`; `paths`, `exclude`, and `additionalDirectories` on `files:write` and `files:read`; `hosts`, `methods`, `paths`, and `credential` on `web:fetch`; and the set's `approvers` |
 | `ContextSet` | Knowledge items a Task may receive, each with an `itemKey`, `type`, `version`, and `config`, and optionally `required` |
 | `Role` | `purpose`, `responsibilities` (plain text, or `text` with `standing` and `id`), `instructions`, `success`, `permissionSets`, `contextSets`, and `execution`; see [Role responsibilities](../reference/resource-model.md#role-responsibilities) |
-| `Tag` | `roles`, `instructions`, `allowedActions`, `execution`, `workspace`, `runsOn`, `acceptsMessagesFrom`, `lead`, `maxWorkSessions`, `workSessionHarness`, `memory`, `startRate`, `volume`, and `sponsor` |
+| `Tag` | `roles`, `permissionSets` and `contextSets` (the sets the Tag holds itself, outside any Role), `instructions`, `allowedActions`, `execution`, `workspace`, `runsOn`, `acceptsMessagesFrom`, `lead`, `maxWorkSessions`, `workSessionHarness`, `memory`, `startRate`, `volume`, and `sponsor` |
 | `Team` | `members` (Tags), `memberUsers` (Users), `lead` (`user:NAME`, or `tag:ID` for a member Tag; `""` removes it), `parent` (the ID of the Team above; `""` moves it to the top), and `wakeLimits` (`mutualPerTask`, `perTagPerHour`, `perObjectivePerHour`, each 0–1,000); see [Teams](../reference/coordination.md#teams) and [Wake limits](../guides/tag-messaging.md#wake-limits). A Team is applied after the Team it names as its parent. A Tag's home Team is set with `supertag tag put --home-team`, not in a manifest |
 | `Objective` | An outcome; see [Declare Objectives](#declare-objectives) |
 | `Schedule` | A recurring wake-up of a Tag: `tag`, `every`, `note`, and optionally `timeZone`; see [Declared Schedules](../reference/resource-model.md#declared-schedules) |
@@ -246,6 +246,7 @@ Some changes have their own commands, which suit one-off edits:
 | Retire a Tag and keep its history | `supertag tag retire TAG` |
 | Create or replace a Role, Permission Set, or Context Set from JSON | `supertag role put FILE`, `supertag permission-set put FILE`, `supertag context-set put FILE` |
 | Assign a Role | `supertag role-assignment create` |
+| Give one Tag a Permission Set or Context Set for all its work, without a Role | `supertag tag put TAG --instructions TEXT --permission-set SET --context-set SET` |
 | Create or change a Team | `supertag team create TEAM --member TAG`, `supertag team update TEAM` |
 | Require labels for a Tag's hosts | `supertag placement runs-on TAG LABEL` |
 | Allow direct messages between Tags | `supertag mailbox-grant allow SENDER RECIPIENT` |

@@ -43,7 +43,7 @@ and [execution environments](glossary.md#execution-environment).
 
 - **Tag** — a persistent, proactive, multiplayer AI actor with its own identity,
   responsibilities, permissions, and work history. It holds [Roles](glossary.md#role), a [Mailbox](glossary.md#mailbox), and bindings
-  to eligible Worker Hosts. You assign work to a Tag by name. Its configuration, open
+  to eligible Worker Hosts, and may hold Permission Sets and Context Sets directly. You assign work to a Tag by name. Its configuration, open
   assignments, and results persist across model and harness sessions.
 - **Permission Set** — reusable authority to perform surface-backed actions, use harness/runtime tools, or call tools of MCP servers.
   A permission can carry `approvalRequired: true`, and `spec.approvers` lists the operators
@@ -67,8 +67,12 @@ and [execution environments](glossary.md#execution-environment).
   manifest declares one; see [Declared Surface Accounts](#declared-surface-accounts).
 
 Roles, Permission Sets, and Context Sets are shared resources. A Tag lists the Roles it holds. A set
-can be activated directly at one of a Tag's locations when it is situational, or referenced by a Role when it
-should apply to all of the Tag's work. Team membership places the Tag in the organization; the Task
+can be activated directly at one of a Tag's locations when it is situational, referenced by a Role
+when it should apply to the work of every Tag in that job, or held by one Tag directly
+(`spec.permissionSets` and `spec.contextSets` on the Tag) when it should apply to all of that Tag's
+work. A Tag's work gets its own allowed actions, the sets it holds, the sets of its active Roles,
+and the sets its location activates. A set that a Tag holds or a Role references cannot be
+deleted. Team membership places the Tag in the organization; the Task
 gives it current direction. A Tag's Worker Host bindings define where its Tasks may run; the
 scheduler then chooses a compatible harness and model on one of those hosts. None of these resources becomes a separate actor.
 
@@ -1137,7 +1141,7 @@ never erases history, and it refuses a resource that is still in use:
 
 | Resource | Refused while |
 | --- | --- |
-| Permission Set, Context Set | A Role lists it, or a surface location activates it |
+| Permission Set, Context Set | A Role lists it, a Tag that is not retired holds it, or a surface location activates it |
 | Volume | Reserved or verified artifact copies depend on it, or a Tag names it as its `volume` |
 | Workspace | Given an out-of-date `--expected-revision` |
 | A surface location | Given an out-of-date `--expected-revision` |

@@ -10,7 +10,8 @@ use supertag_protocol::{
     MAX_MESSAGE_BYTES,
     v2::{
         ApprovalRule, GetTagRequest, HarnessKind, ListTagsRequest, PolicyExecutionSettings,
-        PutTagRequest, RetireTagRequest, StartRate, WorkspaceSpec, operator_client::OperatorClient,
+        PolicySetReferences, PutTagRequest, RetireTagRequest, StartRate, WorkspaceSpec,
+        operator_client::OperatorClient,
     },
 };
 
@@ -47,6 +48,14 @@ pub struct PutArgs {
     /// Action the Tag may take, such as files:read. Repeat for each action.
     #[arg(long)]
     allow: Vec<String>,
+    /// A Permission Set the Tag holds itself, by ID or name: it applies to all the Tag's work, as
+    /// if a Role it holds named it. Repeat for each; the list replaces the Tag's own Permission
+    /// Sets, and none removes them. Omit to keep them as they are.
+    #[arg(long = "permission-set", value_name = "SET")]
+    permission_sets: Vec<String>,
+    /// A Context Set the Tag holds itself, by ID or name, as --permission-set describes.
+    #[arg(long = "context-set", value_name = "SET")]
+    context_sets: Vec<String>,
     /// Require approval before this Tag posts to a Team Workstream.
     #[arg(long)]
     require_workstream_approval: bool,
@@ -122,6 +131,20 @@ pub struct PutArgs {
     /// Omit to keep it as it is.
     #[arg(long, value_name = "TEAM", value_parser = parse_home_team)]
     home_team: Option<String>,
+}
+
+/// The Sets a repeated `--permission-set` or `--context-set` names: none when it is absent, which
+/// keeps the Tag's, and an empty list for `none`, which removes them.
+fn set_references(values: Vec<String>) -> Option<PolicySetReferences> {
+    if values.is_empty() {
+        return None;
+    }
+    let ids = if values.len() == 1 && values[0].trim().eq_ignore_ascii_case("none") {
+        Vec::new()
+    } else {
+        values
+    };
+    Some(PolicySetReferences { ids })
 }
 
 /// A Team's ID or name, or `none`, which removes the Tag's named home Team.
@@ -260,6 +283,8 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                 display_name,
                 instructions,
                 mut allow,
+                permission_sets,
+                context_sets,
                 require_workstream_approval,
                 workstream_approver,
                 require_mailbox_approval,
@@ -340,6 +365,8 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                         volume,
                         sponsor,
                         home_team,
+                        permission_sets: set_references(permission_sets),
+                        context_sets: set_references(context_sets),
                     },
                     &token,
                 )?)
@@ -357,6 +384,8 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                 "volume": (!tag.volume.is_empty()).then_some(&tag.volume),
                 "sponsor": (!tag.sponsor.is_empty()).then_some(&tag.sponsor),
                 "home_team": (!tag.home_team.is_empty()).then_some(&tag.home_team),
+                "permission_set_ids": tag.permission_set_ids,
+                "context_set_ids": tag.context_set_ids,
             })
         }
         TagCommand::Retire { tag_id, dry_run } => {

@@ -122,6 +122,18 @@ The action is `SERVER/TOOL`, where `SERVER` is the catalog name. A call that req
 waits in the operator inbox. A scoped call whose arguments cannot be checked against the resource
 fails. See [MCP server tools](../reference/iam.md#mcp-server-tools).
 
+Then give the set to the Tags that use the tools. Reference it from a **Role**, a reusable job
+description, when every Tag in that job needs the tools. When one Tag needs them, let it hold the
+set directly:
+
+```sh
+supertag tag put assistant --instructions "Keep my task list tidy." --permission-set review-tools
+```
+
+A manifest does the same with `spec.permissionSets: [review-tools]` on the Tag. Either way, the
+Tag's Tasks run only on a Worker Host that offers each granted server, as they would through a
+Role.
+
 ## GitHub
 
 The `github` preset maps `owner` plus `repo` or `repository` to `repository:OWNER/REPO`.

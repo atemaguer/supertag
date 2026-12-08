@@ -309,8 +309,8 @@ lists them, and `supertag describe session ID` shows one with its latest Task an
   client device have their own conversation with each Tag. Other people's conversations with the
   Tag can't read it.
   See [shared and private Sessions](../concepts/multiplayer.md#shared-and-private-sessions).
-- **The Tag answers with its Roles' permissions only.** A terminal conversation has no location,
-  so no location's Permission Sets or Context Sets apply.
+- **The Tag answers with its own and its Roles' permissions only.** A terminal conversation has
+  no location, so no location's Permission Sets or Context Sets apply.
 - **Each conversation stands alone.** The Tag does not read its other conversations, such as
   Slack threads and GitHub issues. Share earlier work through a captured artifact, or tell it what
   it needs.

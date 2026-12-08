@@ -123,7 +123,7 @@ pub(crate) async fn receipt<M: Message>(
     Ok(())
 }
 
-trait Resource: Message + Default + Clone {
+pub(crate) trait Resource: Message + Default + Clone {
     const TABLE: &'static str;
     const KEY: &'static str;
     const KIND: &'static str;
@@ -732,6 +732,11 @@ async fn delete_policy_in<M: Resource>(
             "policy Set is still referenced by a Role".into(),
         ));
     }
+    if let Some(tag) = tag_holding_in::<M>(tx, value.id()).await? {
+        return Err(StoreError::FailedPrecondition(format!(
+            "policy Set is still held by Tag {tag}"
+        )));
+    }
     let location: Option<String> = sqlx::query_scalar(&format!(
         "SELECT location_id FROM {locations} WHERE set_id=$1 LIMIT 1"
     ))
@@ -778,6 +783,142 @@ pub(crate) async fn delete_context_set_in(
         "supertag_v2_surface_location_context_sets",
     )
     .await
+}
+
+/// The `supertag_v2_tags` column that lists the Sets of this kind a Tag holds itself.
+fn tag_column<M: Resource>() -> &'static str {
+    if M::APPLY_KIND == "ContextSet" {
+        "context_set_ids"
+    } else {
+        "permission_set_ids"
+    }
+}
+
+/// The first active Tag, by ID, that holds the Set itself.
+async fn tag_holding_in<M: Resource>(
+    tx: &mut Transaction<'_, Any>,
+    set_id: &str,
+) -> Result<Option<String>> {
+    let column = tag_column::<M>();
+    // The pattern only narrows the scan; each candidate's list decides.
+    let rows = sqlx::query(&format!(
+        "SELECT tag_id,{column} AS ids FROM supertag_v2_tags
+         WHERE retired_at_ms IS NULL AND {column} LIKE $1 ORDER BY tag_id"
+    ))
+    .bind(format!("%{}%", serde_json::to_string(set_id)?))
+    .fetch_all(&mut **tx)
+    .await?;
+    for row in rows {
+        let ids: Vec<String> = serde_json::from_str(&row.try_get::<String, _>("ids")?)?;
+        if ids.iter().any(|id| id == set_id) {
+            return Ok(Some(row.try_get("tag_id")?));
+        }
+    }
+    Ok(None)
+}
+
+/// The Sets of `M`'s kind a Tag being written holds itself, by ID: as requested, by ID or name,
+/// else as they were. A new Tag holds none.
+pub(crate) async fn tag_sets_in<M: Resource>(
+    tx: &mut Transaction<'_, Any>,
+    tag_id: &str,
+    requested: Option<PolicySetReferences>,
+) -> Result<Vec<String>> {
+    let Some(requested) = requested else {
+        let column = tag_column::<M>();
+        let current: Option<String> = sqlx::query_scalar(&format!(
+            "SELECT {column} FROM supertag_v2_tags WHERE tag_id=$1"
+        ))
+        .bind(tag_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+        return Ok(current
+            .map(|ids| serde_json::from_str(&ids))
+            .transpose()?
+            .unwrap_or_default());
+    };
+    if requested.ids.len() > 64 {
+        return Err(invalid("a Tag may hold at most 64 of each Set"));
+    }
+    let mut ids = BTreeSet::new();
+    for reference in &requested.ids {
+        name("policy reference", reference)?;
+        ids.insert(resource::<M>(tx, reference).await?.id().to_owned());
+    }
+    Ok(ids.into_iter().collect())
+}
+
+/// The Permission Set and Context Set IDs a Tag row says the Tag holds itself.
+pub(crate) fn tag_sets_from_row(row: &AnyRow) -> Result<(Vec<String>, Vec<String>)> {
+    Ok((
+        serde_json::from_str(&row.try_get::<String, _>("permission_set_ids")?)?,
+        serde_json::from_str(&row.try_get::<String, _>("context_set_ids")?)?,
+    ))
+}
+
+/// What a Tag holds: its active Roles, with their assignments, and the Sets it holds itself.
+#[derive(Default)]
+pub(crate) struct TagHoldings {
+    pub roles: Vec<(RoleAssignment, Role)>,
+    pub permission_set_ids: Vec<String>,
+    pub context_set_ids: Vec<String>,
+}
+
+impl TagHoldings {
+    /// Every Permission Set that applies to the Tag's work: its own and its Roles'.
+    pub(crate) fn permission_sets(&self) -> BTreeSet<String> {
+        let roles = self
+            .roles
+            .iter()
+            .flat_map(|(_, role)| &role.permission_set_ids);
+        self.permission_set_ids
+            .iter()
+            .chain(roles)
+            .cloned()
+            .collect()
+    }
+    /// Every Context Set that applies to the Tag's work: its own and its Roles'.
+    pub(crate) fn context_sets(&self) -> BTreeSet<String> {
+        let roles = self
+            .roles
+            .iter()
+            .flat_map(|(_, role)| &role.context_set_ids);
+        self.context_set_ids.iter().chain(roles).cloned().collect()
+    }
+}
+
+/// The Tag's holdings as they stand; none for a Tag that does not exist.
+pub(crate) async fn holdings_in(
+    tx: &mut Transaction<'_, Any>,
+    tag_id: &str,
+) -> Result<TagHoldings> {
+    let Some(row) = sqlx::query(
+        "SELECT permission_set_ids,context_set_ids FROM supertag_v2_tags WHERE tag_id=$1",
+    )
+    .bind(tag_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    else {
+        return Ok(TagHoldings::default());
+    };
+    let (permission_set_ids, context_set_ids) = tag_sets_from_row(&row)?;
+    let rows = sqlx::query("SELECT a.* FROM supertag_v2_role_assignments a JOIN supertag_v2_roles r ON a.role_id=r.role_id WHERE a.tag_id=$1 AND a.status=1 AND r.status=1 ORDER BY a.role_id,a.assignment_id").bind(tag_id).fetch_all(&mut **tx).await?;
+    if rows.len() > 128 {
+        return Err(StoreError::FailedPrecondition(
+            "too many active Role assignments to admit a Task".into(),
+        ));
+    }
+    let mut roles = Vec::with_capacity(rows.len());
+    for row in rows {
+        let assignment = assignment_row(&row)?;
+        let role = resource::<Role>(tx, &assignment.role_id).await?;
+        roles.push((assignment, role));
+    }
+    Ok(TagHoldings {
+        roles,
+        permission_set_ids,
+        context_set_ids,
+    })
 }
 
 /// The current revision of a live policy resource; a retired Role has none.
@@ -1585,15 +1726,8 @@ pub(crate) async fn check_tag_execution_in(
     };
     let harness_kind = row.try_get::<i64, _>("harness_kind")? as i32;
     let execution = crate::store::tag_execution_from_row(&row)?;
-    let ids: Vec<String> = sqlx::query_scalar("SELECT a.role_id FROM supertag_v2_role_assignments a JOIN supertag_v2_roles r ON a.role_id=r.role_id WHERE a.tag_id=$1 AND a.status=1 AND r.status=1 ORDER BY a.role_id")
-        .bind(tag_id)
-        .fetch_all(&mut **tx)
-        .await?;
-    let mut roles = Vec::with_capacity(ids.len());
-    for id in ids {
-        roles.push(resource::<Role>(tx, &id).await?);
-    }
-    let roles: Vec<&Role> = roles.iter().collect();
+    let holdings = holdings_in(tx, tag_id).await?;
+    let roles: Vec<&Role> = holdings.roles.iter().map(|(_, role)| role).collect();
     compose_execution(tag_id, harness_kind, execution.as_ref(), &roles)
         .map(|_| ())
         .map_err(StoreError::FailedPrecondition)
@@ -1622,29 +1756,21 @@ pub(crate) async fn admission_in(
     base: AdmissionBase<'_>,
     surface: Option<&AdmissionSurface>,
 ) -> Result<AdmissionPolicy> {
-    let rows=sqlx::query("SELECT a.* FROM supertag_v2_role_assignments a JOIN supertag_v2_roles r ON a.role_id=r.role_id WHERE a.tag_id=$1 AND a.status=1 AND r.status=1 ORDER BY a.role_id,a.assignment_id").bind(tag_id).fetch_all(&mut **tx).await?;
-    if rows.len() > 128 {
-        return Err(StoreError::FailedPrecondition(
-            "too many active Role assignments to admit a Task".into(),
-        ));
-    }
+    let holdings = holdings_in(tx, tag_id).await?;
+    let mut permission_ids = holdings.permission_sets();
+    let mut context_ids = holdings.context_sets();
     let mut snapshot = TaskPolicySnapshot {
         version: 1,
         origin: surface.map(|surface| surface.origin.clone()),
+        tag_permission_set_ids: holdings.permission_set_ids,
         ..Default::default()
     };
-    let mut permission_ids = BTreeSet::new();
-    let mut context_ids = BTreeSet::new();
     if let Some(surface) = surface {
         permission_ids.extend(surface.permission_set_ids.iter().cloned());
         context_ids.extend(surface.context_set_ids.iter().cloned());
     }
     let mut instructions = base.instructions.to_owned();
-    for row in rows {
-        let assignment = assignment_row(&row)?;
-        let role = resource::<Role>(tx, &assignment.role_id).await?;
-        permission_ids.extend(role.permission_set_ids.clone());
-        context_ids.extend(role.context_set_ids.clone());
+    for (assignment, role) in holdings.roles {
         instructions.push_str(&role_instructions(&role));
         snapshot.roles.push(PolicyRoleSnapshot {
             assignment: Some(assignment),
@@ -1790,8 +1916,9 @@ pub(crate) async fn admission_in(
 }
 
 /// The Task's accepted actions that the Tag's current grants no longer include: its own actions,
-/// the Permission Sets of its active Role assignments, and, as they read now, the sets its
-/// location selected at acceptance. Actions granted since acceptance are never returned.
+/// the Permission Sets it holds itself and through its active Role assignments, and, as they read
+/// now, the sets its location selected at acceptance. Actions granted since acceptance are never
+/// returned.
 pub(crate) async fn revoked_actions_in(
     tx: &mut Transaction<'_, Any>,
     task: &Task,
@@ -1809,29 +1936,23 @@ pub(crate) async fn revoked_actions_in(
     let mut granted: BTreeSet<String> =
         serde_json::from_str(&tag.try_get::<String, _>("allowed_actions")?)?;
     let snapshot = task.policy_snapshot.clone().unwrap_or_default();
-    let admitted_role_sets: BTreeSet<&String> = snapshot
+    // What the Tag held at acceptance, itself or through its Roles; the rest came from its
+    // location.
+    let admitted_tag_sets: BTreeSet<&String> = snapshot
         .roles
         .iter()
         .filter_map(|r| r.role.as_ref())
         .flat_map(|role| &role.permission_set_ids)
+        .chain(&snapshot.tag_permission_set_ids)
         .collect();
     let mut set_ids: BTreeSet<String> = snapshot
         .permission_sets
         .iter()
         .map(|set| &set.set_id)
-        .filter(|id| !admitted_role_sets.contains(id))
+        .filter(|id| !admitted_tag_sets.contains(id))
         .cloned()
         .collect();
-    let rows = sqlx::query("SELECT a.role_id FROM supertag_v2_role_assignments a JOIN supertag_v2_roles r ON a.role_id=r.role_id WHERE a.tag_id=$1 AND a.status=1 AND r.status=1")
-        .bind(&task.tag_id)
-        .fetch_all(&mut **tx)
-        .await?;
-    for row in rows {
-        let role_id: String = row.try_get("role_id")?;
-        if let Some(role) = optional_resource::<Role>(tx, &role_id).await? {
-            set_ids.extend(role.permission_set_ids);
-        }
-    }
+    set_ids.extend(holdings_in(tx, &task.tag_id).await?.permission_sets());
     for id in set_ids {
         let Some(set) = optional_resource::<PermissionSet>(tx, &id).await? else {
             continue;

@@ -140,8 +140,10 @@ spec:
     - security-reviewer
 ```
 
-All active Roles listed on a Tag apply to its work. A Role does not create another actor or choose
-which Task to run. If a responsibility needs its own name, Mailbox, Task history, Team membership,
+All active Roles listed on a Tag apply to its work. A Tag can also hold a Permission Set or Context
+Set directly, without a Role, when only that Tag needs it; see
+[How a Role carries knowledge and permissions](roles.md#how-a-role-carries-knowledge-and-permissions).
+A Role does not create another actor or choose which Task to run. If a responsibility needs its own name, Mailbox, Task history, Team membership,
 or accountability, create a separate Tag instead. See
 [When to use a Tag or a Role](roles.md#when-to-use-a-tag-or-a-role) for examples.
 

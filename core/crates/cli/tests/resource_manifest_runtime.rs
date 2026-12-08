@@ -923,6 +923,69 @@ async fn role_composition(root: &Path, gateway: &str) -> Result<()> {
         described["execution"]["efforts"],
         serde_json::json!(["medium"])
     );
+
+    // A Permission Set the Tag holds itself grants as a Role's does, outside any Role.
+    let own = format!(
+        "apiVersion: supertag/v1\nkind: PermissionSet\nmetadata: {{name: compose-search}}\nspec: {{permissions: [{{target: runtime, action: \"web:search\"}}]}}\n---\n{}",
+        roles(
+            "low",
+            ", execution: {efforts: [medium]}, permissionSets: [compose-search]"
+        )
+        .replace("[compose-builder]", "[compose-builder, compose-reviewer]")
+    );
+    let own = manifest("compose-f.yaml", &own)?;
+    let applied = command(gateway, &["apply", "-f", &own], true).await?;
+    assert!(
+        applied.contains("Tag/composer gains web:search (Tag via PermissionSet/compose-search)"),
+        "{applied}"
+    );
+    let described: Value = serde_json::from_str(
+        &command(
+            gateway,
+            &["describe", "tag", "composer", "--output", "json"],
+            true,
+        )
+        .await?,
+    )?;
+    assert_eq!(
+        described["permission_set_ids"],
+        serde_json::json!(["compose-search"]),
+        "{described}"
+    );
+    // While the Tag holds it, the Set cannot be deleted.
+    let refused = command(
+        gateway,
+        &[
+            "delete",
+            "permission-set",
+            "compose-search",
+            "--expected-revision",
+            "1",
+            "--dry-run",
+        ],
+        false,
+    )
+    .await?;
+    assert!(
+        refused.contains("policy Set is still held by Tag composer"),
+        "{refused}"
+    );
+    // `tag put` names the Tag's own Sets; omitted keeps them, and none removes them.
+    let put = |sets: &'static [&'static str]| {
+        let mut args = vec!["tag", "put", "searcher", "--instructions", "Search."];
+        args.extend(sets);
+        async move {
+            let output = command(gateway, &args, true).await?;
+            anyhow::Ok(serde_json::from_str::<Value>(&output)?["permission_set_ids"].clone())
+        }
+    };
+    let held = serde_json::json!(["compose-search"]);
+    assert_eq!(put(&["--permission-set", "compose-search"]).await?, held);
+    assert_eq!(put(&[]).await?, held);
+    assert_eq!(
+        put(&["--permission-set", "none"]).await?,
+        serde_json::json!([])
+    );
     Ok(())
 }
 

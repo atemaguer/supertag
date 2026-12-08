@@ -101,8 +101,8 @@ on harnesses that check native tool calls; see
 
 ### Precedence
 
-Every active Permission Set applies: Permission Sets activated at the Tag's location and those of
-its Roles. The result follows three rules, in order:
+Every active Permission Set applies: Permission Sets activated at the Tag's location, those the
+Tag holds itself, and those of its Roles. The result follows three rules, in order:
 
 1. A missing grant denies. Permissions stay an allow-list, so an action no set grants is denied.
 2. Any ask wins over allow. If one set grants an action with `approvalRequired: true`, the action
@@ -252,8 +252,8 @@ the actions its owner Tag's Permission Sets allow, resolved once at creation:
 
 | Objective created | Default runtime actions |
 | --- | --- |
-| By an operator (`supertag objective create`, API) | Union across the owner's active Roles |
-| From a collaboration thread (`@SuperTag /goal`) | The invoking Task's: the Tag's Roles and the Permission Sets activated at that location |
+| By an operator (`supertag objective create`, API) | Union across the sets the owner holds itself and its active Roles |
+| From a collaboration thread (`@SuperTag /goal`) | The invoking Task's: the Tag's own sets, its Roles, and the Permission Sets activated at that location |
 
 An operator's explicit list narrows the default and never widens it. A Task in the Objective
 receives the actions within the Objective's list. Approval travels with the action: the action

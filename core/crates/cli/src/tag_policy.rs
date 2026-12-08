@@ -1,5 +1,5 @@
-//! What a Tag may do and how it runs, composed from the Tag, its active Roles, and their
-//! Permission Sets, as the Control Plane composes it when it accepts a Task. `describe tag` shows
+//! What a Tag may do and how it runs, composed from the Tag, the Permission Sets it holds itself,
+//! and its active Roles and theirs, as the Control Plane composes it when it accepts a Task. `describe tag` shows
 //! where each permission comes from, and apply and Role assignment report what a Tag gains.
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,9 +19,11 @@ pub(crate) struct TagPolicy {
     pub(crate) allowed_actions: Vec<String>,
     pub(crate) harness_kind: i32,
     pub(crate) execution: Option<PolicyExecutionSettings>,
+    /// The Permission Sets it holds itself, by ID.
+    pub(crate) permission_set_ids: Vec<String>,
     /// Its active Roles.
     pub(crate) roles: Vec<Role>,
-    /// The Permission Sets its Roles name, by ID.
+    /// The Permission Sets it and its Roles name, by ID.
     pub(crate) sets: BTreeMap<String, PermissionSet>,
 }
 
@@ -32,12 +34,14 @@ impl TagPolicy {
             allowed_actions: tag.allowed_actions.clone(),
             harness_kind: tag.harness_kind,
             execution: tag.execution.clone(),
+            permission_set_ids: tag.permission_set_ids.clone(),
             ..Default::default()
         }
     }
 
-    /// Each permission the Tag holds, and what grants it: the Tag itself, or a Role through one
-    /// of its Permission Sets. Several may grant one permission.
+    /// Each permission the Tag holds, and what grants it: the Tag itself, directly or through a
+    /// Permission Set it holds, or a Role through one of its Permission Sets. Several may grant
+    /// one permission.
     pub(crate) fn grants(&self) -> BTreeMap<String, BTreeSet<String>> {
         let mut grants: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for action in &self.allowed_actions {
@@ -46,17 +50,24 @@ impl TagPolicy {
                 .or_default()
                 .insert("Tag".into());
         }
-        for role in &self.roles {
-            for id in &role.permission_set_ids {
-                let Some(set) = self.sets.get(id) else {
-                    continue;
-                };
-                for permission in &set.permissions {
-                    grants.entry(label(permission)).or_default().insert(format!(
-                        "Role/{} via PermissionSet/{}",
-                        role.role_id, set.set_id
-                    ));
-                }
+        let own = self
+            .permission_set_ids
+            .iter()
+            .map(|id| ("Tag".to_owned(), id));
+        let roles = self.roles.iter().flat_map(|role| {
+            role.permission_set_ids
+                .iter()
+                .map(|id| (format!("Role/{}", role.role_id), id))
+        });
+        for (holder, id) in own.chain(roles) {
+            let Some(set) = self.sets.get(id) else {
+                continue;
+            };
+            for permission in &set.permissions {
+                grants
+                    .entry(label(permission))
+                    .or_default()
+                    .insert(format!("{holder} via PermissionSet/{}", set.set_id));
             }
         }
         grants
@@ -243,7 +254,7 @@ async fn assignments(
     Ok(found)
 }
 
-/// Reads the Permission Sets the policy's Roles name, preferring `declared` ones.
+/// Reads the Permission Sets the Tag and its Roles name, preferring `declared` ones.
 pub(crate) async fn fill_sets(
     value: &mut TagPolicy,
     policy: &mut PolicyCatalogClient<ProtocolChannel>,
@@ -254,6 +265,7 @@ pub(crate) async fn fill_sets(
         .roles
         .iter()
         .flat_map(|role| role.permission_set_ids.iter().cloned())
+        .chain(value.permission_set_ids.iter().cloned())
         .collect();
     value.sets.clear();
     for id in ids {
@@ -333,6 +345,19 @@ mod tests {
         );
         assert!(gains(Some(&after), &after).is_empty());
         assert!(gains(Some(&after), &before).is_empty());
+
+        // A Permission Set the Tag holds itself grants as a Role's does.
+        let mut own = after.clone();
+        own.permission_set_ids.push("search".into());
+        own.sets.insert(
+            "search".into(),
+            set("search", &["web:search", "files:read"]),
+        );
+        assert_eq!(
+            gains(Some(&after), &own),
+            ["Tag/lead gains web:search (Tag via PermissionSet/search)"]
+        );
+        assert!(own.grants()["files:read"].contains("Tag via PermissionSet/search"));
     }
 
     #[test]

@@ -145,6 +145,10 @@ struct TagSpec {
     execution: Option<ExecutionSpec>,
     #[serde(default)]
     roles: Vec<String>,
+    /// The Permission Sets the Tag holds itself, outside any Role. Omitted keeps the current ones.
+    permission_sets: Option<Vec<String>>,
+    /// The Context Sets the Tag holds itself, outside any Role. Omitted keeps the current ones.
+    context_sets: Option<Vec<String>>,
     #[serde(default)]
     accepts_messages_from: Vec<String>,
     /// Labels a bound Worker Host must carry. Omitted keeps the current labels.
@@ -788,6 +792,10 @@ mod tests {
             ),
             ("Objective", json!({"ownerTagId": "t", "outcome": "o"})),
             ("Tag", json!({"execution": {"models": ["m"]}})),
+            (
+                "Tag",
+                json!({"permissionSets": ["tools"], "contextSets": ["skills"]}),
+            ),
             (
                 "Trigger",
                 json!({"tag": "t", "secret": {"file": "/s"}, "prompt": "p {{event}}",

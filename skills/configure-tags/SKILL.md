@@ -69,8 +69,11 @@ manifest's `spec.maxWorkSessions`.
 ## Grant authority and knowledge
 
 Permission Sets and Context Sets are **shared** resources. Declare them in manifests, then
-reference them through a Role, or activate them at a surface location. The binding decides where
-a set applies; a set does not belong to a single Tag. See
+reference them through a Role, let a Tag hold them directly (`spec.permissionSets` and
+`spec.contextSets` on the Tag, or `tag put TAG --permission-set SET --context-set SET`), or
+activate them at a surface location. The binding decides where a set applies. Use a Role when
+the sets belong to a job several Tags may do; hold them on the Tag when one Tag needs them for all
+its work, such as one MCP server. See
 [Manage Control Plane resources](../../docs/operations/resources.md).
 
 Grant the narrowest thing that works. Harness tools use the `runtime` target with portable

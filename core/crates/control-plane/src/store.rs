@@ -129,6 +129,7 @@ pub const CAPABILITIES: &[&str] = &[
     "organization-directory",
     "report-turn-close",
     "role-responsibilities",
+    "tag-policy-sets",
     "tag-sponsors",
     "trace-search",
     "triggers",
@@ -140,7 +141,7 @@ pub const CAPABILITIES: &[&str] = &[
 /// The line the Control Plane writes to standard error as it starts migrating an existing database.
 pub const MIGRATING: &str = "Migrating the database schema from version";
 
-pub const SCHEMA_VERSION: i64 = 148;
+pub const SCHEMA_VERSION: i64 = 149;
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
@@ -416,6 +417,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0146_triggers.sql"),
                 include_str!("../migrations/sqlite/0147_standing_objectives.sql"),
                 include_str!("../migrations/sqlite/0148_trace_search.sql"),
+                include_str!("../migrations/sqlite/0149_tag_policy_sets.sql"),
             ]
         } else {
             [
@@ -569,6 +571,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0146_triggers.sql"),
                 include_str!("../migrations/postgresql/0147_standing_objectives.sql"),
                 include_str!("../migrations/postgresql/0148_trace_search.sql"),
+                include_str!("../migrations/postgresql/0149_tag_policy_sets.sql"),
             ]
         };
         if version < SCHEMA_VERSION {
@@ -734,6 +737,8 @@ impl Store {
             volume: None,
             sponsor: None,
             home_team: None,
+            permission_sets: None,
+            context_sets: None,
         })
         .await
     }
@@ -767,6 +772,8 @@ impl Store {
             volume,
             sponsor,
             home_team,
+            permission_sets,
+            context_sets,
         } = input;
         let tag_id = tag_id.as_str();
         let instructions = instructions.as_str();
@@ -877,7 +884,20 @@ impl Store {
         let volume = crate::artifact_volumes::tag_volume_in(transaction, tag_id, volume).await?;
         let former_sponsor = crate::tags::effective_sponsor_in(transaction, tag_id).await?;
         let sponsor = crate::tags::sponsor_in(transaction, tag_id, sponsor).await?;
-        let row = sqlx::query("INSERT INTO supertag_v2_tags (tag_id, instructions, allowed_actions, revision, workspace_id, workspace_base_commit, harness_kind, approval_rules, execution, name, workspace_mounts, workspace_mcp_servers, workspace_base_ref, lead, max_work_sessions, memory, start_rate_starts, start_rate_per_ms, volume, work_session_harness, sponsor_user) VALUES ($1,$2,$3,1,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) ON CONFLICT(tag_id) DO UPDATE SET instructions = excluded.instructions, allowed_actions = excluded.allowed_actions, revision = supertag_v2_tags.revision + 1, workspace_id = excluded.workspace_id, workspace_base_commit = excluded.workspace_base_commit, harness_kind = excluded.harness_kind, approval_rules = excluded.approval_rules, execution = excluded.execution, name = excluded.name, workspace_mounts=excluded.workspace_mounts, workspace_mcp_servers=excluded.workspace_mcp_servers, workspace_base_ref=excluded.workspace_base_ref, lead=excluded.lead, max_work_sessions=excluded.max_work_sessions, memory=excluded.memory, start_rate_starts=excluded.start_rate_starts, start_rate_per_ms=excluded.start_rate_per_ms, volume=excluded.volume, work_session_harness=excluded.work_session_harness, sponsor_user=excluded.sponsor_user RETURNING revision, memory_reviewed_at_ms, owner_user")
+        let permission_set_ids =
+            crate::policy::tag_sets_in::<supertag_protocol::v2::PermissionSet>(
+                transaction,
+                tag_id,
+                permission_sets,
+            )
+            .await?;
+        let context_set_ids = crate::policy::tag_sets_in::<supertag_protocol::v2::ContextSet>(
+            transaction,
+            tag_id,
+            context_sets,
+        )
+        .await?;
+        let row = sqlx::query("INSERT INTO supertag_v2_tags (tag_id, instructions, allowed_actions, revision, workspace_id, workspace_base_commit, harness_kind, approval_rules, execution, name, workspace_mounts, workspace_mcp_servers, workspace_base_ref, lead, max_work_sessions, memory, start_rate_starts, start_rate_per_ms, volume, work_session_harness, sponsor_user, permission_set_ids, context_set_ids) VALUES ($1,$2,$3,1,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) ON CONFLICT(tag_id) DO UPDATE SET instructions = excluded.instructions, allowed_actions = excluded.allowed_actions, revision = supertag_v2_tags.revision + 1, workspace_id = excluded.workspace_id, workspace_base_commit = excluded.workspace_base_commit, harness_kind = excluded.harness_kind, approval_rules = excluded.approval_rules, execution = excluded.execution, name = excluded.name, workspace_mounts=excluded.workspace_mounts, workspace_mcp_servers=excluded.workspace_mcp_servers, workspace_base_ref=excluded.workspace_base_ref, lead=excluded.lead, max_work_sessions=excluded.max_work_sessions, memory=excluded.memory, start_rate_starts=excluded.start_rate_starts, start_rate_per_ms=excluded.start_rate_per_ms, volume=excluded.volume, work_session_harness=excluded.work_session_harness, sponsor_user=excluded.sponsor_user, permission_set_ids=excluded.permission_set_ids, context_set_ids=excluded.context_set_ids RETURNING revision, memory_reviewed_at_ms, owner_user")
             .bind(tag_id).bind(instructions).bind(actions)
             .bind(workspace.as_ref().map(|spec| &spec.workspace_id))
             .bind(workspace.as_ref().map(|spec| &spec.base_commit))
@@ -896,6 +916,8 @@ impl Store {
             .bind(volume.as_deref())
             .bind(&work_session_harness)
             .bind(sponsor.as_deref())
+            .bind(serde_json::to_string(&permission_set_ids)?)
+            .bind(serde_json::to_string(&context_set_ids)?)
             .fetch_one(&mut **transaction).await?;
         let revision: i64 = row.try_get("revision")?;
         crate::policy::check_tag_execution_in(transaction, tag_id).await?;
@@ -939,6 +961,8 @@ impl Store {
             home_team: crate::tags::home_team_in(transaction, tag_id)
                 .await?
                 .unwrap_or_default(),
+            permission_set_ids,
+            context_set_ids,
         })
     }
 

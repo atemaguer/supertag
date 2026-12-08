@@ -85,7 +85,8 @@ whole system rather than another first-class resource.
 - <a id="context-set"></a>**Context Set** — reusable knowledge, Skills, or captured [artifact](#artifact) selections that may be added to a Task. See
   [Context and permissions](../concepts/context-and-permissions.md).
 - <a id="permission-set"></a>**Permission Set** — actions that a Task is allowed to perform through external tools or its
-  execution system.
+  execution system. A Tag gets a Context Set or Permission Set through a Role it holds, by holding
+  the set directly, or at a surface location that activates it.
 - <a id="network-scope"></a>**network scope** — the `hosts`, `methods`, `paths`, and `credential` on a
   Permission Set's `web:fetch` grant: which origins and methods a Task may reach, and which Worker
   Host credential its requests carry. See [Network scopes](iam.md#network-scopes).

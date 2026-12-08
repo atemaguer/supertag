@@ -1291,6 +1291,8 @@ mod tests {
             volume: None,
             sponsor: None,
             home_team: None,
+            permission_sets: None,
+            context_sets: None,
         };
         assert_eq!(
             cp.put_tag(Request::new(tag.clone()))

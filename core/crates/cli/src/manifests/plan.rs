@@ -341,7 +341,8 @@ impl<'a> Catalog<'a> {
 
     /// Refuses a plan that leaves a Tag's Roles with conflicting execution settings, and records
     /// what it lets each existing Tag do that the Tag could not before. It looks at the declared
-    /// Tags, and the Tags that hold a declared Role or a Role naming a declared Permission Set.
+    /// Tags, and the Tags that hold a declared Role, a declared Permission Set, or a Role naming
+    /// one.
     async fn policy_effects(&mut self, declarations: &Declarations) -> Result<()> {
         use crate::tag_policy::{TagPolicy, fill_sets, gains, holders, read};
         let mut roles: BTreeSet<String> = declarations.roles.keys().cloned().collect();
@@ -373,6 +374,37 @@ impl<'a> Catalog<'a> {
             }
         }
         let mut tags: BTreeSet<String> = self.tag_plans.keys().cloned().collect();
+        if !self.declared_sets.is_empty() {
+            let mut cursor = String::new();
+            loop {
+                let page = self
+                    .operator
+                    .list_tags(request(
+                        ListTagsRequest {
+                            limit: 100,
+                            cursor,
+                            include_retired: false,
+                        },
+                        self.token,
+                    )?)
+                    .await?
+                    .into_inner();
+                tags.extend(
+                    page.tags
+                        .iter()
+                        .filter(|tag| {
+                            tag.permission_set_ids
+                                .iter()
+                                .any(|id| self.declared_sets.contains_key(id))
+                        })
+                        .map(|tag| tag.tag_id.clone()),
+                );
+                if page.next_cursor.is_empty() {
+                    break;
+                }
+                cursor = page.next_cursor;
+            }
+        }
         for role in &roles {
             tags.extend(holders(&mut self.policy, self.token, role).await?);
         }
@@ -394,6 +426,9 @@ impl<'a> Catalog<'a> {
                     .clone_from(&plan.policy.allowed_actions);
                 after.harness_kind = plan.policy.harness_kind;
                 after.execution.clone_from(&plan.policy.execution);
+                after
+                    .permission_set_ids
+                    .clone_from(&plan.policy.permission_set_ids);
             }
             let ids: BTreeSet<String> = match plan {
                 Some(TagPlan {
@@ -1247,6 +1282,8 @@ impl<'a> Catalog<'a> {
             spec.volume.is_some(),
             spec.sponsor.is_some(),
             spec.display_name.is_some(),
+            spec.permission_sets.is_some(),
+            spec.context_sets.is_some(),
         ];
         let mut value = PutTagRequest {
             tag_id: name.into(),
@@ -1288,7 +1325,27 @@ impl<'a> Catalog<'a> {
             sponsor: spec.sponsor,
             // A Tag is written before the Teams that list it, so a manifest names no home Team.
             home_team: None,
+            permission_sets: None,
+            context_sets: None,
         };
+        // Omitted keeps the Tag's own Sets; declared ones replace them.
+        for (kind, declared, target) in [
+            (
+                Kind::PermissionSet,
+                spec.permission_sets.take(),
+                &mut value.permission_sets,
+            ),
+            (
+                Kind::ContextSet,
+                spec.context_sets.take(),
+                &mut value.context_sets,
+            ),
+        ] {
+            if let Some(mut ids) = declared {
+                self.resolve_sets(declarations, kind, &mut ids).await?;
+                *target = Some(PolicySetReferences { ids });
+            }
+        }
         ensure!(
             value.instructions.len() <= 65_536,
             "Tag instructions exceed 64 KiB"
@@ -1431,6 +1488,12 @@ impl<'a> Catalog<'a> {
                     allowed_actions: value.allowed_actions.clone(),
                     harness_kind: value.harness_kind,
                     execution: value.execution.clone(),
+                    permission_set_ids: match &value.permission_sets {
+                        Some(sets) => sets.ids.clone(),
+                        None => prior
+                            .as_ref()
+                            .map_or_else(Vec::new, |prior| prior.permission_set_ids.clone()),
+                    },
                     ..Default::default()
                 },
                 exactly: prior.is_none().then(|| role_ids.keys().cloned().collect()),
@@ -1585,6 +1648,16 @@ impl<'a> Catalog<'a> {
                     .to_vec(),
             ),
             display_field(old.map(|v| &v.name), value.name.as_deref().unwrap_or(name)),
+            field(
+                "spec.permissionSets",
+                old.map(|v| list(&v.permission_set_ids)),
+                list(set_ids(&value.permission_sets)),
+            ),
+            field(
+                "spec.contextSets",
+                old.map(|v| list(&v.context_set_ids)),
+                list(set_ids(&value.context_sets)),
+            ),
         ]
         .into_iter()
         .zip(declared)
@@ -1617,6 +1690,14 @@ impl<'a> Catalog<'a> {
                     .as_ref()
                     .is_none_or(|sponsor| *sponsor == old.sponsor)
                 && value.name.as_ref().is_none_or(|name| *name == old.name)
+                && value
+                    .permission_sets
+                    .as_ref()
+                    .is_none_or(|sets| sets.ids == old.permission_set_ids)
+                && value
+                    .context_sets
+                    .as_ref()
+                    .is_none_or(|sets| sets.ids == old.context_set_ids)
         });
         if let Some(old) = &prior {
             let set = |e: Option<&PolicyExecutionSettings>| {
@@ -2254,6 +2335,11 @@ fn field(path: &str, current: Option<Vec<u8>>, desired: Vec<u8>) -> ManifestFiel
         current_digest: current.as_deref().map(digest).unwrap_or_default(),
         desired_digest: digest(&desired),
     }
+}
+
+/// The Set IDs a Tag write declares; none when it keeps the Tag's.
+fn set_ids(sets: &Option<PolicySetReferences>) -> &[String] {
+    sets.as_ref().map_or(&[], |sets| &sets.ids)
 }
 
 fn list(values: &[String]) -> Vec<u8> {

@@ -1963,6 +1963,17 @@ message PutTagRequest {
   // keeps the current value; empty removes the name, which leaves a Tag in several Teams with
   // no home Team.
   optional string home_team = 7600;
+  // The Permission Sets the Tag holds itself, outside any Role, by ID or name. They apply to all
+  // its work, as they would if a Role it holds named them. Only an operator sets them. Omitted
+  // keeps the current ones; an empty list removes them.
+  optional PolicySetReferences permission_sets = 7800;
+  // The Context Sets the Tag holds itself, outside any Role, as `permission_sets` describes.
+  optional PolicySetReferences context_sets = 7801;
+}
+
+// Permission Sets or Context Sets, by ID or name.
+message PolicySetReferences {
+  repeated string ids = 1;
 }
 
 // A cap on how often a Tag's Task Attempts start: at most `starts` in any `per_ms` window. A
@@ -2021,6 +2032,10 @@ message Tag {
   // PutTagRequest.home_team). Empty for a Tag in no Team, and for one in several with none
   // named. The Tag posts to this Team's Workstream.
   string home_team = 7600;
+  // The Permission Sets and Context Sets the Tag holds itself, outside any Role, by ID (see
+  // PutTagRequest.permission_sets). The Sets of its active Roles apply too.
+  repeated string permission_set_ids = 7800;
+  repeated string context_set_ids = 7801;
 }
 
 message GetOrganizationRequest {}

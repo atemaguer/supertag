@@ -114,8 +114,8 @@ the Objective itself, answers with its ID, and starts its first turn at once:
 Runtime actions, such as `files:write` and `commands:execute`, let a turn edit files or run
 commands. `runtimeActions` is the Objective's ceiling for them.
 
-- Omitted, it defaults to the actions the owner Tag's Permission Sets allow: the union across its
-  active Roles, resolved once at creation and stored. Later Permission Set changes do not rewrite
+- Omitted, it defaults to the actions the owner Tag's Permission Sets allow: the union across the
+  sets it holds itself and its active Roles, resolved once at creation and stored. Later Permission Set changes do not rewrite
   it.
 - An Objective created from a thread gets the invoking Task's runtime actions, and its turns keep
   that Task's approval requirements.

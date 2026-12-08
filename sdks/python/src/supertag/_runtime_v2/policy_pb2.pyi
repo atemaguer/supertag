@@ -407,7 +407,7 @@ class PolicyRoleSnapshot(_message.Message):
     def __init__(self, assignment: _Optional[_Union[RoleAssignment, _Mapping]] = ..., role: _Optional[_Union[Role, _Mapping]] = ...) -> None: ...
 
 class TaskPolicySnapshot(_message.Message):
-    __slots__ = ("version", "roles", "permission_sets", "context_sets", "execution", "origin", "runtime_authority")
+    __slots__ = ("version", "roles", "permission_sets", "context_sets", "execution", "origin", "runtime_authority", "tag_permission_set_ids")
     VERSION_FIELD_NUMBER: _ClassVar[int]
     ROLES_FIELD_NUMBER: _ClassVar[int]
     PERMISSION_SETS_FIELD_NUMBER: _ClassVar[int]
@@ -415,6 +415,7 @@ class TaskPolicySnapshot(_message.Message):
     EXECUTION_FIELD_NUMBER: _ClassVar[int]
     ORIGIN_FIELD_NUMBER: _ClassVar[int]
     RUNTIME_AUTHORITY_FIELD_NUMBER: _ClassVar[int]
+    TAG_PERMISSION_SET_IDS_FIELD_NUMBER: _ClassVar[int]
     version: int
     roles: _containers.RepeatedCompositeFieldContainer[PolicyRoleSnapshot]
     permission_sets: _containers.RepeatedCompositeFieldContainer[PermissionSet]
@@ -422,7 +423,8 @@ class TaskPolicySnapshot(_message.Message):
     execution: PolicyExecutionSettings
     origin: SurfacePolicyOrigin
     runtime_authority: TaskRuntimeAuthority
-    def __init__(self, version: _Optional[int] = ..., roles: _Optional[_Iterable[_Union[PolicyRoleSnapshot, _Mapping]]] = ..., permission_sets: _Optional[_Iterable[_Union[PermissionSet, _Mapping]]] = ..., context_sets: _Optional[_Iterable[_Union[ContextSet, _Mapping]]] = ..., execution: _Optional[_Union[PolicyExecutionSettings, _Mapping]] = ..., origin: _Optional[_Union[SurfacePolicyOrigin, _Mapping]] = ..., runtime_authority: _Optional[_Union[TaskRuntimeAuthority, _Mapping]] = ...) -> None: ...
+    tag_permission_set_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, version: _Optional[int] = ..., roles: _Optional[_Iterable[_Union[PolicyRoleSnapshot, _Mapping]]] = ..., permission_sets: _Optional[_Iterable[_Union[PermissionSet, _Mapping]]] = ..., context_sets: _Optional[_Iterable[_Union[ContextSet, _Mapping]]] = ..., execution: _Optional[_Union[PolicyExecutionSettings, _Mapping]] = ..., origin: _Optional[_Union[SurfacePolicyOrigin, _Mapping]] = ..., runtime_authority: _Optional[_Union[TaskRuntimeAuthority, _Mapping]] = ..., tag_permission_set_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class RuntimeApprovalRequirement(_message.Message):
     __slots__ = ("action", "permission_set_ids", "approvers")

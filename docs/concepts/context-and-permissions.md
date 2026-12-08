@@ -191,10 +191,17 @@ approval waits for a Claude Code host. The decider approves once, or for every m
 the Objective, so repeated work does not ask again. See
 [IAM approval](../reference/iam.md#approval) for precedence and scope.
 
-Direct activation and Role composition serve different needs. Activate a Context Set or Permission
-Set directly when it applies only at a particular location or situation. Reference the set from a
-Role when it should apply wherever a Tag performs work. Both paths still pass
-through the same admission and native-provider checks.
+A set reaches a Tag's work in one of three ways, and each serves a different need:
+
+| Need | Path |
+| --- | --- |
+| The set applies only at one location or in one situation | Activate it at the Tag's surface location |
+| The set belongs to a job that several Tags do, or may do later | Reference it from a Role the Tags hold |
+| One Tag needs the set for all its work, such as one MCP server or a few Skills | Let the Tag hold it directly, in its `spec.permissionSets` or `spec.contextSets` |
+
+Roles are the reusable path. A set a Tag holds directly applies to all of that Tag's work exactly
+as if a Role it holds referenced it, without a Role written for one Tag. All three paths still
+pass through the same admission and native-provider checks.
 
 ## Combine sets without a hierarchy
 

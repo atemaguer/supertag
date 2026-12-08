@@ -138,7 +138,10 @@ pub(crate) async fn active_name_in(
 
 pub(crate) fn tag_from_row(row: &AnyRow) -> Result<Tag> {
     let tag_id: String = row.try_get("tag_id")?;
+    let (permission_set_ids, context_set_ids) = crate::policy::tag_sets_from_row(row)?;
     Ok(Tag {
+        permission_set_ids,
+        context_set_ids,
         name: row
             .try_get::<Option<String>, _>("name")?
             .unwrap_or_else(|| tag_id.clone()),
@@ -325,7 +328,7 @@ impl Store {
     /// Writes a Tag for `principal`. An operator writes any Tag. A User writes only their own
     /// personal Tag, and only how it works: its instructions, harness, model settings,
     /// Workspace (one its hosts map, not a cataloged remote one or new Volume copies), and
-    /// display name. What it may do (actions, approval rules, Roles, placement,
+    /// display name. What it may do (actions, approval rules, Roles, its own Sets, placement,
     /// and the rest) keeps its current value, and asking to change it is refused: the operator
     /// grants, the owner configures.
     pub async fn put_tag_as(&self, principal: &str, mut input: PutTagRequest) -> Result<Tag> {
@@ -382,6 +385,14 @@ impl Store {
                 .home_team
                 .as_ref()
                 .is_some_and(|home| home != &current.home_team)
+            || input
+                .permission_sets
+                .as_ref()
+                .is_some_and(|sets| sets.ids != current.permission_set_ids)
+            || input
+                .context_sets
+                .as_ref()
+                .is_some_and(|sets| sets.ids != current.context_set_ids)
         {
             return Err(StoreError::PermissionDenied);
         }
@@ -415,6 +426,8 @@ impl Store {
         input.volume = Some(current.volume);
         input.sponsor = None;
         input.home_team = None;
+        input.permission_sets = None;
+        input.context_sets = None;
         let tag = Self::put_tag_in(&mut tx, input).await?;
         tx.commit().await?;
         Ok(tag)

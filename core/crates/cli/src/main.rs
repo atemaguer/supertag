@@ -2855,6 +2855,9 @@ fn tag_json(tag: &Tag) -> serde_json::Value {
         "revision": tag.revision,
         "instructions": tag.instructions,
         "allowed_actions": tag.allowed_actions,
+        // The Permission Sets and Context Sets the Tag holds itself, outside its Roles.
+        "permission_set_ids": tag.permission_set_ids,
+        "context_set_ids": tag.context_set_ids,
         "harness": tag.harness_kind().as_str_name(),
         "workspace": tag.workspace.as_ref().map(|spec| json!({
             "workspace_id": spec.workspace_id,

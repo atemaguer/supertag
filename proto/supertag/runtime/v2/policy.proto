@@ -263,6 +263,9 @@ message TaskPolicySnapshot {
   PolicyExecutionSettings execution = 5;
   SurfacePolicyOrigin origin = 6;
   TaskRuntimeAuthority runtime_authority = 7;
+  // The Permission Sets the Tag held itself, outside its Roles, by ID. `permission_sets` holds
+  // their contents.
+  repeated string tag_permission_set_ids = 7800;
 }
 
 message RuntimeApprovalRequirement {

@@ -880,6 +880,23 @@ async function verifyRuntime(binary) {
     const change = (await watch.next()).value;
     assert.equal(change.update.value.id, tag.tagId);
     assert.notEqual(change.resumeToken, first.resumeToken);
+    // A Tag holds a Permission Set itself, named by name and read back by ID.
+    const search = await client.policy.putPermissionSet(
+      {
+        operationId: "sdk-search",
+        permissionSet: { name: "sdk-search", permissions: [{ target: 1, action: "web:search" }] },
+      },
+      { timeoutMs: 3000 },
+    );
+    const holding = await client.operator.putTag(
+      {
+        tagId: tag.tagId,
+        instructions: "Build release notes.",
+        permissionSets: { ids: ["sdk-search"] },
+      },
+      { timeoutMs: 3000 },
+    );
+    assert.deepEqual(holding.permissionSetIds, [search.setId]);
 
     const submission = {
       tagId: tag.tagId,

@@ -56,8 +56,8 @@ Objective does not keep its Tag from retiring: retiring the Tag cancels it.
 A Tag can hold several Roles, as a person can hold more than one job. All active Roles listed on
 a Tag apply to all of that Tag's work. Assign only Roles that can coexist. Two Roles that set one execution setting, such as the model, to different values
 conflict, and SuperTag refuses the assignment unless the Tag sets that value itself. A Tag's
-permissions are those of all its Roles together: `supertag describe tag` lists each permission
-with the Roles and Permission Sets that grant it, and `supertag apply` and
+permissions are its own and those of all its Roles together: `supertag describe tag` lists each
+permission with the Roles and Permission Sets that grant it, and `supertag apply` and
 `supertag role-assignment create` say when a Tag gains one. SuperTag captures the applicable Role policy when it admits a Task, so later configuration
 changes affect later Tasks without changing work already accepted.
 
@@ -138,9 +138,24 @@ the Tags to change that list.
 
 ## How a Role carries knowledge and permissions
 
-Use a direct Context Set or Permission Set activation for knowledge or authority that applies only
-at a particular location or situation. Put a set in a Role when it should apply to all
-of the Tag's work. A Role does not bypass normal authorization: the Task's origin, requester, approval
+Put a set in a Role when it belongs to a job: every Tag that holds the Role gets it for all its
+work. A Role is the reusable path, not the only one. When one Tag needs a set for all its work,
+such as one MCP server or a few Skills, let the Tag hold the set directly instead of writing a
+Role for it:
+
+```yaml
+apiVersion: supertag/v1
+kind: Tag
+metadata:
+  name: assistant
+spec:
+  permissionSets: [ticktick]
+  contextSets: [planning-skills]
+```
+
+A set the Tag holds applies exactly as if a Role it holds referenced it. Use a direct Context Set
+or Permission Set activation at a surface location for knowledge or authority that applies only
+at that location. A Role does not bypass normal authorization: the Task's origin, requester, approval
 state, the Worker Host's harness sandbox, and provider-native access can still narrow what the Tag may do.
 
 ## Where to go next
