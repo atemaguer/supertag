@@ -33,9 +33,11 @@ mod objective_watch;
 mod objectives;
 mod observe;
 mod operator_access;
+mod organization;
 mod output_policy;
 mod placement;
 mod policy;
+mod portable;
 mod power;
 mod profiles;
 mod remote_workspaces;
@@ -52,6 +54,8 @@ mod tags;
 mod task_artifact_inputs;
 mod tasks;
 mod teams;
+mod traces;
+mod triggers;
 mod tui;
 mod update;
 mod users;
@@ -63,7 +67,9 @@ mod workspace_mounts;
 
 const SKILL_CATALOG_HELP: &str = r#"Private host allowlist of Skill packages.
 
-A directory holds one directory per Skill. A JSON file lists them: {"version":1,"skills":[{"id":"review","path":"skills/review","version":"1"}]}. Its "github" list names Skills in a GitHub repository, fetched at an exact commit when a Task needs one: {"repository":"acme/skills","path":"catalog","revision":"main","skills":["review"]}. A new Task pins the revision's current commit and its retries keep it, on this host or another. Git on this host must be able to read the repository."#;
+A directory holds one directory per Skill. A JSON file lists them: {"version":1,"skills":[{"id":"review","path":"skills/review","version":"1"}]}. Its "github" list names Skills in a GitHub repository, fetched at an exact commit when a Task needs one: {"repository":"acme/skills","path":"catalog","revision":"main","skills":["review"]}. A new Task pins the revision's current commit and its retries keep it, on this host or another. Git on this host must be able to read the repository.
+
+Edits take effect for the Task Attempts that start afterwards: the Worklet reads the catalog again when it changes, and SIGHUP forces a reload. A catalog that fails its checks leaves the one in use."#;
 
 use std::{
     ffi::OsString,
@@ -81,6 +87,7 @@ use supertag_api::{Api, transfers::ApiTransfers};
 use supertag_control_plane::ControlPlane;
 use supertag_credential_vault::{CredentialVault, Holder};
 use supertag_gateway::{
+    email::{Email, EmailConfig},
     github::{Github, GithubConfig},
     lark::{Lark, LarkConfig},
     linear::{Linear, LinearConfig},
@@ -150,9 +157,12 @@ enum SetupCommand {
     Surface(surface_setup::SetupCommand),
 }
 
+// Parsed once per process and taken apart at once, so the larger Gateway variant costs nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 enum Command {
-    /// Set up SuperTag on this machine for the git repository in the current directory.
+    /// Set up SuperTag on this machine, or add what an existing setup is missing; in a git
+    /// repository, also add it as a Workspace with a lead Tag.
     Init(init::InitArgs),
     /// Start local services or configured Worker Hosts in the background and return when ready.
     ///
@@ -160,9 +170,20 @@ enum Command {
     /// restart: unless-stopped makes up install a per-user service unit (launchd on macOS,
     /// systemd on Linux) that runs the supervisor and starts it again after a failure or login.
     ///
-    /// Running services are left alone when nothing changed. Changed settings restart them; so
-    /// does another build of SuperTag, such as the release before an upgrade, which up stops
-    /// and starts again with this CLI's executable.
+    /// Running services are left alone when nothing changed. When only hosts changed, up starts
+    /// the new ones, stops the removed ones, and restarts each changed one after its running
+    /// Task Attempts finish; the other services keep running. A changed Control Plane, Gateway
+    /// or file-wide setting restarts every service once no Task Attempt runs; so does another
+    /// build of SuperTag, such as the release before an upgrade, which up stops and starts
+    /// again with this CLI's executable. A state directory has one supervisor: `supertag up
+    /// --foreground`, as a service unit runs it, refuses to start while another supervisor runs
+    /// on the same state directory and says to run `supertag up` or `supertag down` instead.
+    /// After a supervisor stops without stopping its services, such as when it crashed, the next
+    /// one starts once those services have exited.
+    ///
+    /// ~/.supertag always runs a local Control Plane and Gateway: when its supertag.yaml has no
+    /// local Control Plane, up adds the one supertag init writes and prints that it did. A file
+    /// with comments or variables is left alone, and up names the entry to add.
     Up {
         /// Service configuration, otherwise STATE_DIRECTORY/supertag.yaml when present.
         #[arg(short = 'f', long = "file")]
@@ -173,7 +194,7 @@ enum Command {
         /// Run in this terminal with each service's logs here until interrupted.
         #[arg(long)]
         foreground: bool,
-        /// When restarting changed services, do not wait for running Task Attempts.
+        /// Stop and restart changed services at once, without waiting for running Task Attempts.
         #[arg(long, conflicts_with = "foreground")]
         force: bool,
     },
@@ -256,7 +277,8 @@ enum Command {
         #[command(subcommand)]
         command: replies::ReplyCommand,
     },
-    /// Define reusable Roles: purpose, instructions, Permission Sets, and Context Sets.
+    /// Define reusable Roles: purpose, responsibilities, instructions, success, Permission Sets, and
+    /// Context Sets.
     Role {
         #[command(flatten)]
         connection: Connection,
@@ -299,7 +321,7 @@ enum Command {
         #[command(subcommand)]
         command: surface_policy::LocationCommand,
     },
-    /// Enroll, drain, resume, and revoke Worker Hosts, and rotate their credentials.
+    /// Enroll, drain, resume, bind, and revoke Worker Hosts, and rotate their credentials.
     Host {
         #[command(flatten)]
         connection: Connection,
@@ -357,6 +379,18 @@ enum Command {
     },
     /// Check that a harness's Worker Host credentials work, and say how to sign in when not.
     SignIn(harness_checks::SignInArgs),
+    /// Write every row of the Control Plane's database to a file, read in one snapshot while it
+    /// runs.
+    ///
+    /// Reads SUPERTAG_DATABASE_URL, otherwise the local state directory's database. The file
+    /// loads into SQLite or PostgreSQL with supertag import, on a release with the same schema
+    /// version.
+    Export(portable::ExportArgs),
+    /// Load a file that supertag export wrote into an empty database, creating its schema first.
+    ///
+    /// Writes SUPERTAG_DATABASE_URL, otherwise a new database in the local state directory, which
+    /// supertag up then runs. The database must hold no tables.
+    Import(portable::ImportArgs),
     /// Print this CLI's version and the version of the running local services.
     Version(status::VersionArgs),
     /// Install the latest SuperTag release, or the one --version names, and restart the local
@@ -388,10 +422,15 @@ enum Command {
         #[arg(long, default_value = "127.0.0.1:0")]
         listen: SocketAddr,
         /// Also accept gRPC carried in a WebSocket on this address, for hosts that only
-        /// forward HTTP/1.1. This service's TLS runs inside the tunnel. Its bound address
-        /// is reported after the gRPC address.
+        /// forward HTTP/1.1. This service's TLS runs inside the tunnel, or none with
+        /// SUPERTAG_TLS_MODE=platform. Its bound address is reported after the gRPC address.
         #[arg(long)]
         websocket_listen: Option<SocketAddr>,
+        /// Splice tunnel-listener connections whose request path is exactly PATH, byte for
+        /// byte, to ADDRESS, such as `/gateway=127.0.0.1:3437` for a Gateway's
+        /// --websocket-listen. TLS inside them ends at ADDRESS. Repeatable.
+        #[arg(long, value_name = "PATH=ADDRESS", requires = "websocket_listen")]
+        websocket_forward: Vec<supertag_transport::Forward>,
         /// Private directory of git delivery, which reads remote Workspaces and opens review
         /// pull requests: scratch for each operation and remembered SSH host keys. Default:
         /// git-delivery in SUPERTAG_STATE_DIR or ~/.supertag. Workspace Credentials come from the
@@ -402,6 +441,15 @@ enum Command {
         /// file path, created owner-only. The database keeps every entry either way.
         #[arg(long, value_name = "stderr|PATH")]
         audit_log: Option<String>,
+        /// Where the organization keeps the traces of its Task Attempts: `database` (this
+        /// Control Plane's own database), `host` (the artifact storage of the Worker Host that
+        /// ran the Attempt), or `volume=NAME` (a registered Volume).
+        #[arg(
+            long,
+            value_name = "database|host|volume=NAME",
+            default_value = "database"
+        )]
+        traces: String,
     },
     /// Run a Gateway: the endpoint clients and operators connect to, which forwards their calls to
     /// the Control Plane, and collaboration surface webhooks and connections, reply delivery, and
@@ -420,11 +468,12 @@ enum Command {
         #[arg(long, hide = true, conflicts_with = "listen")]
         listen_fd: Option<std::os::fd::RawFd>,
         /// Also accept gRPC carried in a WebSocket on this address, for hosts that only
-        /// forward HTTP/1.1. This service's TLS runs inside the tunnel. Its bound address
-        /// is reported after the gRPC address.
+        /// forward HTTP/1.1. This service's TLS runs inside the tunnel, or none with
+        /// SUPERTAG_TLS_MODE=platform. Its bound address is reported after the gRPC address.
         #[arg(long)]
         websocket_listen: Option<SocketAddr>,
-        /// Control Plane URL this Gateway connects to.
+        /// Control Plane URL this Gateway connects to: https://, or http:// on a loopback or
+        /// private network address.
         #[arg(long, required = true)]
         control_plane: Option<String>,
         /// Private directory holding the credential from `supertag gateway enroll`. Without it
@@ -461,6 +510,10 @@ enum Command {
         /// Enable the outbound Lark or Feishu connection and store reply receipts here.
         #[arg(long)]
         lark_state_directory: Option<PathBuf>,
+        /// Enable the email connector, which reads one mailbox over IMAP and replies over
+        /// SMTP, and store its thread records and reply receipts here.
+        #[arg(long)]
+        email_state_directory: Option<PathBuf>,
         /// Address for Microsoft Teams webhooks. Requires the Microsoft Teams state directory.
         #[arg(long, requires = "microsoft_teams_state_directory")]
         microsoft_teams_listen: Option<SocketAddr>,
@@ -505,19 +558,25 @@ enum Command {
     /// Save a Gateway under a name for `--gateway NAME`. Reads one secret from
     /// SUPERTAG_OPERATOR_TOKEN, or from standard input when that is not set, with a masked prompt
     /// in a terminal: an operator token is checked and saved; a User's invite key (stak_...)
-    /// enrolls this device as client:NAME and saves only the resulting credential.
+    /// enrolls this device as client:NAME and saves only the resulting credential. With
+    /// --keep-credential it reads no secret and points a saved Gateway at a new URL.
     Connect {
-        /// The Gateway origin, such as https://supertag.example.com, or its wss:// tunnel URL.
+        /// The Gateway URL, such as https://supertag.example.com, with a path when it sits under one.
         url: String,
         /// The name to save it under.
         #[arg(long)]
         name: String,
         /// The client name this device enrolls as with an Auth Key. Defaults to its host name.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "keep_credential")]
         client_name: Option<String>,
         /// Replace a Gateway already saved under this name for the same origin.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "keep_credential")]
         replace: bool,
+        /// Point the Gateway saved under this name at URL and keep its saved credential, as
+        /// after the Gateway moves. The credential is checked at URL first. TLS files come from
+        /// the flags and variables below, as for a new connection, not from the saved Gateway.
+        #[arg(long)]
+        keep_credential: bool,
         /// PEM file of the certificate authority that signed the Gateway's TLS certificate.
         /// Default: SUPERTAG_SERVER_CA_FILE.
         #[arg(long)]
@@ -598,6 +657,14 @@ enum Command {
         #[command(subcommand)]
         command: schedules::ScheduleCommand,
     },
+    /// Test a Trigger with a signed event, or list its recent deliveries. Declare Triggers with
+    /// apply.
+    Trigger {
+        #[command(flatten)]
+        connection: Connection,
+        #[command(subcommand)]
+        command: triggers::TriggerCommand,
+    },
     /// Resolve a message whose delivery to a running Task is uncertain.
     Input {
         #[command(flatten)]
@@ -610,7 +677,7 @@ enum Command {
         #[command(subcommand)]
         command: notifications::TestCommand,
     },
-    /// Report recorded spend by Objective, Tag, or day.
+    /// Report recorded spend by Objective, Tag, day, or Team.
     Spend {
         #[command(flatten)]
         connection: Connection,
@@ -663,6 +730,7 @@ enum Command {
 }
 
 fn main() -> std::process::ExitCode {
+    local::keep_supervisor_lock();
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) => usage_error(error),
@@ -770,6 +838,8 @@ fn dispatch(gateway: Option<String>, command: Command) -> Result<()> {
                     | Command::Deploy(_)
                     | Command::Up { .. }
                     | Command::Update(_)
+                    | Command::Export(_)
+                    | Command::Import(_)
                     | Command::ControlPlane { .. }
                     | Command::Gateway {
                         command: None | Some(enrollments::GatewayCommand::Enroll { .. }),
@@ -908,6 +978,8 @@ async fn run(command: Command) -> Result<()> {
         Command::Status(args) => status::status(args).await?,
         Command::Version(args) => status::version(args)?,
         Command::Update(args) => update::run(args).await?,
+        Command::Export(args) => portable::export(args).await?,
+        Command::Import(args) => portable::import(args).await?,
         Command::Config {
             file,
             state_directory,
@@ -931,6 +1003,12 @@ async fn run(command: Command) -> Result<()> {
             force,
         } => {
             let state_directory = local_config::state_directory(state_directory)?;
+            // ~/.supertag always runs a local Control Plane and Gateway.
+            if file.is_none()
+                && init::default_state_directory(&state_directory, std::env::var_os("HOME"))
+            {
+                init::add_default_plane(&state_directory.join(supertag_local_state::CONFIG))?;
+            }
             let Some(config) = local_config::load(file, &state_directory)? else {
                 anyhow::bail!(
                     "{} Or name a local services file with --file.",
@@ -952,15 +1030,20 @@ async fn run(command: Command) -> Result<()> {
         Command::ControlPlane {
             listen,
             websocket_listen,
+            websocket_forward,
             git_delivery_directory,
             audit_log,
+            traces,
         } => {
             control_plane(
                 listen,
                 websocket_listen,
+                websocket_forward,
                 ControlPlaneOptions {
                     git_delivery: git_delivery_directory,
                     audit_log,
+                    traces: supertag_protocol::traces::parse_store(&traces)
+                        .map_err(anyhow::Error::msg)?,
                 },
             )
             .await?
@@ -984,6 +1067,7 @@ async fn run(command: Command) -> Result<()> {
             linear_listen,
             linear_state_directory,
             lark_state_directory,
+            email_state_directory,
             microsoft_teams_listen,
             microsoft_teams_state_directory,
             notify,
@@ -1011,6 +1095,7 @@ async fn run(command: Command) -> Result<()> {
                     github: github_listen.zip(github_state_directory),
                     linear: linear_listen.zip(linear_state_directory),
                     lark: lark_state_directory,
+                    email: email_state_directory,
                     microsoft_teams: microsoft_teams_listen.zip(microsoft_teams_state_directory),
                     notify,
                 },
@@ -1032,6 +1117,7 @@ async fn run(command: Command) -> Result<()> {
             name,
             client_name,
             replace,
+            keep_credential,
             server_ca_file,
             client_cert_file,
             client_key_file,
@@ -1057,7 +1143,13 @@ async fn run(command: Command) -> Result<()> {
                     client_key_file,
                 },
                 client_name,
-                replace,
+                if keep_credential {
+                    profiles::Saving::Repoint
+                } else if replace {
+                    profiles::Saving::Replace
+                } else {
+                    profiles::Saving::New
+                },
             )
             .await?;
         }
@@ -1101,6 +1193,10 @@ async fn run(command: Command) -> Result<()> {
             connection,
             command,
         } => schedules::run(connection, command).await?,
+        Command::Trigger {
+            connection,
+            command,
+        } => triggers::run(connection, command).await?,
         Command::Session {
             connection,
             command,
@@ -1118,6 +1214,8 @@ struct ControlPlaneOptions {
     git_delivery: Option<PathBuf>,
     /// `--audit-log`: also write each committed audit entry to `stderr` or this file.
     audit_log: Option<String>,
+    /// `--traces`: where the organization keeps traces.
+    traces: supertag_protocol::v2::TraceStore,
 }
 
 /// Runs the Control Plane: the state owner and its controllers, and in front of them the public
@@ -1126,9 +1224,10 @@ struct ControlPlaneOptions {
 async fn control_plane(
     listen: SocketAddr,
     websocket: Option<SocketAddr>,
+    forwards: Vec<supertag_transport::Forward>,
     options: ControlPlaneOptions,
 ) -> Result<()> {
-    let builder = network::server(listen, websocket).await?;
+    let (builder, subprotocol) = network::server(listen, websocket).await?;
     // The API tier's credential for the state owner, which has no network listener. It is new for
     // every process and never configured.
     let service_token = supertag_protocol::new_secret(supertag_protocol::CREDENTIAL_SECRET_PREFIX);
@@ -1147,12 +1246,23 @@ async fn control_plane(
     if let Some(audit_log) = &options.audit_log {
         plane = plane.with_audit_sink(supertag_control_plane::AuditSink::parse(audit_log)?);
     }
+    plane = plane.with_trace_store(options.traces.clone());
     // `time-zone` in supertag.yaml reaches the Control Plane as SUPERTAG_TIME_ZONE; refuse a zone
     // it does not know rather than reading Schedules in UTC.
     if let Some(zone) = nonempty_env("SUPERTAG_TIME_ZONE") {
         plane = plane
             .with_time_zone(&zone)
             .map_err(|_| anyhow::anyhow!("SUPERTAG_TIME_ZONE {zone:?} is not an IANA time zone"))?;
+    }
+    // `partition-grace-seconds` in supertag.yaml reaches the Control Plane as
+    // SUPERTAG_PARTITION_GRACE_SECONDS.
+    if let Some(seconds) = nonempty_env("SUPERTAG_PARTITION_GRACE_SECONDS") {
+        let seconds: u64 = seconds.parse().map_err(|_| {
+            anyhow::anyhow!(
+                "SUPERTAG_PARTITION_GRACE_SECONDS {seconds:?} is not a whole number of seconds"
+            )
+        })?;
+        plane = plane.with_partition_grace(std::time::Duration::from_secs(seconds));
     }
     // Tests move the Control Plane's clock forward by the milliseconds this file holds, so a
     // Schedule falls due without waiting.
@@ -1261,7 +1371,7 @@ async fn control_plane(
             .layer(api.authorize())
             .add_routes(routes)
             .serve_with_incoming_shutdown(
-                supertag_transport::incoming(listener, tunnel),
+                supertag_transport::incoming(listener, tunnel, forwards, subprotocol, None),
                 shutdown.clone().cancelled_owned(),
             )
             .await
@@ -1537,6 +1647,7 @@ async fn state_owner(
         .add_service(plane.attempt_tag_sessions_service())
         .add_service(plane.schedules_service())
         .add_service(plane.attempt_schedules_service())
+        .add_service(plane.triggers_service())
         .add_service(plane.memories_service())
         .add_service(plane.network_logs_service())
         .add_service(plane.task_files_service())
@@ -1646,6 +1757,7 @@ struct GatewayConnectors {
     github: Option<(SocketAddr, PathBuf)>,
     linear: Option<(SocketAddr, PathBuf)>,
     lark: Option<PathBuf>,
+    email: Option<PathBuf>,
     microsoft_teams: Option<(SocketAddr, PathBuf)>,
     notify: Vec<String>,
 }
@@ -1666,7 +1778,7 @@ async fn gateway(
     credential_directory: Option<PathBuf>,
     connectors: GatewayConnectors,
 ) -> Result<()> {
-    let control_plane_target = network::endpoint(control_plane).await?;
+    let control_plane_target = network::control_plane_endpoint(control_plane).await?;
     // Refuse an incompatible Control Plane before accepting any public traffic,
     // and name the selected version on every call to it. Client calls use their own
     // connections, so they never share this Gateway's credentialed calls' channel.
@@ -1696,11 +1808,18 @@ async fn gateway(
         GatewayListen::Bind(address) => *address,
         GatewayListen::Inherited(listener) => listener.local_addr()?,
     };
-    let mut builder = network::server(address, websocket)
-        .await?
+    let (builder, subprotocol) = network::server(address, websocket).await?;
+    let gateway_token = gateway_credential(&control_plane_target, credential_directory)?;
+    // Trigger events arrive as plain HTTP/1 or HTTP/2 POSTs on the same listener, ahead of the
+    // protocol fence; every other HTTP/1 request is refused there.
+    let mut builder = builder
+        .accept_http1(true)
+        .layer(supertag_gateway::triggers::TriggerIngress::new(
+            channel.clone(),
+            gateway_token.clone(),
+        ))
         .layer(fence(ServiceRole::Gateway))
         .layer(client_api);
-    let gateway_token = gateway_credential(&control_plane_target, credential_directory)?;
     let slack = match connectors.slack {
         Some((ingress, state_directory)) => {
             if let SlackIngress::Http(address) = &ingress {
@@ -1767,6 +1886,12 @@ async fn gateway(
         }
         None => None,
     };
+    let email = match connectors.email {
+        Some(directory) => {
+            Some(email_connector(channel.clone(), gateway_token.clone(), directory).await?)
+        }
+        None => None,
+    };
     let slack_sender = match slack.as_ref() {
         Some((slack, _)) => Some(slack.operator_sender()),
         None => notification_slack_sender().await?,
@@ -1814,7 +1939,13 @@ async fn gateway(
     let grpc = async {
         let result = router
             .serve_with_incoming_shutdown(
-                supertag_transport::incoming(listener, tunnel),
+                supertag_transport::incoming(
+                    listener,
+                    tunnel,
+                    Vec::new(),
+                    subprotocol,
+                    Some(supertag_gateway::triggers::is_trigger_path),
+                ),
                 shutdown.clone().cancelled_owned(),
             )
             .await;
@@ -1864,6 +1995,16 @@ async fn gateway(
             Ok(())
         }
     };
+    let email_connection = async {
+        if let Some(email) = email {
+            let result = email.run(shutdown.clone()).await;
+            shutdown.cancel();
+            result
+        } else {
+            shutdown.cancelled().await;
+            Ok(())
+        }
+    };
     let microsoft_teams_webhook = async {
         if let Some((teams, listener)) = microsoft_teams {
             let result = teams.serve(listener, shutdown.clone()).await;
@@ -1876,12 +2017,13 @@ async fn gateway(
     };
     let notification_loop = notifier.run(shutdown.clone());
     let services = async {
-        let (grpc, slack, github, linear, lark, teams, notifications) = tokio::join!(
+        let (grpc, slack, github, linear, lark, email, teams, notifications) = tokio::join!(
             grpc,
             webhook,
             github_webhook,
             linear_webhook,
             lark_connection,
+            email_connection,
             microsoft_teams_webhook,
             notification_loop,
         );
@@ -1890,6 +2032,7 @@ async fn gateway(
         github?;
         linear?;
         lark?;
+        email?;
         teams?;
         notifications
     };
@@ -2295,6 +2438,44 @@ async fn lark_connector(
     Ok(connector)
 }
 
+/// The mailbox password comes from `SUPERTAG_EMAIL_PASSWORD`, or the credential vault's
+/// `password`. Every other setting is not secret and comes from the environment.
+async fn email_connector(
+    channel: ProtocolChannel,
+    gateway_token: String,
+    state_directory: PathBuf,
+) -> Result<Email> {
+    let account_id = required_env("SUPERTAG_EMAIL_ACCOUNT_ID")?;
+    let mut secrets = SurfaceSecrets::new("Email", "SUPERTAG_EMAIL", "email", &account_id);
+    let poll_interval = match nonempty_env("SUPERTAG_EMAIL_POLL_SECONDS") {
+        Some(seconds) => Duration::from_secs(
+            seconds
+                .parse()
+                .context("SUPERTAG_EMAIL_POLL_SECONDS must be a number of seconds")?,
+        ),
+        None => supertag_gateway::email::DEFAULT_POLL_INTERVAL,
+    };
+    Email::new(
+        EmailConfig {
+            account_id,
+            tag_id: required_env("SUPERTAG_EMAIL_TAG_ID")?,
+            address: required_env("SUPERTAG_EMAIL_ADDRESS")?,
+            password: secrets.get("SUPERTAG_EMAIL_PASSWORD", "password").await?,
+            imap: required_env("SUPERTAG_EMAIL_IMAP")?,
+            smtp: required_env("SUPERTAG_EMAIL_SMTP")?,
+            authentication_results: required_env("SUPERTAG_EMAIL_AUTHENTICATION_RESULTS")?,
+            allowed_senders: required_env("SUPERTAG_EMAIL_ALLOWED_SENDERS")?
+                .split(',')
+                .map(|value| value.trim().to_owned())
+                .collect(),
+            poll_interval,
+            state_directory,
+        },
+        channel,
+        gateway_token,
+    )
+}
+
 async fn microsoft_teams_connector(
     channel: ProtocolChannel,
     gateway_token: String,
@@ -2527,18 +2708,23 @@ fn local_state_of(connection: &Connection) -> Result<Option<PathBuf>> {
 
 /// Reads one secret and saves the Control Plane by name. An operator token is proven against the
 /// Control Plane and saved; a User's invite key enrolls this device and only the enrolled
-/// credential is saved.
+/// credential is saved. Repointing reads no secret: it proves the saved credential at the new
+/// URL and saves it there.
 async fn connect_control_plane(
     mut saved: profiles::NewGateway,
     client_name: Option<String>,
-    replace: bool,
+    saving: profiles::Saving,
 ) -> Result<()> {
-    saved.token = match std::env::var("SUPERTAG_OPERATOR_TOKEN") {
-        Ok(token) => token,
-        Err(_) => read_operator_token()?,
-    }
-    .trim()
-    .to_owned();
+    saved.token = if saving == profiles::Saving::Repoint {
+        profiles::saved_credential(&saved.name)?
+    } else {
+        match std::env::var("SUPERTAG_OPERATOR_TOKEN") {
+            Ok(token) => token,
+            Err(_) => read_operator_token()?,
+        }
+        .trim()
+        .to_owned()
+    };
     ensure!(
         !saved.token.is_empty(),
         "the operator token or Auth Key must not be empty"
@@ -2592,7 +2778,7 @@ async fn connect_control_plane(
             .split_once(':')
             .map_or("", |(role, _)| role)
     );
-    let store = profiles::save(&saved, replace)?;
+    let store = profiles::save(&saved, saving)?;
     crate::terminal::print_json(&json!({
         "name": saved.name,
         "saved_in": store.display().to_string(),
@@ -2654,6 +2840,10 @@ fn tag_json(tag: &Tag) -> serde_json::Value {
         // auto-memory), newest first; only `describe tag` reads it. Counts, never contents.
         "native_memory": tag.native_memory.iter().map(memories::native_store_json).collect::<Vec<_>>(),
         "volume": (!tag.volume.is_empty()).then_some(&tag.volume),
+        // A personal Tag's owner, and a shared Tag's Sponsor: the User accountable for it.
+        "owner": (!tag.owner.is_empty()).then_some(&tag.owner),
+        "sponsor": (!tag.sponsor.is_empty()).then_some(&tag.sponsor),
+        "home_team": (!tag.home_team.is_empty()).then_some(&tag.home_team),
         // How the Tag's unprompted messages were received; only `describe tag` reads it.
         "attention": tag.attention.as_ref().map(|attention| json!({
             "window_days": attention.window_days,
@@ -2687,6 +2877,13 @@ fn task_json(task: &Task) -> serde_json::Value {
         "task_id": task.task_id, "tag_id": task.tag_id, "session_id": task.session_id,
         "state": task.state().as_str_name(), "result": task.result, "quiet": task.quiet, "attempt_id": task.attempt_id,
         "harness": task.harness_kind().as_str_name(),
+        // When the Task was accepted, first claimed and started, and when it ended.
+        "accepted_at_ms": task.accepted_at_ms,
+        "claimed_at_ms": task.claimed_at_ms,
+        "started_at_ms": task.started_at_ms,
+        "finished_at_ms": task.finished_at_ms,
+        // Each Attempt, oldest first, with the cost its harness reported (`get task ID` only).
+        "attempts": task.attempts.iter().map(attempt_json).collect::<Vec<_>>(),
         "file_scope": supertag_protocol::file_scope::of_task(task).map(|scope| json!({
             "summary": supertag_protocol::file_scope::summary(scope),
             "write": scope.write,
@@ -2774,6 +2971,28 @@ fn task_json(task: &Task) -> serde_json::Value {
             })
         }),
         "execution_report": task.execution_report.as_ref().map(execution_report_json),
+        // The trace of each Task Attempt that stored one (what its harness reasoned, called, and
+        // said), oldest first: where it is kept and how much. `supertag task trace` prints one.
+        "traces": task.traces.iter().map(traces::describe).collect::<Vec<_>>(),
+    })
+}
+
+/// One Task Attempt: when it ran, and the cost its harness reported, or `unknown`.
+fn attempt_json(attempt: &supertag_protocol::v2::TaskAttempt) -> serde_json::Value {
+    let cost = match (attempt.cost_amount_minor, &attempt.cost_currency) {
+        (Some(amount_minor), Some(currency)) => json!({
+            "amount_minor": amount_minor,
+            "currency": currency,
+            "estimated": attempt.cost_estimated,
+        }),
+        _ => json!("unknown"),
+    };
+    json!({
+        "attempt_id": attempt.attempt_id,
+        "claimed_at_ms": attempt.claimed_at_ms,
+        "started_at_ms": attempt.started_at_ms,
+        "finished_at_ms": attempt.finished_at_ms,
+        "reported_cost": cost,
     })
 }
 
@@ -2819,6 +3038,63 @@ mod tests {
     use super::{Cli, error_text, usage_error_text};
     use crate::{observe::WATCH_EVENT_STREAMS, resources::KINDS};
 
+    /// A Task shows when it ran, and each Attempt its times and reported cost, or `unknown`.
+    #[test]
+    fn a_task_shows_its_times_and_each_attempts_cost() {
+        use supertag_protocol::v2::{Task, TaskAttempt};
+        let attempt = TaskAttempt {
+            attempt_id: "a1".into(),
+            claimed_at_ms: Some(1_000),
+            started_at_ms: Some(1_500),
+            finished_at_ms: Some(9_000),
+            cost_amount_minor: Some(125),
+            cost_currency: Some("USD".into()),
+            cost_estimated: true,
+        };
+        let task = Task {
+            accepted_at_ms: Some(500),
+            claimed_at_ms: Some(1_000),
+            started_at_ms: Some(1_500),
+            finished_at_ms: Some(9_000),
+            attempts: vec![
+                attempt.clone(),
+                TaskAttempt {
+                    attempt_id: "a2".into(),
+                    cost_amount_minor: None,
+                    cost_currency: None,
+                    finished_at_ms: None,
+                    ..attempt
+                },
+            ],
+            ..Default::default()
+        };
+        let shown = super::task_json(&task);
+        assert_eq!(
+            [
+                &shown["accepted_at_ms"],
+                &shown["claimed_at_ms"],
+                &shown["started_at_ms"],
+                &shown["finished_at_ms"]
+            ],
+            [
+                &serde_json::json!(500),
+                &serde_json::json!(1_000),
+                &serde_json::json!(1_500),
+                &serde_json::json!(9_000)
+            ]
+        );
+        assert_eq!(
+            shown["attempts"],
+            serde_json::json!([
+                {"attempt_id": "a1", "claimed_at_ms": 1_000, "started_at_ms": 1_500,
+                 "finished_at_ms": 9_000,
+                 "reported_cost": {"amount_minor": 125, "currency": "USD", "estimated": true}},
+                {"attempt_id": "a2", "claimed_at_ms": 1_000, "started_at_ms": 1_500,
+                 "finished_at_ms": null, "reported_cost": "unknown"},
+            ])
+        );
+    }
+
     /// The address is recorded and listened on again at every later start, so it must not be one
     /// the operating system gives another program meanwhile.
     #[tokio::test]
@@ -2840,9 +3116,21 @@ mod tests {
                 .starts_with(&format!("could not listen on {named}: ")),
             "{taken}"
         );
-        held.remove(0);
-        let again = super::listen_on_lasting(named).await.unwrap();
-        assert_eq!(again.local_addr().unwrap(), named);
+        // A released port is free to anyone, and tests running beside this one take lasting
+        // ports too, so one of them may claim it first: release each in turn until one is
+        // listened on again as named.
+        let mut last = None;
+        while !held.is_empty() {
+            let named = held.remove(0).local_addr().unwrap();
+            match super::listen_on_lasting(named).await {
+                Ok(again) => {
+                    assert_eq!(again.local_addr().unwrap(), named);
+                    return;
+                }
+                Err(error) => last = Some(error),
+            }
+        }
+        panic!("no released port was listened on again: {last:?}");
     }
 
     #[test]
@@ -2963,8 +3251,9 @@ mod tests {
 
     /// Top-level commands that act on this machine, a deployment, or a report rather than on one
     /// resource kind. `connect` and `update` are the two verbs: `connect` saves a Control Plane on
-    /// this machine, and `update` installs another SuperTag release.
-    const OPERATIONS: [&str; 20] = [
+    /// this machine, and `update` installs another SuperTag release. `export` and `import` copy a
+    /// whole database.
+    const OPERATIONS: [&str; 22] = [
         "message",
         "health",
         "init",
@@ -2976,6 +3265,8 @@ mod tests {
         "status",
         "version",
         "update",
+        "export",
+        "import",
         "config",
         "control-plane",
         "tui",

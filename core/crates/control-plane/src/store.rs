@@ -5,7 +5,7 @@
 //! socket, Tokio mutex, or response acknowledgement never owns durable work.
 
 mod attempt_credentials;
-mod authority;
+pub(crate) mod authority;
 mod enrollments;
 mod execution;
 #[path = "github_events.rs"]
@@ -17,6 +17,8 @@ mod lark_events;
 mod linear_events;
 #[path = "microsoft_teams.rs"]
 mod microsoft_teams;
+#[cfg(test)]
+mod progress_tests;
 mod readiness;
 #[cfg(test)]
 mod replica_tests;
@@ -25,8 +27,8 @@ mod slack_threads;
 mod sqlite_files;
 pub(crate) mod users;
 pub use attempt_credentials::{AttemptAccess, AttemptCall};
-pub(crate) use authority::ClaimScope;
 pub(crate) use authority::lease_is_live;
+pub(crate) use authority::{ClaimScope, system_now_ms};
 pub(crate) use authority::{
     NOT_REDELIVERED_SHOWN_MS, auto_resolve_at, held_for_person_in, not_redelivered_notice,
 };
@@ -91,11 +93,19 @@ pub(crate) const POSTGRES_SESSION_LIMITS: &str = "SELECT \
 pub(crate) const MAX_TASK_PROMPT_BYTES: usize = 262_144;
 // Reserve framing space for the enclosing conversation and execution messages.
 pub(crate) const MAX_TASK_MESSAGE_BYTES: usize = supertag_protocol::MAX_MESSAGE_BYTES - 4096;
+/// The most a page of a listing holds, leaving room for its cursor: a page stops before the next
+/// item would pass it, and always holds at least one.
+pub(crate) const PAGE_BYTES: usize = supertag_protocol::MAX_MESSAGE_BYTES - 1024;
 
 #[derive(Clone)]
 pub struct Store {
     pub(crate) pool: AnyPool,
     execution_clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
+    /// How long a running Task Attempt's lease outlasts its last renewal, beyond the usual 30
+    /// seconds, so a Worker Host cut off from the Control Plane keeps it (see
+    /// [`Store::with_partition_grace`]). None unless set; the Control Plane service sets
+    /// [`authority::DEFAULT_PARTITION_GRACE_MS`].
+    pub(crate) partition_grace_ms: i64,
     /// When this process first swept ephemeral Worker Hosts.
     ephemeral_watch_since: Arc<std::sync::OnceLock<i64>>,
     /// Keeps a second process off a SQLite database while this Store lives.
@@ -108,11 +118,32 @@ pub struct Store {
     pub(crate) live: Arc<crate::conversations::Live>,
     /// The zone Schedules read times in when a request names none.
     pub(crate) time_zone: chrono_tz::Tz,
+    /// Where the organization keeps traces; see [`crate::traces`].
+    pub(crate) trace_store: supertag_protocol::v2::TraceStore,
 }
+
+/// The named capabilities `GetServerInfo` reports, in name order: what clients may rely on
+/// beyond the protocol minor. See "Server information" in docs/reference/control-plane-api.md.
+pub const CAPABILITIES: &[&str] = &[
+    "host-tag-bindings",
+    "organization-directory",
+    "report-turn-close",
+    "role-responsibilities",
+    "tag-sponsors",
+    "trace-search",
+    "triggers",
+    "work-session-discard",
+];
+
+/// The schema version this release migrates a database to, and the only one export and import
+/// accept.
+/// The line the Control Plane writes to standard error as it starts migrating an existing database.
+pub const MIGRATING: &str = "Migrating the database schema from version";
+
+pub const SCHEMA_VERSION: i64 = 148;
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
-        const SCHEMA_VERSION: i64 = 134;
         /// `pg_advisory_xact_lock` key that serializes schema checks and migrations.
         const SCHEMA_LOCK: i64 = 0x5375_7065_7254_6167;
         sqlx::any::install_default_drivers();
@@ -371,6 +402,20 @@ impl Store {
                 include_str!("../migrations/sqlite/0132_remove_artifact_publications.sql"),
                 include_str!("../migrations/sqlite/0133_drop_unused_tables.sql"),
                 include_str!("../migrations/sqlite/0134_landing_check_failures.sql"),
+                include_str!("../migrations/sqlite/0135_tag_sponsors.sql"),
+                include_str!("../migrations/sqlite/0136_waiting_claims.sql"),
+                include_str!("../migrations/sqlite/0137_team_halts.sql"),
+                include_str!("../migrations/sqlite/0138_team_structure.sql"),
+                include_str!("../migrations/sqlite/0139_empty_landing_claims.sql"),
+                include_str!("../migrations/sqlite/0140_tool_decision_events.sql"),
+                include_str!("../migrations/sqlite/0141_local_landings.sql"),
+                include_str!("../migrations/sqlite/0142_task_traces.sql"),
+                include_str!("../migrations/sqlite/0143_open_questions.sql"),
+                include_str!("../migrations/sqlite/0144_owed_turns.sql"),
+                include_str!("../migrations/sqlite/0145_task_event_times.sql"),
+                include_str!("../migrations/sqlite/0146_triggers.sql"),
+                include_str!("../migrations/sqlite/0147_standing_objectives.sql"),
+                include_str!("../migrations/sqlite/0148_trace_search.sql"),
             ]
         } else {
             [
@@ -510,9 +555,29 @@ impl Store {
                 include_str!("../migrations/postgresql/0132_remove_artifact_publications.sql"),
                 include_str!("../migrations/postgresql/0133_drop_unused_tables.sql"),
                 include_str!("../migrations/postgresql/0134_landing_check_failures.sql"),
+                include_str!("../migrations/postgresql/0135_tag_sponsors.sql"),
+                include_str!("../migrations/postgresql/0136_waiting_claims.sql"),
+                include_str!("../migrations/postgresql/0137_team_halts.sql"),
+                include_str!("../migrations/postgresql/0138_team_structure.sql"),
+                include_str!("../migrations/postgresql/0139_empty_landing_claims.sql"),
+                include_str!("../migrations/postgresql/0140_tool_decision_events.sql"),
+                include_str!("../migrations/postgresql/0141_local_landings.sql"),
+                include_str!("../migrations/postgresql/0142_task_traces.sql"),
+                include_str!("../migrations/postgresql/0143_open_questions.sql"),
+                include_str!("../migrations/postgresql/0144_owed_turns.sql"),
+                include_str!("../migrations/postgresql/0145_task_event_times.sql"),
+                include_str!("../migrations/postgresql/0146_triggers.sql"),
+                include_str!("../migrations/postgresql/0147_standing_objectives.sql"),
+                include_str!("../migrations/postgresql/0148_trace_search.sql"),
             ]
         };
         if version < SCHEMA_VERSION {
+            if version > 0 {
+                // Before the work, which can take minutes on a large database: `supertag up` keeps
+                // waiting for a Control Plane that said this, rather than stop it mid-migration.
+                // terminal-safe: a fixed sentence and two schema version numbers.
+                eprintln!("{MIGRATING} {version} to {SCHEMA_VERSION}.");
+            }
             for migration in &migrations[version as usize..] {
                 sqlx::raw_sql(migration).execute(&mut *transaction).await?;
             }
@@ -540,6 +605,7 @@ impl Store {
         Ok(Self {
             pool,
             execution_clock: None,
+            partition_grace_ms: 0,
             ephemeral_watch_since: Arc::default(),
             _process_lock: process_lock,
             audit_sink: None,
@@ -549,6 +615,33 @@ impl Store {
                 (!sqlite).then_some(listen).flatten(),
             ))),
             time_zone: crate::schedules::default_zone(),
+            trace_store: supertag_protocol::v2::TraceStore {
+                backend: supertag_protocol::v2::TraceBackend::Database.into(),
+                volume_id: String::new(),
+                search_index: true,
+            },
+        })
+    }
+
+    /// What this Control Plane is, for `GetServerInfo`.
+    pub async fn server_info(&self) -> Result<supertag_protocol::v2::ServerInfo> {
+        let version: i64 = sqlx::query_scalar("SELECT version FROM supertag_v2_schema")
+            .fetch_one(&self.pool)
+            .await?;
+        let database = {
+            let connection = self.pool.acquire().await?;
+            if connection.backend_name().eq_ignore_ascii_case("sqlite") {
+                "sqlite"
+            } else {
+                "postgresql"
+            }
+        };
+        Ok(supertag_protocol::v2::ServerInfo {
+            release: supertag_protocol::negotiation::build_version().into(),
+            protocol: supertag_protocol::negotiation::PROTOCOL.to_string(),
+            schema_version: u32::try_from(version).unwrap_or(0),
+            database: database.into(),
+            capabilities: CAPABILITIES.iter().map(|name| (*name).into()).collect(),
         })
     }
 
@@ -639,6 +732,8 @@ impl Store {
             memory: None,
             start_rate: None,
             volume: None,
+            sponsor: None,
+            home_team: None,
         })
         .await
     }
@@ -670,6 +765,8 @@ impl Store {
             memory,
             start_rate,
             volume,
+            sponsor,
+            home_team,
         } = input;
         let tag_id = tag_id.as_str();
         let instructions = instructions.as_str();
@@ -732,17 +829,10 @@ impl Store {
                 .bind(tag_id)
                 .fetch_optional(&mut **transaction)
                 .await?;
-        // A Tag that names no harness and has never run may choose its first one, as a User's
-        // personal Tag does once its owner picks a harness. After that it keeps its harness.
-        let unchosen = prior_harness == Some(HarnessKind::Unspecified as i64)
-            && sqlx::query_scalar::<_, String>(
-                "SELECT task_id FROM supertag_v2_tasks WHERE tag_id=$1 LIMIT 1",
-            )
-            .bind(tag_id)
-            .fetch_optional(&mut **transaction)
-            .await?
-            .is_none();
-        if let Some(reason) = prior_harness.filter(|_| !unchosen).and_then(|prior| {
+        // A Tag that names no harness may choose its first one, as a User's personal Tag does
+        // once its owner picks a harness, even after it has run: a checkpoint from another
+        // harness is skipped for the Session recap. After that it keeps its harness.
+        if let Some(reason) = prior_harness.and_then(|prior| {
             supertag_protocol::harness_change_refusal(
                 tag_id,
                 HarnessKind::try_from(prior as i32).unwrap_or_default(),
@@ -785,7 +875,9 @@ impl Store {
         let memory = crate::memories::enabled_in(transaction, tag_id, memory).await?;
         let start_rate = crate::start_rates::requested_in(transaction, tag_id, start_rate).await?;
         let volume = crate::artifact_volumes::tag_volume_in(transaction, tag_id, volume).await?;
-        let row = sqlx::query("INSERT INTO supertag_v2_tags (tag_id, instructions, allowed_actions, revision, workspace_id, workspace_base_commit, harness_kind, approval_rules, execution, name, workspace_mounts, workspace_mcp_servers, workspace_base_ref, lead, max_work_sessions, memory, start_rate_starts, start_rate_per_ms, volume, work_session_harness) VALUES ($1,$2,$3,1,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) ON CONFLICT(tag_id) DO UPDATE SET instructions = excluded.instructions, allowed_actions = excluded.allowed_actions, revision = supertag_v2_tags.revision + 1, workspace_id = excluded.workspace_id, workspace_base_commit = excluded.workspace_base_commit, harness_kind = excluded.harness_kind, approval_rules = excluded.approval_rules, execution = excluded.execution, name = excluded.name, workspace_mounts=excluded.workspace_mounts, workspace_mcp_servers=excluded.workspace_mcp_servers, workspace_base_ref=excluded.workspace_base_ref, lead=excluded.lead, max_work_sessions=excluded.max_work_sessions, memory=excluded.memory, start_rate_starts=excluded.start_rate_starts, start_rate_per_ms=excluded.start_rate_per_ms, volume=excluded.volume, work_session_harness=excluded.work_session_harness RETURNING revision, memory_reviewed_at_ms, owner_user")
+        let former_sponsor = crate::tags::effective_sponsor_in(transaction, tag_id).await?;
+        let sponsor = crate::tags::sponsor_in(transaction, tag_id, sponsor).await?;
+        let row = sqlx::query("INSERT INTO supertag_v2_tags (tag_id, instructions, allowed_actions, revision, workspace_id, workspace_base_commit, harness_kind, approval_rules, execution, name, workspace_mounts, workspace_mcp_servers, workspace_base_ref, lead, max_work_sessions, memory, start_rate_starts, start_rate_per_ms, volume, work_session_harness, sponsor_user) VALUES ($1,$2,$3,1,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) ON CONFLICT(tag_id) DO UPDATE SET instructions = excluded.instructions, allowed_actions = excluded.allowed_actions, revision = supertag_v2_tags.revision + 1, workspace_id = excluded.workspace_id, workspace_base_commit = excluded.workspace_base_commit, harness_kind = excluded.harness_kind, approval_rules = excluded.approval_rules, execution = excluded.execution, name = excluded.name, workspace_mounts=excluded.workspace_mounts, workspace_mcp_servers=excluded.workspace_mcp_servers, workspace_base_ref=excluded.workspace_base_ref, lead=excluded.lead, max_work_sessions=excluded.max_work_sessions, memory=excluded.memory, start_rate_starts=excluded.start_rate_starts, start_rate_per_ms=excluded.start_rate_per_ms, volume=excluded.volume, work_session_harness=excluded.work_session_harness, sponsor_user=excluded.sponsor_user RETURNING revision, memory_reviewed_at_ms, owner_user")
             .bind(tag_id).bind(instructions).bind(actions)
             .bind(workspace.as_ref().map(|spec| &spec.workspace_id))
             .bind(workspace.as_ref().map(|spec| &spec.base_commit))
@@ -803,9 +895,17 @@ impl Store {
             .bind(start_rate.as_ref().map(|rate| rate.per_ms as i64))
             .bind(volume.as_deref())
             .bind(&work_session_harness)
+            .bind(sponsor.as_deref())
             .fetch_one(&mut **transaction).await?;
         let revision: i64 = row.try_get("revision")?;
         crate::policy::check_tag_execution_in(transaction, tag_id).await?;
+        if let Some(home_team) = home_team {
+            crate::teams::name_home_in(transaction, tag_id, &home_team).await?;
+        }
+        // The questions the Tag still waits on follow it to its new Sponsor.
+        if crate::tags::effective_sponsor_in(transaction, tag_id).await? != former_sponsor {
+            crate::tags::follow_sponsors_in(transaction, Some(tag_id)).await?;
+        }
         Ok(Tag {
             tag_id: tag_id.into(),
             instructions: instructions.into(),
@@ -834,6 +934,10 @@ impl Store {
             volume: volume.unwrap_or_default(),
             owner: row
                 .try_get::<Option<String>, _>("owner_user")?
+                .unwrap_or_default(),
+            sponsor: sponsor.unwrap_or_default(),
+            home_team: crate::tags::home_team_in(transaction, tag_id)
+                .await?
                 .unwrap_or_default(),
         })
     }
@@ -973,29 +1077,81 @@ impl Store {
         .bind(i64::from(limit) + 1)
         .fetch_all(&self.pool)
         .await?;
+        let mut tasks = rows
+            .iter()
+            .take(limit as usize)
+            .map(|row| {
+                let mut task = task_row(row)?;
+                task.finished_at_ms = row.try_get("completed_at_ms")?;
+                Ok(task)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        crate::task_times::fill(&self.pool, &mut tasks).await?;
+        // A Task may hold nearly a whole message, so a page stops before the response would
+        // outgrow one; the next page starts after its last Task.
         let mut response = ListTasksResponse::default();
-        for row in rows.iter().take(limit as usize) {
-            response.tasks.push(task_row(row)?);
+        let mut bytes = 0;
+        let more = rows.len() > limit as usize;
+        let count = tasks.len();
+        for task in tasks {
+            let entry = 1 + prost::length_delimiter_len(task.encoded_len()) + task.encoded_len();
+            if !response.tasks.is_empty() && bytes + entry > PAGE_BYTES {
+                break;
+            }
+            bytes += entry;
+            response.tasks.push(task);
         }
-        if rows.len() > limit as usize {
-            let last: i64 = rows[limit as usize - 1].try_get("accepted_order")?;
-            response.next_cursor = last.to_string();
+        if more || response.tasks.len() < count {
+            let last = &rows[response.tasks.len() - 1];
+            response.next_cursor = last.try_get::<i64, _>("accepted_order")?.to_string();
         }
         Ok(response)
     }
 
     pub async fn get_task(&self, task_id: &str) -> Result<Task> {
-        name("Task ID", task_id)?;
-        let row = sqlx::query("SELECT * FROM supertag_v2_tasks WHERE task_id = $1")
-            .bind(task_id)
-            .fetch_optional(&self.pool)
-            .await?
-            .ok_or_else(|| StoreError::NotFound("Task was not found".into()))?;
-        let mut task = task_row(&row)?;
-        task.workspace_mount_writes =
-            crate::workspace_mounts::writes_for(&self.pool, task_id).await?;
-        task.network_logs = crate::network_logs::logs_for(&self.pool, task_id).await?;
+        Ok(self.get_task_row(task_id).await?.0)
+    }
+
+    /// The Task as `GetTask` returns it to `principal`: with when it and each of its Attempts
+    /// ran, what each Attempt reported it cost, and its execution report.
+    pub async fn read_task(&self, principal: &str, task_id: &str) -> Result<Task> {
+        // The access check runs beside the reads; nothing read is returned unless it passes.
+        let ((), (mut task, row), attempts) = tokio::try_join!(
+            self.ensure_task_access(principal, task_id),
+            self.get_task_row(task_id),
+            crate::task_times::attempts_for(&self.pool, task_id),
+        )?;
+        task.finished_at_ms = row.try_get("completed_at_ms")?;
+        crate::task_times::set_attempts(&mut task, attempts);
+        task.execution_report = Some(
+            self.task_row_execution_report(&row, &task, principal)
+                .await?,
+        );
         Ok(task)
+    }
+
+    /// The Task with its mount writes, network logs and traces, and its row. The reads are
+    /// independent and run together: against a distant database each costs a round trip, and
+    /// in sequence they made `GetTask` take seconds.
+    async fn get_task_row(&self, task_id: &str) -> Result<(Task, AnyRow)> {
+        name("Task ID", task_id)?;
+        let (row, workspace_mount_writes, network_logs, traces) = tokio::try_join!(
+            async {
+                sqlx::query("SELECT * FROM supertag_v2_tasks WHERE task_id = $1")
+                    .bind(task_id)
+                    .fetch_optional(&self.pool)
+                    .await?
+                    .ok_or_else(|| StoreError::NotFound("Task was not found".into()))
+            },
+            crate::workspace_mounts::writes_for(&self.pool, task_id),
+            crate::network_logs::logs_for(&self.pool, task_id),
+            crate::traces::for_task(&self.pool, task_id),
+        )?;
+        let mut task = task_row(&row)?;
+        task.workspace_mount_writes = workspace_mount_writes;
+        task.network_logs = network_logs;
+        task.traces = traces;
+        Ok((task, row))
     }
 
     pub async fn cancel_task(&self, task_id: &str) -> Result<Task> {
@@ -1016,6 +1172,11 @@ impl Store {
                 .execute(&mut *transaction)
                 .await?;
         }
+        // Cancelling a Task a halt stopped keeps it cancelled after its Attempt stops.
+        sqlx::query("UPDATE supertag_v2_tasks SET halt_requeue = 0 WHERE task_id = $1")
+            .bind(task_id)
+            .execute(&mut *transaction)
+            .await?;
         let task = task_in(&mut transaction, task_id).await?;
         let now = self.execution_now_ms();
         crate::work_sessions::reports::settle_in(&mut transaction, &task, now).await?;
@@ -1277,13 +1438,15 @@ impl Store {
                                 "Attempt differs from its execution selection receipt",
                             ));
                         }
+                        let mut joined =
+                            crate::inputs::joined_in(&mut transaction, &task.task_id, &attempt_id)
+                                .await?;
+                        joined.extend(
+                            crate::work_sessions::reports::carried_in(&mut transaction, &task)
+                                .await?,
+                        );
                         Some(Assignment {
-                            joined: crate::inputs::joined_in(
-                                &mut transaction,
-                                &task.task_id,
-                                &attempt_id,
-                            )
-                            .await?,
+                            joined,
                             native_memory: crate::native_memory::grant_in(&mut transaction, &task)
                                 .await?,
                             volume: crate::artifact_volumes::assigned_in(
@@ -1292,6 +1455,7 @@ impl Store {
                             )
                             .await?,
                             redelivery: authority::redelivery_in(&mut transaction, &id).await?,
+                            trace_store: Some(self.trace_store.clone()),
                             task: Some(task),
                             attempt_id,
                             lease_token: prior.try_get("lease_token")?,
@@ -1320,8 +1484,8 @@ impl Store {
             contracts,
         };
         *claimed_scope = Some(scope.clone());
-        let waiting = self.live.claims.waiting(&host.principal);
-        let sandboxed = self.live.claims.sandboxed();
+        let (waiting, sandboxed) =
+            crate::claims::waiting_in(&mut transaction, &host.principal).await?;
         let Some((id, attempt_execution)) =
             authority::claim_candidate(&mut transaction, now, &scope, (&waiting, &sandboxed))
                 .await?
@@ -1344,11 +1508,13 @@ impl Store {
         crate::workspace_landings::with_author_in(&mut transaction, &mut task).await?;
         // The claimed Task binds the input it was admitted for.
         crate::session_inputs::bind_own_in(&mut transaction, &id, now).await?;
-        let joined =
+        let mut joined =
             crate::inputs::join_at_claim_in(&mut transaction, &task, &attempt, now).await?;
         // Posts held for this person's thread arrive before the Tag answers them.
         crate::attention::claimed_in(&mut transaction, &task, now).await?;
         crate::reply_progress::claimed_in(&mut transaction, &task, !joined.is_empty()).await?;
+        // A report or landing notice whose turn failed arrives with this one.
+        joined.extend(crate::work_sessions::reports::carried_in(&mut transaction, &task).await?);
         sqlx::query("INSERT INTO supertag_v2_claims (principal, operation_id, task_id, attempt_id, lease_token, workspace_scope, harness_kind, context_scope, execution_profile, attempt_execution, gateway_workspace_scope, claimed_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
             .bind(&host.principal).bind(operation_id).bind(&id).bind(&attempt).bind(&lease).bind(workspace_scope).bind(harness as i64).bind(context_scope).bind(profile_bytes).bind(attempt_execution).bind(gateway_workspace_scope).bind(now).execute(&mut *transaction).await?;
         let native_memory = crate::native_memory::grant_in(&mut transaction, &task).await?;
@@ -1360,6 +1526,7 @@ impl Store {
             native_memory,
             volume,
             redelivery,
+            trace_store: Some(self.trace_store.clone()),
             task: Some(task),
             attempt_id: attempt,
             lease_token: lease,
@@ -1392,7 +1559,7 @@ impl Store {
         let _wake = self.hint_after_commit();
         let (mut transaction, _) = self.write().await?;
         let now = self.execution_now_ms();
-        crate::objectives::objective_sweep_in(&mut transaction, now).await?;
+        crate::objectives::task_objective_sweep_in(&mut transaction, &input.task_id, now).await?;
         let row = owned(
             &mut transaction,
             host,
@@ -1425,6 +1592,9 @@ impl Store {
                 now,
             )
             .await?
+                || crate::teams::halted_team_in(&mut transaction, &task_row(&row)?.tag_id)
+                    .await?
+                    .is_some()
             {
                 // This reservation never authorized native execution. Retire it
                 // immediately so a paused Objective cannot occupy its host until
@@ -1435,13 +1605,13 @@ impl Store {
                     .execute(&mut *transaction).await?;
                 transaction.commit().await?;
                 return Err(StoreError::FailedPrecondition(
-                    "Objective does not allow this Task to start".into(),
+                    "its Objective or Team does not allow this Task to start".into(),
                 ));
             }
             let deadline = crate::objectives::objective_lease_deadline_in(
                 &mut transaction,
                 &task_row(&row)?,
-                authority::lease_deadline(now),
+                self.running_lease_deadline(now),
             )
             .await?;
             sqlx::query("UPDATE supertag_v2_tasks SET state = $1, cleanup_pending = 1, cleanup_observed = 0, lease_expires_at_ms = $2 WHERE task_id = $3")
@@ -1598,13 +1768,16 @@ impl Store {
             .checked_add(sequence)
             .ok_or_else(|| invalid("event sequence is too large"))?;
         let prior = sqlx::query(
-            "SELECT text, kind FROM supertag_v2_task_events WHERE task_id = $1 AND sequence = $2",
+            "SELECT text, kind, recorded_at_ms FROM supertag_v2_task_events WHERE task_id = $1 AND sequence = $2",
         )
         .bind(&attempt.task_id)
         .bind(sequence)
         .fetch_optional(&mut *transaction)
         .await?;
+        let now = self.execution_now_ms();
+        let mut recorded_at_ms = Some(now);
         if let Some(prior) = prior {
+            recorded_at_ms = prior.try_get("recorded_at_ms")?;
             if prior.try_get::<String, _>("text")? != input.text
                 || prior.try_get::<i64, _>("kind")? != kind as i64
             {
@@ -1612,6 +1785,14 @@ impl Store {
                     "event sequence was used with different content".into(),
                 ));
             }
+        } else if kind == supertag_protocol::v2::TaskEventKind::Progress
+            && sequence < row.try_get::<i64, _>("next_sequence")?
+            && matches!(
+                TaskState::try_from(row.try_get::<i64, _>("state")? as i32),
+                Ok(TaskState::Succeeded | TaskState::Failed | TaskState::Cancelled)
+            )
+        {
+            // A retried progress update that sweep_task_progress removed after the Task ended.
         } else {
             if row.try_get::<i64, _>("state")? != TaskState::Running as i64 {
                 return Err(StoreError::FailedPrecondition("Task is not running".into()));
@@ -1627,12 +1808,13 @@ impl Store {
                 ));
             }
             sqlx::query(
-                "INSERT INTO supertag_v2_task_events (task_id, sequence, text, kind) VALUES ($1,$2,$3,$4)",
+                "INSERT INTO supertag_v2_task_events (task_id, sequence, text, kind, recorded_at_ms) VALUES ($1,$2,$3,$4,$5)",
             )
             .bind(&attempt.task_id)
             .bind(sequence)
             .bind(&input.text)
             .bind(kind as i64)
+            .bind(now)
             .execute(&mut *transaction)
             .await?;
             sqlx::query(
@@ -1667,6 +1849,7 @@ impl Store {
             sequence: input.sequence,
             text: input.text.clone(),
             kind: kind as i32,
+            recorded_at_ms,
         })
     }
 
@@ -1713,7 +1896,8 @@ impl Store {
         .await?;
         let mut state = task_row(&row)?.state();
         if state == TaskState::Running {
-            crate::objectives::objective_sweep_in(&mut transaction, now).await?;
+            crate::objectives::task_objective_sweep_in(&mut transaction, &input.task_id, now)
+                .await?;
             state = task_in(&mut transaction, &input.task_id).await?.state();
         }
         if state == TaskState::Running && !lease_is_live(&row, now)? {
@@ -1732,6 +1916,8 @@ impl Store {
                 .bind(&input.task_id)
                 .execute(&mut *transaction)
                 .await?;
+            // A Task its Team's halt cancelled runs again after the Team resumes.
+            crate::teams::requeue_halted_in(&mut transaction, now).await?;
         } else if state == TaskState::Uncertain {
             // The host can confirm cleanup after its execution authority expired.
             // The recovery decision remains with the operator.
@@ -1811,6 +1997,9 @@ impl Store {
             )
             .await?;
         }
+        if state == TaskState::Running && task.state() == TaskState::Failed {
+            crate::objectives::objective_failed_in(&mut transaction, &task, now).await?;
+        }
         if task.state == TaskState::Succeeded as i32 {
             enqueue_reply(&mut transaction, &task, order).await?;
             crate::workspace_landings::finish_in(&mut transaction, &task).await?;
@@ -1823,7 +2012,7 @@ impl Store {
         ) {
             crate::mailbox::task_ended_in(&mut transaction, &task.task_id, now).await?;
         }
-        crate::objectives::objective_sweep_in(&mut transaction, now).await?;
+        crate::objectives::task_objective_sweep_in(&mut transaction, &task.task_id, now).await?;
         if state == TaskState::Running {
             supertag_protocol::crash_point("control-plane.finish", "before-commit");
         }
@@ -1961,6 +2150,26 @@ impl Store {
         self.read_events(task_id, after_sequence, limit).await
     }
 
+    /// Keeps only the latest progress update of each ended Task; its other events stay.
+    pub async fn sweep_task_progress(&self) -> Result<u64> {
+        let (mut tx, _) = self.write().await?;
+        let removed = sqlx::query(
+            "DELETE FROM supertag_v2_task_events WHERE kind=$1
+             AND task_id IN (SELECT task_id FROM supertag_v2_tasks WHERE state IN ($2,$3,$4))
+             AND sequence < (SELECT MAX(l.sequence) FROM supertag_v2_task_events l
+                 WHERE l.task_id=supertag_v2_task_events.task_id AND l.kind=$1)",
+        )
+        .bind(supertag_protocol::v2::TaskEventKind::Progress as i64)
+        .bind(TaskState::Succeeded as i64)
+        .bind(TaskState::Failed as i64)
+        .bind(TaskState::Cancelled as i64)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        Ok(removed)
+    }
+
     async fn read_events(
         &self,
         task_id: &str,
@@ -1970,12 +2179,13 @@ impl Store {
         let after =
             i64::try_from(after_sequence).map_err(|_| invalid("event cursor is too large"))?;
         let limit = if limit == 0 { 32 } else { limit.min(32) } as i64;
-        sqlx::query("SELECT sequence, text, kind FROM supertag_v2_task_events WHERE task_id = $1 AND sequence > $2 ORDER BY sequence LIMIT $3")
+        sqlx::query("SELECT sequence, text, kind, recorded_at_ms FROM supertag_v2_task_events WHERE task_id = $1 AND sequence > $2 ORDER BY sequence LIMIT $3")
             .bind(task_id).bind(after).bind(limit).fetch_all(&self.pool).await?.into_iter()
             .map(|row| Ok(TaskEvent {
                 sequence: row.try_get::<i64, _>("sequence")? as u64,
                 text: row.try_get("text")?,
                 kind: row.try_get::<i64, _>("kind")? as i32,
+                recorded_at_ms: row.try_get("recorded_at_ms")?,
             }))
             .collect()
     }
@@ -2158,9 +2368,15 @@ async fn insert_task_options(
     if let Some(previous) = sqlx::query("SELECT workspace_id,workspace_base_commit,workspace_base_ref,workspace_remote,workspace_merge_commit,workspace_mounts,workspace_mcp_servers,harness_kind,policy_snapshot FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2 ORDER BY accepted_order LIMIT 1")
         .bind(tag_id).bind(session_id).fetch_optional(&mut **transaction).await? {
         // A Session keeps one harness. A Tag keeps its harness, so only a Role naming the
-        // harness of a Tag that names none can change it.
-        let prior_harness = HarnessKind::try_from(previous.try_get::<i64, _>("harness_kind")? as i32)
-            .unwrap_or_default();
+        // harness of a Tag that names none can change it. A Session begun without a harness
+        // keeps the first one its Tag names later.
+        let mut prior_harness = previous.try_get::<i64, _>("harness_kind")?;
+        if prior_harness == HarnessKind::Unspecified as i64 {
+            prior_harness = sqlx::query_scalar("SELECT harness_kind FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2 AND harness_kind<>0 ORDER BY accepted_order LIMIT 1")
+                .bind(tag_id).bind(session_id).fetch_optional(&mut **transaction).await?
+                .unwrap_or(accepted.policy.harness_kind as i64);
+        }
+        let prior_harness = HarnessKind::try_from(prior_harness as i32).unwrap_or_default();
         if prior_harness as i32 != accepted.policy.harness_kind {
             return Err(StoreError::FailedPrecondition(format!(
                 "this Session runs on {}, and a Session keeps its harness; restore the Tag's Role or start another Session",
@@ -2732,6 +2948,7 @@ pub(crate) fn task_row(row: &AnyRow) -> Result<Task> {
         output_policy: output_policy_from_row(row)?,
         input_artifacts: crate::task_artifact_inputs::from_row(row)?,
         waiting_for_holder: row.try_get("waiting_holder")?,
+        revoked_actions: vec![],
         applied_execution_limits: row
             .try_get::<Option<Vec<u8>>, _>("applied_execution_limits")?
             .as_deref()
@@ -2741,6 +2958,13 @@ pub(crate) fn task_row(row: &AnyRow) -> Result<Task> {
         execution_report: None,
         quiet: row.try_get::<i64, _>("quiet")? != 0,
         network_logs: vec![],
+        traces: vec![],
+        accepted_at_ms: row.try_get("accepted_at_ms")?,
+        // Reads that report when the Task ran add these (`task_times`).
+        claimed_at_ms: None,
+        started_at_ms: None,
+        finished_at_ms: None,
+        attempts: vec![],
     })
 }
 

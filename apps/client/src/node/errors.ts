@@ -12,31 +12,17 @@ export const CONNECTION_CHANGED = "The connection changed. Refresh this view.";
 export const UNREACHABLE =
   "Could not connect to the Gateway. Check its address and TLS certificate.";
 export const INCOMPATIBLE =
-  "This Gateway runs an incompatible SuperTag release. Use the same release for the Gateway and this app.";
+  "This Gateway speaks an incompatible SuperTag protocol version. Upgrade the older of the Gateway and this app.";
+
+/** The address is a Control Plane's: the deployment's Gateway is usually at `gatewayUrl`. */
+export function controlPlaneAddress(gatewayUrl: string): string {
+  return `This is the SuperTag Control Plane's address, not a Gateway's. Connect to the deployment's Gateway, typically the same address plus /gateway: ${gatewayUrl}`;
+}
 export const INVALID_TOKEN = "Enter a valid operator token or Auth Key.";
 
-/** How many causes `codeOf` follows looking for a reset connection. */
-const MAX_CAUSES = 8;
-
-/** Whether the Node.js error code `ECONNRESET` is somewhere in the error's causes. */
-function connectionReset(error: unknown): boolean {
-  let cause = error;
-  for (let depth = 0; depth < MAX_CAUSES && cause instanceof Error; depth++) {
-    if ((cause as NodeJS.ErrnoException).code === "ECONNRESET") return true;
-    cause = cause.cause;
-  }
-  return false;
-}
-
-/**
- * A failed call's gRPC code. A connection the Gateway reset counts as Unavailable, as a refused
- * one does: connect-node reports a reset socket as Aborted (on Node.js and Bun alike), but
- * nothing was cancelled, and a later attempt may reach the Gateway.
- */
+/** A failed call's gRPC code. A connection the Gateway reset or refused is Unavailable. */
 export function codeOf(error: unknown): Code {
-  const status = ConnectError.from(error);
-  if (status.code === Code.Aborted && connectionReset(status.cause)) return Code.Unavailable;
-  return status.code;
+  return ConnectError.from(error).code;
 }
 
 /** A failed call's status: its gRPC code, as `codeOf` gives it, and the server's own message. */

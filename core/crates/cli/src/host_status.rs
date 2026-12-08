@@ -14,6 +14,33 @@ pub enum HostCommand {
     Drain { host_id: String },
     /// Assign new Tasks to the Worker Host again.
     Resume { host_id: String },
+    /// Bind an enrolled Worker Host to more Tags without enrolling it again. A personal Tag runs
+    /// only on hosts bound to it, even a host for every Tag.
+    #[command(group(clap::ArgGroup::new("binding").required(true).multiple(true).args(["tags", "work_sessions_of"])))]
+    Bind {
+        host_id: String,
+        /// A Tag the host runs. Repeat for more Tags.
+        #[arg(long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
+        /// A Tag whose Work Sessions the host runs, and nothing else of that Tag: not its
+        /// conversations, inbox, or Objectives. Repeat for more Tags.
+        #[arg(long, value_name = "TAG")]
+        work_sessions_of: Vec<String>,
+        /// Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key.
+        #[arg(long)]
+        operation_id: Option<String>,
+    },
+    /// Remove Tags from a Worker Host's bindings. It claims no new Task of them; Task Attempts
+    /// it already holds run to the end.
+    Unbind {
+        host_id: String,
+        /// A Tag to unbind. Repeat for more Tags.
+        #[arg(long = "tag", value_name = "TAG", required = true)]
+        tags: Vec<String>,
+        /// Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key.
+        #[arg(long)]
+        operation_id: Option<String>,
+    },
     /// Enroll this installation with a host Auth Key. Its own --control-plane and
     /// --state-directory name the Control Plane to enroll with and the new Worker Host's state.
     Enroll {
@@ -74,6 +101,50 @@ pub async fn run(connection: Connection, command: HostCommand) -> Result<()> {
     let output = match command {
         HostCommand::Drain { host_id } => set_draining(connection, host_id, true).await?,
         HostCommand::Resume { host_id } => set_draining(connection, host_id, false).await?,
+        HostCommand::Bind {
+            host_id,
+            tags,
+            work_sessions_of,
+            operation_id,
+        } => {
+            let (channel, token) = connect_operator(connection).await?;
+            status_json(
+                client(channel)
+                    .bind_host_tags(request(
+                        BindHostTagsRequest {
+                            operation_id: operation_id
+                                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                            host_id,
+                            tag_ids: tags,
+                            work_session_tag_ids: work_sessions_of,
+                        },
+                        &token,
+                    )?)
+                    .await?
+                    .into_inner(),
+            )
+        }
+        HostCommand::Unbind {
+            host_id,
+            tags,
+            operation_id,
+        } => {
+            let (channel, token) = connect_operator(connection).await?;
+            status_json(
+                client(channel)
+                    .unbind_host_tags(request(
+                        UnbindHostTagsRequest {
+                            operation_id: operation_id
+                                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                            host_id,
+                            tag_ids: tags,
+                        },
+                        &token,
+                    )?)
+                    .await?
+                    .into_inner(),
+            )
+        }
         HostCommand::Enroll {
             control_plane,
             state_directory,
@@ -214,6 +285,9 @@ pub(crate) fn status_json(host: WorkerHostStatus) -> Value {
         "revoked_at_ms": host.revoked_at_ms,
         "labels": host.labels,
         "granted_labels": host.granted_labels,
+        "all_tags": host.all_tags,
+        "tag_ids": host.tag_ids,
+        "work_session_tag_ids": host.work_session_tag_ids,
         "ephemeral": host.ephemeral,
         "removed_at_ms": host.removed_at_ms,
         "credential_revision": host.credential_revision,

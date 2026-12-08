@@ -44,7 +44,7 @@ import { activity, networkLog, schedule } from "./details";
 import { endpoint, gatewayOrigin } from "./endpoint";
 import { checkBearer, rpcError } from "./errors";
 import { parseLocalGateway } from "./local";
-import { branchToFollow, optionsOf, putTagRequest } from "./new-tag";
+import { branchToFollow, optionsOf, putTagRequest, workspaceRequest } from "./new-tag";
 import { Code, ConnectError, createGatewayClient } from "./sdk";
 import { Session } from "./session";
 import { deviceName, GatewayState } from "./state";
@@ -59,16 +59,15 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-it("accepts only origin or tunnel URLs, and plaintext only on a loopback IP", () => {
+it("accepts only https:// URLs, and http:// only on a loopback IP", () => {
   for (const value of [
     "http://127.0.0.1:4545",
     "http://[::1]:4545/",
+    "http://[::1]:4545/supertag",
     "https://gateway.example.com",
     "https://127.0.0.1:4545",
-    "ws://127.0.0.1:4545",
-    "ws://[::1]:4545/supertag",
-    "wss://gateway.example.com",
-    "wss://gateway.example.com:8443/supertag",
+    "https://gateway.example.com/path",
+    "https://gateway.example.com:8443/supertag",
   ]) {
     expect(() => endpoint(value), value).not.toThrow();
   }
@@ -79,34 +78,35 @@ it("accepts only origin or tunnel URLs, and plaintext only on a loopback IP", ()
     "http://127.0.0.1:0",
     "file:///tmp/socket",
     "https://token@gateway.example.com",
-    "https://gateway.example.com/path",
     "https://gateway.example.com/?token=secret",
     "https://gateway.example.com/#secret",
     "http://127.0.0.1\\@example.com",
     "127.0.0.1:4545",
-    "ws://localhost:4545",
-    "ws://gateway.example.com",
-    "wss://token@gateway.example.com",
-    "wss://gateway.example.com/?token=secret",
-    "wss://gateway.example.com/#secret",
-    "wss://gateway.example.com:0",
+    "https://gateway.example.com/a/../b",
+    "https://gateway.example.com/%2E",
+    "https://gateway.example.com:0",
+    "ws://127.0.0.1:4545",
+    "wss://gateway.example.com",
   ]) {
     expect(() => endpoint(value), value).toThrow();
   }
   expect(() => endpoint("http://gateway.example.com")).toThrow(
-    "HTTP and WS require a loopback IP address. Use HTTPS or WSS for a remote Gateway.",
+    "HTTP requires a loopback IP address. Use HTTPS for a remote Gateway.",
   );
+  expect(() => endpoint("wss://gateway.example.com")).toThrow("The Gateway URL must use HTTPS.");
   for (const token of ["", "secret\nvalue", "secret value", "secret\tvalue", "x".repeat(8193)]) {
     expect(() => checkBearer(token)).toThrow("Enter a valid operator token or Auth Key.");
   }
   expect(checkBearer("operator-test-token")).toBe("operator-test-token");
 });
 
-it("saves a Gateway under its origin, keeping only a tunnel's path", () => {
+it("saves a Gateway as the CLI does: its origin and any path", () => {
   expect(gatewayOrigin("http://127.0.0.1:4545/")).toBe("http://127.0.0.1:4545");
   expect(gatewayOrigin(" https://gateway.example.com:443 ")).toBe("https://gateway.example.com");
-  expect(gatewayOrigin("ws://127.0.0.1:9/supertag")).toBe("ws://127.0.0.1:9/supertag");
-  expect(gatewayOrigin("wss://gateway.example.com/")).toBe("wss://gateway.example.com");
+  expect(gatewayOrigin("http://127.0.0.1:9/supertag")).toBe("http://127.0.0.1:9/supertag");
+  expect(gatewayOrigin("HTTPS://Gateway.Example.com/edge/")).toBe(
+    "https://gateway.example.com/edge/",
+  );
   expect(() => gatewayOrigin(`https://${"a".repeat(2050)}.example`)).toThrow(
     "Enter a Gateway URL of up to 2048 characters.",
   );
@@ -689,6 +689,7 @@ it("reads the local Gateway as __local-gateway reports it, never trusting other 
         set_up: false,
         machine_id: null,
         message: "SuperTag isn't set up on this machine yet.",
+        services: ["Gateway", 7],
       }),
     ),
   ).toEqual({
@@ -697,6 +698,7 @@ it("reads the local Gateway as __local-gateway reports it, never trusting other 
     setUp: false,
     machineId: null,
     message: "SuperTag isn't set up on this machine yet.",
+    services: ["Gateway"],
   });
   expect(() =>
     parseLocalGateway(
@@ -709,4 +711,35 @@ it("names this device as a client from its host name", () => {
   expect(deviceName("alice's MacBook Pro.local")).toBe("alice-s-MacBook-Pro.local");
   expect(deviceName("")).toBe("device");
   expect(deviceName("x".repeat(300))).toHaveLength(250);
+});
+
+it("attaches and detaches a Tag's Workspace, keeping its other fields and revision", () => {
+  const lead = create(TagSchema, {
+    tagId: "lead",
+    lead: true,
+    revision: 4n,
+    instructions: "Run the team.",
+    allowedActions: ["files:read"],
+    maxWorkSessions: 3,
+    workspace: { workspaceId: "site", baseRef: "trunk" },
+  });
+  const helper = create(TagSchema, {
+    tagId: "helper",
+    revision: 2n,
+    instructions: "Help.",
+    workspace: { workspaceId: "docs", baseRef: "main" },
+  });
+  const attached = workspaceRequest(lead, [lead, helper], "docs");
+  expect(attached.workspace).toEqual({ workspaceId: "docs", baseRef: "main", baseCommit: "" });
+  expect(attached).toMatchObject({
+    tagId: "lead",
+    lead: true,
+    instructions: "Run the team.",
+    maxWorkSessions: 3,
+    expectedRevision: 4n,
+  });
+  expect(workspaceRequest(lead, [lead], "site").workspace).toBe(lead.workspace);
+  const detached = workspaceRequest(helper, [lead, helper], undefined);
+  expect(detached.workspace).toBeUndefined();
+  expect(detached.expectedRevision).toBe(2n);
 });

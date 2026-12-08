@@ -1,5 +1,6 @@
 import type { ClientHttp2Stream, ClientSessionOptions, Http2Session } from "node:http2";
-import { isIP, type Socket, connect as tcpConnect } from "node:net";
+import { isIP, connect as tcpConnect } from "node:net";
+import type { Duplex } from "node:stream";
 import * as tls from "node:tls";
 import { Code, ConnectError, createClient, type Interceptor } from "@connectrpc/connect";
 import { createGrpcTransport, Http2SessionManager } from "@connectrpc/connect-node";
@@ -8,11 +9,16 @@ import {
   ArtifactVolumes,
 } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/artifact_pb.js";
 import { Memories } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/memories_pb.js";
+import { Metrics } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/metrics_pb.js";
 import {
   ProtocolNegotiation,
+  ProtocolStatus,
   ServiceRole,
 } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/negotiation_pb.js";
-import { Enrollments } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/placement_pb.js";
+import {
+  Enrollments,
+  Users,
+} from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/placement_pb.js";
 import {
   PolicyCatalog,
   SurfacePolicyCatalog,
@@ -32,28 +38,31 @@ import {
   WorkSessions,
 } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/runtime_pb.js";
 import { Schedules } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/schedules_pb.js";
+import { Spend } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/spend_pb.js";
 import { WorkspaceLandings } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/workspace_landings_pb.js";
 import {
   WorkspaceCredentials,
   Workspaces,
 } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/workspaces_pb.js";
-import { TUNNEL_FAILURE, TunnelSocket, tunnelOrigin } from "./tunnel.js";
+import { abortable, PendingSocket, portOf, TUNNEL_FAILURE, upgrade } from "./tunnel.js";
 
 export { Code, ConnectError } from "@connectrpc/connect";
 export { PrincipalRole } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/runtime_pb.js";
 
 export interface GatewayClientOptions {
   /**
-   * An `https://` origin, a loopback `http://` origin, or a `wss://` or loopback `ws://` tunnel
-   * URL, which may have a path. A tunnel carries the same gRPC connection inside a WebSocket,
-   * with the Gateway's own TLS running end to end inside a `wss://` tunnel.
+   * An `https://` URL, or an `http://` URL on a loopback IP address, which may have a path. Each
+   * connection first asks the URL for a WebSocket tunnel, which carries the same gRPC connection
+   * through platforms that forward only HTTP/1.1, and dials native gRPC on the URL's origin when
+   * the URL does not answer with one.
    */
   readonly url: string;
   /** An operator token, Operator Token, enrolled credential, or Auth Key: ASCII, no spaces. */
   readonly token: string;
   /**
    * PEM certificate authority for a Gateway with a private TLS certificate. It replaces the
-   * trusted roots for the Gateway's own TLS; a `wss://` tunnel's outer TLS trusts it beside them.
+   * trusted roots for the Gateway's own TLS, and a platform's TLS in front of a tunnel trusts it
+   * beside them. With it, the client requires the Gateway's own TLS inside every tunnel.
    */
   readonly ca?: string | Buffer;
   /** PEM client identity for a Gateway that requires mutual TLS. */
@@ -61,22 +70,30 @@ export interface GatewayClientOptions {
   /** The release this client names while negotiating, up to 64 ASCII characters. */
   readonly buildVersion?: string;
   /**
-   * How long opening a connection may take: TCP, TLS and, for a tunnel, the WebSocket upgrade.
-   * Defaults to 5 seconds, or 30 for a tunnel, whose platform proxy may hold the upgrade while
-   * it starts a Gateway that scaled to zero.
+   * How long opening a connection may take: TCP, the WebSocket upgrade, and TLS. Defaults to 30
+   * seconds for an `https://` URL, whose platform proxy may hold the upgrade while it starts a
+   * Gateway that scaled to zero, and 5 for a loopback `http://` URL.
    */
   readonly connectTimeoutMs?: number;
 }
 
-/** Names, on every call, the protocol major this client negotiated with the Gateway. */
+/** Names, on every call, the legacy protocol major this client negotiated with the Gateway. */
 const PROTOCOL_HEADER = "x-supertag-protocol";
-/** The SuperTag protocol majors this client speaks. */
-const PROTOCOL_VERSIONS = [8];
-/** This client's minor of its newest major: the additions to the protocol since it began. */
-const PROTOCOL_MINOR = 1;
-const protocolVersions: readonly number[] = Object.freeze(PROTOCOL_VERSIONS);
+/**
+ * The SuperTag protocol version this client speaks, `MAJOR.MINOR.PATCH`. Before 1.0.0, 0.MINOR
+ * is the unit of compatibility; from 1.0.0, MAJOR is.
+ */
+const PROTOCOL = "0.1.2";
+/**
+ * The legacy major of this version's compatibility unit, which Gateways before protocol versions
+ * read. It changes only when the unit does.
+ */
+const LEGACY_PROTOCOL_MAJOR = 8;
+/** The legacy minor this client sends, frozen at the last legacy minor. */
+const LEGACY_PROTOCOL_MINOR = 8;
+const legacyProtocolVersions: readonly number[] = Object.freeze([LEGACY_PROTOCOL_MAJOR]);
 
-export { PROTOCOL_MINOR, protocolVersions as PROTOCOL_VERSIONS };
+export { LEGACY_PROTOCOL_MINOR, legacyProtocolVersions as LEGACY_PROTOCOL_VERSIONS, PROTOCOL };
 
 /** HTTP/2 keepalive, as the Rust transport's KEEPALIVE_INTERVAL and KEEPALIVE_TIMEOUT. */
 const KEEPALIVE_INTERVAL_MS = 10_000;
@@ -88,10 +105,10 @@ const MAX_OFFERED_VERSIONS = 32;
 interface Endpoint {
   /** The URL as given, without a trailing slash: it names the Gateway in errors. */
   readonly name: string;
+  /** The URL the WebSocket upgrade goes to. */
+  readonly url: URL;
   /** The native gRPC origin calls go to. */
   readonly origin: URL;
-  /** The tunnel URL, when connections go through a WebSocket. */
-  readonly tunnel: URL | undefined;
   readonly tls: boolean;
 }
 
@@ -101,11 +118,12 @@ function loopback(url: URL): boolean {
 }
 
 function gatewayEndpoint(value: string): Endpoint {
-  if (/[\s\\#?]/u.test(value)) throw new Error(invalidUrl);
-  const tunnel = /^wss?:\/\//u.test(value);
-  if (
-    tunnel ? !/^wss?:\/\/[^/@]+(?:\/.*)?$/u.test(value) : !/^https?:\/\/[^/@]+\/?$/u.test(value)
-  ) {
+  if (/[\s\\#?]/u.test(value) || !/^https?:\/\/[^/@]+(?:\/.*)?$/u.test(value)) {
+    throw new Error(invalidUrl);
+  }
+  // The URL parser would resolve dot segments, so the upgrade could go elsewhere than written.
+  const path = value.replace(/^https?:\/\/[^/]+/u, "");
+  if (path.split("/").some((part) => /^(?:\.|%2e){1,2}$/iu.test(part))) {
     throw new Error(invalidUrl);
   }
   let url: URL;
@@ -115,20 +133,20 @@ function gatewayEndpoint(value: string): Endpoint {
     throw new Error(invalidUrl);
   }
   if (url.hostname === "" || url.port === "0") throw new Error("Gateway URL must use a valid port");
-  const cleartext = url.protocol === "http:" || url.protocol === "ws:";
-  if (cleartext && !loopback(url)) {
+  const tls = url.protocol === "https:";
+  if (!tls && !loopback(url)) {
     throw new Error("Cleartext Gateway URL must use a loopback IP address");
   }
   return {
     name: value.replace(/\/+$/u, ""),
-    origin: tunnel ? new URL(tunnelOrigin(url)) : url,
-    tunnel: tunnel ? url : undefined,
-    tls: !cleartext,
+    url,
+    origin: new URL(`${url.protocol}//${url.host}`),
+    tls,
   };
 }
 
 const invalidUrl =
-  "Gateway URL must be an HTTP or HTTPS origin, or a WS or WSS tunnel URL, without credentials, query, or fragment";
+  "Gateway URL must be an HTTPS URL, or HTTP on a loopback IP address, without credentials, query, fragment, or dot segments";
 
 /**
  * The roots the OS trusts beside Node's bundled ones, read once per process: reading them can
@@ -147,11 +165,15 @@ function trustedRoots(): readonly string[] {
   return roots;
 }
 
-/** Opens each HTTP/2 connection within the connect timeout, natively or through a tunnel. */
+/**
+ * Opens each HTTP/2 connection within the connect timeout: through the tunnel the URL
+ * `upgradeUrl` names at that moment answers the upgrade with, or natively to its origin.
+ */
 function connector(
   endpoint: Endpoint,
   options: GatewayClientOptions,
   timeoutMs: number,
+  upgradeUrl: () => URL,
 ): NonNullable<ClientSessionOptions["createConnection"]> {
   const host = endpoint.origin.hostname.replace(/^\[|\]$/gu, "");
   const inner: tls.ConnectionOptions = {
@@ -164,29 +186,34 @@ function connector(
     minVersion: "TLSv1.2",
     rejectUnauthorized: true,
   };
-  return () => {
-    let socket: Socket | TunnelSocket;
-    let ready: string;
-    if (endpoint.tunnel !== undefined) {
-      const outer =
-        endpoint.tunnel.protocol === "wss:"
-          ? { ca: [...trustedRoots(), ...(options.ca === undefined ? [] : [options.ca])] }
-          : undefined;
-      const tunnel = new TunnelSocket(endpoint.tunnel, outer);
-      if (endpoint.tls) {
-        socket = tls.connect({ ...inner, socket: tunnel });
-        ready = "secureConnect";
-      } else {
-        socket = tunnel;
-        ready = "tunnel";
-      }
-    } else if (endpoint.tls) {
-      socket = tls.connect({ ...inner, port: Number(endpoint.origin.port || 443) });
-      ready = "secureConnect";
-    } else {
-      socket = tcpConnect({ host, port: Number(endpoint.origin.port || 80) });
-      ready = "connect";
+  const secure = async (socket: Duplex | undefined, signal: AbortSignal): Promise<Duplex> => {
+    const port = portOf(endpoint.origin);
+    const secured = abortable(
+      socket === undefined ? tls.connect({ ...inner, port }) : tls.connect({ ...inner, socket }),
+      signal,
+    );
+    await ready(secured, "secureConnect");
+    return secured;
+  };
+  const open = async (signal: AbortSignal): Promise<Duplex> => {
+    const tunnel = await upgrade({
+      url: upgradeUrl(),
+      ca: [...trustedRoots(), ...(options.ca === undefined ? [] : [options.ca])],
+      plain: options.ca === undefined,
+      signal,
+    });
+    if (tunnel !== undefined) {
+      abortable(tunnel.socket, signal);
+      return tunnel.subprotocol === "supertag.tls" ? secure(tunnel.socket, signal) : tunnel.socket;
     }
+    if (endpoint.tls) return secure(undefined, signal);
+    const socket = abortable(tcpConnect({ host, port: portOf(endpoint.origin) }), signal);
+    socket.setNoDelay(true);
+    await ready(socket, "connect");
+    return socket;
+  };
+  return () => {
+    const socket = new PendingSocket(open);
     const timer = setTimeout(() => {
       socket.destroy(
         Object.assign(new Error(`Could not connect to the Gateway within ${timeoutMs} ms`), {
@@ -195,10 +222,31 @@ function connector(
       );
     }, timeoutMs);
     timer.unref();
-    socket.once(ready, () => clearTimeout(timer));
+    socket.once("ready", () => clearTimeout(timer));
     socket.once("close", () => clearTimeout(timer));
     return socket;
   };
+}
+
+/** Waits for `event`, or fails with the socket's error; the socket is destroyed on failure. */
+function ready(socket: Duplex, event: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const fail = (error: Error) => {
+      socket.off(event, done);
+      socket.off("close", closed);
+      socket.destroy();
+      reject(error);
+    };
+    const closed = () => fail(new Error("the connection closed"));
+    const done = () => {
+      socket.off("error", fail);
+      socket.off("close", closed);
+      resolve();
+    };
+    socket.once(event, done);
+    socket.once("error", fail);
+    socket.once("close", closed);
+  });
 }
 
 /**
@@ -206,9 +254,9 @@ function connector(
  * created on an HTTP/2 stream that has already closed with ERR_STREAM_PREMATURE_CLOSE, even when
  * the stream ended cleanly, and connect-node creates its iterator only once a promise for the
  * response headers settles. Over a native socket Node runs microtasks between the HTTP/2 frames
- * of one read, so the iterator exists before the trailers close the stream. A tunnel's bytes reach
- * HTTP/2 from JavaScript instead (Node's JSStreamSocket), which handles every frame of a WebSocket
- * message before any microtask runs, so a small reply closes its stream first. The iterator made
+ * of one read, so the iterator exists before the trailers close the stream. This client's bytes
+ * reach HTTP/2 from JavaScript instead (Node's JSStreamSocket), which handles every frame of one
+ * chunk before any microtask runs, so a small reply closes its stream first. The iterator made
  * here holds at most the one message it has read until connect-node asks for it.
  */
 function readFromTheStart(stream: ClientHttp2Stream) {
@@ -247,7 +295,7 @@ class SessionManager extends Http2SessionManager {
   }
 }
 
-/** Whether `error` or any error it was caused by is a tunnel failure. */
+/** Whether `error` or any error it was caused by is a connection failure. */
 function tunnelFailure(error: unknown): boolean {
   for (let cause = error, depth = 0; cause instanceof Error && depth < 8; depth++) {
     if ((cause as { code?: unknown }).code === TUNNEL_FAILURE) return true;
@@ -256,7 +304,7 @@ function tunnelFailure(error: unknown): boolean {
   return false;
 }
 
-/** A call that failed because its tunnel failed is Unavailable, as over a broken connection. */
+/** A call that failed because its connection failed is Unavailable. */
 function unavailable(error: unknown): unknown {
   if (!tunnelFailure(error)) return error;
   const status = ConnectError.from(error);
@@ -290,32 +338,74 @@ function printable(build: string): string {
   return kept.length === 0 ? "unknown" : kept.join("");
 }
 
-/** "protocol 3", or "protocols 2, 3". A known `minor` belongs to the newest major: "protocol 8.1". */
-function spoken(versions: readonly number[], minor?: number): string {
-  const items = versions.map(String);
-  if (minor !== undefined && items.length > 0) items[items.length - 1] += `.${minor}`;
-  return items.length === 1 ? `protocol ${items[0]}` : `protocols ${items.join(", ")}`;
+/** A protocol version, `MAJOR.MINOR.PATCH` without leading zeros, as numbers. */
+function parseVersion(text: string): [number, number, number] | undefined {
+  if (!/^(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})$/u.test(text)) {
+    return undefined;
+  }
+  const [major, minor, patch] = text.split(".").map(Number) as [number, number, number];
+  return [major, minor, patch];
+}
+
+/** The unit of compatibility: 0.MINOR before 1.0.0, and MAJOR from then on. */
+function unitOf(version: readonly [number, number, number]): [number, number] {
+  return version[0] === 0 ? [0, version[1]] : [version[0], 0];
+}
+
+function compareVersions(a: readonly number[], b: readonly number[]): number {
+  for (let index = 0; index < Math.max(a.length, b.length); index++) {
+    const difference = (a[index] ?? 0) - (b[index] ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+}
+
+const ours = parseVersion(PROTOCOL) as [number, number, number];
+
+/**
+ * "protocol 0.1.0"; for a release before protocol versions "legacy protocol 8.1", or "legacy
+ * protocols 2, 3", where a known `minor` belongs to the newest legacy major.
+ */
+function spoken(peer: { protocol?: string; versions: readonly number[]; minor?: number }): string {
+  if (peer.protocol !== undefined) return `protocol ${peer.protocol}`;
+  const items = peer.versions.map(String);
+  if (peer.minor !== undefined && items.length > 0) items[items.length - 1] += `.${peer.minor}`;
+  return items.length === 1
+    ? `legacy protocol ${items[0]}`
+    : `legacy protocols ${items.join(", ")}`;
 }
 
 /** The release and versions in a negotiation refusal, if it names them. */
-function parseRefusal(message: string): { build: string; versions: number[] } | undefined {
-  const match = /\(SuperTag ([^)]*)\) speaks protocol versions \[([^\]]*)\]/u.exec(message);
+function parseRefusal(
+  message: string,
+): { build: string; versions: number[]; protocol?: string } | undefined {
+  const match =
+    /\(SuperTag ([^)]*)\) speaks protocol versions \[([^\]]*)\](?: \(protocol ([0-9.]+)\))?/u.exec(
+      message,
+    );
   if (!match) return undefined;
   const versions = (match[2] as string).split(",").map((item) => item.trim());
   if (versions.length === 0 || versions.length > MAX_OFFERED_VERSIONS) return undefined;
   if (!versions.every((item) => /^[0-9]{1,10}$/u.test(item))) return undefined;
-  return { build: printable(match[1] as string), versions: versions.map(Number) };
+  const protocol = match[3] !== undefined && parseVersion(match[3]) ? match[3] : undefined;
+  return {
+    build: printable(match[1] as string),
+    versions: versions.map(Number),
+    ...(protocol === undefined ? {} : { protocol }),
+  };
 }
 
 /**
- * The Gateway is a SuperTag release that speaks none of this client's protocol versions.
- * Retrying cannot help: one side must be upgraded. The message names both releases, where the
- * Gateway runs, and which side to upgrade.
+ * The Gateway is a SuperTag release that speaks no protocol version compatible with this
+ * client's. Retrying cannot help: one side must be upgraded. The message names both releases,
+ * where the Gateway runs, and which side to upgrade.
  */
 export class ProtocolMismatchError extends ConnectError {
-  /** The protocol versions this client speaks. */
-  readonly ourVersions: readonly number[];
-  /** The protocol versions the Gateway speaks, when it named them. */
+  /** The protocol version this client speaks, such as `0.1.0`. */
+  readonly ourProtocol: string;
+  /** The Gateway's protocol version, when it named one; a release before them names none. */
+  readonly peerProtocol: string | undefined;
+  /** The legacy protocol majors the Gateway speaks, when it named them. */
   readonly peerVersions: readonly number[] | undefined;
   /** The Gateway's release, when it named it. */
   readonly peerBuild: string | undefined;
@@ -329,10 +419,10 @@ export class ProtocolMismatchError extends ConnectError {
 
   constructor(
     endpoint: string,
-    peer: { build: string; versions: readonly number[] } | undefined,
+    peer: { build: string; versions: readonly number[]; protocol?: string } | undefined,
     refusal?: string,
   ) {
-    let message = `This client speaks SuperTag ${spoken(PROTOCOL_VERSIONS, PROTOCOL_MINOR)}, but the Gateway at ${endpoint} `;
+    let message = `This client speaks SuperTag protocol ${PROTOCOL}, but the Gateway at ${endpoint} `;
     if (peer === undefined) {
       const reason = (refusal ?? "")
         .replace(/\p{Cc}/gu, "")
@@ -340,20 +430,55 @@ export class ProtocolMismatchError extends ConnectError {
         .replace(/[. ]+$/u, "");
       message += `refused it: ${reason || "no reason given"}. Run the same SuperTag release on both.`;
     } else {
-      message += `runs SuperTag ${peer.build} (${spoken(peer.versions)}). `;
-      const peerMax = Math.max(...peer.versions);
-      const ourMax = Math.max(...PROTOCOL_VERSIONS);
-      if (peerMax < Math.min(...PROTOCOL_VERSIONS)) message += "Upgrade the Gateway.";
-      else if (ourMax < Math.min(...peer.versions)) message += "Upgrade this client.";
+      message += `runs SuperTag ${peer.build} (${spoken(peer)}). `;
+      const theirs = peer.protocol === undefined ? undefined : parseVersion(peer.protocol);
+      // By unit when the Gateway names a version, and otherwise by legacy major.
+      const order =
+        theirs === undefined
+          ? Math.max(...peer.versions) < LEGACY_PROTOCOL_MAJOR
+            ? -1
+            : Math.min(...peer.versions) > LEGACY_PROTOCOL_MAJOR
+              ? 1
+              : 0
+          : compareVersions(unitOf(theirs), unitOf(ours));
+      if (order < 0) message += "Upgrade the Gateway.";
+      else if (order > 0) message += "Upgrade this client.";
       else message += "Run the same SuperTag release on both.";
     }
     super(message, Code.FailedPrecondition);
     // The name stays "ConnectError": connect recognizes its errors by name, and would otherwise
     // wrap this one in a plain ConnectError on its way to the caller.
-    this.ourVersions = protocolVersions;
+    this.ourProtocol = PROTOCOL;
+    this.peerProtocol = peer?.protocol;
     this.peerVersions = peer === undefined ? undefined : Object.freeze([...peer.versions]);
     this.peerBuild = peer?.build;
     this.endpoint = endpoint;
+  }
+}
+
+/**
+ * The URL is a SuperTag Control Plane's address, not a Gateway's. Retrying cannot help: clients
+ * connect to the deployment's Gateway, typically the same URL plus `/gateway`.
+ */
+export class ReachedControlPlaneError extends ConnectError {
+  /** The URL this client was configured with. */
+  readonly endpoint: string;
+  /** Where the deployment's Gateway typically answers: the same URL plus `/gateway`. */
+  readonly gatewayUrl: string;
+
+  /** ConnectError's own check accepts any ConnectError; this one follows the prototype chain. */
+  static override [Symbol.hasInstance](value: unknown): boolean {
+    return Function.prototype[Symbol.hasInstance].call(ReachedControlPlaneError, value);
+  }
+
+  constructor(endpoint: string) {
+    const gatewayUrl = `${endpoint}/gateway`;
+    super(
+      `${endpoint} is the SuperTag Control Plane's address, but this client needs a Gateway. Clients connect to the deployment's Gateway, typically the same URL plus /gateway: ${gatewayUrl}`,
+      Code.FailedPrecondition,
+    );
+    this.endpoint = endpoint;
+    this.gatewayUrl = gatewayUrl;
   }
 }
 
@@ -399,24 +524,50 @@ function graphic(value: string, limit: number): boolean {
   return value.length > 0 && value.length <= limit && /^[\x21-\x7e]+$/u.test(value);
 }
 
+/** Up to 128 characters of a Gateway's text, without control characters; undefined when empty. */
+function policyText(value: string): string | undefined {
+  const text = [...value.replace(/\p{Cc}/gu, "")].slice(0, 128).join("").trim();
+  return text === "" ? undefined : text;
+}
+
 /** What the Gateway agreed to while negotiating. */
 export interface Negotiation {
-  /** The protocol major every call names. */
+  /**
+   * The protocol version both sides may use, such as `0.1.0`: the lower of this client's and
+   * the Gateway's. Undefined for a Gateway from a release before protocol versions.
+   */
+  readonly protocol: string | undefined;
+  /** The Gateway's own protocol version; undefined for a release before protocol versions. */
+  readonly gatewayProtocol: string | undefined;
+  /**
+   * What the Gateway says about this client's version. `deprecated` still works until
+   * `sunsetAtMs`; install `upgradeTo`. A Gateway before statuses says nothing, which reads as
+   * `current`. An unsupported version rejects negotiation instead.
+   */
+  readonly status: "current" | "deprecated";
+  /** When a deprecated version stops working, in milliseconds since the Unix epoch. */
+  readonly sunsetAtMs: number | undefined;
+  /** The lowest protocol version the Gateway accepts from clients, when it sets one. */
+  readonly minimumVersion: string | undefined;
+  /** The release the Gateway says to install, when it names one. */
+  readonly upgradeTo: string | undefined;
+  /** The legacy protocol major every call names. */
   readonly protocolVersion: number;
-  /** The minor both sides may use: the lower of this client's and the Gateway's. */
+  /** The legacy minor both sides may use: the lower of this client's and the Gateway's. */
   readonly protocolMinor: number;
-  /** The Gateway's own minor; 0 for a release before minors existed. */
+  /** The Gateway's own legacy minor; 0 for a release before minors existed. */
   readonly gatewayProtocolMinor: number;
   /** The Gateway's SuperTag release, such as `0.3.4`; `unknown` when it named none. */
   readonly gatewayBuild: string;
 }
 
 /**
- * A call needs a newer protocol minor than the Gateway and this client agreed. Retrying cannot
- * help: the message names both versions, both releases, and which side to upgrade.
+ * A call needs a newer legacy protocol minor than the Gateway and this client agreed, which
+ * only a Gateway from a release before protocol versions lacks. Retrying cannot help: the
+ * message names both versions, both releases, and which side to upgrade.
  */
 export class ProtocolMinorError extends ConnectError {
-  /** The minor the call needs. */
+  /** The legacy minor the call needs. */
   readonly required: number;
   /** What this client and the Gateway agreed. */
   readonly negotiation: Negotiation;
@@ -434,7 +585,7 @@ export class ProtocolMinorError extends ConnectError {
     what: string,
   ) {
     const major = negotiation.protocolVersion;
-    const oldClient = PROTOCOL_MINOR < required;
+    const oldClient = LEGACY_PROTOCOL_MINOR < required;
     const oldGateway = negotiation.gatewayProtocolMinor < required;
     const fix =
       oldClient && oldGateway
@@ -442,8 +593,15 @@ export class ProtocolMinorError extends ConnectError {
         : oldClient
           ? "Upgrade this client."
           : "Upgrade the Gateway.";
+    const gateway = spoken({
+      ...(negotiation.gatewayProtocol === undefined
+        ? {}
+        : { protocol: negotiation.gatewayProtocol }),
+      versions: [major],
+      minor: negotiation.gatewayProtocolMinor,
+    });
     super(
-      `This client (${release(buildVersion)}) speaks SuperTag protocol ${major}.${PROTOCOL_MINOR}, but the Gateway at ${endpoint} runs SuperTag ${negotiation.gatewayBuild} (protocol ${major}.${negotiation.gatewayProtocolMinor}), and ${what} needs protocol ${major}.${required}. ${fix}`,
+      `This client (${release(buildVersion)}) speaks SuperTag protocol ${PROTOCOL}, but the Gateway at ${endpoint} runs SuperTag ${negotiation.gatewayBuild} (${gateway}), and ${what} needs legacy protocol ${major}.${required}. ${fix}`,
       Code.FailedPrecondition,
     );
     this.required = required;
@@ -469,13 +627,18 @@ export function createGatewayClient(options: GatewayClientOptions) {
     throw new Error("Build version must be 1 to 64 ASCII characters without spaces");
   }
   if (!endpoint.tls && (options.ca !== undefined || options.identity !== undefined)) {
-    throw new Error("Gateway TLS options require HTTPS or WSS");
+    throw new Error("Gateway TLS options require an HTTPS URL");
   }
-  const connectTimeoutMs = options.connectTimeoutMs ?? (endpoint.tunnel ? 30_000 : 5_000);
+  const connectTimeoutMs = options.connectTimeoutMs ?? (endpoint.tls ? 30_000 : 5_000);
   if (!Number.isInteger(connectTimeoutMs) || connectTimeoutMs <= 0) {
     throw new Error("Connect timeout must be a positive whole number of milliseconds");
   }
 
+  // Where the tunnel upgrade goes, and the URL errors name: the URL as given, or the same URL
+  // plus `/gateway` once a deployment's root address answered as its Control Plane.
+  let upgradeUrl = endpoint.url;
+  let name = endpoint.name;
+  const root = endpoint.tls && endpoint.url.pathname === "/";
   const session = new SessionManager(
     endpoint.origin,
     {
@@ -483,7 +646,7 @@ export function createGatewayClient(options: GatewayClientOptions) {
       pingIntervalMs: KEEPALIVE_INTERVAL_MS,
       pingTimeoutMs: KEEPALIVE_TIMEOUT_MS,
     },
-    { createConnection: connector(endpoint, options, connectTimeoutMs) },
+    { createConnection: connector(endpoint, options, connectTimeoutMs, () => upgradeUrl) },
   );
   const authorization = `Bearer ${options.token}`;
   let closed = false;
@@ -498,47 +661,92 @@ export function createGatewayClient(options: GatewayClientOptions) {
       interceptors: [tunnelFailures],
     }),
   );
+  const ask = async () => {
+    try {
+      return await negotiator.negotiate(
+        {
+          role: ServiceRole.CLIENT,
+          protocolVersions: [...legacyProtocolVersions],
+          buildVersion,
+          protocolMinor: LEGACY_PROTOCOL_MINOR,
+          protocol: PROTOCOL,
+        },
+        { timeoutMs: 5_000 + connectTimeoutMs },
+      );
+    } catch (error) {
+      throw refusedByGateway(error, name);
+    }
+  };
   let negotiated: Promise<Negotiation> | undefined;
   const negotiateOnce = () => {
     if (closed) return Promise.reject(new Error("Gateway client is closed"));
     negotiated ??= (async () => {
-      let answer: Awaited<ReturnType<typeof negotiator.negotiate>>;
-      try {
-        answer = await negotiator.negotiate(
-          {
-            role: ServiceRole.CLIENT,
-            protocolVersions: [...PROTOCOL_VERSIONS],
-            buildVersion,
-            protocolMinor: PROTOCOL_MINOR,
-          },
-          { timeoutMs: 5_000 + connectTimeoutMs },
-        );
-      } catch (error) {
-        throw refusedByGateway(error, endpoint.name);
+      let answer = await ask();
+      if (answer.role === ServiceRole.CONTROL_PLANE && root && upgradeUrl === endpoint.url) {
+        // A deployment's root address answers as its Control Plane: try its Gateway beside it,
+        // at the same URL plus `/gateway`, once.
+        upgradeUrl = new URL("/gateway", endpoint.url);
+        name = `${endpoint.name}/gateway`;
+        session.abort();
+        const beside = await ask().catch(() => undefined);
+        if (beside?.role === ServiceRole.GATEWAY) {
+          answer = beside;
+        } else {
+          upgradeUrl = endpoint.url;
+          name = endpoint.name;
+          session.abort();
+        }
       }
+      if (answer.role === ServiceRole.CONTROL_PLANE) throw new ReachedControlPlaneError(name);
       if (answer.role !== ServiceRole.GATEWAY) {
         throw new ConnectError(
           "this operator client expected a SuperTag Gateway but reached another service",
           Code.FailedPrecondition,
         );
       }
+      const theirs = parseVersion(answer.protocol);
+      const gatewayProtocol = theirs === undefined ? undefined : answer.protocol;
       if (
-        !PROTOCOL_VERSIONS.includes(answer.protocolVersion) ||
+        (theirs !== undefined && compareVersions(unitOf(theirs), unitOf(ours)) !== 0) ||
+        !legacyProtocolVersions.includes(answer.protocolVersion) ||
         !answer.protocolVersions.includes(answer.protocolVersion)
       ) {
         const versions = answer.protocolVersions.slice(0, MAX_OFFERED_VERSIONS);
-        throw new ProtocolMismatchError(endpoint.name, {
+        throw new ProtocolMismatchError(name, {
           build: printable(answer.buildVersion),
           versions: versions.length > 0 ? versions : [answer.protocolVersion],
+          ...(gatewayProtocol === undefined ? {} : { protocol: gatewayProtocol }),
         });
       }
-      // A Gateway from a release before minors existed omits its minor, which reads as 0.
+      const minimumVersion = policyText(answer.minimumVersion);
+      const upgradeTo = policyText(answer.upgradeTo);
+      if (answer.status === ProtocolStatus.UNSUPPORTED) {
+        throw new ConnectError(
+          `The Gateway at ${name} no longer accepts this client's protocol ${PROTOCOL}: it needs protocol ${minimumVersion ?? "unknown"} or later. Upgrade this client${upgradeTo === undefined ? "" : `: install ${upgradeTo}`}.`,
+          Code.FailedPrecondition,
+        );
+      }
+      const deprecated = answer.status === ProtocolStatus.DEPRECATED;
+      // A Gateway from a release before minors existed omits its legacy minor, which reads as 0;
+      // one before protocol versions omits its version and status, which reads as current.
       return {
+        protocol:
+          theirs === undefined
+            ? undefined
+            : compareVersions(theirs, ours) < 0
+              ? gatewayProtocol
+              : PROTOCOL,
+        gatewayProtocol,
+        status: deprecated ? "deprecated" : "current",
+        sunsetAtMs:
+          deprecated && answer.sunsetAtMs !== undefined ? Number(answer.sunsetAtMs) : undefined,
+        minimumVersion,
+        upgradeTo: deprecated ? upgradeTo : undefined,
         protocolVersion: answer.protocolVersion,
-        protocolMinor: Math.min(PROTOCOL_MINOR, answer.protocolMinor),
+        protocolMinor: Math.min(LEGACY_PROTOCOL_MINOR, answer.protocolMinor),
         gatewayProtocolMinor: answer.protocolMinor,
         gatewayBuild: printable(answer.buildVersion),
-      };
+      } satisfies Negotiation;
     })().catch((error: unknown) => {
       negotiated = undefined;
       throw error;
@@ -585,32 +793,43 @@ export function createGatewayClient(options: GatewayClientOptions) {
     artifacts: createClient(ArtifactCatalog, transport),
     volumes: createClient(ArtifactVolumes, transport),
     enrollments: createClient(Enrollments, transport),
+    users: createClient(Users, transport),
     memories: createClient(Memories, transport),
     networkLogs: createClient(NetworkLogs, transport),
     schedules: createClient(Schedules, transport),
     taskFiles: createClient(TaskFiles, transport),
+    spend: createClient(Spend, transport),
+    metrics: createClient(Metrics, transport),
     /**
-     * Negotiates the protocol version now, without credentials, and returns it. Calls negotiate
-     * on their own; this tells whether the Gateway is reachable and compatible before any is
-     * made. A Gateway from another release rejects it with {@link ProtocolMismatchError}.
+     * Negotiates the protocol version now, without credentials, and returns the version both
+     * sides may use, such as `0.1.0`; undefined for a Gateway from a release before protocol
+     * versions. Calls negotiate on their own; this tells whether the Gateway is reachable and
+     * compatible before any is made. A Gateway from another release rejects it with
+     * {@link ProtocolMismatchError}, and a Control Plane's address with
+     * {@link ReachedControlPlaneError}.
      */
-    async negotiate(): Promise<number> {
-      return (await negotiateOnce()).protocolVersion;
+    async negotiate(): Promise<string | undefined> {
+      return (await negotiateOnce()).protocol;
     },
-    /** Negotiates as {@link negotiate} does, and also returns the minor and the Gateway's release. */
+    /**
+     * Negotiates as {@link negotiate} does, and also returns the Gateway's version, release, and
+     * what it says about this client's version: `status`, `sunsetAtMs`, `minimumVersion`, and
+     * `upgradeTo`.
+     */
     negotiation(): Promise<Negotiation> {
       return negotiateOnce();
     },
     /**
      * Negotiates, then rejects with {@link ProtocolMinorError} unless both this client and the
-     * Gateway speak `minor` of the negotiated major. `what` names the caller in the error, such
-     * as `this command`. Check it before a call an older Gateway would answer `UNIMPLEMENTED`,
-     * or before relying on a field it would ignore.
+     * Gateway speak legacy `minor` of the negotiated legacy major. Only a Gateway from a release
+     * before protocol versions can lack one. `what` names the caller in the error, such as
+     * `this command`. Check it before a call an older Gateway would answer `UNIMPLEMENTED`, or
+     * before relying on a field it would ignore.
      */
     async requireProtocolMinor(minor: number, what = "this call"): Promise<Negotiation> {
       const agreed = await negotiateOnce();
       if (agreed.protocolMinor >= minor) return agreed;
-      throw new ProtocolMinorError(endpoint.name, buildVersion, agreed, minor, what);
+      throw new ProtocolMinorError(name, buildVersion, agreed, minor, what);
     },
     close() {
       closed = true;

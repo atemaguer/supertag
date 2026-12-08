@@ -8,13 +8,14 @@ Control Plane in a Cloudflare Container behind a Worker, with external PostgreSQ
 [glossary](../reference/glossary.md) for other terms.
 
 A Worker forwards only HTTP to a Container, so the Control Plane carries its gRPC API inside a
-WebSocket, the **tunnel**, and runs SuperTag's own TLS end to end inside it. Clients use a
-`wss://` URL. Cloudflare sees only ciphertext.
+WebSocket, the **tunnel**. Cloudflare's edge ends TLS with its public certificate, and the
+services hold none of their own (`SUPERTAG_TLS_MODE=platform`). Clients use an `https://` URL,
+where each connection opens the tunnel, and need no CA file.
 
 ```text
-operators, Worker Hosts ── wss:// ──> Worker ──> Durable Object ──> Container, port 8080
+operators, Worker Hosts ── https:// ──> Worker ──> Durable Object ──> Container, port 8080
                                                                      Control Plane
-                                                                     Gateway (optional)
+                                                                     Gateway (optional), at /gateway
                                                                        │
                                                        external PostgreSQL
 ```
@@ -29,11 +30,13 @@ operators, Worker Hosts ── wss:// ──> Worker ──> Durable Object ─�
 | [`Dockerfile`](../../deploy/cloudflare/Dockerfile) | The Container image: the hosted image tagged `supertag-hosted:local` |
 
 Cloudflare gives containers no network to each other, so the Gateway, when on, runs in the same
-container as the Control Plane and reaches it on `https://127.0.0.1:3434`. The Gateway is not
-given the database URL, the operator token, or the Control Plane's TLS settings, and the Control
-Plane is not given the surface settings or surface credentials. Both run as one user in one container, though, so either
-could read the other's files, including the TLS key: they share one trust boundary. When either
-exits, the container stops, and the next request or cron run starts it again.
+container as the Control Plane and reaches its loopback listener on `http://127.0.0.1:3434`.
+Clients reach the Gateway at the same URL plus `/gateway`: the Control Plane passes that path's
+connections, unopened, to the Gateway's own tunnel listener. The Gateway is not given the
+database URL or the operator token, and the Control Plane is not given the surface settings or
+surface credentials. Both run as one user in one container, though, so either could read the
+other's files: they share one trust boundary. When either exits, the container stops, and the
+next request or cron run starts it again.
 
 ## Before you start
 
@@ -44,21 +47,15 @@ exits, the container stops, and the next request or cron run starts it again.
   [Build the hosted image](../../deploy/native/README.md#build-the-hosted-image)), tagged locally:
   `docker tag IMAGE@sha256:DIGEST supertag-hosted:local`.
 - A PostgreSQL database reachable from the internet with TLS.
-- `openssl`, to issue certificates from your own CA.
 
-## 1. Issue certificates
+## 1. TLS
 
-The `workers.dev` hostname cannot carry a publicly trusted certificate for SuperTag's inner TLS.
-Issue the Control Plane's certificate from your own CA for `supertag.YOUR-SUBDOMAIN.workers.dev`
-(or your custom domain) and `IP:127.0.0.1`, as shown in
-[Issue certificates from your own CA](../../deploy/native/README.md#issue-certificates-from-your-own-ca).
-Every client then trusts that CA through `SUPERTAG_SERVER_CA_FILE`.
+Cloudflare's edge holds the certificate for `supertag.YOUR-SUBDOMAIN.workers.dev` (or your
+custom domain) and renews it. You issue none, and clients and Worker Hosts need no CA file.
 
 The Gateway signs in as `gateway:local` with the credential setup put in `gateway.env`; the
 Control Plane accepts it because `control-plane.env` holds the same value as
-`SUPERTAG_BOOTSTRAP_GATEWAY_CREDENTIAL`. Client certificates are optional. To require them from
-every caller, add `SUPERTAG_TLS_CLIENT_CA_PEM` (your CA) to the Control Plane and give the
-Gateway, each operator, and each Worker Host a client certificate.
+`SUPERTAG_BOOTSTRAP_GATEWAY_CREDENTIAL`.
 
 ## 2. Prepare the configuration
 
@@ -84,18 +81,19 @@ From `deploy/cloudflare`:
 ```sh
 npm ci
 npx wrangler secret bulk ../../supertag-deployment/control-plane.env
-npx wrangler secret put SUPERTAG_TLS_CERT_PEM < server.pem
-npx wrangler secret put SUPERTAG_TLS_KEY_PEM < server.key
 npx wrangler deploy
 ```
 
 With the Gateway on, set `"SUPERTAG_GATEWAY": "on"` and `SUPERTAG_GATEWAY_FLAGS` in
 `wrangler.json` (see [Collaboration surfaces](#collaboration-surfaces)), and also upload
-`gateway.env` and the connector settings with `wrangler secret bulk`, and
-`SUPERTAG_SERVER_CA_PEM` (your CA). The Worker passes only the deployment settings, these PEM
-values, the credential variables, and settings named `SUPERTAG_LARK_*`, `SUPERTAG_SLACK_*`, or
-`SUPERTAG_NOTIFY_SECRET_*` into the container; the image entrypoint writes each PEM value to a
-file and runs the services as an unprivileged user.
+`gateway.env` and the connector settings with `wrangler secret bulk`. The Worker passes only the
+deployment settings, the credential variables, and settings named `SUPERTAG_LARK_*`,
+`SUPERTAG_SLACK_*`, or `SUPERTAG_NOTIFY_SECRET_*` into the container; the image entrypoint runs
+the services as an unprivileged user.
+
+Earlier releases took the Control Plane's certificate as `SUPERTAG_TLS_CERT_PEM` and
+`SUPERTAG_TLS_KEY_PEM` secrets. The Worker no longer passes them on; remove them with
+`npx wrangler secret delete NAME`, and remove `control-plane-ca` from each Worker Host.
 
 ### Change a credential
 
@@ -122,39 +120,42 @@ with `426` and removes any request header that would choose another container po
 
 ```sh
 curl --fail https://supertag.YOUR-SUBDOMAIN.workers.dev/healthz
-export SUPERTAG_SERVER_CA_FILE=$PWD/ca.pem
-supertag verify deployment wss://supertag.YOUR-SUBDOMAIN.workers.dev \
+supertag verify deployment https://supertag.YOUR-SUBDOMAIN.workers.dev \
   --env-file supertag-deployment/operator.env
 ```
 
-If the Control Plane requires client certificates, also set `SUPERTAG_CLIENT_CERT_FILE` and
-`SUPERTAG_CLIENT_KEY_FILE` to an operator's client certificate. Readiness reads `not ready` until a
-Worker Host connects.
+Readiness reads `not ready` until a Worker Host connects.
 
 ## 5. Connect a Worker Host
 
-Create an **Auth Key** (a one-time enrollment secret) for the host, then enroll and run it on the
+Create an **Auth Key** (a one-time enrollment secret) for the host, then start the host on the
 machine that owns the **harness** (the coding agent that does the work, such as Codex):
 
 ```sh
 supertag auth-key create build-1 --role host --tag engineering \
-  --gateway wss://supertag.YOUR-SUBDOMAIN.workers.dev
-# Save the printed key as build-1.key (mode 0600) on the Worker Host, then, with the same
-# SUPERTAG_SERVER_CA_FILE (and, if the Control Plane requires client certificates, the host's own
-# SUPERTAG_CLIENT_CERT_FILE and SUPERTAG_CLIENT_KEY_FILE):
-supertag host enroll build-1 --control-plane wss://supertag.YOUR-SUBDOMAIN.workers.dev \
-  --state-directory ~/.supertag-host --auth-key file:build-1.key
-supertag worklet --control-plane wss://supertag.YOUR-SUBDOMAIN.workers.dev \
-  --state-directory ~/.supertag-host --harness codex
+  --gateway https://supertag.YOUR-SUBDOMAIN.workers.dev
 ```
 
-Operator commands read the operator token from `SUPERTAG_OPERATOR_TOKEN`. The Worker Host
+Save the printed key as `build-1.key` (mode 0600) on the Worker Host. There, write a `supertag.yaml` in the same directory and run `supertag up`:
+
+```yaml
+services:
+  build-1:
+    type: host
+    control-plane: https://supertag.YOUR-SUBDOMAIN.workers.dev
+    auth-key: join
+    harnesses: [codex]
+secrets:
+  join: { file: ./build-1.key }
+```
+
+The host trusts Cloudflare's public certificate through its system roots. Operator commands read the operator token from `SUPERTAG_OPERATOR_TOKEN`. The Worker Host
 connects outbound and needs no inbound port.
 
 ## Collaboration surfaces
 
-The Worker forwards only the Control Plane's tunnel, so the Gateway can serve only connectors that
-connect outbound. Name them in `SUPERTAG_GATEWAY_FLAGS`, separated by spaces; the Worker refuses to
+The Worker forwards only WebSocket tunnels, so the Gateway can serve only connectors that connect
+outbound. Name them in `SUPERTAG_GATEWAY_FLAGS`, separated by spaces; the Worker refuses to
 start the Gateway without one.
 
 - **Lark or Feishu**, over its outbound long connection:
@@ -177,7 +178,7 @@ start the Gateway without one.
 
 GitHub, Linear, Microsoft Teams, and Slack HTTP events need inbound webhooks, which this
 deployment cannot receive. For them, run a Gateway on a host that can receive webhooks (see
-[service deployment definitions](../../deploy/native/README.md)), enrolled with a gateway Auth Key (`supertag gateway enroll NAME`); it dials this Control Plane's `wss://`
+[service deployment definitions](../../deploy/native/README.md)), enrolled with a gateway Auth Key (`supertag gateway enroll NAME`); it dials this Control Plane's `https://`
 URL with its own credential.
 
 ```json
@@ -190,7 +191,7 @@ URL with its own credential.
 ## Check that it worked
 
 ```sh
-supertag verify deployment wss://supertag.YOUR-SUBDOMAIN.workers.dev \
+supertag verify deployment https://supertag.YOUR-SUBDOMAIN.workers.dev \
   --env-file supertag-deployment/operator.env --require-ready
 ```
 
@@ -213,12 +214,11 @@ With the Gateway connected to Lark, mention the Tag in the Lark chat and confirm
 - One container. Every Control Plane runs the controllers, so do not raise `max_instances`.
 - Session checkpoints, artifacts, and Workspace deliveries stay on the Worker Hosts that produced
   them, so a container restart loses none of them.
-- Native gRPC (`https://`) does not reach this deployment; clients use the `wss://` URL. The
-  CLI uses your CA when you save the Control Plane with `supertag connect --server-ca-file`;
-  the desktop app trusts only the system roots, so it cannot connect to a
-  certificate from your own CA.
-- The Worker forwards no webhook routes, so the Gateway here serves Lark, Slack Socket Mode, and
-  webhook notifications only. GitHub, Linear, Microsoft Teams, and Slack HTTP events need a
+- Native gRPC does not reach this deployment; clients reach the tunnel at the `https://` URL.
+- The services hold no certificate, so they cannot require client certificates. Callers
+  authenticate with their credentials alone.
+- The Worker forwards no webhook routes, so the Gateway here serves clients at `/gateway`, Lark,
+  Slack Socket Mode, and webhook notifications only. GitHub, Linear, Microsoft Teams, and Slack HTTP events need a
   Gateway on another host.
 - `wrangler dev` runs this Worker locally only where Docker supports Wrangler's egress proxy
   container.
@@ -238,14 +238,14 @@ which holds the credentials.
 
 - **`/healthz` returns `500 Failed to start container`.** Check the container logs in the
   Cloudflare dashboard. A missing secret or an unreachable database stops the Control Plane.
-- **Verification cannot reach the Control Plane over TLS.** Check `SUPERTAG_SERVER_CA_FILE` and
-  that the certificate names the host in the `wss://` URL.
+- **Verification cannot reach the Control Plane.** Check that the `https://` URL names the
+  Worker's host, and that no `SUPERTAG_SERVER_CA_FILE` from an earlier private CA is still set:
+  a client with a CA file refuses a Control Plane that holds no certificate.
 - **The container restarts repeatedly with the Gateway on.** The container exits when either
   service exits; check the Gateway's credential (`SUPERTAG_GATEWAY_CREDENTIAL` must match
-  `SUPERTAG_BOOTSTRAP_GATEWAY_CREDENTIAL`), its connector settings, and that the certificate names
-  `IP:127.0.0.1`.
+  `SUPERTAG_BOOTSTRAP_GATEWAY_CREDENTIAL`) and its connector settings.
 
 ## Next
 
-- [Service deployment definitions](../../deploy/native/README.md) for the role contract and TLS files
+- [Service deployment definitions](../../deploy/native/README.md) for the role contract
 - [Control Plane operations](../operations/control-plane.md)

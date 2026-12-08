@@ -147,3 +147,28 @@ jobs:
         env:
           SUPERTAG_E2E_BINARY: core/target/debug/supertag
         run: python scripts/test_e2e_journeys.py -v
+
+  # Upgrades from every supported release (scripts/test_upgrades.py): each published release from
+  # protocol 8 on writes a Tag and a Task in its local services, and this build's `supertag up`
+  # migrates that state and still lists them.
+  upgrades:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tui-e2e
+          workspaces: core -> target
+          save-if: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build the CLI
+        working-directory: core
+        run: cargo build --locked -p supertag-cli --features test-fixtures --bin supertag
+      - name: Upgrade from every supported release
+        env:
+          SUPERTAG_UPGRADE_BINARY: core/target/debug/supertag
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/test_upgrades.py -v

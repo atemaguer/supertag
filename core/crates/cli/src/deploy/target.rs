@@ -9,7 +9,8 @@
 //! The command in `deploy.rs` owns everything that is the same everywhere: reading the
 //! configuration, validating it with the per-platform rules of `deployment.rs`, generating
 //! secrets once, issuing the certificate, waiting for health, verifying, and printing the next
-//! steps. An implementation never generates a secret or decides what a setting means.
+//! steps, and for `supertag deploy down`, deciding what to remove. An implementation never
+//! generates a secret or decides what a setting means.
 use std::collections::BTreeMap;
 
 use anyhow::Result;
@@ -46,9 +47,6 @@ pub(crate) struct Capabilities {
     /// A disk that survives restarts, where the services can keep a credential file. Without
     /// one, the services read credentials from the secret store (`credential-vault: env`).
     pub durable_disk: bool,
-    /// Clients reach the Control Plane's native gRPC. Otherwise an edge terminates TLS and
-    /// forwards only HTTP, and clients use the WebSocket tunnel, a `wss://` URL.
-    pub native_grpc: bool,
 }
 
 impl Capabilities {
@@ -56,7 +54,6 @@ impl Capabilities {
     pub(crate) fn of(platform: Platform) -> Self {
         Self {
             durable_disk: !platform.lacks_durable_disk(),
-            native_grpc: !platform.tunnelled(),
         }
     }
 }
@@ -76,8 +73,8 @@ pub(crate) struct Rollout<'a> {
 /// Where a rolled-out deployment answers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Endpoint {
-    /// The URL operators, Worker Hosts, and Gateways use: `wss://` behind an edge that forwards
-    /// only HTTP, `https://` for native gRPC.
+    /// The `https://` URL operators, Worker Hosts, and Gateways use, whether an edge in front
+    /// forwards only HTTP (the WebSocket tunnel) or native gRPC.
     pub url: String,
     /// A plain HTTPS URL that answers 200 once the service listens, when the target has one.
     pub health: Option<String>,
@@ -121,6 +118,14 @@ pub(crate) trait Target {
     fn roll_out(&self, rollout: &Rollout<'_>) -> Result<Endpoint>;
     /// What the target runs now, asked of the target itself.
     fn deployment(&self) -> Result<Deployment>;
+    /// Stops the deployment's services. Its secrets and volumes stay, so the next rollout
+    /// starts it again as it was.
+    fn stop(&self) -> Result<()>;
+    /// The volumes the services keep their state on that exist now, by the target's names for
+    /// them. A rollout creates them.
+    fn volumes(&self) -> Result<Vec<String>>;
+    /// Deletes one of [`Self::volumes`] and everything on it.
+    fn delete_volume(&self, name: &str) -> Result<()>;
     /// The endpoint the deployment would have at `host`, for asking a host the target did not
     /// predict whether the deployment answers there.
     fn endpoint_at(&self, host: &str) -> Endpoint;

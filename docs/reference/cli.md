@@ -13,7 +13,7 @@ edit by hand: change the command's help, then rerun that test with
 Usage: supertag [OPTIONS] [COMMAND]
 
 Commands:
-  init              Set up SuperTag on this machine for the git repository in the current directory
+  init              Set up SuperTag on this machine, or add what an existing setup is missing; in a git repository, also add it as a Workspace with a lead Tag
   up                Start local services or configured Worker Hosts in the background and return when ready
   tui               Open the terminal UI; plain supertag opens it too
   message           Send a message to your conversation with a Tag and print its reply
@@ -30,13 +30,13 @@ Commands:
   apply             Apply an organization manifest through the Control Plane
   workspace         Add local git repositories as Workspaces, declare remote Workspaces on any git server and their Workspace Credentials, and check them
   reply             Resolve uncertain connector replies from provider evidence
-  role              Define reusable Roles: purpose, instructions, Permission Sets, and Context Sets
+  role              Define reusable Roles: purpose, responsibilities, instructions, success, Permission Sets, and Context Sets
   role-assignment   Assign Roles to Tags and deactivate assignments
   permission-set    Define reusable Permission Sets and apply them at surface locations
   context-set       Define reusable Context Sets and apply them at surface locations
   surface-account   Record verified connector accounts for surface policy
   surface-location  Bind a connector account's locations to a Tag and its policy
-  host              Enroll, drain, resume, and revoke Worker Hosts, and rotate their credentials
+  host              Enroll, drain, resume, bind, and revoke Worker Hosts, and rotate their credentials
   placement         Choose which labelled Worker Hosts run a Tag, and explain waiting Tasks
   question          Answer questions Objective Tasks ask the operator
   approval          Approve or deny actions waiting on an operator, or on you for your own personal Tag
@@ -46,6 +46,8 @@ Commands:
   audit             List recorded operator changes, newest first, with actor, action, target, and outcome
   team              Manage Teams and read their Workstream posts
   sign-in           Check that a harness's Worker Host credentials work, and say how to sign in when not
+  export            Write every row of the Control Plane's database to a file, read in one snapshot while it runs
+  import            Load a file that supertag export wrote into an empty database, creating its schema first
   version           Print this CLI's version and the version of the running local services
   update            Install the latest SuperTag release, or the one --version names, and restart the local services on it
   config            Print the resolved supertag.yaml that supertag up runs
@@ -55,7 +57,7 @@ Commands:
   client            Revoke client devices and rotate their credentials
   auth-key          Create and revoke Auth Keys that enroll Worker Hosts and Gateways
   user              Admit people as Users: one invite key joins all of a User's devices and Worker Hosts
-  connect           Save a Gateway under a name for `--gateway NAME`. Reads one secret from SUPERTAG_OPERATOR_TOKEN, or from standard input when that is not set, with a masked prompt in a terminal: an operator token is checked and saved; a User's invite key (stak_...) enrolls this device as client:NAME and saves only the resulting credential
+  connect           Save a Gateway under a name for `--gateway NAME`. Reads one secret from SUPERTAG_OPERATOR_TOKEN, or from standard input when that is not set, with a masked prompt in a terminal: an operator token is checked and saved; a User's invite key (stak_...) enrolls this device as client:NAME and saves only the resulting credential. With --keep-credential it reads no secret and points a saved Gateway at a new URL
   disconnect        Forget a Gateway saved with `supertag connect`: remove it and its credential from this device. Its enrolled client stays until an operator revokes it. A Gateway saved in the desktop app is removed there
   tag               Set up and retire Tags
   task              Submit, cancel, and steer Tasks, and read their events, usage, and published results
@@ -63,9 +65,10 @@ Commands:
   workspace-volume  Register a Volume whose files Tasks receive as Workspace copies
   session           Close a Work Session so it no longer counts toward its Tag's limit
   schedule          Wake a Tag later in your conversation with it, or pause and resume a Schedule
+  trigger           Test a Trigger with a signed event, or list its recent deliveries. Declare Triggers with apply
   input             Resolve a message whose delivery to a running Task is uncertain
   test              Check operator settings by sending a sample
-  spend             Report recorded spend by Objective, Tag, or day
+  spend             Report recorded spend by Objective, Tag, day, or Team
   metrics           Read an operational snapshot: resource and Task counts, usage, Worker Host capacity, Mailbox and reply backlogs, and how Tags' memory is used on this machine's Worker Hosts
   get               Read one resource by kind and ID, or list a kind, as JSON
   describe          Describe one resource in readable text
@@ -83,7 +86,7 @@ Options:
 ## `supertag init`
 
 ```text
-Set up SuperTag on this machine for the git repository in the current directory
+Set up SuperTag on this machine, or add what an existing setup is missing; in a git repository, also add it as a Workspace with a lead Tag
 
 Usage: supertag init [OPTIONS]
 
@@ -93,7 +96,7 @@ Options:
       --state-directory <STATE_DIRECTORY>
           Local state directory (default: ~/.supertag or SUPERTAG_STATE_DIR)
       --directory <PATH>
-          The git repository to set up, instead of the current directory
+          The git repository to add as a Workspace, instead of the current directory
       --harness <HARNESS>
           The harness the lead Tag runs on, instead of the first signed-in one. Applies to a new setup only: another repository's Tag uses the lead's harness. With --check, check only this harness [possible values: codex, claude-code, opencode]
       --model <PROVIDER/MODEL>
@@ -113,7 +116,9 @@ Start local services or configured Worker Hosts in the background and return whe
 
 With --foreground, supervise them in this terminal until interrupted. A service with restart: unless-stopped makes up install a per-user service unit (launchd on macOS, systemd on Linux) that runs the supervisor and starts it again after a failure or login.
 
-Running services are left alone when nothing changed. Changed settings restart them; so does another build of SuperTag, such as the release before an upgrade, which up stops and starts again with this CLI's executable.
+Running services are left alone when nothing changed. When only hosts changed, up starts the new ones, stops the removed ones, and restarts each changed one after its running Task Attempts finish; the other services keep running. A changed Control Plane, Gateway or file-wide setting restarts every service once no Task Attempt runs; so does another build of SuperTag, such as the release before an upgrade, which up stops and starts again with this CLI's executable. A state directory has one supervisor: `supertag up --foreground`, as a service unit runs it, refuses to start while another supervisor runs on the same state directory and says to run `supertag up` or `supertag down` instead. After a supervisor stops without stopping its services, such as when it crashed, the next one starts once those services have exited.
+
+~/.supertag always runs a local Control Plane and Gateway: when its supertag.yaml has no local Control Plane, up adds the one supertag init writes and prints that it did. A file with comments or variables is left alone, and up names the entry to add.
 
 Usage: supertag up [OPTIONS]
 
@@ -128,7 +133,7 @@ Options:
           Run in this terminal with each service's logs here until interrupted
 
       --force
-          When restarting changed services, do not wait for running Task Attempts
+          Stop and restart changed services at once, without waiting for running Task Attempts
 
   -h, --help
           Print help (see a summary with '-h')
@@ -297,7 +302,7 @@ Usage: supertag setup <COMMAND>
 
 Commands:
   deployment  Write private per-role environment files for a hosted deployment
-  surface     Connect a Slack, GitHub, Lark, Linear, or Microsoft Teams account
+  surface     Connect a Slack, GitHub, Lark, Linear, or Microsoft Teams account, or a mailbox
   help        Print this message or the help of the given subcommand(s)
 
 Options:
@@ -344,7 +349,7 @@ Setup reads SUPERTAG_DATABASE_URL, SUPERTAG_GATEWAY_CREDENTIAL, SUPERTAG_OPERATO
 ## `supertag setup surface`
 
 ```text
-Connect a Slack, GitHub, Lark, Linear, or Microsoft Teams account
+Connect a Slack, GitHub, Lark, Linear, or Microsoft Teams account, or a mailbox
 
 Usage: supertag setup surface <COMMAND>
 
@@ -354,6 +359,7 @@ Commands:
   linear  Enroll a Linear workspace API key and webhook signing secret
   lark    Enroll a Lark or Feishu app for long-connection events and thread replies
   teams   Enroll the Microsoft Entra application and tenant of a Teams bot
+  email   Give a Tag a mailbox: log in over IMAP and SMTP, then save it for the local Gateway
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -525,6 +531,44 @@ Optional environment variables:
   TEAMS_TENANT_NAME
 ```
 
+## `supertag setup surface email`
+
+```text
+Give a Tag a mailbox: log in over IMAP and SMTP, then save it for the local Gateway
+
+Usage: supertag setup surface email [OPTIONS] --tag <TAG> --address <ADDRESS> --imap <HOST:PORT> --smtp <HOST:PORT> --authentication-results <AUTHSERV_ID> --allowed-sender <ADDRESS|@DOMAIN>
+
+Options:
+      --name <NAME>
+          The surface's name in supertag.yaml and the credential vault [default: email]
+      --tag <TAG>
+          The Tag the mailbox belongs to
+      --address <ADDRESS>
+          The mailbox's address, which is also its IMAP and SMTP user name
+      --imap <HOST:PORT>
+          IMAP server as HOST:PORT. It must speak TLS from the first byte (usually port 993)
+      --smtp <HOST:PORT>
+          SMTP submission server as HOST:PORT: TLS from the first byte on port 465, STARTTLS on any other port (usually 587)
+      --authentication-results <AUTHSERV_ID>
+          The name the mailbox provider writes Authentication-Results headers under, such as mx.google.com. Mail is admitted only when a header under this name reports dmarc=pass
+      --allowed-sender <ADDRESS|@DOMAIN>
+          An address, or @DOMAIN, that may write to the Tag. Repeat for more
+      --gateway <URL|NAME>
+          Gateway URL or saved Gateway name. Defaults to this machine's running local services
+      --state-directory <STATE_DIRECTORY>
+          State directory with supertag.yaml and the file credential vault. Defaults to SUPERTAG_STATE_DIR, then ~/.supertag
+  -f, --file <FILE>
+          Services file to record the surface in. Defaults to STATE_DIRECTORY/supertag.yaml
+  -h, --help
+          Print help
+
+The password is prompted for, and stored in the credential vault only.
+Guide: docs/surfaces/email.md
+
+Optional environment variables:
+  EMAIL_PASSWORD
+```
+
 ## `supertag check`
 
 ```text
@@ -587,7 +631,7 @@ Check a deployed Control Plane: health, authentication, and readiness
 Usage: supertag verify deployment [OPTIONS] <URL>
 
 Arguments:
-  <URL>  The Control Plane's public URL: an https://HOST origin for native gRPC, or a wss:// tunnel URL behind a platform that forwards only HTTP (Cloudflare, Modal)
+  <URL>  The Control Plane's public https:// URL, with a path when a platform edge serves it under one
 
 Options:
       --env-file <ENV_FILE>  Private env file that holds SUPERTAG_OPERATOR_TOKEN
@@ -610,7 +654,8 @@ Usage: supertag deploy [OPTIONS]
 Commands:
   init    Write a starting supertag-deploy.yaml for a deployment target
   check   Check that this machine can deploy, without changing anything
-  status  Report what the target runs now: whether it is deployed, its endpoint and health, the running SuperTag release, the names of its secrets, and whether the committed CA file belongs to the deployed certificate
+  status  Report what the target runs now: whether it is deployed, its endpoint and health, the running SuperTag release, the names of its secrets, and its TLS mode; with a CA file, whether that file belongs to the deployed certificate
+  down    Stop the deployment, and with --delete-data delete what it keeps
   secret  Set, list, and remove the deployment's secrets in the target's secret store
   help    Print this message or the help of the given subcommand(s)
 
@@ -622,10 +667,10 @@ Options:
           Fail instead of prompting when a required secret is not stored yet
 
       --renew-certificate
-          Issue a new certificate authority and certificate (or publish the provided files again), replacing the stored ones. Every client and Worker Host then needs the new CA file
+          Self-hosted targets only: issue a new certificate authority and certificate (or publish the provided files again), replacing the stored ones. Every client and Worker Host then needs the new CA file
 
       --dry-run
-          Print what a deploy would do and stop: the image by digest, the endpoint, each secret and the certificate it would create or keep, and what would roll out. Creates nothing
+          Print what a deploy would do and stop: the image by digest, the endpoint, each secret it would create or keep, what happens to the certificate, and what would roll out. Creates nothing
 
       --wait-seconds <WAIT_SECONDS>
           How long to wait for the deployment to become healthy
@@ -635,7 +680,7 @@ Options:
   -h, --help
           Print help (see a summary with '-h')
 
-Reads supertag-deploy.yaml from the current directory; `supertag deploy init TARGET` writes one. The file holds no secret. The first deploy generates the admin Operator Token and the Gateway's credential straight into the target's secret store, issues the Control Plane's certificate, and writes the public CA certificate beside the configuration. It asks for SUPERTAG_DATABASE_URL, or reads it from the environment, when the store does not hold it yet. Later deploys change no secret. In CI, give the target's own credentials (Modal: MODAL_TOKEN_ID and MODAL_TOKEN_SECRET) and optionally SUPERTAG_OPERATOR_TOKEN, without which only the checks that need no credential run.
+Reads supertag-deploy.yaml from the current directory; `supertag deploy init TARGET` writes one. The file holds no secret. The first deploy generates the admin Operator Token and the Gateway's credential straight into the target's secret store. Hosted targets (Modal) end TLS at the platform's edge with its public certificate, so clients use the printed https:// URL with no CA file. It asks for SUPERTAG_DATABASE_URL, or reads it from the environment, when the store does not hold it yet. Later deploys change no secret. In CI, give the target's own credentials (Modal: MODAL_TOKEN_ID and MODAL_TOKEN_SECRET) and optionally SUPERTAG_OPERATOR_TOKEN, without which only the checks that need no credential run.
 ```
 
 ## `supertag deploy init`
@@ -676,13 +721,36 @@ Options:
 ## `supertag deploy status`
 
 ```text
-Report what the target runs now: whether it is deployed, its endpoint and health, the running SuperTag release, the names of its secrets, and whether the committed CA file belongs to the deployed certificate.
+Report what the target runs now: whether it is deployed, its endpoint and health, the running SuperTag release, the names of its secrets, and its TLS mode; with a CA file, whether that file belongs to the deployed certificate.
 
 The target is asked each time; this machine's files are only compared with it. Prints JSON, and fails only when the target cannot be asked.
 
 Usage: supertag deploy status [OPTIONS]
 
 Options:
+      --config <FILE>
+          The deployment configuration (default: supertag-deploy.yaml in the current directory)
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+## `supertag deploy down`
+
+```text
+Stop the deployment, and with --delete-data delete what it keeps.
+
+Stops the services deploy rolled out and removes the Gateway deploy saved for this CLI. The secrets, the volume the services keep their state on, and this machine's private files for the deployment stay, so `supertag deploy` starts it again as it was. The database is yours: it is never touched.
+
+Usage: supertag deploy down [OPTIONS]
+
+Options:
+      --delete-data
+          Also delete the deployment's secrets (the admin Operator Token, the Gateway's credential, SUPERTAG_DATABASE_URL, the pushed credentials, and every one set with `supertag deploy secret set`), its volume, and this machine's private files for it. A later deploy starts a new deployment
+
+      --dry-run
+          Print what would be stopped, deleted, and kept, and stop. Changes nothing
+
       --config <FILE>
           The deployment configuration (default: supertag-deploy.yaml in the current directory)
 
@@ -1104,7 +1172,7 @@ Options:
 ## `supertag role`
 
 ```text
-Define reusable Roles: purpose, instructions, Permission Sets, and Context Sets
+Define reusable Roles: purpose, responsibilities, instructions, success, Permission Sets, and Context Sets
 
 Usage: supertag role [OPTIONS] <COMMAND>
 
@@ -1269,7 +1337,7 @@ Options:
       --tag <TAG>
           The Tag whose surface location the set applies to
       --provider <PROVIDER>
-          The surface the location belongs to [possible values: slack, github, linear, lark, teams]
+          The surface the location belongs to [possible values: slack, github, linear, lark, teams, email]
       --account <ACCOUNT>
           Surface Account name from `supertag setup surface`. Needed when several accounts of the provider exist
       --channel-id <CHANNEL_ID>
@@ -1306,7 +1374,7 @@ Options:
       --tag <TAG>
           The Tag whose surface location the set applies to
       --provider <PROVIDER>
-          The surface the location belongs to [possible values: slack, github, linear, lark, teams]
+          The surface the location belongs to [possible values: slack, github, linear, lark, teams, email]
       --account <ACCOUNT>
           Surface Account name from `supertag setup surface`. Needed when several accounts of the provider exist
       --channel-id <CHANNEL_ID>
@@ -1388,7 +1456,7 @@ Options:
       --tag <TAG>
           The Tag whose surface location the set applies to
       --provider <PROVIDER>
-          The surface the location belongs to [possible values: slack, github, linear, lark, teams]
+          The surface the location belongs to [possible values: slack, github, linear, lark, teams, email]
       --account <ACCOUNT>
           Surface Account name from `supertag setup surface`. Needed when several accounts of the provider exist
       --channel-id <CHANNEL_ID>
@@ -1425,7 +1493,7 @@ Options:
       --tag <TAG>
           The Tag whose surface location the set applies to
       --provider <PROVIDER>
-          The surface the location belongs to [possible values: slack, github, linear, lark, teams]
+          The surface the location belongs to [possible values: slack, github, linear, lark, teams, email]
       --account <ACCOUNT>
           Surface Account name from `supertag setup surface`. Needed when several accounts of the provider exist
       --channel-id <CHANNEL_ID>
@@ -1539,13 +1607,15 @@ Options:
 ## `supertag host`
 
 ```text
-Enroll, drain, resume, and revoke Worker Hosts, and rotate their credentials
+Enroll, drain, resume, bind, and revoke Worker Hosts, and rotate their credentials
 
 Usage: supertag host [OPTIONS] <COMMAND>
 
 Commands:
   drain              Stop assigning new Tasks while the Worker Host finishes current work
   resume             Assign new Tasks to the Worker Host again
+  bind               Bind an enrolled Worker Host to more Tags without enrolling it again. A personal Tag runs only on hosts bound to it, even a host for every Tag
+  unbind             Remove Tags from a Worker Host's bindings. It claims no new Task of them; Task Attempts it already holds run to the end
   enroll             Enroll this installation with a host Auth Key. Its own --control-plane and --state-directory name the Control Plane to enroll with and the new Worker Host's state
   revoke             Revoke a Worker Host and its execution authority
   rotate-credential  Replace a Worker Host's credential: this machine's own stopped host with --host-state-directory, or any host as an operator with HOST and --out. The previous one stops working at once
@@ -1592,6 +1662,54 @@ Arguments:
 Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag host bind`
+
+```text
+Bind an enrolled Worker Host to more Tags without enrolling it again. A personal Tag runs only on hosts bound to it, even a host for every Tag
+
+Usage: supertag host bind [OPTIONS] <--tag <TAG>|--work-sessions-of <TAG>> <HOST_ID>
+
+Arguments:
+  <HOST_ID>  
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --tag <TAG>
+          A Tag the host runs. Repeat for more Tags
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --work-sessions-of <TAG>
+          A Tag whose Work Sessions the host runs, and nothing else of that Tag: not its conversations, inbox, or Objectives. Repeat for more Tags
+      --operation-id <OPERATION_ID>
+          Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
+  -h, --help
+          Print help
+```
+
+## `supertag host unbind`
+
+```text
+Remove Tags from a Worker Host's bindings. It claims no new Task of them; Task Attempts it already holds run to the end
+
+Usage: supertag host unbind [OPTIONS] --tag <TAG> <HOST_ID>
+
+Arguments:
+  <HOST_ID>  
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --tag <TAG>
+          A Tag to unbind. Repeat for more Tags
+      --operation-id <OPERATION_ID>
+          Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
   -h, --help
@@ -1843,7 +1961,7 @@ Usage: supertag mcp <COMMAND>
 
 Commands:
   list   Show each catalog server, its auth form, and whether its credentials are ready. Never prints a credential
-  login  Log in to an "oauth": true server in the browser (OAuth with PKCE). SuperTag stores the tokens in this host's MCP login store and each Worker refreshes them
+  login  Log in to an "oauth": true server in the browser (OAuth with PKCE). SuperTag stores the tokens in this host's MCP login store and the Worker Host refreshes them
   help   Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1865,7 +1983,7 @@ Options:
 ## `supertag mcp login`
 
 ```text
-Log in to an "oauth": true server in the browser (OAuth with PKCE). SuperTag stores the tokens in this host's MCP login store and each Worker refreshes them
+Log in to an "oauth": true server in the browser (OAuth with PKCE). SuperTag stores the tokens in this host's MCP login store and the Worker Host refreshes them
 
 Usage: supertag mcp login [OPTIONS] --mcp-catalog <MCP_CATALOG> <NAME>
 
@@ -1977,7 +2095,7 @@ Options:
 ```text
 Issue a named Operator Token and print its secret once.
 
-Calls made with it act as the operator token:NAME. It expires 90 days after it is created or rotated. Names are never reused. Only the admin operator token manages Operator Tokens.
+Calls made with it act as the operator token:NAME. It expires 90 days after it is created or rotated. Names are never reused: creating a name that exists prints the token without its secret, and a revoked name is refused. Only the admin operator token manages Operator Tokens.
 
 Usage: supertag operator-token create [OPTIONS] <NAME>
 
@@ -2068,8 +2186,10 @@ Manage Teams and read their Workstream posts
 Usage: supertag team [OPTIONS] <COMMAND>
 
 Commands:
-  create  Create a Team from existing Tags
+  create  Create a Team of existing Tags and Users
   update  Replace the selected fields of a Team
+  halt    Halt a Team: its Tags start no Task Attempt, their running Attempts stop and run again after resume, and their open Objectives pause
+  resume  Resume a halted Team, unpausing only the Objectives its halt paused
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2084,9 +2204,9 @@ Options:
 ## `supertag team create`
 
 ```text
-Create a Team from existing Tags
+Create a Team of existing Tags and Users
 
-Usage: supertag team create [OPTIONS] --member <MEMBER> <TEAM_ID>
+Usage: supertag team create [OPTIONS] <TEAM_ID>
 
 Arguments:
   <TEAM_ID>  
@@ -2100,6 +2220,12 @@ Options:
           Member Tag ID. Repeat for each member
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --member-user <USER>
+          Member User, by name. Repeat for each. Membership lists the User with the Team and grants nothing else
+      --lead <LEAD>
+          The Team's lead: user:NAME, or tag:ID for one of its member Tags. The lead coordinates and holds no authority over the other members; a User who leads answers for the member Tags that name no other Sponsor
+      --parent <TEAM>
+          The Team above this one, by ID or name. Teams nest at most three levels deep
       --operation-id <OPERATION_ID>
           Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
   -h, --help
@@ -2122,13 +2248,61 @@ Options:
       --name <NAME>
           New display name
       --member <MEMBER>
-          Replace the members with these Tag IDs. Repeat for each member
+          Replace the member Tags with these Tag IDs. Repeat for each member; none leaves the Team with no member Tags
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --member-user <USER>
+          Replace the member Users with these, by name. Repeat for each; none leaves the Team with no member Users
+      --lead <LEAD>
+          Name the lead: user:NAME, or tag:ID for one of the member Tags. none removes it
+      --parent <TEAM>
+          Move the Team under this one, by ID or name. none moves it to the top
       --expected-revision <EXPECTED_REVISION>
           The revision you last read. If given, the change is refused when the resource has changed since
       --operation-id <OPERATION_ID>
           Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
+  -h, --help
+          Print help
+```
+
+## `supertag team halt`
+
+```text
+Halt a Team: its Tags start no Task Attempt, their running Attempts stop and run again after resume, and their open Objectives pause
+
+Usage: supertag team halt [OPTIONS] <TEAM>
+
+Arguments:
+  <TEAM>  The Team, by ID or name
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --operation-id <OPERATION_ID>
+          Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag team resume`
+
+```text
+Resume a halted Team, unpausing only the Objectives its halt paused
+
+Usage: supertag team resume [OPTIONS] <TEAM>
+
+Arguments:
+  <TEAM>  The Team, by ID or name
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --operation-id <OPERATION_ID>
+          Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
   -h, --help
           Print help
 ```
@@ -2152,6 +2326,48 @@ Options:
           Service configuration whose env_file supplies credentials; otherwise STATE_DIRECTORY/supertag.yaml when present
   -h, --help
           Print help
+```
+
+## `supertag export`
+
+```text
+Write every row of the Control Plane's database to a file, read in one snapshot while it runs.
+
+Reads SUPERTAG_DATABASE_URL, otherwise the local state directory's database. The file loads into SQLite or PostgreSQL with supertag import, on a release with the same schema version.
+
+Usage: supertag export [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+          File to write, created owner-only. It must not exist
+
+Options:
+      --state-directory <STATE_DIRECTORY>
+          Local state directory whose database to read when SUPERTAG_DATABASE_URL is not set (default: ~/.supertag or SUPERTAG_STATE_DIR)
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+## `supertag import`
+
+```text
+Load a file that supertag export wrote into an empty database, creating its schema first.
+
+Writes SUPERTAG_DATABASE_URL, otherwise a new database in the local state directory, which supertag up then runs. The database must hold no tables.
+
+Usage: supertag import [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+          File that supertag export wrote
+
+Options:
+      --state-directory <STATE_DIRECTORY>
+          Local state directory whose database to create when SUPERTAG_DATABASE_URL is not set (default: ~/.supertag or SUPERTAG_STATE_DIR)
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ## `supertag version`
@@ -2189,6 +2405,12 @@ Options:
       --state-directory <STATE_DIRECTORY>
           Local state directory whose services restart on the new release (default: ~/.supertag or SUPERTAG_STATE_DIR)
 
+      --verify <COMMAND>
+          Before switching to the new release, run this shell command with SUPERTAG_UPDATE_BINARY naming the new release's supertag, such as an end-to-end test against a throwaway instance. If it fails, nothing changes
+
+      --wait
+          When Task Attempts are running, wait for them to finish and then restart the local services, instead of leaving them on the previous release
+
   -h, --help
           Print help (see a summary with '-h')
 ```
@@ -2222,11 +2444,15 @@ Options:
       --listen <LISTEN>
           Address this service listens on. Port 0 picks a free port [default: 127.0.0.1:0]
       --websocket-listen <WEBSOCKET_LISTEN>
-          Also accept gRPC carried in a WebSocket on this address, for hosts that only forward HTTP/1.1. This service's TLS runs inside the tunnel. Its bound address is reported after the gRPC address
+          Also accept gRPC carried in a WebSocket on this address, for hosts that only forward HTTP/1.1. This service's TLS runs inside the tunnel, or none with SUPERTAG_TLS_MODE=platform. Its bound address is reported after the gRPC address
+      --websocket-forward <PATH=ADDRESS>
+          Splice tunnel-listener connections whose request path is exactly PATH, byte for byte, to ADDRESS, such as `/gateway=127.0.0.1:3437` for a Gateway's --websocket-listen. TLS inside them ends at ADDRESS. Repeatable
       --git-delivery-directory <GIT_DELIVERY_DIRECTORY>
           Private directory of git delivery, which reads remote Workspaces and opens review pull requests: scratch for each operation and remembered SSH host keys. Default: git-delivery in SUPERTAG_STATE_DIR or ~/.supertag. Workspace Credentials come from the credential vault there (SUPERTAG_CREDENTIAL_VAULT)
       --audit-log <stderr|PATH>
           Also write each committed audit entry as one JSON line to `stderr` or to this absolute file path, created owner-only. The database keeps every entry either way
+      --traces <database|host|volume=NAME>
+          Where the organization keeps the traces of its Task Attempts: `database` (this Control Plane's own database), `host` (the artifact storage of the Worker Host that ran the Attempt), or `volume=NAME` (a registered Volume) [default: database]
   -h, --help
           Print help
 ```
@@ -2253,10 +2479,10 @@ Options:
           [default: 127.0.0.1:0]
 
       --websocket-listen <WEBSOCKET_LISTEN>
-          Also accept gRPC carried in a WebSocket on this address, for hosts that only forward HTTP/1.1. This service's TLS runs inside the tunnel. Its bound address is reported after the gRPC address
+          Also accept gRPC carried in a WebSocket on this address, for hosts that only forward HTTP/1.1. This service's TLS runs inside the tunnel, or none with SUPERTAG_TLS_MODE=platform. Its bound address is reported after the gRPC address
 
       --control-plane <CONTROL_PLANE>
-          Control Plane URL this Gateway connects to
+          Control Plane URL this Gateway connects to: https://, or http:// on a loopback or private network address
 
       --state-directory <STATE_DIRECTORY>
           Private directory holding the credential from `supertag gateway enroll`. Without it the Gateway reads SUPERTAG_GATEWAY_CREDENTIAL
@@ -2284,6 +2510,9 @@ Options:
 
       --lark-state-directory <LARK_STATE_DIRECTORY>
           Enable the outbound Lark or Feishu connection and store reply receipts here
+
+      --email-state-directory <EMAIL_STATE_DIRECTORY>
+          Enable the email connector, which reads one mailbox over IMAP and replies over SMTP, and store its thread records and reply receipts here
 
       --microsoft-teams-listen <MICROSOFT_TEAMS_LISTEN>
           Address for Microsoft Teams webhooks. Requires the Microsoft Teams state directory
@@ -2320,13 +2549,14 @@ Options:
 ```text
 Store or replace a credential from a JSON object of strings on standard input, such as `{"botToken":"...","signingSecret":"..."}` for `surface/slack/<account>`
 
-Usage: supertag gateway credential store <CREDENTIAL_ID>
+Usage: supertag gateway credential store [OPTIONS] <CREDENTIAL_ID>
 
 Arguments:
   <CREDENTIAL_ID>  
 
 Options:
-  -h, --help  Print help
+      --config <FILE>  Use the private credential file of the deployment this supertag-deploy.yaml describes, which `supertag deploy secret push` uploads, instead of the configured vault
+  -h, --help           Print help
 ```
 
 ## `supertag gateway credential delete`
@@ -2334,13 +2564,14 @@ Options:
 ```text
 Delete a credential. Deleting a missing credential succeeds
 
-Usage: supertag gateway credential delete <CREDENTIAL_ID>
+Usage: supertag gateway credential delete [OPTIONS] <CREDENTIAL_ID>
 
 Arguments:
   <CREDENTIAL_ID>  
 
 Options:
-  -h, --help  Print help
+      --config <FILE>  Use the private credential file of the deployment this supertag-deploy.yaml describes, which `supertag deploy secret push` uploads, instead of the configured vault
+  -h, --help           Print help
 ```
 
 ## `supertag gateway credential export`
@@ -2550,13 +2781,17 @@ Options:
           
           An HTTP server may instead mint its credentials for each Task Attempt, with exactly one of: "oauth":{"refreshTokenEnv":"VAR"} (a refresh token, or the JSON `supertag mcp login NAME --export` prints); "clientCredentials":{"clientId":"ID","clientSecretEnv":"VAR"} or {"clientId":"ID","assertionKeyEnv":"VAR"} (a client secret, or an RSA or EC private key for a signed JWT client assertion; also "clientIdEnv", "scope", and "tokenUrl"); "githubApp":{"appId":1,"installationId":2,"privateKeyEnv":"VAR"} (a GitHub App installation token); or "helper":["/path/to/command","arg"] (a host command that prints a JSON object of header names to values). Each VAR names a Worker Host variable; each *Env field may instead be the matching *File field naming a file, such as "clientSecretFile" or "privateKeyFile". Without "tokenUrl", the token endpoint comes from the server's OAuth metadata and must share the server's origin.
           
-          A stdio server has a command instead of a url, such as {"name":"db","command":["npx","-y","@acme/db-mcp"],"env":{"DB_TOKEN":"ACME_DB_TOKEN"}}. The Worker launches it for each Task Attempt with only its env, each value read from the named Worker Host variable or, for {"file":"/PATH"}, from that file, plus HOME, PATH, and a few locale variables, and stops its process group when the Attempt ends.
+          A stdio server has a command instead of a url, such as {"name":"db","command":["npx","-y","@acme/db-mcp"],"env":{"DB_TOKEN":"ACME_DB_TOKEN"}}. The Worker Host launches it once, when it starts, with only its env, each value read from the named Worker Host variable or, for {"file":"/PATH"}, from that file, plus HOME, PATH, and a few locale variables. It keeps it running for every Tag on the host, starts it again when it stops answering or one of its files changes, and stops its process group when the host stops.
           
           The optional resources.tools object maps each tool name to a list of rules, for example [{"prefix":"repository:","separator":"/","components":[{"arguments":["owner"]},{"arguments":["repo"]}]}].
           
           A preset names an official HTTP server instead of a url, with its URL and resource mapping: {"name":"github","preset":"github","headerEnv":{"Authorization":"GITHUB_MCP_AUTH"}}. Presets are github, slack, linear, and teams; teams also needs "tenantId", the Microsoft Entra tenant ID or domain. The lark preset is a stdio server that runs lark-mcp, from the @larksuiteoapi/lark-mcp npm package, on the Worker Host's PATH: {"name":"lark","preset":"lark","env":{"APP_ID":"LARK_APP_ID","APP_SECRET":"LARK_APP_SECRET"}}.
           
-          A file path is absolute or starts with ~/. The file must be a regular file, not a symbolic link, owned by the Worker Host's user and not readable or writable by group or others, holding one value (a private key or refresh token JSON may span lines). The Worklet reads it at start, so a missing file stops it, and the Worker reads it again at each use, so a replaced file takes effect without a restart.
+          A file path is absolute or starts with ~/. The file must be a regular file, not a symbolic link, owned by the Worker Host's user and not readable or writable by group or others, holding one value (a private key or refresh token JSON may span lines). The Worklet reads it at start, so a missing file leaves its server out, and the Worker reads it again at each use, so a replaced file takes effect without a restart.
+          
+          Edits take effect without a restart: the Worklet reads the catalog again when it changes, and SIGHUP forces a reload. It starts added servers, stops removed ones, starts changed ones again, and uses the catalog for the Task Attempts that start afterwards.
+          
+          A server that fails its checks, such as one that names a SUPERTAG_* variable, is left out, at start and at each reload, and the Worklet prints a warning naming it and why; the other servers are offered. A file that cannot be read as a catalog starts the host without MCP servers, and at a reload leaves the servers in use.
           
           Catalog entries expose tools only when the Task's accepted Permission Sets grant them. Calls requiring approval appear in the operator Inbox. Endpoints must use HTTPS or literal loopback HTTP.
 
@@ -2564,6 +2799,8 @@ Options:
           Private host allowlist of Skill packages.
           
           A directory holds one directory per Skill. A JSON file lists them: {"version":1,"skills":[{"id":"review","path":"skills/review","version":"1"}]}. Its "github" list names Skills in a GitHub repository, fetched at an exact commit when a Task needs one: {"repository":"acme/skills","path":"catalog","revision":"main","skills":["review"]}. A new Task pins the revision's current commit and its retries keep it, on this host or another. Git on this host must be able to read the repository.
+          
+          Edits take effect for the Task Attempts that start afterwards: the Worklet reads the catalog again when it changes, and SIGHUP forces a reload. A catalog that fails its checks leaves the one in use.
 
       --attempt-timeout-seconds <ATTEMPT_TIMEOUT_SECONDS>
           Seconds a Task Attempt may run before this host stops it, from 1 through 86400
@@ -2743,7 +2980,7 @@ Usage: supertag user [OPTIONS] <COMMAND>
 
 Commands:
   invite  Admit a person as a User and print an invite key that joins all their devices and Worker Hosts. Invite an existing User again, with only their name, for another key
-  remove  Remove a User: revoke every device, Worker Host, and invite key of theirs at once, and move their personal Tags and unfinished Objectives to another User. Refused while they own anything and --transfer-to names no one. Their name is never reused
+  remove  Remove a User: revoke every device, Worker Host, and invite key of theirs at once, and move their personal Tags, the Tags they sponsor, and unfinished Objectives to another User. Refused while they own anything and --transfer-to names no one; a Tag they only sponsor then has no Sponsor. Their name is never reused
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2785,7 +3022,7 @@ Options:
 ## `supertag user remove`
 
 ```text
-Remove a User: revoke every device, Worker Host, and invite key of theirs at once, and move their personal Tags and unfinished Objectives to another User. Refused while they own anything and --transfer-to names no one. Their name is never reused
+Remove a User: revoke every device, Worker Host, and invite key of theirs at once, and move their personal Tags, the Tags they sponsor, and unfinished Objectives to another User. Refused while they own anything and --transfer-to names no one; a Tag they only sponsor then has no Sponsor. Their name is never reused
 
 Usage: supertag user remove [OPTIONS] <NAME>
 
@@ -2796,7 +3033,7 @@ Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --transfer-to <TRANSFER_TO>
-          The User who takes over their personal Tags and unfinished Objectives
+          The User who takes over their personal Tags, the Tags they sponsor, and unfinished Objectives
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
   -h, --help
@@ -2806,12 +3043,12 @@ Options:
 ## `supertag connect`
 
 ```text
-Save a Gateway under a name for `--gateway NAME`. Reads one secret from SUPERTAG_OPERATOR_TOKEN, or from standard input when that is not set, with a masked prompt in a terminal: an operator token is checked and saved; a User's invite key (stak_...) enrolls this device as client:NAME and saves only the resulting credential
+Save a Gateway under a name for `--gateway NAME`. Reads one secret from SUPERTAG_OPERATOR_TOKEN, or from standard input when that is not set, with a masked prompt in a terminal: an operator token is checked and saved; a User's invite key (stak_...) enrolls this device as client:NAME and saves only the resulting credential. With --keep-credential it reads no secret and points a saved Gateway at a new URL
 
 Usage: supertag connect [OPTIONS] --name <NAME> <URL>
 
 Arguments:
-  <URL>  The Gateway origin, such as https://supertag.example.com, or its wss:// tunnel URL
+  <URL>  The Gateway URL, such as https://supertag.example.com, with a path when it sits under one
 
 Options:
       --name <NAME>
@@ -2820,6 +3057,8 @@ Options:
           The client name this device enrolls as with an Auth Key. Defaults to its host name
       --replace
           Replace a Gateway already saved under this name for the same origin
+      --keep-credential
+          Point the Gateway saved under this name at URL and keep its saved credential, as after the Gateway moves. The credential is checked at URL first. TLS files come from the flags and variables below, as for a new connection, not from the saved Gateway
       --server-ca-file <SERVER_CA_FILE>
           PEM file of the certificate authority that signed the Gateway's TLS certificate. Default: SUPERTAG_SERVER_CA_FILE
       --client-cert-file <CLIENT_CERT_FILE>
@@ -2895,8 +3134,8 @@ Options:
           Require approval before this Tag sends a direct message
       --mailbox-approver <MAILBOX_APPROVER>
           Bare operator ID eligible to approve a direct message
-      --workspace-id <WORKSPACE_ID>
-          Logical local or configured GitHub repository binding
+      --workspace <WORKSPACE|PATH>
+          The Workspace to work in, or a folder such as . or ../site: the local services add its git repository as a Workspace first when they don't have it, and the Tag follows the branch checked out there unless --workspace-ref or --workspace-base says otherwise
       --workspace-base <WORKSPACE_BASE>
           Full local Git base commit every Session starts from. Omit for a remote Workspace
       --workspace-ref <WORKSPACE_REF>
@@ -2923,6 +3162,10 @@ Options:
           At most how many of the Tag's Task Attempts start per period, as STARTS/PERIOD such as 10/1h (periods in m, h, or d, from 1m to 7d), or none to remove it. A Task over it waits; a person's message always starts. Omit to keep it as it is; a new Tag has none
       --volume <VOLUME>
           The Volume that keeps the Tag's work beyond any one Worker Host: a copy of every capture, written by the capturing host directly. none removes it. A capture fails when its copy cannot be written. Omit to keep it as it is; a new Tag has none
+      --sponsor <USER>
+          The Tag's Sponsor: the User accountable for it, who may decide its approval requests and receives the questions it asks. none removes it. Refused for a personal Tag, whose owner is its Sponsor. Omit to keep it as it is; a new Tag has none
+      --home-team <TEAM>
+          The Tag's home Team, by ID or name: the one of its Teams whose Workstream it posts to and whose lead answers for it. A Tag in one Team needs none named. none removes the name. Omit to keep it as it is
   -h, --help
           Print help
 ```
@@ -2960,9 +3203,9 @@ Arguments:
 
 Options:
       --add-location <PROVIDER>
-          Admit work for the Tag at a location of a connected surface account [possible values: slack, github, linear, lark, teams]
+          Admit work for the Tag at a location of a connected surface account [possible values: slack, github, linear, lark, teams, email]
       --remove-location <PROVIDER>
-          Stop admitting work for the Tag at the location [possible values: slack, github, linear, lark, teams]
+          Stop admitting work for the Tag at the location [possible values: slack, github, linear, lark, teams, email]
       --account <ACCOUNT>
           Surface Account name from `supertag setup surface`. Needed when several accounts of the provider exist
       --channel-id <CHANNEL_ID>
@@ -3000,6 +3243,8 @@ Commands:
   submit           Accept one turn of work in a Tag's Session
   cancel           Cancel a Task
   events           Read a page of recorded Task events
+  trace            Print the trace of a Task Attempt: what its harness reasoned, each tool call with its input and output, and what it said, as one ATIF document. Operators only
+  search           Search the stored traces for steps that hold every word: what a harness reasoned, its tool calls, the start of each tool output, and what it said. Prints pointers, newest first, each with a snippet; `task trace` prints the trace a hit names. Operators only
   usage            Read native token usage recorded for a Task Attempt
   input            Send a message to a running Task, with a queued fallback if it cannot take it
   resolve-attempt  Record an audited decision for a stopped, uncertain Task Attempt
@@ -3087,6 +3332,64 @@ Options:
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag task trace`
+
+```text
+Print the trace of a Task Attempt: what its harness reasoned, each tool call with its input and output, and what it said, as one ATIF document. Operators only
+
+Usage: supertag task trace [OPTIONS] <TASK_ID>
+
+Arguments:
+  <TASK_ID>  
+
+Options:
+      --attempt <ATTEMPT>
+          The Task Attempt whose trace to print. Default: the Task's latest that stored one
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --raw
+          Print the harness's own session records, as JSON lines, instead of the ATIF document
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --host-storage <DIRECTORY>
+          With traces kept on Worker Hosts: the artifact directory of the Worker Host that holds this one, on this machine. Default: the local services' host of that name
+  -h, --help
+          Print help
+```
+
+## `supertag task search`
+
+```text
+Search the stored traces for steps that hold every word: what a harness reasoned, its tool calls, the start of each tool output, and what it said. Prints pointers, newest first, each with a snippet; `task trace` prints the trace a hit names. Operators only
+
+Usage: supertag task search [OPTIONS] <QUERY>
+
+Arguments:
+  <QUERY>  Words to find, matched whole in any case. Words joined by punctuation, or inside double quotes, must be side by side
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --tag <TAG>
+          Only this Tag's traces
+      --session <SESSION>
+          Only this Session's traces
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --harness <HARNESS>
+          Only traces of this harness, such as claude-code
+      --since <SINCE>
+          Only steps indexed at or after this RFC 3339 time or UTC date
+      --until <UNTIL>
+          Only steps indexed before this RFC 3339 time or UTC date
+      --limit <LIMIT>
+          Most hits to return, up to 50 [default: 20]
+      --before <BEFORE>
+          Continue from the next_before the previous page returned
   -h, --help
           Print help
 ```
@@ -3348,6 +3651,8 @@ Arguments:
   <WORK_SESSION_ID>  Work Session ID
 
 Options:
+      --discard
+          Close it without landing its changes, where its Workspace would merge them
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --state-directory <STATE_DIRECTORY>
@@ -3467,6 +3772,69 @@ Options:
           Print help
 ```
 
+## `supertag trigger`
+
+```text
+Test a Trigger with a signed event, or list its recent deliveries. Declare Triggers with apply
+
+Usage: supertag trigger [OPTIONS] <COMMAND>
+
+Commands:
+  test        Post an event to a Trigger as another system would: sign the body with the Trigger's secret and send it to the Gateway's Trigger endpoint. An accepted event wakes the Tag. The secret is read on this machine: its secret file, or its credential in the credential store this machine's environment selects, as the Gateway's own
+  deliveries  List a Trigger's recent deliveries, newest first: accepted, filtered, duplicate, or with a bad signature, from the last 7 days
+  help        Print this message or the help of the given subcommand(s)
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag trigger test`
+
+```text
+Post an event to a Trigger as another system would: sign the body with the Trigger's secret and send it to the Gateway's Trigger endpoint. An accepted event wakes the Tag. The secret is read on this machine: its secret file, or its credential in the credential store this machine's environment selects, as the Gateway's own
+
+Usage: supertag trigger test [OPTIONS] --body <FILE> <TRIGGER_ID>
+
+Arguments:
+  <TRIGGER_ID>  Trigger ID
+
+Options:
+      --body <FILE>
+          A file holding the JSON event to post, at most 64 KB
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --config <FILE>
+          Use the private credential file of the deployment this supertag-deploy.yaml describes, which `supertag deploy secret push` uploads, instead of the configured vault
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag trigger deliveries`
+
+```text
+List a Trigger's recent deliveries, newest first: accepted, filtered, duplicate, or with a bad signature, from the last 7 days
+
+Usage: supertag trigger deliveries [OPTIONS] <TRIGGER_ID>
+
+Arguments:
+  <TRIGGER_ID>  Trigger ID
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
 ## `supertag input`
 
 ```text
@@ -3547,7 +3915,7 @@ Options:
 ## `supertag spend`
 
 ```text
-Report recorded spend by Objective, Tag, or day
+Report recorded spend by Objective, Tag, day, or Team
 
 Usage: supertag spend [OPTIONS]
 
@@ -3557,7 +3925,7 @@ Options:
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --by <BY>
-          Group Attempts by Objective (default), Tag, or UTC day claimed [default: objective] [possible values: objective, tag, day]
+          Group Attempts by Objective (default), Tag, UTC day claimed, or the Tag's home Team as membership stands now [default: objective] [possible values: objective, tag, day, team]
       --since <SINCE>
           Only Attempts claimed at or after this RFC 3339 time
       --output <OUTPUT>
@@ -3624,7 +3992,10 @@ Commands:
   question          Read the full question an Objective Task asked [alias: questions]
   inbox-item        List the questions and work waiting for an operator [alias: inbox-items]
   schedule          Read one Schedule: its next time, recurrence, missed occurrences, and latest turn, or list the Schedules that have not finished [alias: schedules]
+  trigger           Read one Trigger: the Tag it wakes, its prompt, filter, and deduplication, or list them [alias: triggers]
   memory            Read one of a Tag's memories, or list them: what its harness keeps itself (such as Claude Code's auto-memory), read from the Worker Hosts on this machine, and what Work Sessions proposed for its daily review. Each is shared or private to one person's conversation [alias: memories]
+  org               Print the organization as a tree: the operators, each User with their personal Tag and the Tags they sponsor, the Tags with no Sponsor, and the tree of Teams, each with its lead, its member Users, its member Tags, and the Teams under it. Each Tag shows its Roles and, in a Team, its Sponsor and the rule that named them. A User sees themself and the Tags and Teams they may see [alias: orgs]
+  server            Print what the Control Plane is: its release, protocol, database schema and kind, and the named capabilities it serves [alias: servers]
   help              Print this message or the help of the given subcommand(s)
 
 Options:
@@ -3702,9 +4073,9 @@ Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --limit <LIMIT>
-          Most entries to return on one page [default: 20]
-      --after-id <AFTER_ID>
-          Continue after the last ID the previous page returned [default: ""]
+          Most Objectives to return on one page, up to 100. A page holds fewer when more would not fit in one response [default: 20]
+      --cursor <CURSOR>
+          Continue from the cursor the previous page returned [default: ""]
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
   -h, --help
@@ -4365,7 +4736,7 @@ Options:
       --objective <OBJECTIVE>
           Only items for this Objective [default: ""]
       --kind <KIND>
-          Only items of this kind [possible values: question, budget, limit, task-attention, approval, mcp-login, wake-limit]
+          Only items of this kind [possible values: question, budget, limit, task-attention, approval, mcp-login, wake-limit, team-halt, credential-expiry]
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --limit <LIMIT>
@@ -4399,6 +4770,27 @@ Options:
           Print help
 ```
 
+## `supertag get trigger`
+
+```text
+Read one Trigger: the Tag it wakes, its prompt, filter, and deduplication, or list them
+
+Usage: supertag get trigger [OPTIONS] [ID]
+
+Arguments:
+  [ID]  Trigger ID. Omit to list
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --tag <TAG>
+          Only this Tag's Triggers
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
 ## `supertag get memory`
 
 ```text
@@ -4420,6 +4812,40 @@ Options:
           Print help
 ```
 
+## `supertag get org`
+
+```text
+Print the organization as a tree: the operators, each User with their personal Tag and the Tags they sponsor, the Tags with no Sponsor, and the tree of Teams, each with its lead, its member Users, its member Tags, and the Teams under it. Each Tag shows its Roles and, in a Team, its Sponsor and the rule that named them. A User sees themself and the Tags and Teams they may see
+
+Usage: supertag get org [OPTIONS]
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --output <OUTPUT>
+          Print the tree as text, or one JSON object [default: text] [possible values: text, json]
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag get server`
+
+```text
+Print what the Control Plane is: its release, protocol, database schema and kind, and the named capabilities it serves
+
+Usage: supertag get server [OPTIONS]
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
 ## `supertag describe`
 
 ```text
@@ -4428,7 +4854,7 @@ Describe one resource in readable text
 Usage: supertag describe [OPTIONS] <KIND> <ID>
 
 Arguments:
-  <KIND>  The kind of resource. Only kinds read by ID can be described [possible values: tag, task, objective, team, host, gateway, client, session, role, permission-set, context-set, volume, volume-copy, workspace-volume, workspace, auth-key, user, operator-token, artifact, landing, reply, input, surface-account, surface-location, approval, question, schedule, memory]
+  <KIND>  The kind of resource. Only kinds read by ID can be described [possible values: tag, task, objective, team, host, gateway, client, session, role, permission-set, context-set, volume, volume-copy, workspace-volume, workspace, auth-key, user, operator-token, artifact, landing, reply, input, surface-account, surface-location, approval, question, schedule, trigger, memory]
   <ID>    The resource's ID or name
 
 Options:
@@ -4457,6 +4883,7 @@ Commands:
   workspace         Delete a remote Workspace at its exact revision [alias: workspaces]
   surface-location  Remove a location's policy and stop new work on its connector alias [alias: surface-locations]
   schedule          Cancel a Schedule. A turn it already queued stays queued [alias: schedules]
+  trigger           Delete a Trigger and its deliveries. A turn it already queued stays queued [alias: triggers]
   memory            Delete one of a Tag's memories or proposals, or with --tag, all of a Tag's memory. To change a memory, tell the Tag [alias: memories]
   help              Print this message or the help of the given subcommand(s)
 
@@ -4638,6 +5065,27 @@ Options:
           Print help
 ```
 
+## `supertag delete trigger`
+
+```text
+Delete a Trigger and its deliveries. A turn it already queued stays queued
+
+Usage: supertag delete trigger [OPTIONS] <ID>
+
+Arguments:
+  <ID>  Trigger ID
+
+Options:
+      --dry-run
+          Check that the Trigger exists and show what would be deleted, without deleting it
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
 ## `supertag delete memory`
 
 ```text
@@ -4679,7 +5127,7 @@ Options:
       --objective <OBJECTIVE>
           With `watch inbox-item`: only items for this Objective
       --kind <KIND>
-          With `watch inbox-item`: only items of this kind [possible values: question, budget, limit, task-attention, approval, mcp-login, wake-limit]
+          With `watch inbox-item`: only items of this kind [possible values: question, budget, limit, task-attention, approval, mcp-login, wake-limit, team-halt, credential-expiry]
       --settle-seconds <SETTLE_SECONDS>
           With `watch objective ID`: seconds to wait after the Objective closes for its running Sessions to record their turns [default: 10]
       --resume-token <RESUME_TOKEN>

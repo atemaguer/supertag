@@ -1,12 +1,13 @@
 //! `supertag deploy` end to end, without a Modal account: a stand-in `modal` program on `PATH`
 //! (`fixtures/fake_modal.sh`) keeps the secrets as files and records every invocation, and this
 //! test plays the platform. For each rollout it starts the real Control Plane with exactly the
-//! secrets and settings the rollout names, behind an edge that terminates TLS and forwards only
-//! to the tunnel listener, as Modal's web endpoint does.
+//! secrets and settings the rollout names, in `SUPERTAG_TLS_MODE=platform` as the hosted image
+//! runs it, behind an edge that terminates TLS with its own certificate and forwards only to the
+//! tunnel listener, as Modal's web endpoint does. Every command trusts the edge's authority
+//! through `SSL_CERT_FILE`, as clients trust a platform's public certificate.
 //!
-//! So the secrets deploy generated, the certificate it issued, and the settings it derived are
-//! the ones a real service starts with, and deploy's health wait and verification run against
-//! that service.
+//! So the secrets deploy generated and the settings it derived are the ones a real service
+//! starts with, and deploy's health wait and verification run against that service.
 #[path = "support/children.rs"]
 mod children;
 use children::reaped;
@@ -52,25 +53,36 @@ const IMAGE: &str = "registry.example.com/supertag-hosted@sha256:000000000000000
 
 type Variables = BTreeMap<String, String>;
 
-/// A platform edge: terminates TLS with the certificate the deployment was given and passes
-/// the bytes to the tunnel listener of whichever Control Plane the last rollout started.
+/// A platform edge: terminates TLS with its own certificate and passes the bytes to the tunnel
+/// listener of whichever Control Plane the last rollout started.
 struct Edge {
     address: SocketAddr,
-    route: Arc<Mutex<Option<(TlsAcceptor, SocketAddr)>>>,
+    route: Arc<Mutex<Option<SocketAddr>>>,
     task: JoinHandle<()>,
 }
 
 impl Edge {
-    async fn start() -> Result<Self> {
+    async fn start(certificate: &str, key: &str) -> Result<Self> {
+        let config = ServerConfig::builder_with_provider(Arc::new(
+            tokio_rustls::rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(
+            CertificateDer::pem_slice_iter(certificate.as_bytes()).collect::<Result<_, _>>()?,
+            PrivateKeyDer::from_pem_slice(key.as_bytes())?,
+        )?;
+        let acceptor = TlsAcceptor::from(Arc::new(config));
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
-        let route: Arc<Mutex<Option<(TlsAcceptor, SocketAddr)>>> = Arc::default();
+        let route: Arc<Mutex<Option<SocketAddr>>> = Arc::default();
         let routes = route.clone();
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                let Some((acceptor, backend)) = routes.lock().expect("route").clone() else {
+                let Some(backend) = *routes.lock().expect("route") else {
                     continue;
                 };
+                let acceptor = acceptor.clone();
                 tokio::spawn(async move {
                     let Ok(mut downstream) = acceptor.accept(stream).await else {
                         return;
@@ -88,25 +100,9 @@ impl Edge {
         })
     }
 
-    fn serve(&self, certificate: &str, key: &str, backend: SocketAddr) -> Result<()> {
-        let config = ServerConfig::builder_with_provider(Arc::new(
-            tokio_rustls::rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()?
-        .with_no_client_auth()
-        .with_single_cert(
-            CertificateDer::pem_slice_iter(certificate.as_bytes()).collect::<Result<_, _>>()?,
-            PrivateKeyDer::from_pem_slice(key.as_bytes())?,
-        )?;
-        *self.route.lock().expect("route") = Some((TlsAcceptor::from(Arc::new(config)), backend));
-        Ok(())
-    }
-
-    /// Keeps the edge's certificate and passes connections to another backend.
+    /// Passes connections to `backend` from now on.
     fn forward_to(&self, backend: SocketAddr) {
-        if let Some((_, current)) = self.route.lock().expect("route").as_mut() {
-            *current = backend;
-        }
+        *self.route.lock().expect("route") = Some(backend);
     }
 }
 
@@ -122,14 +118,14 @@ struct Workspace {
     fake: PathBuf,
     bin: PathBuf,
     edge: Edge,
+    /// The authority that issued the edge's certificate, which every command trusts through
+    /// `SSL_CERT_FILE` as clients trust a platform's public certificate.
+    edge_ca: PathBuf,
     served: usize,
     control: Option<(Child, Lines<BufReader<ChildStdout>>)>,
     /// The host a rollout reports, when clients reach the edge through [`Proxy`] under the
     /// name Modal would give it, rather than as `localhost`.
     host: Option<String>,
-    /// Keep the edge's certificate at the next rollout, as a platform edge whose certificate
-    /// is its own would: the Control Plane behind it gets the rollout's.
-    keep_edge_certificate: bool,
 }
 
 /// An HTTP proxy, as `HTTPS_PROXY` names one, that connects every `CONNECT` to the edge: so
@@ -191,15 +187,29 @@ impl Workspace {
         std::fs::write(bin.join("modal"), FAKE_MODAL)?;
         std::fs::set_permissions(bin.join("modal"), std::fs::Permissions::from_mode(0o755))?;
         std::fs::write(fake.join("log"), "")?;
+        // The edge's certificate, from an authority standing in for the public ones.
+        let authority_key = rcgen::KeyPair::generate()?;
+        let mut authority = rcgen::CertificateParams::new(Vec::<String>::new())?;
+        authority.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let authority = authority.self_signed(&authority_key)?;
+        let edge_key = rcgen::KeyPair::generate()?;
+        let edge = rcgen::CertificateParams::new(vec![
+            "localhost".to_owned(),
+            "127.0.0.1".to_owned(),
+            "acme--tags.modal.run".to_owned(),
+        ])?
+        .signed_by(&edge_key, &authority, &authority_key)?;
+        let edge_ca = root.join("edge-ca.pem");
+        std::fs::write(&edge_ca, authority.pem())?;
         let workspace = Self {
             root: root.to_owned(),
             fake,
             bin,
-            edge: Edge::start().await?,
+            edge: Edge::start(&edge.pem(), &edge_key.serialize_pem()).await?,
+            edge_ca,
             served: 0,
             control: None,
             host: None,
-            keep_edge_certificate: false,
         };
         workspace.sign_in("acme")?;
         Ok(workspace)
@@ -217,7 +227,7 @@ impl Workspace {
     }
 
     fn url(&self) -> String {
-        format!("wss://localhost:{}", self.edge.address.port())
+        format!("https://localhost:{}", self.edge.address.port())
     }
 
     fn secret(&self, name: &str) -> PathBuf {
@@ -283,19 +293,14 @@ impl Workspace {
         for name in rollout["SUPERTAG_MODAL_SECRETS"].split(',') {
             environment.extend(self.variables(name)?);
         }
-        // The image entrypoint writes each PEM value to a file.
-        let tls = self.root.join(format!("tls-{number}"));
-        std::fs::create_dir(&tls)?;
-        let certificate = environment
-            .remove("SUPERTAG_TLS_CERT_PEM")
-            .context("certificate")?;
-        let key = environment.remove("SUPERTAG_TLS_KEY_PEM").context("key")?;
-        std::fs::write(tls.join("server.pem"), &certificate)?;
-        std::fs::write(tls.join("server.key"), &key)?;
-        std::fs::set_permissions(
-            tls.join("server.key"),
-            std::fs::Permissions::from_mode(0o600),
-        )?;
+        // The platform's edge ends TLS: the services are given no TLS material.
+        ensure!(
+            !environment
+                .keys()
+                .any(|key| key.contains("TLS") || key.ends_with("_PEM")),
+            "the rollout gave the services TLS material: {:?}",
+            environment.keys().collect::<Vec<_>>()
+        );
         // The services' state directory is the container's; here, a directory of the test's.
         assert_eq!(environment["SUPERTAG_STATE_DIR"], "/var/lib/supertag");
         let state = self.root.join("state");
@@ -304,9 +309,7 @@ impl Workspace {
             std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700))?;
         }
         // The Control Plane's view, as the image's pair script gives it.
-        environment.retain(|key, _| {
-            !key.ends_with("_PEM") && !key.starts_with("SUPERTAG_GATEWAY_CREDENTIAL")
-        });
+        environment.retain(|key, _| !key.starts_with("SUPERTAG_GATEWAY_CREDENTIAL"));
         if let Some((mut previous, _)) = self.control.take() {
             previous.kill().await?;
         }
@@ -324,8 +327,8 @@ impl Workspace {
             .env("HOME", self.root.join("service-home"))
             .envs(&environment)
             .env("SUPERTAG_STATE_DIR", &state)
-            .env("SUPERTAG_TLS_CERT_FILE", tls.join("server.pem"))
-            .env("SUPERTAG_TLS_KEY_FILE", tls.join("server.key"))
+            // As the hosted image's entrypoint sets it.
+            .env("SUPERTAG_TLS_MODE", "platform")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(std::fs::File::create(&log)?)
@@ -346,11 +349,7 @@ impl Workspace {
             addresses.push(line.trim().parse::<SocketAddr>()?);
         }
         self.control = Some((control, lines));
-        if self.keep_edge_certificate {
-            self.edge.forward_to(addresses[1]);
-        } else {
-            self.edge.serve(&certificate, &key, addresses[1])?;
-        }
+        self.edge.forward_to(addresses[1]);
         // Written whole: the stand-in CLI reads it as soon as it exists.
         let ready = self.fake.join(format!("ready-{number}"));
         let pending = self.fake.join("pending");
@@ -381,6 +380,7 @@ impl Workspace {
             .env("HOME", home)
             .env("PATH", format!("{}:/usr/bin:/bin", self.bin.display()))
             .env("FAKE_MODAL", &self.fake)
+            .env("SSL_CERT_FILE", &self.edge_ca)
             .envs(env.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -549,7 +549,7 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
         "secret        create   SUPERTAG_GATEWAY_CREDENTIAL (generated)",
         "secret        missing  SUPERTAG_DATABASE_URL",
         "secret        create   credentials (none until `supertag deploy secret push`)",
-        "certificate   issue    for acme--tags.modal.run, 127.0.0.1; writes its public CA certificate to",
+        "certificate   none     the platform's edge ends TLS",
     ] {
         assert!(checked.contains(line), "{line}: {checked}");
     }
@@ -618,7 +618,7 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
     modal.take_log()?;
 
     // A dry run prints the plan a deploy would follow and creates nothing: the image by
-    // digest, the endpoint, each secret and the certificate, and what rolls out.
+    // digest, the endpoint, each secret, and what rolls out.
     let seeded = modal.snapshot()?;
     let (plan, _) = modal
         .succeed(deploy(&modal, &home, &["--dry-run"], &first_environment))
@@ -631,9 +631,9 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
         } else {
             "secret        keep     SUPERTAG_DATABASE_URL".to_owned()
         },
-        "certificate   issue    for acme--tags.modal.run, 127.0.0.1".to_owned(),
+        "certificate   none     the platform's edge ends TLS".to_owned(),
         format!("image         {IMAGE}"),
-        "endpoint      wss://acme--tags.modal.run".to_owned(),
+        "endpoint      https://acme--tags.modal.run".to_owned(),
         "rollout       the Control Plane\n".to_owned(),
         "setting       SUPERTAG_CREDENTIAL_VAULT=env".to_owned(),
         "setting       SUPERTAG_OPERATOR_PRINCIPAL=operator:deployer".to_owned(),
@@ -665,6 +665,8 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
         report.contains(&format!("The Control Plane is at {url}")),
         "{report}"
     );
+    // No Gateway runs yet, so the report names none.
+    assert!(!report.contains("The Gateway is at"), "{report}");
     assert!(
         report.contains("operator authentication passed")
             && report.contains("Readiness: not ready"),
@@ -677,7 +679,6 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
             "tags-database-url",
             "tags-gateway-credential",
             "tags-operator-token",
-            "tags-tls"
         ]
     );
     let token = modal.variables("tags-operator-token")?["SUPERTAG_OPERATOR_TOKEN"].clone();
@@ -687,15 +688,6 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
     assert_eq!(
         gateway["SUPERTAG_GATEWAY_CREDENTIAL"],
         gateway["SUPERTAG_BOOTSTRAP_GATEWAY_CREDENTIAL"]
-    );
-    let tls = modal.variables("tags-tls")?;
-    assert_eq!(
-        tls.keys().collect::<Vec<_>>(),
-        [
-            "SUPERTAG_SERVER_CA_PEM",
-            "SUPERTAG_TLS_CERT_PEM",
-            "SUPERTAG_TLS_KEY_PEM"
-        ]
     );
     // No generated secret is printed, passed as an argument, or written to the repository.
     let log = modal.take_log()?;
@@ -711,14 +703,8 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
         .collect();
     files.sort();
-    assert_eq!(files, ["supertag-deploy-ca.pem", "supertag-deploy.yaml"]);
-    // The public CA certificate: beside the configuration, readable, and nothing but public.
-    let ca = std::fs::read_to_string(&ca_file)?;
-    assert_eq!(mode(&ca_file)?, 0o644);
-    assert!(ca.contains("hosts: localhost 127.0.0.1"), "{ca}");
-    assert!(ca.ends_with(&tls["SUPERTAG_SERVER_CA_PEM"]), "{ca}");
-    assert_eq!(ca.matches("-----BEGIN").count(), 1);
-    assert!(!ca.contains("PRIVATE KEY"));
+    // The platform's edge holds the certificate, so deploy writes no CA file.
+    assert_eq!(files, ["supertag-deploy.yaml"]);
     // Whoever ran the first deploy keeps the Operator Token outside the repository.
     let private = configuration(&home).join("deployments/tags");
     assert_eq!(mode(&private)?, 0o700);
@@ -727,33 +713,10 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
         std::fs::read_to_string(private.join("operator.env"))?,
         format!("SUPERTAG_OPERATOR_TOKEN={token}\n")
     );
-    // The certificate first named the predicted Modal host. The rollout reported another, so
-    // deploy issued it again for that host and rolled out once more.
-    assert!(
-        progress.contains("acme--tags.modal.run, 127.0.0.1"),
-        "{progress}"
-    );
-    assert!(progress.contains("issuing it again"), "{progress}");
-    assert_eq!(count(&log, "secret create tags-tls"), 2);
-    assert_eq!(
-        log.iter()
-            .filter(|line| line.starts_with("secret create tags-tls ") && line.ends_with("--force"))
-            .count(),
-        1
-    );
-    assert_eq!(count(&log, "deploy"), 2);
-    // The first rollout's container would hold the app's one place, so the second stops it.
-    assert_eq!(
-        log.iter()
-            .filter(|line| line.starts_with("container stop "))
-            .collect::<Vec<_>>(),
-        ["container stop ta-1 --yes"],
-        "{log:?}"
-    );
-    assert!(
-        progress.contains("Stopping the previous rollout's container ta-1"),
-        "{progress}"
-    );
+    // No certificate depends on the host the rollout reports, so it rolls out once.
+    assert_eq!(count(&log, "secret create tags-tls"), 0, "{log:?}");
+    assert_eq!(count(&log, "deploy"), 1, "{log:?}");
+    assert_eq!(count(&log, "container stop "), 0, "{log:?}");
     for secret in [
         "tags-operator-token",
         "tags-gateway-credential",
@@ -775,7 +738,7 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
     );
     // What the rollout was given: the image by digest, the secrets by name, settings that hold
     // no secret, and the repository's own app definition.
-    let rollout = modal.rollout(2)?;
+    let rollout = modal.rollout(1)?;
     assert_eq!(rollout["SUPERTAG_MODAL_IMAGE"], IMAGE);
     assert_eq!(rollout["SUPERTAG_MODAL_APP"], "tags");
     assert_eq!(rollout["SUPERTAG_MODAL_LABEL"], "tags");
@@ -783,7 +746,7 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
     assert_eq!(rollout["SUPERTAG_MODAL_GATEWAY_FLAGS"], "");
     assert_eq!(
         rollout["SUPERTAG_MODAL_SECRETS"],
-        "tags-credentials,tags-database-url,tags-gateway-credential,tags-operator-token,tags-tls"
+        "tags-credentials,tags-database-url,tags-gateway-credential,tags-operator-token"
     );
     assert!(!rollout.contains_key("SUPERTAG_MODAL_REGISTRY_SECRET"));
     let settings: Variables = serde_json::from_str(&rollout["SUPERTAG_MODAL_SETTINGS"])?;
@@ -798,18 +761,21 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
             ("SUPERTAG_STATE_DIR".into(), "/var/lib/supertag".into()),
         ])
     );
-    assert_eq!(std::fs::read_to_string(modal.fake.join("app-2.py"))?, APP);
+    assert_eq!(std::fs::read_to_string(modal.fake.join("app-1.py"))?, APP);
 
-    // The deployment is saved for this CLI as `supertag connect` saves one, CA file included.
+    // The deployment is saved for this CLI as `supertag connect` saves one, with no CA file:
+    // clients and Worker Hosts use the https:// URL alone.
     assert!(
         report.contains("supertag status --gateway tags"),
         "{report}"
     );
     assert!(
         report.contains(&format!(
-            "supertag host enroll HOST --control-plane {url} --state-directory ~/.supertag-HOST --auth-key file:HOST.key"
-        )) && report.contains("export SUPERTAG_SERVER_CA_FILE=/")
-            && report.contains("/repository/supertag-deploy-ca.pem\n"),
+            "    HOST:\n      type: host\n      control-plane: {url}\n      auth-key: join\n      harnesses: [codex]\n"
+        )) && report.contains("write this supertag.yaml beside HOST.key:\n")
+            && report.contains("\n  supertag up\n")
+            && !report.contains("control-plane-ca")
+            && !report.contains("--server-ca-file"),
         "{report}"
     );
     // A path with a space, as macOS's configuration directory has, is quoted.
@@ -849,8 +815,7 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
     );
     let (issued, _) = modal.succeed(key).await?;
     let issued: Value = serde_json::from_str(&issued)?;
-    // A Worker Host enrolls as the report says: the Auth Key in a private file, and the public
-    // CA file, as deploy wrote it, in SUPERTAG_SERVER_CA_FILE.
+    // A Worker Host enrolls with the Auth Key in a private file, by the https:// URL alone.
     let key = root.join("build-1.key");
     std::fs::write(&key, issued["auth_key"].as_str().context("Auth Key")?)?;
     std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600))?;
@@ -870,10 +835,7 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
             "--auth-key",
             &format!("file:{}", key.display()),
         ],
-        &[(
-            "SUPERTAG_SERVER_CA_FILE",
-            ca_file.to_str().context("utf-8 path")?,
-        )],
+        &[],
     );
     let (enrolled, _) = modal.succeed(enroll).await?;
     let enrolled: Value = serde_json::from_str(&enrolled)?;
@@ -883,7 +845,7 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
     let (checked, _) = modal.succeed(check(&modal, &[])).await?;
     assert!(
         checked.contains("secret        keep     SUPERTAG_OPERATOR_TOKEN")
-            && checked.contains("certificate   keep     for localhost, 127.0.0.1; ends in 18")
+            && checked.contains("certificate   none     the platform's edge ends TLS")
             && checked.contains("This machine can deploy. Nothing was changed.")
             && !checked.contains("create"),
         "{checked}"
@@ -891,14 +853,13 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
 
     // Deploying again with nothing changed writes no secret and rolls out once.
     let before = modal.snapshot()?;
-    let ca_before = std::fs::read(&ca_file)?;
     let (report, _) = modal.succeed(deploy(&modal, &home, &[], &[])).await?;
     assert!(
         report.contains("operator authentication passed"),
         "{report}"
     );
     assert_eq!(modal.snapshot()?, before);
-    assert_eq!(std::fs::read(&ca_file)?, ca_before);
+    assert!(!ca_file.exists());
     let log = modal.take_log()?;
     assert_eq!(count(&log, "secret create"), 0, "{log:?}");
     assert_eq!(count(&log, "secret delete"), 0, "{log:?}");
@@ -914,9 +875,7 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
         "{report}"
     );
     assert!(
-        report.contains(&format!(
-            "supertag connect {url} --name tags --server-ca-file"
-        )),
+        report.contains(&format!("supertag connect {url} --name tags\n")),
         "{report}"
     );
     let (report, _) = modal
@@ -978,7 +937,7 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
             "x",
             "secret unset SUPERTAG_GATEWAY_CREDENTIAL",
         ),
-        ("SUPERTAG_TLS_KEY_PEM", "x", "--renew-certificate"),
+        ("SUPERTAG_TLS_KEY_PEM", "x", "tls section"),
         ("SUPERTAG_GATEWAY_CREDENTIALS", "x", "secret push"),
         ("SUPERTAG_NOTIFY_SECRET_OPS", "", "must not be empty"),
     ] {
@@ -1003,7 +962,6 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
             "SUPERTAG_GATEWAY_CREDENTIAL",
             "SUPERTAG_NOTIFY_SECRET_OPS",
             "SUPERTAG_OPERATOR_TOKEN",
-            "certificate",
             "credentials"
         ]
     );
@@ -1022,25 +980,42 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
         "{refused}"
     );
     let credentials_text = credentials.to_str().context("utf-8 path")?;
-    for (id, value) in [
-        (
-            "surface/slack/acme",
-            r#"{"botToken":"xoxb-private-bot-token"}"#,
-        ),
-        (
+    let store = modal.command(
+        &home,
+        &repository,
+        &["gateway", "credential", "store", "surface/slack/acme"],
+        &[("SUPERTAG_CREDENTIAL_FILE", credentials_text)],
+    );
+    let (success, _, stderr) = modal
+        .run(store, Some(r#"{"botToken":"xoxb-private-bot-token"}"#))
+        .await?;
+    assert!(success, "{stderr}");
+    // With --config, the command finds the deployment's credential file itself, from any
+    // directory.
+    let elsewhere = root.join("elsewhere");
+    std::fs::create_dir(&elsewhere)?;
+    let config_text = config.to_str().context("utf-8 path")?;
+    let store = modal.command(
+        &home,
+        &elsewhere,
+        &[
+            "gateway",
+            "credential",
+            "store",
             "workspace-credential/app",
-            r#"{"token":"private-git-token"}"#,
-        ),
-    ] {
-        let store = modal.command(
-            &home,
-            &repository,
-            &["gateway", "credential", "store", id],
-            &[("SUPERTAG_CREDENTIAL_FILE", credentials_text)],
-        );
-        let (success, _, stderr) = modal.run(store, Some(value)).await?;
-        assert!(success, "{stderr}");
-    }
+            "--config",
+            config_text,
+        ],
+        &[],
+    );
+    let (success, stored, stderr) = modal
+        .run(store, Some(r#"{"token":"private-git-token"}"#))
+        .await?;
+    assert!(success, "{stderr}");
+    let stored: Value = serde_json::from_str(&stored)?;
+    assert_eq!(stored["result"], "stored");
+    assert_eq!(stored["credential_file"], credentials_text);
+    assert!(!stored.to_string().contains("private-"));
     let empty = modal.variables("tags-credentials")?;
     let (pushed, _) = modal.succeed(push(&modal)).await?;
     let pushed: Value = serde_json::from_str(&pushed)?;
@@ -1082,6 +1057,14 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
         report.contains("operator authentication passed"),
         "{report}"
     );
+    // The Gateway is reached through the Control Plane's /gateway path.
+    let url = modal.url();
+    assert!(
+        report.contains(&format!(
+            "The Control Plane is at {url}\nThe Gateway is at {url}/gateway\n"
+        )),
+        "{report}"
+    );
     let rollout = modal.rollout(modal.served)?;
     assert_eq!(rollout["SUPERTAG_MODAL_GATEWAY"], "on");
     assert_eq!(
@@ -1103,78 +1086,53 @@ async fn deploys_from_one_file_and_changes_no_secret_again(database: String) -> 
     assert!(!modal.secret("tags-env-supertag-notify-secret-ops").exists());
     write_config("")?;
 
-    // The stored certificate needs its public CA file, and an existing file is never replaced
-    // without being asked.
-    let kept = root.join("kept-ca.pem");
-    std::fs::rename(&ca_file, &kept)?;
-    let refused = modal.fail(deploy(&modal, &home, &[], &[])).await?;
-    assert!(
-        refused.contains("is missing") && refused.contains("--renew-certificate"),
-        "{refused}"
-    );
-    let (passed, _, problems) = modal.run(check(&modal, &[]), None).await?;
-    assert!(
-        !passed
-            && problems.contains(
-                "problem: the certificate is already stored, but its public CA certificate"
-            ),
-        "{problems}"
-    );
-    std::fs::rename(&kept, &ca_file)?;
-    let stored_tls = std::fs::read(modal.secret("tags-tls"))?;
-    std::fs::remove_file(modal.secret("tags-tls"))?;
-    let refused = modal.fail(deploy(&modal, &home, &[], &[])).await?;
-    assert!(refused.contains("holds no certificate for it"), "{refused}");
-    assert_eq!(std::fs::read(&ca_file)?, ca_before);
-    std::fs::write(modal.secret("tags-tls"), stored_tls)?;
-
-    // A deployment whose endpoint the certificate does not name is refused with the remedy.
-    std::fs::write(
-        &ca_file,
-        ca.replace(
-            "hosts: localhost 127.0.0.1",
-            "hosts: acme--old.modal.run 127.0.0.1",
-        ),
-    )?;
-    let refused = modal.fail(deploy(&modal, &home, &[], &[])).await?;
-    assert!(
-        refused.contains("the endpoint is localhost") && refused.contains("--renew-certificate"),
-        "{refused}"
-    );
-    std::fs::write(&ca_file, &ca)?;
+    // On a hosted target the platform's edge holds the certificate: there is nothing to renew,
+    // and a mode that would give the services one is refused before anything changes.
     modal.take_log()?;
-
-    // Renewing issues a new authority and certificate and changes no other secret.
-    let (report, _) = modal
-        .succeed(deploy(&modal, &home, &["--renew-certificate"], &[]))
+    let refused = modal
+        .fail(deploy(&modal, &home, &["--renew-certificate"], &[]))
         .await?;
+    assert!(refused.contains("nothing to renew"), "{refused}");
+    write_config("tls:\n  mode: generated\n")?;
+    let refused = modal.fail(deploy(&modal, &home, &[], &[])).await?;
+    assert!(
+        refused.contains("tls.mode must be platform, not generated"),
+        "{refused}"
+    );
+    write_config("")?;
+    assert_eq!(count(&modal.take_log()?, "deploy"), 0);
+
+    // Moving from an earlier generated certificate: deploy deletes the stored certificate and
+    // key, which nothing reads any more, and points out the old CA file.
+    let before = modal.snapshot()?;
+    std::fs::write(
+        modal.secret("tags-tls"),
+        serde_json::to_vec(&BTreeMap::from([
+            ("SUPERTAG_TLS_CERT_PEM", "-----BEGIN CERTIFICATE-----"),
+            ("SUPERTAG_TLS_KEY_PEM", "-----BEGIN PRIVATE KEY-----"),
+            ("SUPERTAG_SERVER_CA_PEM", "-----BEGIN CERTIFICATE-----"),
+        ]))?,
+    )?;
+    std::fs::write(&ca_file, "-----BEGIN CERTIFICATE-----\n")?;
+    let (passed, checked, _) = modal.run(check(&modal, &[]), None).await?;
+    assert!(
+        passed && checked.contains("certificate   delete   the stored certificate and key"),
+        "{checked}"
+    );
+    let (report, progress) = modal.succeed(deploy(&modal, &home, &[], &[])).await?;
     assert!(
         report.contains("operator authentication passed"),
         "{report}"
     );
-    let renewed = std::fs::read_to_string(&ca_file)?;
-    assert_ne!(renewed, ca);
-    assert_ne!(modal.variables("tags-tls")?, tls);
-    for (name, bytes) in &before {
-        if name != "tags-tls" && name != "tags-credentials" {
-            assert_eq!(&std::fs::read(modal.secret(name))?, bytes, "{name}");
-        }
-    }
-    let log = modal.take_log()?;
+    assert!(progress.contains("Deleted the secret tls"), "{progress}");
     assert!(
-        log.iter()
-            .filter(|line| line.starts_with("secret create"))
-            .all(|line| line.starts_with("secret create tags-tls ") && line.ends_with("--force")),
-        "{log:?}"
+        progress.contains("supertag-deploy-ca.pem belonged to an earlier generated certificate"),
+        "{progress}"
     );
-    // The saved Gateway follows the renewed CA file, which keeps its path.
-    let hosts = modal.command(
-        &home,
-        &repository,
-        &["get", "hosts", "--gateway", "tags"],
-        &[],
-    );
-    modal.succeed(hosts).await?;
+    assert_eq!(modal.snapshot()?, before);
+    let log = modal.take_log()?;
+    assert_eq!(count(&log, "secret delete tags-tls "), 1, "{log:?}");
+    std::fs::remove_file(&ca_file)?;
 
     // A rollout the platform refuses fails the deploy with the platform's own output.
     std::fs::write(modal.fake.join("fail-deploy"), "")?;
@@ -1232,12 +1190,8 @@ async fn an_unhealthy_deployment_fails_with_where_to_look() -> Result<()> {
             && stderr.contains("modal app logs tags --env staging"),
         "{stderr}"
     );
-    // The workspace came from the signed-in profile, and the certificate named both hosts a
-    // named environment can give, so the stores and rollouts all named the environment.
-    assert!(
-        stderr.contains("acme--tags.modal.run, acme-staging--tags.modal.run, 127.0.0.1"),
-        "{stderr}"
-    );
+    // The workspace came from the signed-in profile, so the stores and rollouts all named the
+    // environment.
     let environments = std::fs::read_to_string(modal.fake.join("environments"))?;
     assert!(
         !environments.is_empty() && environments.lines().all(|line| line == "staging"),
@@ -1250,7 +1204,6 @@ async fn an_unhealthy_deployment_fails_with_where_to_look() -> Result<()> {
             "tags-database-url",
             "tags-gateway-credential",
             "tags-operator-token",
-            "tags-tls"
         ]
     );
     let generated = modal.variables("tags-operator-token")?["SUPERTAG_OPERATOR_TOKEN"].clone();
@@ -1384,7 +1337,6 @@ async fn status_asks_the_target_what_it_runs(database: String) -> Result<()> {
         modal.secret("tags-database-url"),
         serde_json::to_vec(&BTreeMap::from([("SUPERTAG_DATABASE_URL", &database)]))?,
     )?;
-    let ca_file = repository.join("supertag-deploy-ca.pem");
     let status = async |modal: &mut Workspace, home: &Path| -> Result<Value> {
         let command = modal.command(home, &repository, &["deploy", "status"], &through_proxy);
         let (status, _) = modal.succeed(command).await?;
@@ -1397,13 +1349,14 @@ async fn status_asks_the_target_what_it_runs(database: String) -> Result<()> {
     assert_eq!(before["deployed"], false);
     assert_eq!(before["state"], Value::Null);
     assert_eq!(before["healthy"], false);
-    assert_eq!(before["endpoint"], "wss://acme--tags.modal.run");
+    assert_eq!(before["endpoint"], "https://acme--tags.modal.run");
     assert_eq!(
         before["secrets"],
         serde_json::json!(["SUPERTAG_DATABASE_URL"])
     );
-    assert_eq!(before["certificate"]["ca_file_present"], false);
-    assert_eq!(before["certificate"]["matches_deployment"], Value::Null);
+    // The platform's edge holds the certificate: there is no CA file to compare.
+    assert_eq!(before["tls_mode"], "platform");
+    assert!(before.get("certificate").is_none(), "{before}");
     assert!(
         before["health"]
             .as_str()
@@ -1412,8 +1365,7 @@ async fn status_asks_the_target_what_it_runs(database: String) -> Result<()> {
     );
     assert!(modal.take_log()?.contains(&"app list --json".to_owned()));
 
-    // The rollout reports the host deploy predicted, so the certificate is issued once and
-    // nothing is rolled out twice. Health and verification go through the proxy.
+    // Health and verification go through the proxy, to the host deploy predicted.
     let deploy = modal.command(
         &home,
         &repository,
@@ -1422,24 +1374,19 @@ async fn status_asks_the_target_what_it_runs(database: String) -> Result<()> {
     );
     let (report, _) = modal.succeed(deploy).await?;
     assert!(
-        report.contains("The Control Plane is at wss://acme--tags.modal.run")
+        report.contains("The Control Plane is at https://acme--tags.modal.run")
             && report.contains("operator authentication passed"),
         "{report}"
     );
     let log = modal.take_log()?;
     assert_eq!(count(&log, "deploy"), 1, "{log:?}");
-    assert_eq!(count(&log, "secret create tags-tls "), 1, "{log:?}");
-    assert!(
-        std::fs::read_to_string(&ca_file)?.contains("hosts: acme--tags.modal.run 127.0.0.1"),
-        "the CA file names the Modal host"
-    );
 
     // Deployed: the target, the endpoint, and the running Control Plane each answer.
     let after = status(&mut modal, &home).await?;
     assert_eq!(after["deployed"], true);
     assert_eq!(after["state"], "deployed");
     assert_eq!(after["healthy"], true);
-    assert_eq!(after["endpoint"], "wss://acme--tags.modal.run");
+    assert_eq!(after["endpoint"], "https://acme--tags.modal.run");
     assert_eq!(after["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(after["secret_store"], "Modal secrets in workspace acme");
     assert_eq!(
@@ -1448,18 +1395,10 @@ async fn status_asks_the_target_what_it_runs(database: String) -> Result<()> {
             "SUPERTAG_DATABASE_URL",
             "SUPERTAG_GATEWAY_CREDENTIAL",
             "SUPERTAG_OPERATOR_TOKEN",
-            "certificate",
             "credentials"
         ])
     );
-    assert_eq!(after["certificate"]["ca_file_present"], true);
-    assert_eq!(after["certificate"]["matches_deployment"], true);
-    assert!(
-        after["certificate"]["ends_in_days"]
-            .as_i64()
-            .is_some_and(|days| (1820..=1825).contains(&days)),
-        "{after}"
-    );
+    assert!(after.get("certificate").is_none(), "{after}");
     assert!(
         after["verification"]
             .as_str()
@@ -1477,7 +1416,6 @@ async fn status_asks_the_target_what_it_runs(database: String) -> Result<()> {
     std::fs::create_dir(&other)?;
     let elsewhere = status(&mut modal, &other).await?;
     assert_eq!(elsewhere["deployed"], true);
-    assert_eq!(elsewhere["certificate"]["matches_deployment"], true);
     assert!(
         elsewhere["verification"]
             .as_str()
@@ -1485,53 +1423,107 @@ async fn status_asks_the_target_what_it_runs(database: String) -> Result<()> {
         "{elsewhere}"
     );
 
-    // A CA file that does not belong to the deployed certificate is reported as such. The
-    // edge keeps its own certificate here, as a platform's does, while the Control Plane
-    // behind it gets a renewed one; this machine then has the CA file from before.
-    let committed = std::fs::read_to_string(&ca_file)?;
-    modal.keep_edge_certificate = true;
-    let renew = modal.command(
+    // A redeploy that moves the endpoint repoints the connection deploy saved, keeping its
+    // credential, as `supertag connect --keep-credential` does.
+    let gateways = configuration(&home).join("gateways.json");
+    let saved = || -> Result<Value> {
+        let store: Value = serde_json::from_slice(&std::fs::read(&gateways)?)?;
+        store["gateways"]
+            .as_array()
+            .and_then(|saved| saved.iter().find(|gateway| gateway["name"] == "tags"))
+            .cloned()
+            .context("deploy saved the Gateway tags")
+    };
+    let first = saved()?;
+    assert_eq!(first["url"], "https://acme--tags.modal.run");
+    modal.host = None;
+    let redeploy = modal.command(&home, &repository, &["deploy", "--non-interactive"], &[]);
+    let (report, warnings) = modal.succeed(redeploy).await?;
+    assert!(
+        report.contains(&format!("The Control Plane is at {}", modal.url())),
+        "{report}"
+    );
+    assert!(!warnings.contains("Did not save"), "{warnings}");
+    let moved = saved()?;
+    assert_eq!(moved["url"], modal.url().as_str());
+    assert_eq!(moved["token"], first["token"]);
+    let hosts = modal.command(
         &home,
         &repository,
-        &[
-            "deploy",
-            "--non-interactive",
-            "--renew-certificate",
-            "--wait-seconds",
-            "2",
-        ],
+        &["get", "hosts", "--gateway", "tags"],
+        &[],
+    );
+    modal.succeed(hosts).await?;
+    // And back to the host name the target reports, which down looks for.
+    modal.host = Some("acme--tags.modal.run".into());
+    let redeploy = modal.command(
+        &home,
+        &repository,
+        &["deploy", "--non-interactive"],
         &through_proxy,
     );
-    // The renewing deploy trusts only its new authority, which this edge does not present.
-    assert!(
-        modal
-            .fail(renew)
-            .await?
-            .contains("did not become healthy in time")
-    );
-    assert_ne!(std::fs::read_to_string(&ca_file)?, committed);
-    std::fs::write(&ca_file, &committed)?;
-    let stale = status(&mut modal, &home).await?;
-    assert_eq!(stale["deployed"], true);
-    assert_eq!(stale["healthy"], true);
-    assert_eq!(stale["certificate"]["matches_deployment"], false);
-    assert!(
-        stale["certificate"]["error"]
-            .as_str()
-            .is_some_and(|error| error.to_lowercase().contains("certificate")),
-        "{stale}"
-    );
-    assert!(stale.get("version").is_none() && stale.get("verification").is_none());
+    modal.succeed(redeploy).await?;
+    assert_eq!(saved()?, first);
 
-    // This machine's files are compared with the target, never trusted over it: without the
-    // CA file, the deployment is still reported as the target has it, and a missing file is
-    // not called a mismatch.
-    std::fs::remove_file(&ca_file)?;
-    let without = status(&mut modal, &home).await?;
-    assert_eq!(without["deployed"], true);
-    assert_eq!(without["state"], "deployed");
-    assert_eq!(without["certificate"]["ca_file_present"], false);
-    assert_eq!(without["certificate"]["matches_deployment"], Value::Null);
-    assert_eq!(without["secrets"], after["secrets"]);
+    // `deploy down --dry-run` names what it would stop, remove, and keep, and changes nothing.
+    let down = |modal: &Workspace, flags: &[&str]| {
+        let mut args = vec!["deploy", "down"];
+        args.extend(flags);
+        modal.command(&home, &repository, &args, &[])
+    };
+    let secrets = modal.snapshot()?;
+    let private = configuration(&home).join("deployments/tags");
+    assert!(std::fs::read_to_string(&gateways)?.contains("\"tags\""));
+    modal.take_log()?;
+    let (plan, _) = modal.succeed(down(&modal, &["--dry-run"])).await?;
+    for line in [
+        "  services      stop     deployed\n",
+        "  connection    remove   the Gateway \"tags\" deploy saved for this CLI\n",
+        "  secret        keep     SUPERTAG_DATABASE_URL\n",
+        "  volume        keep     tags-state\n",
+        "  database      keep     never touched\n",
+        "Dry run: nothing was stopped or deleted.",
+    ] {
+        assert!(plan.contains(line), "{line}\n{plan}");
+    }
+    let (plan, _) = modal
+        .succeed(down(&modal, &["--dry-run", "--delete-data"]))
+        .await?;
+    assert!(
+        plan.contains("  secret        delete   SUPERTAG_OPERATOR_TOKEN\n")
+            && plan.contains("  volume        delete   tags-state\n")
+            && plan.contains(&format!("  private files delete   {}\n", private.display())),
+        "{plan}"
+    );
+    let log = modal.take_log()?;
+    assert!(
+        log.iter()
+            .all(|line| !line.contains("stop") && !line.contains("delete")),
+        "{log:?}"
+    );
+    assert_eq!(modal.snapshot()?, secrets);
+    assert!(std::fs::read_to_string(&gateways)?.contains("\"tags\""));
+
+    // Without --delete-data, down stops the app and removes the saved Gateway; the secrets, the
+    // volume, and the private files stay.
+    let (stopped, _) = modal.succeed(down(&modal, &[])).await?;
+    assert!(stopped.contains("Stopped the deployment tags"), "{stopped}");
+    assert_eq!(count(&modal.take_log()?, "app stop tags --yes"), 1);
+    assert!(!modal.fake.join("deployed").exists());
+    assert!(!std::fs::read_to_string(&gateways)?.contains("\"tags\""));
+    assert_eq!(modal.snapshot()?, secrets);
+    assert!(modal.fake.join("volumes/tags-state").exists() && private.exists());
+
+    // A secret another deployment or a person made under the same prefix is not deploy's, so
+    // it stays; --delete-data deletes the rest.
+    std::fs::write(modal.secret("tags-registry"), "{}")?;
+    let (removed, _) = modal.succeed(down(&modal, &["--delete-data"])).await?;
+    assert!(removed.contains("deleted its data"), "{removed}");
+    let log = modal.take_log()?;
+    assert_eq!(count(&log, "app stop"), 0, "{log:?}");
+    assert_eq!(count(&log, "volume delete tags-state --yes"), 1, "{log:?}");
+    assert_eq!(modal.secrets()?, ["tags-registry"]);
+    assert!(!modal.fake.join("volumes/tags-state").exists() && !private.exists());
+
     Ok(())
 }

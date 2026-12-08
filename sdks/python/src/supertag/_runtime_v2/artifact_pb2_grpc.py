@@ -1407,6 +1407,21 @@ class ArtifactVolumesStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.ListArtifactVolumeCopiesRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.ListArtifactVolumeCopiesResponse.FromString,
                 _registered_method=True)
+        self.GetTraceObject = channel.unary_unary(
+                '/supertag.runtime.v2.ArtifactVolumes/GetTraceObject',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.GetTraceObjectRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.StoredTraceObject.FromString,
+                _registered_method=True)
+        self.DeleteTrace = channel.unary_unary(
+                '/supertag.runtime.v2.ArtifactVolumes/DeleteTrace',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.DeleteTraceRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.DeleteTraceResponse.FromString,
+                _registered_method=True)
+        self.SearchTraces = channel.unary_unary(
+                '/supertag.runtime.v2.ArtifactVolumes/SearchTraces',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesResponse.FromString,
+                _registered_method=True)
 
 
 class ArtifactVolumesServicer:
@@ -1451,6 +1466,30 @@ class ArtifactVolumesServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetTraceObject(self, request, context):
+        """One segment of a Task Attempt's trace, from whichever store holds it: its bytes for the
+        database store, a presigned GET or the object's key for a Volume, the holder and key for
+        host storage. Operators only. Since protocol 8.7.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DeleteTrace(self, request, context):
+        """Deletes a Task Attempt's trace record and its stored segments. Operators only.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SearchTraces(self, request, context):
+        """Full-text search over the indexed steps of stored traces, most recently indexed first.
+        Operators only. Since protocol 0.1.2.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_ArtifactVolumesServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -1483,6 +1522,21 @@ def add_ArtifactVolumesServicer_to_server(servicer, server):
                     servicer.ListCopies,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.ListArtifactVolumeCopiesRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.ListArtifactVolumeCopiesResponse.SerializeToString,
+            ),
+            'GetTraceObject': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetTraceObject,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.GetTraceObjectRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.StoredTraceObject.SerializeToString,
+            ),
+            'DeleteTrace': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeleteTrace,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.DeleteTraceRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.DeleteTraceResponse.SerializeToString,
+            ),
+            'SearchTraces': grpc.unary_unary_rpc_method_handler(
+                    servicer.SearchTraces,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -1660,6 +1714,87 @@ class ArtifactVolumes:
             metadata,
             _registered_method=True)
 
+    @staticmethod
+    def GetTraceObject(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.ArtifactVolumes/GetTraceObject',
+            supertag_dot_runtime_dot_v2_dot_artifact__pb2.GetTraceObjectRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_artifact__pb2.StoredTraceObject.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeleteTrace(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.ArtifactVolumes/DeleteTrace',
+            supertag_dot_runtime_dot_v2_dot_artifact__pb2.DeleteTraceRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_artifact__pb2.DeleteTraceResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SearchTraces(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.ArtifactVolumes/SearchTraces',
+            supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
 
 class ArtifactVolumeDirectoryStub:
     """Internal metadata authority behind the API tier.
@@ -1715,6 +1850,21 @@ class ArtifactVolumeDirectoryStub:
                 '/supertag.runtime.v2.ArtifactVolumeDirectory/ListCopies',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.ListArtifactVolumeCopiesRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.ListArtifactVolumeCopiesResponse.FromString,
+                _registered_method=True)
+        self.GetTraceObject = channel.unary_unary(
+                '/supertag.runtime.v2.ArtifactVolumeDirectory/GetTraceObject',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.GetTraceObjectRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.StoredTraceObject.FromString,
+                _registered_method=True)
+        self.DeleteTrace = channel.unary_unary(
+                '/supertag.runtime.v2.ArtifactVolumeDirectory/DeleteTrace',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.DeleteTraceRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.DeleteTraceResponse.FromString,
+                _registered_method=True)
+        self.SearchTraces = channel.unary_unary(
+                '/supertag.runtime.v2.ArtifactVolumeDirectory/SearchTraces',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesResponse.FromString,
                 _registered_method=True)
 
 
@@ -1777,6 +1927,30 @@ class ArtifactVolumeDirectoryServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetTraceObject(self, request, context):
+        """One segment of a Task Attempt's trace, from whichever store holds it: its bytes for the
+        database store, a presigned GET or the object's key for a Volume, the holder and key for
+        host storage. Operators only. Since protocol 8.7.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DeleteTrace(self, request, context):
+        """Deletes a Task Attempt's trace record and its stored segments. Operators only.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SearchTraces(self, request, context):
+        """Full-text search over the indexed steps of stored traces, most recently indexed first.
+        Operators only. Since protocol 0.1.2.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_ArtifactVolumeDirectoryServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -1824,6 +1998,21 @@ def add_ArtifactVolumeDirectoryServicer_to_server(servicer, server):
                     servicer.ListCopies,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.ListArtifactVolumeCopiesRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.ListArtifactVolumeCopiesResponse.SerializeToString,
+            ),
+            'GetTraceObject': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetTraceObject,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.GetTraceObjectRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.StoredTraceObject.SerializeToString,
+            ),
+            'DeleteTrace': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeleteTrace,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.DeleteTraceRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.DeleteTraceResponse.SerializeToString,
+            ),
+            'SearchTraces': grpc.unary_unary_rpc_method_handler(
+                    servicer.SearchTraces,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -2070,6 +2259,87 @@ class ArtifactVolumeDirectory:
             '/supertag.runtime.v2.ArtifactVolumeDirectory/ListCopies',
             supertag_dot_runtime_dot_v2_dot_artifact__pb2.ListArtifactVolumeCopiesRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_artifact__pb2.ListArtifactVolumeCopiesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetTraceObject(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.ArtifactVolumeDirectory/GetTraceObject',
+            supertag_dot_runtime_dot_v2_dot_artifact__pb2.GetTraceObjectRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_artifact__pb2.StoredTraceObject.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeleteTrace(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.ArtifactVolumeDirectory/DeleteTrace',
+            supertag_dot_runtime_dot_v2_dot_artifact__pb2.DeleteTraceRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_artifact__pb2.DeleteTraceResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SearchTraces(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.ArtifactVolumeDirectory/SearchTraces',
+            supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesResponse.FromString,
             options,
             channel_credentials,
             insecure,

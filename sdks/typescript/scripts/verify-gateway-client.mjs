@@ -15,11 +15,13 @@ import {
   Code,
   ConnectError,
   createGatewayClient,
-  PROTOCOL_MINOR,
-  PROTOCOL_VERSIONS,
+  LEGACY_PROTOCOL_MINOR,
+  LEGACY_PROTOCOL_VERSIONS,
+  PROTOCOL,
   PrincipalRole,
   ProtocolMinorError,
   ProtocolMismatchError,
+  ReachedControlPlaneError,
 } from "supertag-ai/gateway-client";
 import { openHarness, TaskState } from "supertag-ai/harness";
 
@@ -28,12 +30,8 @@ const hostToken = `stcr_${"0123456789abcdef".repeat(4)}`;
 const gatewayCredential = `stcr_${"fedcba9876543210".repeat(4)}`;
 const execute = promisify(execFile);
 const loopback = "http://127.0.0.1:3434";
-for (const url of [
-  "https://user:pass@gateway.invalid",
-  "https://gateway.invalid/path",
-  `${loopback}\n`,
-]) {
-  assert.throws(() => createGatewayClient({ url, token }), /origin/);
+for (const url of ["https://user:pass@gateway.invalid", `${loopback}\n`]) {
+  assert.throws(() => createGatewayClient({ url, token }), /Gateway URL must be an HTTPS URL/);
 }
 assert.throws(() => createGatewayClient({ url: "http://gateway.invalid", token }), /loopback/);
 assert.throws(() => createGatewayClient({ url: loopback, token: `${token}\n` }), /operator token/);
@@ -45,23 +43,33 @@ await assert.rejects(async () => closed.operator.listTags({}), /closed/);
 await assert.rejects(openHarness((async function* () {})()), /bootstrap/);
 console.log("Gateway client public package import passed.");
 
-// Tunnel URLs, token and build rules, and connect timeouts, without a Gateway.
-for (const url of ["ws://127.0.0.1:9/supertag", "wss://gateway.invalid/a/b", "wss://[::1]:9"]) {
+// URL, token and build rules, and connect timeouts, without a Gateway.
+for (const url of [
+  "http://127.0.0.1:9/supertag",
+  "https://gateway.invalid/a/b",
+  "https://[::1]:9",
+  "http://[::1]:9/",
+]) {
   createGatewayClient({ url, token }).close();
 }
 for (const url of [
-  "ws://user@127.0.0.1:9/tunnel",
-  "wss://gateway.invalid/tunnel?query",
-  "wss://gateway.invalid/tunnel#fragment",
+  "http://user@127.0.0.1:9/tunnel",
+  "https://gateway.invalid/tunnel?query",
+  "https://gateway.invalid/tunnel#fragment",
+  "https://gateway.invalid/a/../b",
+  "https://gateway.invalid/%2e",
+  "wss://gateway.invalid",
+  "ws://127.0.0.1:9",
   "ftp://gateway.invalid",
 ]) {
-  assert.throws(() => createGatewayClient({ url, token }), /origin/);
+  assert.throws(() => createGatewayClient({ url, token }), /Gateway URL must be an HTTPS URL/);
 }
-assert.throws(() => createGatewayClient({ url: "ws://gateway.invalid/t", token }), /loopback/);
-assert.throws(() => createGatewayClient({ url: "ws://127.0.0.1:0/t", token }), /valid port/);
+assert.throws(() => createGatewayClient({ url: "http://gateway.invalid/t", token }), /loopback/);
+assert.throws(() => createGatewayClient({ url: "http://10.0.0.5:9", token }), /loopback/);
+assert.throws(() => createGatewayClient({ url: "http://127.0.0.1:0/t", token }), /valid port/);
 assert.throws(
-  () => createGatewayClient({ url: "ws://127.0.0.1:9", token, ca: "pem" }),
-  /require HTTPS or WSS/,
+  () => createGatewayClient({ url: "http://127.0.0.1:9", token, ca: "pem" }),
+  /require an HTTPS URL/,
 );
 // The Rust clients' bearer rule: 1 to 8192 ASCII graphic characters.
 for (const accepted of ["x".repeat(8192), `stak_${"ab".repeat(32)}`, "a:b;c,d=e!"]) {
@@ -74,9 +82,15 @@ assert.throws(
   () => createGatewayClient({ url: loopback, token, buildVersion: "x".repeat(65) }),
   /Build version/,
 );
-assert.deepEqual([...PROTOCOL_VERSIONS], [8]);
-assert.ok(Object.isFrozen(PROTOCOL_VERSIONS));
-assert.equal(PROTOCOL_MINOR, 1);
+assert.match(PROTOCOL, /^[0-9]+\.[0-9]+\.[0-9]+$/u);
+assert.deepEqual([...LEGACY_PROTOCOL_VERSIONS], [8]);
+assert.ok(Object.isFrozen(LEGACY_PROTOCOL_VERSIONS));
+assert.equal(LEGACY_PROTOCOL_MINOR, 8);
+const [major, minor, patch] = PROTOCOL.split(".").map(Number);
+/** This client's version with its minor, or before 1.0.0 its patch, raised: the same unit. */
+const laterPatch = major === 0 ? `0.${minor}.${patch + 1}` : `${major}.${minor + 1}.0`;
+/** The version a breaking change would bring: another unit. */
+const nextUnit = major === 0 ? `0.${minor + 1}.0` : `${major + 1}.0.0`;
 
 /** A loopback server that accepts connections and never answers them. */
 async function silentServer() {
@@ -99,8 +113,7 @@ const silent = await silentServer();
 try {
   for (const url of [
     `https://127.0.0.1:${silent.port}`,
-    `ws://127.0.0.1:${silent.port}/tunnel`,
-    `wss://127.0.0.1:${silent.port}/tunnel`,
+    `http://127.0.0.1:${silent.port}/tunnel`,
   ]) {
     const started = Date.now();
     const client = createGatewayClient({ url, token, connectTimeoutMs: 300 });
@@ -115,13 +128,30 @@ try {
   silent.close();
 }
 
+/** A non-negative integer as a protobuf varint. */
+function varint(value) {
+  const bytes = [];
+  let rest = BigInt(value);
+  do {
+    const low = Number(rest & 0x7fn);
+    rest >>= 7n;
+    bytes.push(rest > 0n ? low | 0x80 : low);
+  } while (rest > 0n);
+  return bytes;
+}
+
 /**
  * A cleartext HTTP/2 server that answers protocol negotiation as another SuperTag release:
  * `answer` is a NegotiateProtocolResponse, or a refusal message. Without `minor`, the answer has
- * no `protocol_minor` field, as every release through 0.3.17 sends it.
+ * no `protocol_minor` field, as every release through 0.3.17 sends it; without `protocol` and
+ * `status`, none of the fields releases before protocol versions lacked.
  */
 async function negotiationServer(answer) {
   const server = createHttp2Server();
+  // Every connection starts with a WebSocket upgrade, which an HTTP/2 server cannot answer,
+  // so the client dials native gRPC on a second connection.
+  let connections = 0;
+  server.on("connection", () => connections++);
   server.on("stream", (stream) => {
     stream.on("error", () => {});
     stream.resume();
@@ -139,9 +169,11 @@ async function negotiationServer(answer) {
         return;
       }
       const build = Buffer.from(answer.build);
+      const text = (tag, value) =>
+        value === undefined ? [] : [tag, Buffer.byteLength(value), ...Buffer.from(value)];
       const message = Buffer.from([
         0x08,
-        2, // role: Gateway
+        answer.role ?? 2, // role: Gateway
         0x10,
         answer.version,
         0x1a,
@@ -151,6 +183,11 @@ async function negotiationServer(answer) {
         build.length,
         ...build,
         ...(answer.minor === undefined ? [] : [0x28, answer.minor]),
+        ...text(0x32, answer.protocol),
+        ...(answer.status === undefined ? [] : [0x38, answer.status]),
+        ...(answer.sunsetAtMs === undefined ? [] : [0x40, ...varint(answer.sunsetAtMs)]),
+        ...text(0x4a, answer.minimumVersion),
+        ...text(0x52, answer.upgradeTo),
       ]);
       const frame = Buffer.alloc(5);
       frame.writeUInt32BE(message.length, 1);
@@ -164,7 +201,11 @@ async function negotiationServer(answer) {
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  return { url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    connections: () => connections,
+    close: () => server.close(),
+  };
 }
 for (const [answer, expected] of [
   [
@@ -172,7 +213,7 @@ for (const [answer, expected] of [
     {
       peerBuild: "0.3.1",
       peerVersions: [2],
-      text: "runs SuperTag 0.3.1 (protocol 2). Upgrade the Gateway.",
+      text: "runs SuperTag 0.3.1 (legacy protocol 2). Upgrade the Gateway.",
     },
   ],
   [
@@ -180,7 +221,26 @@ for (const [answer, expected] of [
     {
       peerBuild: "9.0.0",
       peerVersions: [9, 10],
-      text: "runs SuperTag 9.0.0 (protocols 9, 10). Upgrade this client.",
+      text: "runs SuperTag 9.0.0 (legacy protocols 9, 10). Upgrade this client.",
+    },
+  ],
+  [
+    `incompatible SuperTag protocol: this Gateway (SuperTag 9.1.0) speaks protocol versions [9] (protocol ${nextUnit}), but the connecting operator client (SuperTag supertag-ai, protocol ${PROTOCOL}) offered [8]; upgrade the connecting operator client`,
+    {
+      peerBuild: "9.1.0",
+      peerVersions: [9],
+      peerProtocol: nextUnit,
+      text: `runs SuperTag 9.1.0 (protocol ${nextUnit}). Upgrade this client.`,
+    },
+  ],
+  // A Gateway in another unit that still shares the legacy major is refused all the same.
+  [
+    { version: 8, versions: [8], build: "9.2.0", minor: 8, protocol: nextUnit, status: 1 },
+    {
+      peerBuild: "9.2.0",
+      peerVersions: [8],
+      peerProtocol: nextUnit,
+      text: `runs SuperTag 9.2.0 (protocol ${nextUnit}). Upgrade this client.`,
     },
   ],
   [
@@ -204,24 +264,36 @@ for (const [answer, expected] of [
     assert.equal(error.code, Code.FailedPrecondition);
     assert.equal(error.peerBuild, expected.peerBuild);
     assert.deepEqual(error.peerVersions && [...error.peerVersions], expected.peerVersions);
-    assert.deepEqual([...error.ourVersions], [8]);
+    assert.equal(error.peerProtocol, expected.peerProtocol);
+    assert.equal(error.ourProtocol, PROTOCOL);
     assert.equal(error.endpoint, fake.url);
     assert.ok(
       error.rawMessage.startsWith(
-        `This client speaks SuperTag protocol 8.1, but the Gateway at ${fake.url} `,
+        `This client speaks SuperTag protocol ${PROTOCOL}, but the Gateway at ${fake.url} `,
       ),
       error.rawMessage,
     );
     assert.ok(error.rawMessage.includes(expected.text), error.rawMessage);
     // Calls report the same mismatch, before sending any credential.
     await assert.rejects(client.operator.listTags({}), ProtocolMismatchError);
+    // The URL answered the upgrade without a tunnel, so the client used native gRPC.
+    assert.ok(fake.connections() >= 2);
   } finally {
     client.close();
     fake.close();
   }
 }
-// A 0.3.17 Gateway answers without a minor: this client connects, and both may use 8.0. A call
-// that needs a newer minor names both sides and which to upgrade.
+// A 0.3.17 Gateway answers without a legacy minor or a version: this client connects, and both
+// may use legacy 8.0. A call that needs a newer legacy minor names both sides and which to
+// upgrade.
+const legacyAnswer = {
+  protocol: undefined,
+  gatewayProtocol: undefined,
+  status: "current",
+  sunsetAtMs: undefined,
+  minimumVersion: undefined,
+  upgradeTo: undefined,
+};
 for (const [answer, expected] of [
   [
     { version: 8, versions: [8], build: "0.3.17" },
@@ -229,26 +301,27 @@ for (const [answer, expected] of [
       agreed: 0,
       gateway: 0,
       text: (url) =>
-        `This client (SuperTag 0.4.0) speaks SuperTag protocol 8.1, but the Gateway at ${url} runs SuperTag 0.3.17 (protocol 8.0), and this command needs protocol 8.1. Upgrade the Gateway.`,
+        `This client (SuperTag 0.4.0) speaks SuperTag protocol ${PROTOCOL}, but the Gateway at ${url} runs SuperTag 0.3.17 (legacy protocol 8.0), and this command needs legacy protocol 8.1. Upgrade the Gateway.`,
       required: 1,
     },
   ],
   [
-    { version: 8, versions: [8], build: "0.4.2", minor: 3 },
+    { version: 8, versions: [8], build: "0.4.2", minor: 9 },
     {
-      agreed: 1,
-      gateway: 3,
+      agreed: 8,
+      gateway: 9,
       text: (url) =>
-        `This client (SuperTag 0.4.0) speaks SuperTag protocol 8.1, but the Gateway at ${url} runs SuperTag 0.4.2 (protocol 8.3), and this command needs protocol 8.2. Upgrade this client.`,
-      required: 2,
+        `This client (SuperTag 0.4.0) speaks SuperTag protocol ${PROTOCOL}, but the Gateway at ${url} runs SuperTag 0.4.2 (legacy protocol 8.9), and this command needs legacy protocol 8.9. Upgrade this client.`,
+      required: 9,
     },
   ],
 ]) {
   const fake = await negotiationServer(answer);
   const client = createGatewayClient({ url: fake.url, token, buildVersion: "0.4.0" });
   try {
-    assert.equal(await client.negotiate(), 8);
+    assert.equal(await client.negotiate(), undefined);
     assert.deepEqual(await client.negotiation(), {
+      ...legacyAnswer,
       protocolVersion: 8,
       protocolMinor: expected.agreed,
       gatewayProtocolMinor: expected.gateway,
@@ -272,15 +345,100 @@ for (const [answer, expected] of [
     fake.close();
   }
 }
+// A Gateway on a later version of this unit connects, both use this client's version, and its
+// deprecation reaches the caller.
+{
+  const fake = await negotiationServer({
+    version: 8,
+    versions: [8],
+    build: "0.5.0",
+    minor: 8,
+    protocol: laterPatch,
+    status: 2,
+    sunsetAtMs: 1_800_000_000_000,
+    minimumVersion: PROTOCOL,
+    upgradeTo: "SuperTag 0.5.0\u0007",
+  });
+  const client = createGatewayClient({ url: fake.url, token, buildVersion: "0.4.0" });
+  try {
+    assert.equal(await client.negotiate(), PROTOCOL);
+    assert.deepEqual(await client.negotiation(), {
+      protocol: PROTOCOL,
+      gatewayProtocol: laterPatch,
+      status: "deprecated",
+      sunsetAtMs: 1_800_000_000_000,
+      minimumVersion: PROTOCOL,
+      upgradeTo: "SuperTag 0.5.0",
+      protocolVersion: 8,
+      protocolMinor: 8,
+      gatewayProtocolMinor: 8,
+      gatewayBuild: "0.5.0",
+    });
+  } finally {
+    client.close();
+    fake.close();
+  }
+}
+// A Gateway that no longer accepts this version refuses it, naming the minimum.
+{
+  const fake = await negotiationServer({
+    version: 8,
+    versions: [8],
+    build: "0.5.0",
+    minor: 8,
+    protocol: laterPatch,
+    status: 3,
+    minimumVersion: laterPatch,
+    upgradeTo: "SuperTag 0.5.0",
+  });
+  const client = createGatewayClient({ url: fake.url, token, buildVersion: "0.4.0" });
+  try {
+    await assert.rejects(client.negotiate(), {
+      code: Code.FailedPrecondition,
+      rawMessage: `The Gateway at ${fake.url} no longer accepts this client's protocol ${PROTOCOL}: it needs protocol ${laterPatch} or later. Upgrade this client: install SuperTag 0.5.0.`,
+    });
+  } finally {
+    client.close();
+    fake.close();
+  }
+}
+// A Control Plane where a Gateway was expected names the Gateway's usual address.
+{
+  const fake = await negotiationServer({
+    role: 1,
+    version: 8,
+    versions: [8],
+    build: "0.5.0",
+    minor: 8,
+    protocol: PROTOCOL,
+    status: 1,
+  });
+  const client = createGatewayClient({ url: fake.url, token, buildVersion: "0.4.0" });
+  try {
+    const error = await client.negotiate().then(
+      () => assert.fail("a Control Plane was accepted as a Gateway"),
+      (error) => error,
+    );
+    assert.ok(error instanceof ReachedControlPlaneError, String(error));
+    assert.equal(error.gatewayUrl, `${fake.url}/gateway`);
+    assert.equal(
+      error.rawMessage,
+      `${fake.url} is the SuperTag Control Plane's address, but this client needs a Gateway. Clients connect to the deployment's Gateway, typically the same URL plus /gateway: ${fake.url}/gateway`,
+    );
+  } finally {
+    client.close();
+    fake.close();
+  }
+}
 console.log(
-  "Gateway client URL, token, connect timeout, protocol mismatch and minor checks passed.",
+  "Gateway client URL, token, connect timeout, protocol mismatch, status, and minor checks passed.",
 );
 
 /**
  * A WebSocket listener that accepts the upgrade and then ends the tunnel as `ending` says: with a
  * close frame, or by dropping the connection once the client writes.
  */
-async function endingTunnel(ending) {
+async function endingTunnel(ending, subprotocol = "supertag.plain") {
   const server = createServer((socket) => {
     let head = Buffer.alloc(0);
     let upgraded = false;
@@ -299,14 +457,14 @@ async function endingTunnel(ending) {
         .digest("base64");
       upgraded = true;
       socket.write(
-        `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+        `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n${subprotocol === null ? "" : `Sec-WebSocket-Protocol: ${subprotocol}\r\n`}\r\n`,
       );
       if (ending === "close") socket.write(Buffer.from([0x88, 0x02, 0x03, 0xe8]));
     });
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  return { url: `ws://127.0.0.1:${server.address().port}/t`, close: () => server.close() };
+  return { url: `http://127.0.0.1:${server.address().port}/t`, close: () => server.close() };
 }
 for (const ending of ["close", "drop"]) {
   const tunnel = await endingTunnel(ending);
@@ -322,6 +480,21 @@ for (const ending of ["close", "drop"]) {
   }
 }
 console.log("A tunnel the Gateway closes or drops fails its calls as Unavailable.");
+// A tunnel without a SuperTag subprotocol is refused, not retried as native gRPC.
+for (const [subprotocol, message] of [
+  [null, /without a SuperTag subprotocol/u],
+  ["supertag.other", /unknown tunnel subprotocol/u],
+]) {
+  const tunnel = await endingTunnel("open", subprotocol);
+  const client = createGatewayClient({ url: tunnel.url, token, connectTimeoutMs: 2_000 });
+  try {
+    await assert.rejects(client.negotiate(), { code: Code.Unavailable, rawMessage: message });
+  } finally {
+    client.close();
+    tunnel.close();
+  }
+}
+console.log("A tunnel without a SuperTag subprotocol is refused.");
 
 /** A private certificate authority and a certificate it issued for 127.0.0.1, or none. */
 async function privateCertificates(directory) {
@@ -391,7 +564,7 @@ async function privateCertificates(directory) {
 }
 
 /**
- * A platform-style edge: it terminates the outer `wss://` TLS and forwards the plain WebSocket
+ * A platform-style edge: it terminates the outer TLS and forwards the plain WebSocket
  * connection, so the Gateway's own TLS runs inside the tunnel.
  */
 async function tlsEdge(certificates, target) {
@@ -422,6 +595,9 @@ async function verifyServices(client, taskId) {
   assert.ok(Array.isArray((await client.networkLogs.list({ tagId: "node-sdk" }, options)).logs));
   const located = await client.taskFiles.locate({ taskId, machineId: "" }, options);
   assert.ok(Array.isArray(located.locations));
+  // SpendGrouping.DAY: the report SuperTag Cloud meters from.
+  assert.ok(Array.isArray((await client.spend.getSpend({ by: 3 }, options)).groups));
+  assert.ok(await client.metrics.getMetrics({}, options));
   const scheduleId = `sdk-${randomBytes(4).toString("hex")}`;
   const schedule = await client.schedules.put(
     { scheduleId, tagId: "node-sdk", note: "Summarize the week.", every: "@weekly" },
@@ -445,13 +621,13 @@ async function verifyTunnels(
   tunnelAddress,
   taskId,
 ) {
-  const tunnelUrl = `ws://${tunnelAddress}/supertag/tunnel`;
+  const tunnelUrl = `http://${tunnelAddress}/supertag/tunnel`;
   const tunnel = createGatewayClient({ url: tunnelUrl, token });
   try {
-    assert.deepEqual(await tunnel.negotiate(), 8);
+    assert.equal(await tunnel.negotiate(), PROTOCOL);
     const agreed = await tunnel.negotiation();
-    assert.equal(agreed.protocolMinor, PROTOCOL_MINOR);
-    assert.equal(agreed.gatewayProtocolMinor, PROTOCOL_MINOR);
+    assert.equal(agreed.protocolMinor, LEGACY_PROTOCOL_MINOR);
+    assert.equal(agreed.gatewayProtocolMinor, LEGACY_PROTOCOL_MINOR);
     const watch = tunnel.events.watch({}, { timeoutMs: 10_000 })[Symbol.asyncIterator]();
     assert.equal((await watch.next()).value.update.case, "heartbeat");
     await watch.return?.();
@@ -480,12 +656,12 @@ async function verifyTunnels(
   } finally {
     tunnel.close();
   }
-  // The native listener is not a tunnel: the upgrade is refused, not retried as cleartext.
-  const mismatched = createGatewayClient({ url: `ws://${new URL(nativeUrl).host}/t`, token });
+  // The native listener answers no upgrade, so the client dials native gRPC on its origin.
+  const native = createGatewayClient({ url: `${nativeUrl}/t`, token });
   try {
-    await assert.rejects(mismatched.negotiate(), { code: Code.Unavailable });
+    assert.equal(await native.negotiate(), PROTOCOL);
   } finally {
-    mismatched.close();
+    native.close();
   }
 
   // A User's invite key enrolls this device through the tunnel; the credential it chose works.
@@ -532,7 +708,7 @@ async function verifyTunnels(
   } finally {
     enrolled.close();
   }
-  console.log("ws:// tunnel, Auth Key enrollment, and every added service passed.");
+  console.log("Tunnel, native fallback, Auth Key enrollment, and every added service passed.");
 
   // A Gateway that stops mid-stream fails the stream through its tunnel as Unavailable.
   const [, stoppingTunnel] = await start(
@@ -548,7 +724,7 @@ async function verifyTunnels(
     { SUPERTAG_GATEWAY_CREDENTIAL: gatewayCredential },
     2,
   );
-  const stopping = createGatewayClient({ url: `ws://${stoppingTunnel}/t`, token });
+  const stopping = createGatewayClient({ url: `http://${stoppingTunnel}/t`, token });
   try {
     const watch = stopping.events.watch({}, { timeoutMs: 30_000 })[Symbol.asyncIterator]();
     assert.equal((await watch.next()).value.update.case, "heartbeat");
@@ -566,7 +742,7 @@ async function verifyTunnels(
 
   const certificates = await privateCertificates(await mkdtemp(join(root, "tls-")));
   if (certificates === undefined) {
-    console.log("Skipped the wss:// tunnel: openssl is not installed.");
+    console.log("Skipped the TLS tunnel: openssl is not installed.");
     return;
   }
   // A second Gateway serving TLS, natively and inside its tunnel, behind a TLS edge.
@@ -591,18 +767,18 @@ async function verifyTunnels(
   try {
     for (const url of [
       `https://${secureNative}`,
-      `wss://127.0.0.1:${edge.address().port}/edge/supertag`,
+      `https://127.0.0.1:${edge.address().port}/edge/supertag`,
     ]) {
       // Without the private authority, neither the native TLS nor the tunnel's is trusted.
-      const untrusted = createGatewayClient({ url, token });
+      const untrusted = createGatewayClient({ url, token, connectTimeoutMs: 5_000 });
       try {
-        await assert.rejects(untrusted.negotiate(), { rawMessage: /certificate/u });
+        await assert.rejects(untrusted.negotiate(), { code: Code.Unavailable });
       } finally {
         untrusted.close();
       }
       const secure = createGatewayClient({ url, token, ca: certificates.ca });
       try {
-        assert.equal(await secure.negotiate(), 8);
+        assert.equal(await secure.negotiate(), PROTOCOL);
         await verifyServices(secure, taskId);
       } finally {
         secure.close();
@@ -611,7 +787,25 @@ async function verifyTunnels(
   } finally {
     edge.close();
   }
-  console.log("wss:// tunnel and native TLS with a private certificate authority passed.");
+  // A client with its own certificate authority refuses a tunnel without SuperTag's TLS.
+  const plain = await endingTunnel("open", "supertag.plain");
+  const plainEdge = await tlsEdge(certificates, Number(new URL(plain.url).port));
+  try {
+    const url = `https://127.0.0.1:${plainEdge.address().port}/t`;
+    const strict = createGatewayClient({ url, token, ca: certificates.ca });
+    try {
+      await assert.rejects(strict.negotiate(), {
+        code: Code.Unavailable,
+        rawMessage: /requires SuperTag's TLS inside the tunnel/u,
+      });
+    } finally {
+      strict.close();
+    }
+  } finally {
+    plainEdge.close();
+    plain.close();
+  }
+  console.log("TLS tunnel and native TLS with a private certificate authority passed.");
 }
 
 async function verifyRuntime(binary) {

@@ -613,3 +613,74 @@ async fn postgres_host_readiness_is_fenced_and_expires_across_restart() {
     admin.close().await.unwrap();
     outcome.expect("PostgreSQL readiness contract failed");
 }
+
+/// A database that refuses connections is an outage, not a verdict: the Control Plane answers
+/// Unavailable, which a Worker Host retries under the same registration once storage returns.
+/// Only a newer registration fences it.
+async fn outage_contract(url: &str) {
+    let clock = Arc::new(AtomicI64::new(NOW));
+    let store = open(url, &clock).await;
+    let host = support::register_host(&store, "host-a").await;
+    store.report_host(&host, &report(1)).await.unwrap();
+    store.close().await;
+    let refused = store.report_host(&host, &report(2)).await.unwrap_err();
+    assert!(matches!(refused, StoreError::Storage(_)), "{refused:?}");
+    assert_eq!(
+        tonic::Status::from(refused).code(),
+        tonic::Code::Unavailable
+    );
+    let claim = store.claim_task(&host, "outage-claim").await.unwrap_err();
+    assert_eq!(tonic::Status::from(claim).code(), tonic::Code::Unavailable);
+
+    let store = open(url, &clock).await;
+    let resumed = store.report_host(&host, &report(2)).await.unwrap();
+    assert_eq!(resumed.phase(), HostPhase::Ready);
+    store
+        .register_host("host-a", "incarnation-b")
+        .await
+        .unwrap();
+    let fenced = store.report_host(&host, &report(3)).await.unwrap_err();
+    assert!(matches!(fenced, StoreError::PermissionDenied), "{fenced:?}");
+    assert_eq!(
+        tonic::Status::from(fenced).code(),
+        tonic::Code::PermissionDenied
+    );
+    store.close().await;
+}
+
+#[tokio::test]
+async fn sqlite_storage_outage_is_unavailable_and_keeps_the_registration() {
+    let directory = tempfile::tempdir().unwrap();
+    outage_contract(&format!(
+        "sqlite://{}?mode=rwc",
+        directory.path().join("hosts.db").display()
+    ))
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL test server"]
+async fn postgres_storage_outage_is_unavailable_and_keeps_the_registration() {
+    let path = std::env::var_os("SUPERTAG_RUST_TEST_POSTGRES_URL_FILE")
+        .expect("PostgreSQL test URL file required");
+    let admin_url = std::fs::read_to_string(path).unwrap();
+    let name = format!("supertag_outage_{}", Uuid::new_v4().simple());
+    let mut admin = sqlx::PgConnection::connect(admin_url.trim()).await.unwrap();
+    admin
+        .execute(format!("CREATE DATABASE {name}").as_str())
+        .await
+        .unwrap();
+    let mut url = url::Url::parse(admin_url.trim()).unwrap();
+    url.set_path(&name);
+    let outcome = tokio::task::LocalSet::new()
+        .run_until(async move {
+            tokio::task::spawn_local(async move { outage_contract(url.as_str()).await }).await
+        })
+        .await;
+    admin
+        .execute(format!("DROP DATABASE {name} WITH (FORCE)").as_str())
+        .await
+        .unwrap();
+    admin.close().await.unwrap();
+    outcome.expect("PostgreSQL storage outage contract failed");
+}

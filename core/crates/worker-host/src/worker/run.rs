@@ -550,13 +550,19 @@ impl Worker<'_> {
             .map(remote_provider::RemoteProvider::mcp_connection);
         let mcp = if supertag_protocol::mcp::grants(&task).next().is_some() {
             let cancel = shutdown.child_token();
+            // The host catalog's servers run in the Worklet, for every Attempt on the host.
+            let host: Arc<dyn mcp::HostServers> = Arc::new(authority.link().clone());
             match authority
                 .keep(
                     &attempt,
                     &cancel,
                     mcp::AttemptMcp::prepare(
                         options.mcp_catalog,
-                        (workspace_mcp.as_ref(), sandbox.as_ref()),
+                        mcp::Sources {
+                            workspace: workspace_mcp.as_ref(),
+                            sandbox: sandbox.as_ref(),
+                            host: Some(&host),
+                        },
                         &task,
                         &processes,
                         &cancel,
@@ -744,6 +750,13 @@ impl Worker<'_> {
                     already_said: redelivery.already_said.clone(),
                 }
             }),
+            trace_store: attempt.trace_store.as_ref().map(|(backend, volume)| {
+                supertag_protocol::v2::TraceStore {
+                    backend: *backend,
+                    volume_id: volume.clone(),
+                    search_index: attempt.trace_search_index,
+                }
+            }),
         };
         let sandbox_cancel = shutdown.child_token();
         let run = async {
@@ -759,6 +772,7 @@ impl Worker<'_> {
                     mcp: mcp.clone(),
                     processes: processes.clone(),
                     sandbox_execution_ends,
+                    protocol_minor: assign.protocol_minor,
                     egress_environment: egress
                         .as_ref()
                         .map(|egress| egress.environment.clone())
@@ -1117,7 +1131,8 @@ async fn captures(
                             } else {
                                 "Task output files could not be captured safely"
                             };
-                            Status::failed_precondition(message)
+                            // The host's log and the failure detail say why.
+                            crate::failures::noted(Status::failed_precondition(message), &error)
                         })
                 })
                 .await;

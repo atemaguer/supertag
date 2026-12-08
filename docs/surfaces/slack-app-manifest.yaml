@@ -15,6 +15,8 @@ oauth_config:
       - app_mentions:read
       - channels:history
       - chat:write
+      # Lets each reply appear under its Tag's name instead of the app's.
+      - chat:write.customize
 settings:
   event_subscriptions:
     # Socket Mode delivers these events over the Gateway's outbound connection. For HTTP events

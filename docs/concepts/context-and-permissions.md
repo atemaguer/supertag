@@ -10,13 +10,13 @@ This is a basic security and governance rule:
 Before a Task runs, SuperTag decides which reusable knowledge may be added and which actions are
 allowed. Other terms on this page (see the [glossary](../reference/glossary.md)): a **Session**
 groups Tasks from the same thread of work; an **Objective** is an outcome a Tag owns; a **Team**
-is a flat list of member Tags; a **Skill** is a reusable package of instructions and supporting files; a
+is a group of member Tags and people; a **Skill** is a reusable package of instructions and supporting files; a
 **Worker Host** is the machine where a Task runs, and a **harness** is the agent system the Task
 runs on; the **Control Plane** stores the **autonomous organization**, all your Teams of Tags with
 their shared rules and record of the work, and applies its policy; a **collaboration surface**
 links SuperTag to an external work tool.
 
-A [Role](roles.md) describes how a Tag works and what it may do. It can combine both kinds of
+A [Role](roles.md) describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do. It can combine both kinds of
 set with a purpose and behavioral instructions. Each Role listed on a Tag contributes its sets to
 that Tag's work.
 
@@ -183,12 +183,13 @@ spec:
       approvalRequired: true
 ```
 
-A gated collaboration surface or MCP call does not run. It returns "approval pending" with a request ID, and the AI
-actor continues other work or waits. A Task that would receive a gated runtime action waits for
-approval before it starts, whatever its manager asked for. The decider approves once, or for every
-matching action in the Objective, so repeated work does not ask again. SuperTag does not gate shell
-commands and file writes inside a harness one by one; the Task-level hold is the control.
-See [IAM approval](../reference/iam.md#approval) for precedence and scope.
+A gated collaboration surface, MCP, or harness tool call does not run. It returns "approval
+pending" with a request ID, and the AI actor's turn ends waiting for the decision, which continues
+its work. Claude Code checks each shell command, file read or write, and web call this way.
+Codex, OpenCode, and Cursor don't check each call yet, so a Task whose runtime action requires
+approval waits for a Claude Code host. The decider approves once, or for every matching action in
+the Objective, so repeated work does not ask again. See
+[IAM approval](../reference/iam.md#approval) for precedence and scope.
 
 Direct activation and Role composition serve different needs. Activate a Context Set or Permission
 Set directly when it applies only at a particular location or situation. Reference the set from a

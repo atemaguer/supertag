@@ -1,0 +1,107 @@
+name: Release train
+
+# A release commit that lands on main releases itself. A release commit is one whose subject
+# starts with "Release X.Y.Z" where X.Y.Z is core/Cargo.toml's version and no tag names it yet.
+# It may arrive as the pushed commit itself or inside a landing's merge, so the train looks for it
+# among the commits since the last release tag, and tags the pushed commit, which holds it;
+# the operator approves it before it lands (a Tag asks in the operator inbox first). The train
+# tags that commit vX.Y.Z, builds and attaches the release with release.yml, publishes the draft
+# once every build attached its assets, and then runs the workflows a published release runs:
+# the installer check and the npm and PyPI publishes. Events made with this workflow's own token
+# start no other workflow, so it dispatches each one and waits for it.
+on:
+  push:
+    branches: [main]
+    paths: [core/Cargo.toml]
+  # Runs the same decision on main by hand, for a release whose push did not start the train.
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: release-train
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'atemaguer/supertag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.9'
+      - name: Decide whether this push is a release
+        id: decide
+        run: |
+          version=$(python scripts/release_version.py --check)
+          tag="v$version"
+          if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
+            echo "$tag already exists; nothing to release."
+            exit 0
+          fi
+          # The commits since the last release tag, the pushed one included: a release commit
+          # that landed through a merge is a parent of the pushed commit, not the pushed commit.
+          last=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_SHA" 2>/dev/null || true)
+          range="$GITHUB_SHA"
+          [ -n "$last" ] && range="$last..$GITHUB_SHA"
+          release=$(git log --format='%H %s' "$range" | while read -r sha subject; do
+            case "$subject" in
+              "Release $version"|"Release $version,"*|"Release $version:"*|"Release $version "*) echo "$sha"; break ;;
+            esac
+          done)
+          if [ -z "$release" ]; then
+            echo "The version is $version, but no commit since ${last:-the start} is \"Release $version\"; nothing to release."
+            exit 0
+          fi
+          echo "Release commit $release for $version."
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Tag the release commit
+        if: steps.decide.outputs.tag
+        env:
+          TAG: ${{ steps.decide.outputs.tag }}
+        run: |
+          git config user.name "SuperTag release train"
+          git config user.email "release-train@noreply.supertag.invalid"
+          git tag -a "$TAG" -m "SuperTag ${TAG#v}" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
+      - name: Build and attach the release
+        if: steps.decide.outputs.tag
+        env:
+          TAG: ${{ steps.decide.outputs.tag }}
+        run: |
+          run_and_wait() {
+            workflow=$1; shift
+            since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            gh workflow run "$workflow" --ref main "$@"
+            id=""
+            for _ in $(seq 60); do
+              id=$(gh run list --workflow "$workflow" --event workflow_dispatch --limit 10 \
+                --json databaseId,createdAt --jq "[.[] | select(.createdAt >= \"$since\")] | last | .databaseId // empty")
+              [ -n "$id" ] && break
+              sleep 10
+            done
+            [ -n "$id" ] || { echo "::error::$workflow never started"; exit 1; }
+            gh run watch "$id" --exit-status --interval 60 > /dev/null
+          }
+          run_and_wait release.yml -f release_tag="$TAG" -f upload_assets=true
+      - name: Publish the release
+        if: steps.decide.outputs.tag
+        env:
+          TAG: ${{ steps.decide.outputs.tag }}
+        run: gh release edit "$TAG" --draft=false --latest
+      - name: Run the published release's workflows
+        if: steps.decide.outputs.tag
+        env:
+          TAG: ${{ steps.decide.outputs.tag }}
+        run: |
+          for workflow in verify-installer.yml publish.yml publish-python.yml; do
+            gh workflow run "$workflow" --ref main -f release_tag="$TAG"
+          done

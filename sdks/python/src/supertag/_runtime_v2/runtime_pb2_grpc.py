@@ -57,6 +57,16 @@ class OperatorStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetHostDrainingRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkerHostStatus.FromString,
                 _registered_method=True)
+        self.BindHostTags = channel.unary_unary(
+                '/supertag.runtime.v2.Operator/BindHostTags',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.BindHostTagsRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkerHostStatus.FromString,
+                _registered_method=True)
+        self.UnbindHostTags = channel.unary_unary(
+                '/supertag.runtime.v2.Operator/UnbindHostTags',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.UnbindHostTagsRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkerHostStatus.FromString,
+                _registered_method=True)
         self.PutTag = channel.unary_unary(
                 '/supertag.runtime.v2.Operator/PutTag',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.PutTagRequest.SerializeToString,
@@ -132,6 +142,16 @@ class OperatorStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ResolveReplyRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReplyDelivery.FromString,
                 _registered_method=True)
+        self.GetOrganization = channel.unary_unary(
+                '/supertag.runtime.v2.Operator/GetOrganization',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetOrganizationRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Organization.FromString,
+                _registered_method=True)
+        self.GetServerInfo = channel.unary_unary(
+                '/supertag.runtime.v2.Operator/GetServerInfo',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetServerInfoRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ServerInfo.FromString,
+                _registered_method=True)
 
 
 class OperatorServicer:
@@ -160,6 +180,22 @@ class OperatorServicer:
 
     def SetHostDraining(self, request, context):
         """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def BindHostTags(self, request, context):
+        """Binds an enrolled Worker Host to more Tags without enrolling it again, and returns its
+        bindings. A personal Tag runs only on hosts bound to it, even a host for every Tag.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def UnbindHostTags(self, request, context):
+        """Removes Tags from a Worker Host's bindings. It claims no new Task of them; Task Attempts it
+        already holds run to the end.
+        """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
@@ -257,6 +293,25 @@ class OperatorServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetOrganization(self, request, context):
+        """The organization's directory: its people, its active Tags with the person accountable for
+        each, and its Teams with their place in the tree. An operator reads all of it. A User reads
+        themself, the Tags they may talk to or sponsor, the Teams made only of Tags they may talk
+        to, and the Teams with no member Tags that name them as lead or member.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetServerInfo(self, request, context):
+        """What this Control Plane is: its release, protocol, database schema and kind, and the named
+        capabilities it serves, so a client adapts to what a deployment offers rather than to its
+        address. Any caller may read it.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_OperatorServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -278,6 +333,16 @@ def add_OperatorServicer_to_server(servicer, server):
             'SetHostDraining': grpc.unary_unary_rpc_method_handler(
                     servicer.SetHostDraining,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetHostDrainingRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkerHostStatus.SerializeToString,
+            ),
+            'BindHostTags': grpc.unary_unary_rpc_method_handler(
+                    servicer.BindHostTags,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.BindHostTagsRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkerHostStatus.SerializeToString,
+            ),
+            'UnbindHostTags': grpc.unary_unary_rpc_method_handler(
+                    servicer.UnbindHostTags,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.UnbindHostTagsRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkerHostStatus.SerializeToString,
             ),
             'PutTag': grpc.unary_unary_rpc_method_handler(
@@ -354,6 +419,16 @@ def add_OperatorServicer_to_server(servicer, server):
                     servicer.ResolveReply,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ResolveReplyRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReplyDelivery.SerializeToString,
+            ),
+            'GetOrganization': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetOrganization,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetOrganizationRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Organization.SerializeToString,
+            ),
+            'GetServerInfo': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetServerInfo,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetServerInfoRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ServerInfo.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -466,6 +541,60 @@ class Operator:
             target,
             '/supertag.runtime.v2.Operator/SetHostDraining',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetHostDrainingRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkerHostStatus.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def BindHostTags(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Operator/BindHostTags',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.BindHostTagsRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkerHostStatus.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def UnbindHostTags(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Operator/UnbindHostTags',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.UnbindHostTagsRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkerHostStatus.FromString,
             options,
             channel_credentials,
@@ -872,6 +1001,60 @@ class Operator:
             '/supertag.runtime.v2.Operator/ResolveReply',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.ResolveReplyRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReplyDelivery.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetOrganization(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Operator/GetOrganization',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetOrganizationRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Organization.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetServerInfo(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Operator/GetServerInfo',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetServerInfoRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ServerInfo.FromString,
             options,
             channel_credentials,
             insecure,
@@ -3433,6 +3616,21 @@ class WorkerHostStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.FinishTaskRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
                 _registered_method=True)
+        self.PutTraceObject = channel.unary_unary(
+                '/supertag.runtime.v2.WorkerHost/PutTraceObject',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.PutTraceObjectRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.PutTraceObjectResponse.FromString,
+                _registered_method=True)
+        self.CloseTrace = channel.unary_unary(
+                '/supertag.runtime.v2.WorkerHost/CloseTrace',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CloseTraceRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CloseTraceResponse.FromString,
+                _registered_method=True)
+        self.IndexTraceSteps = channel.unary_unary(
+                '/supertag.runtime.v2.WorkerHost/IndexTraceSteps',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.IndexTraceStepsRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.IndexTraceStepsResponse.FromString,
+                _registered_method=True)
         self.ReclaimAttempt = channel.unary_unary(
                 '/supertag.runtime.v2.WorkerHost/ReclaimAttempt',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReclaimAttemptRequest.SerializeToString,
@@ -3591,6 +3789,35 @@ class WorkerHostServicer:
 
     def FinishTask(self, request, context):
         """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def PutTraceObject(self, request, context):
+        """Stores one segment of a running Attempt's trace, or for TRACE_BACKEND_HOST records one the
+        host wrote. Idempotent by Attempt, name, and segment: the same bytes again succeed, other
+        bytes are refused with AlreadyExists. A TRACE_BACKEND_VOLUME segment is written under
+        VolumeObjects.Grant instead. Since protocol 8.7.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CloseTrace(self, request, context):
+        """Records that the Attempt's Worker finished shipping its trace, and what the normalized form
+        holds. Since protocol 8.7.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def IndexTraceSteps(self, request, context):
+        """Records the search index entries of steps of a running Attempt's normalized trace, which its
+        Worker derives after redaction, whichever store holds the trace. Sent in the last pass
+        before CloseTrace, at most 128 steps a call, and only when the assignment's
+        `trace_store.search_index` is set. Idempotent by Attempt, trajectory, and step: a step
+        already indexed is left as it is. Since protocol 0.1.2.
+        """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
@@ -3762,6 +3989,21 @@ def add_WorkerHostServicer_to_server(servicer, server):
                     servicer.FinishTask,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.FinishTaskRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.SerializeToString,
+            ),
+            'PutTraceObject': grpc.unary_unary_rpc_method_handler(
+                    servicer.PutTraceObject,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.PutTraceObjectRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.PutTraceObjectResponse.SerializeToString,
+            ),
+            'CloseTrace': grpc.unary_unary_rpc_method_handler(
+                    servicer.CloseTrace,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CloseTraceRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CloseTraceResponse.SerializeToString,
+            ),
+            'IndexTraceSteps': grpc.unary_unary_rpc_method_handler(
+                    servicer.IndexTraceSteps,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.IndexTraceStepsRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.IndexTraceStepsResponse.SerializeToString,
             ),
             'ReclaimAttempt': grpc.unary_unary_rpc_method_handler(
                     servicer.ReclaimAttempt,
@@ -4254,6 +4496,87 @@ class WorkerHost:
             '/supertag.runtime.v2.WorkerHost/FinishTask',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.FinishTaskRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PutTraceObject(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.WorkerHost/PutTraceObject',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.PutTraceObjectRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.PutTraceObjectResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CloseTrace(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.WorkerHost/CloseTrace',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.CloseTraceRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.CloseTraceResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def IndexTraceSteps(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.WorkerHost/IndexTraceSteps',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.IndexTraceStepsRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.IndexTraceStepsResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -7732,6 +8055,11 @@ class AttemptMcpEffectsStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.RecordWorkspaceMcpRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.RecordWorkspaceMcpResponse.FromString,
                 _registered_method=True)
+        self.GateTool = channel.unary_unary(
+                '/supertag.runtime.v2.AttemptMcpEffects/GateTool',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GateAttemptToolRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.RequestApprovalResponse.FromString,
+                _registered_method=True)
 
 
 class AttemptMcpEffectsServicer:
@@ -7757,6 +8085,14 @@ class AttemptMcpEffectsServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GateTool(self, request, context):
+        """Asks approval for one native tool call whose runtime action its Permission Set marks
+        `approvalRequired`, through the same approval path as an MCP tool call.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_AttemptMcpEffectsServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -7774,6 +8110,11 @@ def add_AttemptMcpEffectsServicer_to_server(servicer, server):
                     servicer.RecordWorkspaceMcp,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.RecordWorkspaceMcpRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.RecordWorkspaceMcpResponse.SerializeToString,
+            ),
+            'GateTool': grpc.unary_unary_rpc_method_handler(
+                    servicer.GateTool,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GateAttemptToolRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.RequestApprovalResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -7857,6 +8198,33 @@ class AttemptMcpEffects:
             '/supertag.runtime.v2.AttemptMcpEffects/RecordWorkspaceMcp',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.RecordWorkspaceMcpRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.RecordWorkspaceMcpResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GateTool(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.AttemptMcpEffects/GateTool',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.GateAttemptToolRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.RequestApprovalResponse.FromString,
             options,
             channel_credentials,
             insecure,

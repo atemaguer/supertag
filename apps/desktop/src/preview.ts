@@ -404,6 +404,13 @@ export const previewTagAdmin: TagAdmin = {
     tags.push(tag);
     return tag;
   },
+  async setWorkspace(tagId, workspaceId) {
+    const tag = tags.find((entry) => entry.tagId === tagId);
+    if (!tag) throw new Error("That Tag was not found.");
+    tag.workspace = workspaceId ? { id: workspaceId } : undefined;
+    tag.revision += 1;
+    return tag;
+  },
 };
 
 /** Minutes since each added Tag's latest message: today, yesterday, this week, and older. */
@@ -504,7 +511,7 @@ export function withoutLead() {
 
 /** The sample Gateway's release: the app's own, or `build` when the preview names another. */
 export function previewRelease(build?: string | null): GatewayRelease {
-  return { build: build || APP_VERSION, protocol: 8, protocolMinor: 1 };
+  return { build: build || APP_VERSION, protocol: "0.1.0" };
 }
 
 /** A fixed status for `?preview&update=STATE`, so each state can be seen without a release. */

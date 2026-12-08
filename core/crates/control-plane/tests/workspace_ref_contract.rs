@@ -172,11 +172,12 @@ async fn exercise(url: &str) {
         .await
         .unwrap();
     assert_eq!(base(&repeated), FIRST);
-    // A queued Task of the Session, and one admitted later, keep the Session's commit.
+    // A queued Task of the Session takes the commit the first Attempt resolved.
     assert_eq!(base(&store.get_task(&queued.task_id).await.unwrap()), FIRST);
+    // One admitted later, while the Session has delivered nothing, looks the branch up again: a
+    // conversation that only directs work follows the branch rather than its first day's code.
     let later = submit(&store, "alpha").await.unwrap();
-    assert_eq!(base(&later), FIRST);
-    assert_eq!(later.workspace.as_ref().unwrap().base_ref, "main");
+    assert_eq!(later.workspace, Some(following("main")));
 
     // Another Session resolves the branch anew.
     let fresh = submit(&store, "beta").await.unwrap();
@@ -229,9 +230,185 @@ async fn exercise(url: &str) {
     store.close().await;
 }
 
+/// A Session whose only delivery changed nothing follows the branch to where it moved: its next
+/// Task resolves the new commit and starts from it, with no continuation from the old commit's
+/// empty delivery.
+async fn empty_delivery_follows_the_branch(url: &str) {
+    let store = Store::open(url).await.unwrap();
+    let host = support::register_host(&store, "primary").await;
+    put(&store, following("main")).await.unwrap();
+    let empty = submit(&store, "gamma").await.unwrap();
+    let attempt = start(&store, &host, &empty.task_id).await;
+    store
+        .resolve_workspace_ref(&host, &resolve(&attempt, FIRST))
+        .await
+        .unwrap();
+    let blob = |bytes: &[u8]| BlobReference {
+        sha256: format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(bytes)),
+        byte_length: bytes.len() as u64,
+    };
+    let reference = WorkspaceDeliveryReference {
+        workspace_id: REPOSITORY.into(),
+        delivery_id: format!(
+            "{:x}",
+            <sha2::Sha256 as sha2::Digest>::digest(
+                serde_json::to_vec(&(&attempt.task_id, &attempt.attempt_id)).unwrap()
+            )
+        ),
+        base_commit: FIRST.into(),
+        start_commit: FIRST.into(),
+        head_commit: FIRST.into(),
+        committed: false,
+        changed_files: 0,
+        patch: Some(blob(b"")),
+        bundle: Some(blob(b"fixture bundle")),
+    };
+    let request = WorkspaceDeliveryRequest {
+        attempt: Some(attempt.clone()),
+        delivery: Some(reference.clone()),
+    };
+    store
+        .reserve_workspace_delivery(&host, &request)
+        .await
+        .unwrap();
+    store
+        .commit_workspace_delivery(&host, &request)
+        .await
+        .unwrap();
+    store
+        .finish_task(
+            &host,
+            &FinishTaskRequest {
+                task_id: attempt.task_id.clone(),
+                attempt_id: attempt.attempt_id.clone(),
+                lease_token: attempt.lease_token.clone(),
+                result: "Nothing to change".into(),
+                succeeded: true,
+                workspace_delivery: Some(reference),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let next = submit(&store, "gamma").await.unwrap();
+    assert_eq!(next.workspace, Some(following("main")));
+    let attempt = start(&store, &host, &next.task_id).await;
+    let resolved = store
+        .resolve_workspace_ref(&host, &resolve(&attempt, MOVED))
+        .await
+        .unwrap();
+    assert_eq!(base(&resolved), MOVED);
+    assert_eq!(
+        store
+            .get_workspace_continuation(&host, &attempt)
+            .await
+            .unwrap(),
+        None
+    );
+    store.close().await;
+}
+
+/// Finishes `attempt` with a delivery from `base` to `head`; `head == base` changes nothing.
+async fn deliver(
+    store: &Store,
+    host: &HostAuthority,
+    attempt: &InspectAttemptRequest,
+    base: &str,
+    head: &str,
+) {
+    let blob = |bytes: &[u8]| BlobReference {
+        sha256: format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(bytes)),
+        byte_length: bytes.len() as u64,
+    };
+    let committed = head != base;
+    let reference = WorkspaceDeliveryReference {
+        workspace_id: REPOSITORY.into(),
+        delivery_id: format!(
+            "{:x}",
+            <sha2::Sha256 as sha2::Digest>::digest(
+                serde_json::to_vec(&(&attempt.task_id, &attempt.attempt_id)).unwrap()
+            )
+        ),
+        base_commit: base.into(),
+        start_commit: base.into(),
+        head_commit: head.into(),
+        committed,
+        changed_files: u64::from(committed),
+        patch: Some(blob(if committed { b"patch" } else { b"" })),
+        bundle: Some(blob(b"fixture bundle")),
+    };
+    let request = WorkspaceDeliveryRequest {
+        attempt: Some(attempt.clone()),
+        delivery: Some(reference.clone()),
+    };
+    store
+        .reserve_workspace_delivery(host, &request)
+        .await
+        .unwrap();
+    store
+        .commit_workspace_delivery(host, &request)
+        .await
+        .unwrap();
+    store
+        .finish_task(
+            host,
+            &FinishTaskRequest {
+                task_id: attempt.task_id.clone(),
+                attempt_id: attempt.attempt_id.clone(),
+                lease_token: attempt.lease_token.clone(),
+                result: "Done".into(),
+                succeeded: true,
+                workspace_delivery: Some(reference),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+}
+
+/// A Session that followed the branch to a later commit before its first commit continues from
+/// that commit on the base it was made on, not on the commit the Session first resolved. Pinning
+/// it to its first base left every later Task unable to continue ("approved continuation belongs
+/// to another workspace"), as the dogfood's lead Session found.
+async fn delivered_session_keeps_its_delivery_base(url: &str) {
+    let store = Store::open(url).await.unwrap();
+    let host = support::register_host(&store, "primary").await;
+    put(&store, following("main")).await.unwrap();
+    let first = submit(&store, "delta").await.unwrap();
+    let attempt = start(&store, &host, &first.task_id).await;
+    store
+        .resolve_workspace_ref(&host, &resolve(&attempt, FIRST))
+        .await
+        .unwrap();
+    deliver(&store, &host, &attempt, FIRST, FIRST).await;
+    // Nothing delivered yet: the next Task follows the branch to where it moved, and commits there.
+    let second = submit(&store, "delta").await.unwrap();
+    let attempt = start(&store, &host, &second.task_id).await;
+    store
+        .resolve_workspace_ref(&host, &resolve(&attempt, MOVED))
+        .await
+        .unwrap();
+    let commit = "3333333333333333333333333333333333333333";
+    deliver(&store, &host, &attempt, MOVED, commit).await;
+    // The third continues that commit, on its base.
+    let third = submit(&store, "delta").await.unwrap();
+    assert_eq!(base(&third), MOVED);
+    let attempt = start(&store, &host, &third.task_id).await;
+    let continuation = store
+        .get_workspace_continuation(&host, &attempt)
+        .await
+        .unwrap()
+        .expect("a continuation");
+    assert_eq!(continuation.base_commit, MOVED);
+    assert_eq!(continuation.head_commit, commit);
+    store.close().await;
+}
+
 #[tokio::test]
 async fn sqlite_workspace_ref_contract() {
     exercise("sqlite::memory:").await;
+    empty_delivery_follows_the_branch("sqlite::memory:").await;
+    delivered_session_keeps_its_delivery_base("sqlite::memory:").await;
 }
 
 #[tokio::test]
@@ -251,7 +428,44 @@ async fn postgres_workspace_ref_contract() {
     let local = tokio::task::LocalSet::new();
     let result = local
         .run_until(async move {
-            tokio::task::spawn_local(async move { exercise(url.as_str()).await }).await
+            tokio::task::spawn_local(async move {
+                exercise(url.as_str()).await;
+                delivered_session_keeps_its_delivery_base(url.as_str()).await;
+            })
+            .await
+        })
+        .await;
+    admin
+        .execute(format!("DROP DATABASE {database} WITH (FORCE)").as_str())
+        .await
+        .unwrap();
+    result.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL test server"]
+async fn postgres_empty_delivery_follows_the_branch() {
+    let path = std::env::var_os("SUPERTAG_RUST_TEST_POSTGRES_URL_FILE")
+        .expect("PostgreSQL test URL file required");
+    let admin_url = std::fs::read_to_string(path).unwrap();
+    let database = format!(
+        "supertag_rust_workspace_ref_empty_{}",
+        Uuid::new_v4().simple()
+    );
+    let mut admin = sqlx::PgConnection::connect(admin_url.trim()).await.unwrap();
+    admin
+        .execute(format!("CREATE DATABASE {database}").as_str())
+        .await
+        .unwrap();
+    let mut url = url::Url::parse(admin_url.trim()).unwrap();
+    url.set_path(&database);
+    let local = tokio::task::LocalSet::new();
+    let result = local
+        .run_until(async move {
+            tokio::task::spawn_local(async move {
+                empty_delivery_follows_the_branch(url.as_str()).await
+            })
+            .await
         })
         .await;
     admin

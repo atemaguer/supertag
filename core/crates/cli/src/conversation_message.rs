@@ -15,6 +15,7 @@
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     io::{IsTerminal as _, Read as _},
+    path::Path,
     time::Duration,
 };
 
@@ -24,9 +25,10 @@ use supertag_protocol::{
     negotiation::ProtocolChannel,
     v2::{
         ApprovalState, ConversationMessage, FollowConversationRequest, GetMessageRequest,
-        GetQuestionRequest, ListApprovalsRequest, ListMessagesResponse, LiveInputState,
-        MarkConversationReadRequest, SendMessageRequest, TaskEventKind, TaskState, TurnText,
-        conversations_client::ConversationsClient, inbox_client::InboxClient,
+        GetQuestionRequest, GetTagRequest, ListApprovalsRequest, ListMessagesResponse,
+        LiveInputState, MarkConversationReadRequest, SendMessageRequest, TaskEventKind, TaskState,
+        TurnText, conversations_client::ConversationsClient, inbox_client::InboxClient,
+        operator_client::OperatorClient,
     },
 };
 use tonic::Code;
@@ -66,10 +68,12 @@ type Client = ConversationsClient<ProtocolChannel>;
 struct Rpc {
     conversations: Client,
     inbox: InboxClient<ProtocolChannel>,
+    channel: ProtocolChannel,
     token: String,
 }
 
 pub async fn run(args: MessageArgs) -> Result<()> {
+    let local = crate::local_state_of(&args.connection)?;
     let target = crate::resolve_target(args.connection)?;
     let text = match args.text {
         Some(text) => text,
@@ -89,11 +93,17 @@ pub async fn run(args: MessageArgs) -> Result<()> {
         conversations: ConversationsClient::new(channel.clone())
             .max_decoding_message_size(MAX_MESSAGE_BYTES)
             .max_encoding_message_size(MAX_MESSAGE_BYTES),
-        inbox: InboxClient::new(channel)
+        inbox: InboxClient::new(channel.clone())
             .max_decoding_message_size(MAX_MESSAGE_BYTES)
             .max_encoding_message_size(MAX_MESSAGE_BYTES),
+        channel,
         token: target.token,
     };
+    if let Some(state) = &local
+        && let Some(line) = works_elsewhere(&rpc, state, &args.tag).await
+    {
+        errln!("{line}");
+    }
     let sent = send(&mut rpc, &args.tag, text).await?;
     if args.no_wait {
         return Ok(());
@@ -118,6 +128,36 @@ pub async fn run(args: MessageArgs) -> Result<()> {
         )?)
         .await;
     Ok(())
+}
+
+/// What to tell someone whose shell is in another git repository than the Tag's Workspace on
+/// this machine: the Tag works in its Workspace, wherever the message comes from. `None` when
+/// the shell is in no repository or in the Workspace's, and whenever this can't be told: the
+/// Tag has no Workspace, no Worker Host in `state` maps it, or the Tag can't be read.
+async fn works_elsewhere(rpc: &Rpc, state: &Path, tag: &str) -> Option<String> {
+    let mut paths = crate::local_workspaces::paths(state);
+    if paths.is_empty() {
+        return None;
+    }
+    let directory = std::env::current_dir().ok()?;
+    let workspace = OperatorClient::new(rpc.channel.clone())
+        .max_decoding_message_size(MAX_MESSAGE_BYTES)
+        .get_tag(
+            request(
+                GetTagRequest {
+                    tag_id: tag.to_owned(),
+                },
+                &rpc.token,
+            )
+            .ok()?,
+        )
+        .await
+        .ok()?
+        .into_inner()
+        .workspace?
+        .workspace_id;
+    let home = paths.remove(&workspace)?;
+    crate::local_workspaces::works_elsewhere(tag, &workspace, &home, &directory)
 }
 
 fn read_stdin() -> Result<String> {
@@ -776,6 +816,7 @@ mod tests {
             sequence,
             text: text.into(),
             kind: TaskEventKind::Message as i32,
+            recorded_at_ms: None,
         }
     }
 
@@ -845,6 +886,7 @@ mod tests {
                 sequence: 2,
                 text: "Reading".into(),
                 kind: TaskEventKind::Activity as i32,
+                recorded_at_ms: None,
             },
         ];
         reply.take(running.clone());
@@ -949,6 +991,7 @@ mod tests {
             sequence: 6,
             text: "Reading".into(),
             kind: TaskEventKind::Activity as i32,
+            recorded_at_ms: None,
         });
         reply.take(done);
         assert_eq!(

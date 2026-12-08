@@ -72,7 +72,10 @@ secrets:
 ```
 
 The first `supertag up` enrolls the host and stores its own credential; the key file can then be
-deleted.
+deleted. To change which Tags an enrolled host runs later, an operator binds and unbinds them
+instead of issuing a new key: `supertag host bind laptop-2 --tag lead --gateway team`, or
+`--work-sessions-of TAG` for a Tag's Work Sessions only, and `supertag host unbind laptop-2 --tag
+lead`. A personal Tag runs only on hosts bound to it, even a host for every Tag.
 
 ## Without supertag.yaml
 

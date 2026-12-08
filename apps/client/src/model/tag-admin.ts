@@ -40,6 +40,11 @@ export interface TagAdmin {
   options(): Promise<TagOptions>;
   create(tag: NewTag): Promise<Tag>;
   /**
+   * Attaches a Workspace to an existing Tag, or detaches its Workspace when `workspaceId` is
+   * undefined; the Workspace and its branches stay.
+   */
+  setWorkspace(tagId: string, workspaceId?: string): Promise<Tag>;
+  /**
    * Asks for a folder and adds its git repository as a Workspace of this machine; `null` when
    * the person cancelled. Only the local Gateway has it.
    */

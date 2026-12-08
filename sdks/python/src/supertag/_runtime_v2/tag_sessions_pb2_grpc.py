@@ -3,6 +3,7 @@
 import grpc
 import warnings
 
+from . import artifact_pb2 as supertag_dot_runtime_dot_v2_dot_artifact__pb2
 from . import tag_sessions_pb2 as supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2
 
 GRPC_GENERATED_VERSION = '1.85.1'
@@ -73,6 +74,16 @@ class AttemptTagSessionsStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagObjectiveRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.TagObjectiveView.FromString,
                 _registered_method=True)
+        self.FindTrace = channel.unary_unary(
+                '/supertag.runtime.v2.AttemptTagSessions/FindTrace',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.FindTagTraceRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.FindTagTraceResponse.FromString,
+                _registered_method=True)
+        self.SearchTraces = channel.unary_unary(
+                '/supertag.runtime.v2.AttemptTagSessions/SearchTraces',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesResponse.FromString,
+                _registered_method=True)
 
 
 class AttemptTagSessionsServicer:
@@ -123,6 +134,24 @@ class AttemptTagSessionsServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def FindTrace(self, request, context):
+        """Where the normalized trace of a turn is, for the Worker Host that serves `read_trace`: the
+        trace's record and its `trace.atif.json`, as bytes from the database store, a presigned GET
+        or the object's key for a Volume, the holder and key for host storage. A turn is visible
+        exactly as it is to ReadTurn. Never the harness's own records. Since protocol 8.7.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SearchTraces(self, request, context):
+        """`search_traces`: indexed steps of the traces this turn may read with `read_trace`, and of
+        no other: finished turns of its own Tag in Sessions it may see. Since protocol 0.1.2.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_AttemptTagSessionsServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -155,6 +184,16 @@ def add_AttemptTagSessionsServicer_to_server(servicer, server):
                     servicer.ReadObjective,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagObjectiveRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.TagObjectiveView.SerializeToString,
+            ),
+            'FindTrace': grpc.unary_unary_rpc_method_handler(
+                    servicer.FindTrace,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.FindTagTraceRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.FindTagTraceResponse.SerializeToString,
+            ),
+            'SearchTraces': grpc.unary_unary_rpc_method_handler(
+                    servicer.SearchTraces,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -338,6 +377,60 @@ class AttemptTagSessions:
             metadata,
             _registered_method=True)
 
+    @staticmethod
+    def FindTrace(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.AttemptTagSessions/FindTrace',
+            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.FindTagTraceRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.FindTagTraceResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SearchTraces(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.AttemptTagSessions/SearchTraces',
+            supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
 
 class HarnessTagSessionsStub:
     """Served by a Worker Host to its harness adapter. The Worker Host sets `attempt` from the
@@ -379,6 +472,16 @@ class HarnessTagSessionsStub:
                 '/supertag.runtime.v2.HarnessTagSessions/ReadObjective',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagObjectiveRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.TagObjectiveView.FromString,
+                _registered_method=True)
+        self.ReadTrace = channel.unary_unary(
+                '/supertag.runtime.v2.HarnessTagSessions/ReadTrace',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagTraceRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagTraceResponse.FromString,
+                _registered_method=True)
+        self.SearchTraces = channel.unary_unary(
+                '/supertag.runtime.v2.HarnessTagSessions/SearchTraces',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesResponse.FromString,
                 _registered_method=True)
 
 
@@ -423,6 +526,21 @@ class HarnessTagSessionsServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ReadTrace(self, request, context):
+        """`read_trace`: a range of the steps of a visible finished turn's normalized trace. The Worker
+        Host finds the trace with AttemptTagSessions.FindTrace and reads it from the trace store.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SearchTraces(self, request, context):
+        """`search_traces`: full-text search over the steps of the traces `read_trace` reads.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_HarnessTagSessionsServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -455,6 +573,16 @@ def add_HarnessTagSessionsServicer_to_server(servicer, server):
                     servicer.ReadObjective,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagObjectiveRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.TagObjectiveView.SerializeToString,
+            ),
+            'ReadTrace': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReadTrace,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagTraceRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagTraceResponse.SerializeToString,
+            ),
+            'SearchTraces': grpc.unary_unary_rpc_method_handler(
+                    servicer.SearchTraces,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -621,6 +749,60 @@ class HarnessTagSessions:
             '/supertag.runtime.v2.HarnessTagSessions/ReadObjective',
             supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagObjectiveRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.TagObjectiveView.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReadTrace(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.HarnessTagSessions/ReadTrace',
+            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagTraceRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagTraceResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SearchTraces(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.HarnessTagSessions/SearchTraces',
+            supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesResponse.FromString,
             options,
             channel_credentials,
             insecure,

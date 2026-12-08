@@ -377,6 +377,9 @@ async fn task(
         .into_inner();
     // Only GetTask computes the execution report; these cases compare Tasks other calls return.
     task.execution_report = None;
+    // Nor when it and its Attempts ran.
+    (task.claimed_at_ms, task.started_at_ms, task.finished_at_ms) = (None, None, None);
+    task.attempts.clear();
     Ok(task)
 }
 
@@ -484,6 +487,8 @@ async fn exercise_split_runtime(database: &str, directory: &Path) -> Result<()> 
             memory: None,
             start_rate: None,
             volume: None,
+            sponsor: None,
+            ..Default::default()
         })?)
         .await?
         .into_inner();
@@ -876,6 +881,8 @@ async fn attempt_time_limit_stops_the_adapter_and_fails_the_task(database: Strin
             memory: None,
             start_rate: None,
             volume: None,
+            sponsor: None,
+            ..Default::default()
         })?)
         .await?;
     let accepted = client
@@ -899,7 +906,8 @@ async fn attempt_time_limit_stops_the_adapter_and_fails_the_task(database: Strin
             &services.endpoint,
             "--once",
             "--attempt-timeout-seconds",
-            "2",
+            // The limit also covers preparing the Attempt, so a loaded host still launches the adapter.
+            "5",
             "--state-directory",
         ])
         .arg(directory.path().join("host"))
@@ -917,7 +925,7 @@ async fn attempt_time_limit_stops_the_adapter_and_fails_the_task(database: Strin
     );
     assert!(
         started.elapsed() < Duration::from_secs(30),
-        "the adapter waits 60 seconds; the 2-second limit stopped it"
+        "the adapter waits 60 seconds; the 5-second limit stopped it"
     );
     let pid = std::fs::read_to_string(&launches)?.trim().parse::<u32>()?;
     assert!(!process_exists(pid)?, "the timed-out adapter was reaped");
@@ -952,6 +960,8 @@ async fn killed_worker_host_stops_adapter_and_restart_reclaims_without_rerunning
             memory: None,
             start_rate: None,
             volume: None,
+            sponsor: None,
+            ..Default::default()
         })?)
         .await?;
     let accepted = client
@@ -1210,6 +1220,8 @@ async fn killed_local_supervisor_stops_services_and_refuses_stale_endpoint(
             memory: None,
             start_rate: None,
             volume: None,
+            sponsor: None,
+            ..Default::default()
         })?)
         .await?;
     let children = direct_children(restarted.child.id())?;
@@ -1252,6 +1264,8 @@ async fn local_shutdown_replays_finish_before_next_session_task_without_rerunnin
             memory: None,
             start_rate: None,
             volume: None,
+            sponsor: None,
+            ..Default::default()
         })?)
         .await?;
     let first = client
@@ -1792,6 +1806,8 @@ async fn signed_slack_event_and_reply_receipt_survive_gateway_restart_without_re
             memory: None,
             start_rate: None,
             volume: None,
+            sponsor: None,
+            ..Default::default()
         })?)
         .await?;
     let mut policy =
@@ -1898,6 +1914,7 @@ async fn signed_slack_event_and_reply_receipt_survive_gateway_restart_without_re
                 "channel": SLACK_CHANNEL, "thread_ts": SLACK_THREAD,
                 "text": "Got it. I’m looking into this now.",
                 "unfurl_links": false, "unfurl_media": false, "mrkdwn": true,
+                "username": "slack-engineer",
             })
         );
     }
@@ -2112,6 +2129,8 @@ async fn configure_slack_surface(services: &Services, credentials: &Credentials)
             memory: None,
             start_rate: None,
             volume: None,
+            sponsor: None,
+            ..Default::default()
         })?)
         .await?;
     let mut policy =
@@ -2182,6 +2201,10 @@ async fn exercise_slack_reply_streaming(database: &str, directory: &Path) -> Res
             "unfurl_links": false, "unfurl_media": false, "mrkdwn": true,
         });
         body[target.0] = target.1.into();
+        // A new message carries the Tag's name; an edit keeps the name it was posted under.
+        if target.0 == "thread_ts" {
+            body["username"] = "slack-engineer".into();
+        }
         (method.to_owned(), body)
     };
     let observed = |requests: &[MockSlackRequest]| {
@@ -2696,7 +2719,9 @@ async fn control_plane_partition_expires_execution_and_requires_audited_retry_be
     let mut command = credentials.command();
     command
         .arg("control-plane")
-        .env("SUPERTAG_DATABASE_URL", &database);
+        .env("SUPERTAG_DATABASE_URL", &database)
+        // This test checks what happens when the lease lapses; no partition grace delays it.
+        .env("SUPERTAG_PARTITION_GRACE_SECONDS", "0");
     let mut control_plane =
         Process::spawn(command, directory.path(), "partition-control-plane", true)?;
     let private_endpoint = control_plane.endpoint().await?;
@@ -2731,6 +2756,8 @@ async fn control_plane_partition_expires_execution_and_requires_audited_retry_be
             memory: None,
             start_rate: None,
             volume: None,
+            sponsor: None,
+            ..Default::default()
         })?)
         .await?;
     let accepted = operator
@@ -3390,6 +3417,10 @@ async fn native_codex_plan_replaces_the_slack_acknowledgement_in_place(
             "unfurl_links": false, "unfurl_media": false, "mrkdwn": true,
         });
         body[target.0] = target.1.into();
+        // A new message carries the Tag's name; an edit keeps the name it was posted under.
+        if target.0 == "thread_ts" {
+            body["username"] = "slack-engineer".into();
+        }
         body
     };
     assert_eq!(

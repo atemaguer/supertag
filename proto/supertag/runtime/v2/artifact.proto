@@ -267,6 +267,15 @@ service ArtifactVolumes {
   rpc Delete(DeleteArtifactVolumeRequest) returns (DeleteArtifactVolumeResponse);
   rpc GetCopy(GetArtifactVolumeCopyRequest) returns (ArtifactVolumeCopy);
   rpc ListCopies(ListArtifactVolumeCopiesRequest) returns (ListArtifactVolumeCopiesResponse);
+  // One segment of a Task Attempt's trace, from whichever store holds it: its bytes for the
+  // database store, a presigned GET or the object's key for a Volume, the holder and key for
+  // host storage. Operators only. Since protocol 8.7.
+  rpc GetTraceObject(GetTraceObjectRequest) returns (StoredTraceObject);
+  // Deletes a Task Attempt's trace record and its stored segments. Operators only.
+  rpc DeleteTrace(DeleteTraceRequest) returns (DeleteTraceResponse);
+  // Full-text search over the indexed steps of stored traces, most recently indexed first.
+  // Operators only. Since protocol 0.1.2.
+  rpc SearchTraces(SearchTracesRequest) returns (SearchTracesResponse);
 }
 // Internal metadata authority behind the API tier.
 service ArtifactVolumeDirectory {
@@ -280,7 +289,98 @@ service ArtifactVolumeDirectory {
   rpc ForgetGarbage(ForgetVolumeGarbageRequest) returns (ForgetVolumeGarbageResponse);
   rpc GetCopy(GetArtifactVolumeCopyRequest) returns (ArtifactVolumeCopy);
   rpc ListCopies(ListArtifactVolumeCopiesRequest) returns (ListArtifactVolumeCopiesResponse);
+  // One segment of a Task Attempt's trace, from whichever store holds it: its bytes for the
+  // database store, a presigned GET or the object's key for a Volume, the holder and key for
+  // host storage. Operators only. Since protocol 8.7.
+  rpc GetTraceObject(GetTraceObjectRequest) returns (StoredTraceObject);
+  // Deletes a Task Attempt's trace record and its stored segments. Operators only.
+  rpc DeleteTrace(DeleteTraceRequest) returns (DeleteTraceResponse);
+  // Full-text search over the indexed steps of stored traces, most recently indexed first.
+  // Operators only. Since protocol 0.1.2.
+  rpc SearchTraces(SearchTracesRequest) returns (SearchTracesResponse);
 }
+message GetTraceObjectRequest {
+  string attempt_id = 1;
+  string name = 2;
+  uint32 segment = 3;
+  // TRACE_BACKEND_DATABASE: which part of the object's bytes, from 0.
+  uint32 part = 4;
+}
+
+// One object of a trace, or where its bytes are.
+message StoredTraceObject {
+  TraceObject object = 1;
+  TraceBackend backend = 2;
+  // TRACE_BACKEND_DATABASE: the bytes of the requested part.
+  bytes content = 3;
+  // TRACE_BACKEND_VOLUME: the Volume, and for an S3 Volume a presigned GET. A file Volume is
+  // read through a mapping of its source.
+  ArtifactVolume volume = 4;
+  ArtifactVolumeUpload presigned = 5;
+  // TRACE_BACKEND_VOLUME and TRACE_BACKEND_HOST: the object's key.
+  string key = 6;
+  // TRACE_BACKEND_HOST: the Worker Host whose artifact storage holds it.
+  string holder_host_id = 7;
+  // TRACE_BACKEND_DATABASE: how many parts `content` is one of.
+  uint32 parts = 8;
+}
+
+message DeleteTraceRequest { string attempt_id = 1; }
+
+message DeleteTraceResponse {
+  // The record and its database segments are gone, and a Volume's objects are queued for
+  // deletion. A host's files are its own to remove: these are their keys.
+  repeated string host_keys = 1;
+}
+
+// A search of the trace index. `query` is 1 to 200 characters of plain text, matched as words
+// without regard to case: every word must be in the step. Words joined by punctuation, such as
+// `read_trace` or `src/main.rs`, and words inside double quotes match only side by side, in
+// that order. No character is an operator.
+message SearchTracesRequest {
+  string query = 1;
+  // Each filter narrows the search when set. A Tag's turn searches its own Tag: it leaves
+  // `tag_id` unset.
+  string tag_id = 2;
+  string session_id = 3;
+  // The harness whose turn the trace is of, such as `claude-code`.
+  string harness = 4;
+  // Steps indexed at or after `since_ms`, and before `until_ms`.
+  optional int64 since_ms = 5;
+  optional int64 until_ms = 6;
+  // At most 50 hits (default 20).
+  uint32 limit = 7;
+  // A previous response's `next_before`.
+  optional uint64 before = 8;
+}
+
+// One indexed step that matches: where it is, and a little of its text. `read_trace` or
+// `supertag task trace` reads the step itself.
+message TraceSearchHit {
+  string tag_id = 1;
+  string session_id = 2;
+  string task_id = 3;
+  string attempt_id = 4;
+  // Empty for the turn's own steps; otherwise the embedded subagent trajectory the step is in.
+  string trajectory_id = 5;
+  // The step's number in its trajectory, from 1.
+  uint32 step = 6;
+  // `system`, `user`, or `agent`.
+  string source = 7;
+  string harness = 8;
+  // When the step was indexed: the end of its turn.
+  int64 at_ms = 9;
+  // At most 240 bytes of the indexed text around the first matching word. Untrusted history.
+  string snippet = 10;
+}
+
+// Hits most recently indexed first, a turn's later steps before its earlier ones.
+message SearchTracesResponse {
+  repeated TraceSearchHit hits = 1;
+  // Set when older hits may remain: pass it as `before`.
+  optional uint64 next_before = 2;
+}
+
 message ArtifactVolume {
   string volume_id = 1;
   string source = 2;
@@ -352,6 +452,8 @@ message VolumeObjectGrantRequest {
   // VOLUME_OBJECT_PURPOSE_ACQUIRED_FILE: the acquisition and the file's path in it.
   string acquisition_id = 5;
   string path = 6;
+  // VOLUME_OBJECT_PURPOSE_TRACE_OBJECT: the segment.
+  TraceObject trace_object = 7;
 }
 
 // What the object is. The Control Plane resolves its bytes from its own records, so a host never
@@ -370,6 +472,11 @@ enum VolumeObjectPurpose {
   // READ only: a file of an artifact this Attempt acquired, from the producer's verified Volume
   // copy, for when the producing Worker Host cannot serve it. NotFound when it has no such copy.
   VOLUME_OBJECT_PURPOSE_ACQUIRED_FILE = 3;
+  // WRITE only: one segment of this Attempt's trace, on the Volume the organization keeps
+  // traces on (not the Tag's): `tags/<sha256(tag)>/sessions/<sha256(session)>/traces/<attempt
+  // id>/raw/<file>.<segment>.jsonl` or `.../trace.atif.json`. The grant records the
+  // segment, as WorkerHost.PutTraceObject does for the other stores. Since protocol 8.7.
+  VOLUME_OBJECT_PURPOSE_TRACE_OBJECT = 4;
 }
 
 message ListVolumeGarbageRequest {

@@ -189,7 +189,7 @@ async function boundedEach<T>(
 
 type ProcRead =
   | { kind: "gone" }
-  | { kind: "unstable" }
+  | { kind: "unstable"; started: string[] }
   | {
       kind: "live";
       entry: ProcessEntry;
@@ -263,7 +263,7 @@ export function procInventory(
       again.group !== parsed.group ||
       again.session !== parsed.session
     )
-      return { kind: "unstable" };
+      return { kind: "unstable", started: [parsed.started, again.started] };
     const uncertain =
       unreadable &&
       sameUser &&
@@ -304,7 +304,13 @@ export function procInventory(
             if (read.kind === "unstable") read = await readOne(base, name, request, needle);
             if (read.kind === "gone") return;
             if (read.kind === "unstable") {
-              uncertain.add(Number(name));
+              // Like a readable one, a process that started before `since` cannot be ours.
+              const since = request.since;
+              if (
+                since === undefined ||
+                read.started.some((started) => BigInt(started) >= BigInt(since))
+              )
+                uncertain.add(Number(name));
               return;
             }
             entries.push(read.entry);
@@ -400,6 +406,19 @@ export function procInventory(
                   await lstat(join(task, tid));
                 } catch (threadError) {
                   if (vanished(threadError)) return; // This thread exited during the scan.
+                  throw threadError;
+                }
+                // An exiting thread stays listed as a zombie of a live process, and its children
+                // file is gone already: it has no children left to stop.
+                try {
+                  const thread = parseProcStat(await readFile(join(task, tid, "stat"), "utf8"));
+                  if (
+                    thread &&
+                    (thread.state === "Z" || thread.state === "X" || thread.state === "x")
+                  )
+                    return;
+                } catch (threadError) {
+                  if (vanished(threadError)) return;
                   throw threadError;
                 }
               }
@@ -605,7 +624,7 @@ export function psInventory(options: { selfPid?: number } = {}): ProcessInventor
       try {
         const { stdout } = await run("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
           env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
-          timeout: 5_000,
+          timeout: 15_000,
         });
         const started = normalizeLstart(stdout);
         return started || undefined;
@@ -629,7 +648,7 @@ export function psInventory(options: { selfPid?: number } = {}): ProcessInventor
 function psListing() {
   return run("/bin/ps", ["-ww", "-axo", "pid=,ppid=,pgid=,stat=,lstart="], {
     env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
-    timeout: 5_000,
+    timeout: 15_000,
     maxBuffer: 32 * 1024 * 1024,
   });
 }
@@ -662,7 +681,35 @@ function normalizeLstart(text: string): string {
 }
 
 export function platformProcessInventory(platform = process.platform): ProcessInventory {
-  if (platform === "linux") return procInventory();
-  if (platform === "darwin") return psInventory();
+  if (platform === "linux") return rescanning(procInventory());
+  if (platform === "darwin") return rescanning(psInventory());
   throw new ProcessInventoryUnavailableError(`Unsupported process inventory platform: ${platform}`);
+}
+
+/**
+ * Scans again, a few times, when a scan failed only because it did not list this Worker. The
+ * Worker is running this code, so its absence is a gap in that listing, such as macOS ps under
+ * heavy load, not evidence about other processes. One such gap used to end a turn of any length
+ * with "cleanup is unconfirmed". A Worker that stays unlisted still fails closed.
+ */
+export function rescanning(
+  inventory: ProcessInventory,
+  { attempts = 4, delayMs = 250 }: { attempts?: number; delayMs?: number } = {},
+): ProcessInventory {
+  const unlisted = (error: unknown) =>
+    error instanceof ProcessInventoryUnavailableError &&
+    /does not list this Worker/.test(error.message);
+  return {
+    ...inventory,
+    async snapshot(request) {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await inventory.snapshot(request);
+        } catch (error) {
+          if (!unlisted(error) || attempt >= attempts) throw error;
+          await new Promise((resolve) => setTimeout(resolve, delayMs * attempt));
+        }
+      }
+    },
+  };
 }

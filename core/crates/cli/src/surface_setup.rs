@@ -64,7 +64,7 @@ pub struct Target {
 
 #[derive(Subcommand)]
 pub enum SetupCommand {
-    /// Connect a Slack, GitHub, Lark, Linear, or Microsoft Teams account.
+    /// Connect a Slack, GitHub, Lark, Linear, or Microsoft Teams account, or a mailbox.
     Surface {
         #[command(subcommand)]
         provider: ProviderSetup,
@@ -183,6 +183,48 @@ Optional environment variables:
         #[command(flatten)]
         listen: Listen,
     },
+    /// Give a Tag a mailbox: log in over IMAP and SMTP, then save it for the local Gateway.
+    #[command(
+        after_help = "The password is prompted for, and stored in the credential vault only.
+Guide: docs/surfaces/email.md
+
+Optional environment variables:
+  EMAIL_PASSWORD"
+    )]
+    Email(Box<EmailSetup>),
+}
+
+#[derive(Args)]
+pub struct EmailSetup {
+    /// The surface's name in supertag.yaml and the credential vault.
+    #[arg(long, default_value = "email")]
+    name: String,
+    /// The Tag the mailbox belongs to.
+    #[arg(long)]
+    tag: String,
+    /// The mailbox's address, which is also its IMAP and SMTP user name.
+    #[arg(long)]
+    address: String,
+    /// IMAP server as HOST:PORT. It must speak TLS from the first byte (usually port 993).
+    #[arg(long, value_name = "HOST:PORT")]
+    imap: String,
+    /// SMTP submission server as HOST:PORT: TLS from the first byte on port 465, STARTTLS on
+    /// any other port (usually 587).
+    #[arg(long, value_name = "HOST:PORT")]
+    smtp: String,
+    /// The name the mailbox provider writes Authentication-Results headers under, such as
+    /// mx.google.com. Mail is admitted only when a header under this name reports dmarc=pass.
+    #[arg(long, value_name = "AUTHSERV_ID")]
+    authentication_results: String,
+    /// An address, or @DOMAIN, that may write to the Tag. Repeat for more.
+    #[arg(
+        long = "allowed-sender",
+        required = true,
+        value_name = "ADDRESS|@DOMAIN"
+    )]
+    allowed_senders: Vec<String>,
+    #[command(flatten)]
+    target: Target,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -742,7 +784,7 @@ fn default_listen(provider: Provider) -> Option<&'static str> {
         Provider::Github => Some("127.0.0.1:3481"),
         Provider::Linear => Some("127.0.0.1:3482"),
         Provider::Teams => Some("127.0.0.1:3483"),
-        Provider::Lark => None,
+        Provider::Lark | Provider::Email => None,
     }
 }
 
@@ -782,6 +824,7 @@ pub async fn setup(command: SetupCommand) -> Result<()> {
     let prompter = Prompter::new();
     let endpoints = endpoints()?;
     let (common, listen, provider, kind) = match provider {
+        ProviderSetup::Email(args) => return setup_email(*args, &prompter).await,
         ProviderSetup::Slack {
             common,
             listen,
@@ -854,6 +897,76 @@ pub async fn setup(command: SetupCommand) -> Result<()> {
         context, vault, name, gateway, provider, listen, prior, verified,
     )
     .await
+}
+
+/// A mailbox is not a Surface Account: nothing is recorded in the Control Plane. Setup checks
+/// the settings, logs in to both servers, stores the password in the credential vault, and
+/// writes the entry that `supertag up` turns into the local Gateway's email connector.
+async fn setup_email(args: EmailSetup, prompter: &Prompter) -> Result<()> {
+    let name = args.name.clone();
+    ensure!(
+        supertag_protocol::valid_resource_id(&name),
+        supertag_protocol::resource_id_error("--name")
+    );
+    let context = Local::load(args.target.clone())?;
+    if let Some(prior) = context.required_file()?.surfaces.get(&name) {
+        ensure!(
+            prior.provider == Provider::Email,
+            "surface {name} is a {} account; choose another --name",
+            prior.provider.name()
+        );
+    }
+    let entry = Surface {
+        provider: Provider::Email,
+        account: args.address.trim().to_ascii_lowercase(),
+        display_name: None,
+        transport: None,
+        listen: None,
+        auth: None,
+        app_id: None,
+        installation_id: None,
+        domain: None,
+        tenant_key: None,
+        bot_open_id: None,
+        bot_id: None,
+        bot_user_id: None,
+        tag: Some(args.tag.clone()),
+        imap: Some(args.imap.clone()),
+        smtp: Some(args.smtp.clone()),
+        authentication_results: Some(args.authentication_results.clone()),
+        allowed_senders: args.allowed_senders.clone(),
+        location: None,
+    };
+    // Check the services file change, and choose where the secret goes, before asking for it.
+    let edit = context.edit(&name, Some(&entry))?;
+    let vault = context.vault()?;
+    let password = prompter.value("EMAIL_PASSWORD", "Mailbox password or app password", true)?;
+    supertag_gateway::email::verify(&supertag_gateway::email::EmailConfig {
+        account_id: name.clone(),
+        tag_id: args.tag,
+        address: entry.account.clone(),
+        password: password.clone(),
+        imap: args.imap,
+        smtp: args.smtp,
+        authentication_results: args.authentication_results,
+        allowed_senders: args.allowed_senders,
+        poll_interval: supertag_gateway::email::DEFAULT_POLL_INTERVAL,
+        state_directory: PathBuf::new(),
+    })
+    .await?;
+    let credential = entry.credential_id(&name);
+    vault
+        .store(&credential, &[("password".to_owned(), password)].into())
+        .await?;
+    let path = edit.path.clone();
+    edit.write()?;
+    outln!(
+        "Connected mailbox {} for Tag {}.\nSaved surface {name} in {} with its password in {credential}. Restart `supertag up` to start reading it.",
+        entry.account,
+        entry.tag.as_deref().unwrap_or_default(),
+        path.display()
+    );
+    Ok(())
 }
 
 /// The verification arguments of each provider.
@@ -1007,6 +1120,11 @@ async fn finish(
         bot_open_id: setting("bot-open-id"),
         bot_id: setting("bot-id"),
         bot_user_id: setting("bot-user-id"),
+        tag: None,
+        imap: None,
+        smtp: None,
+        authentication_results: None,
+        allowed_senders: Vec::new(),
         location: prior.as_ref().and_then(|prior| prior.location.clone()),
     };
     // Check the services file change before anything is saved.
@@ -1116,6 +1234,8 @@ fn location_scope(provider: Provider, location: &Location) -> SurfaceLocationSco
                 team_id: text(&location.team_id),
                 channel_id: text(&location.channel_id),
             }),
+            // `Location::scope_key` refuses an email location before any scope is built.
+            Provider::Email => return SurfaceLocationScope { provider: None },
         }),
     }
 }
@@ -1374,6 +1494,11 @@ mod tests {
             bot_open_id: None,
             bot_id: None,
             bot_user_id: None,
+            tag: None,
+            imap: None,
+            smtp: None,
+            authentication_results: None,
+            allowed_senders: Vec::new(),
             location: None,
         }
     }

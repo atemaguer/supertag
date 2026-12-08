@@ -349,7 +349,7 @@ class PolicyExecutionSettings(_message.Message):
     def __init__(self, harness: _Optional[str] = ..., models: _Optional[_Iterable[str]] = ..., efforts: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class Role(_message.Message):
-    __slots__ = ("role_id", "name", "purpose", "instructions", "permission_set_ids", "context_set_ids", "status", "revision", "execution")
+    __slots__ = ("role_id", "name", "purpose", "instructions", "permission_set_ids", "context_set_ids", "status", "revision", "execution", "responsibilities", "success")
     ROLE_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     PURPOSE_FIELD_NUMBER: _ClassVar[int]
@@ -359,6 +359,8 @@ class Role(_message.Message):
     STATUS_FIELD_NUMBER: _ClassVar[int]
     REVISION_FIELD_NUMBER: _ClassVar[int]
     EXECUTION_FIELD_NUMBER: _ClassVar[int]
+    RESPONSIBILITIES_FIELD_NUMBER: _ClassVar[int]
+    SUCCESS_FIELD_NUMBER: _ClassVar[int]
     role_id: str
     name: str
     purpose: str
@@ -368,7 +370,19 @@ class Role(_message.Message):
     status: RoleStatus
     revision: int
     execution: PolicyExecutionSettings
-    def __init__(self, role_id: _Optional[str] = ..., name: _Optional[str] = ..., purpose: _Optional[str] = ..., instructions: _Optional[str] = ..., permission_set_ids: _Optional[_Iterable[str]] = ..., context_set_ids: _Optional[_Iterable[str]] = ..., status: _Optional[_Union[RoleStatus, str]] = ..., revision: _Optional[int] = ..., execution: _Optional[_Union[PolicyExecutionSettings, _Mapping]] = ...) -> None: ...
+    responsibilities: _containers.RepeatedCompositeFieldContainer[RoleResponsibility]
+    success: str
+    def __init__(self, role_id: _Optional[str] = ..., name: _Optional[str] = ..., purpose: _Optional[str] = ..., instructions: _Optional[str] = ..., permission_set_ids: _Optional[_Iterable[str]] = ..., context_set_ids: _Optional[_Iterable[str]] = ..., status: _Optional[_Union[RoleStatus, str]] = ..., revision: _Optional[int] = ..., execution: _Optional[_Union[PolicyExecutionSettings, _Mapping]] = ..., responsibilities: _Optional[_Iterable[_Union[RoleResponsibility, _Mapping]]] = ..., success: _Optional[str] = ...) -> None: ...
+
+class RoleResponsibility(_message.Message):
+    __slots__ = ("id", "text", "standing")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    STANDING_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    text: str
+    standing: bool
+    def __init__(self, id: _Optional[str] = ..., text: _Optional[str] = ..., standing: _Optional[bool] = ...) -> None: ...
 
 class RoleAssignment(_message.Message):
     __slots__ = ("assignment_id", "role_id", "tag_id", "status", "revision")

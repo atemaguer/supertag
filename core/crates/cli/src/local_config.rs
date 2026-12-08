@@ -39,6 +39,16 @@ struct Document {
     secrets: BTreeMap<String, Secret>,
     #[serde(default)]
     surfaces: BTreeMap<String, surfaces::Surface>,
+    /// Install new releases on their own; see [`Updates`].
+    #[serde(default)]
+    updates: Option<UpdatesSpec>,
+}
+/// `updates: { verify: COMMAND }`: the supervisor installs each new release once COMMAND passes
+/// on it, when no Task Attempt is running.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdatesSpec {
+    verify: String,
 }
 fn version() -> u32 {
     1
@@ -71,16 +81,28 @@ enum Service {
         /// Service logging; only `audit` is configurable.
         #[serde(default)]
         logging: Option<Logging>,
+        /// Where the organization keeps Task Attempt traces: `database`, `host`, or
+        /// `{volume: NAME}`.
+        #[serde(default)]
+        traces: Option<Traces>,
         /// The IANA time zone Schedules read times in when they name none, such as
         /// `Europe/Berlin`; the machine's zone when unset.
         #[serde(default, rename = "time-zone")]
         time_zone: Option<String>,
+        /// How many seconds a running Task Attempt's Worker Host may be out of touch, beyond the
+        /// 30 second lease, before the Attempt counts as lost; 300 when unset.
+        #[serde(default, rename = "partition-grace-seconds")]
+        partition_grace_seconds: Option<u64>,
     },
     Host {
         #[serde(default, rename = "control-plane")]
         control_plane: Option<String>,
         #[serde(default, rename = "auth-key")]
         auth_key: Option<String>,
+        /// The secret holding an Operator Token for the remote Control Plane: with it, this
+        /// machine merges and checks the host's Sessions into its Workspaces' `land` branches.
+        #[serde(default, rename = "operator-token")]
+        operator_token: Option<String>,
         #[serde(default)]
         harnesses: Vec<String>,
         #[serde(default)]
@@ -93,6 +115,9 @@ enum Service {
         workspaces: BTreeMap<String, WorkspaceMapping>,
         #[serde(default)]
         skills: Option<PathBuf>,
+        /// A PEM file of the certificate authority this host trusts for its Control Plane.
+        #[serde(default, rename = "control-plane-ca")]
+        control_plane_ca: Option<PathBuf>,
         #[serde(default, rename = "allow-unsandboxed-commands")]
         unsandboxed: Vec<String>,
         #[serde(default, rename = "sandbox-commands")]
@@ -144,6 +169,27 @@ struct NetworkCredential {
 struct Logging {
     #[serde(default)]
     audit: Option<String>,
+}
+/// `traces`: `database` or `host`, or `{volume: NAME}` for a registered Volume.
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Traces {
+    Named(String),
+    Volume { volume: String },
+}
+impl Traces {
+    /// The Control Plane's `--traces` value.
+    fn setting(&self) -> Result<String> {
+        let setting = match self {
+            Self::Named(name) if name == "database" || name == "host" => name.clone(),
+            Self::Named(name) => {
+                bail!("traces must be database, host, or {{volume: NAME}}, not {name:?}")
+            }
+            Self::Volume { volume } => format!("volume={volume}"),
+        };
+        supertag_protocol::traces::parse_store(&setting).map_err(anyhow::Error::msg)?;
+        Ok(setting)
+    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -262,9 +308,13 @@ pub struct Config {
     pub path: PathBuf,
     /// SHA-256 of the file, so `supertag up` can leave an unchanged supervisor alone.
     pub digest: String,
-    /// SHA-256 of the resolved configuration without any host's `concurrency`: when only this
-    /// is unchanged, `supertag up` changes the running hosts' lanes instead of restarting.
-    pub shape: String,
+    /// SHA-256 of the resolved configuration without its hosts: the Control Plane, the Gateway
+    /// and the file-wide settings. When it is unchanged, `supertag up` starts, stops and restarts
+    /// single hosts instead of restarting everything.
+    pub plane_digest: String,
+    /// SHA-256 of each host's resolved settings without its `concurrency`, by name: `supertag up`
+    /// restarts only a host whose digest changed, and resizes one whose `concurrency` did.
+    pub host_digests: BTreeMap<String, String>,
     /// Some service sets `restart: unless-stopped`, so `up` installs a per-user service unit.
     pub service_unit: bool,
     pub plane: Option<Plane>,
@@ -275,6 +325,14 @@ pub struct Config {
     pub shell_variables: BTreeSet<String>,
     /// Surface Accounts the local Gateway connects; see `supertag setup surface`.
     pub surfaces: BTreeMap<String, surfaces::Surface>,
+    /// Automatic updates, when the file asks for them.
+    pub updates: Option<Updates>,
+}
+/// The supervisor installs each new release with `supertag update --wait --verify COMMAND`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Updates {
+    /// Must pass on a new release before the services switch to it.
+    pub verify: String,
 }
 pub struct Plane {
     pub listen: SocketAddr,
@@ -282,9 +340,13 @@ pub struct Plane {
     pub notify: Notifications,
     /// The Control Plane's `--audit-log`: `stderr` or an absolute file path.
     pub audit_log: Option<String>,
+    /// The Control Plane's `--traces`, when set: `database`, `host`, or `volume=NAME`.
+    pub traces: Option<String>,
     pub database: Option<Database>,
     /// The Control Plane's time zone for Schedules, when set.
     pub time_zone: Option<String>,
+    /// The Control Plane's partition grace in seconds, when set.
+    pub partition_grace_seconds: Option<u64>,
 }
 /// The control-plane service's `database`: a PostgreSQL URL without a password, and the
 /// named secret that holds the password.
@@ -331,6 +393,8 @@ pub struct Host {
     pub name: String,
     pub control_plane: Option<String>,
     pub key: Option<Secret>,
+    /// A remote host's Operator Token, with which this machine lands its Sessions.
+    pub operator_token: Option<Secret>,
     /// One entry per configured harness, or the single protocol adapter.
     pub harnesses: Vec<AdapterOptions>,
     /// Each harness's own limit within `concurrency`, in the order of `harnesses`.
@@ -342,14 +406,17 @@ pub struct Host {
     /// Declared placement labels, as written; the Host reports them with its presence.
     pub labels: Vec<String>,
     pub skills: Option<PathBuf>,
+    /// `control-plane-ca`: the CA this host trusts for its Control Plane, in place of
+    /// `SUPERTAG_SERVER_CA_FILE`.
+    pub control_plane_ca: Option<PathBuf>,
     pub restart: Restart,
     /// Network credentials by name, with the secret holding each value. Only Codex lanes get them.
     pub network_credentials: Vec<(String, Secret)>,
     /// File Volumes this host maps, by Volume ID.
     pub volumes: BTreeMap<String, PathBuf>,
     /// Repositories, by Workspace ID, that receive each delivered Task as its Session branch.
-    /// Only a Host of this file's own Control Plane has them; the supervisor imports with the
-    /// local operator credential.
+    /// A Host of this file's own Control Plane has them, and the supervisor imports with the local
+    /// operator credential; a remote Host has them with its `operator-token`.
     pub session_branches: crate::delivery_branches::Repositories,
     /// Remote Workspaces this Host of the file's own Control Plane serves, which `supertag up`
     /// checks exist there.
@@ -448,25 +515,34 @@ fn resolved(
     }
     Ok((value, environment))
 }
-/// The digest of a resolved configuration with each host's `concurrency` removed. Only a digest
-/// is kept, never the resolved values, which may hold secrets.
-fn shape_digest(value: &serde_json::Value) -> String {
-    let mut shape = value.clone();
-    if let Some(services) = shape
+fn digest_of(value: &serde_json::Value) -> String {
+    crate::lifecycle::hex(&<sha2::Sha256 as sha2::Digest>::digest(
+        value.to_string().as_bytes(),
+    ))
+}
+
+/// The digest of a resolved configuration without its hosts, and each host's digest without its
+/// `concurrency`. Only digests are kept, never the resolved values, which may hold secrets.
+fn settings_digests(value: &serde_json::Value) -> (String, BTreeMap<String, String>) {
+    let mut plane = value.clone();
+    let mut hosts = BTreeMap::new();
+    if let Some(services) = plane
         .get_mut("services")
         .and_then(serde_json::Value::as_object_mut)
     {
-        for service in services.values_mut() {
-            if service.get("type").and_then(serde_json::Value::as_str) == Some("host")
-                && let Some(service) = service.as_object_mut()
-            {
-                service.remove("concurrency");
+        services.retain(|name, service| {
+            if service.get("type").and_then(serde_json::Value::as_str) != Some("host") {
+                return true;
             }
-        }
+            let mut service = service.clone();
+            if let Some(object) = service.as_object_mut() {
+                object.remove("concurrency");
+            }
+            hosts.insert(name.clone(), digest_of(&service));
+            false
+        });
     }
-    crate::lifecycle::hex(&<sha2::Sha256 as sha2::Digest>::digest(
-        shape.to_string().as_bytes(),
-    ))
+    (digest_of(&plane), hosts)
 }
 
 pub(crate) fn parse(
@@ -476,7 +552,7 @@ pub(crate) fn parse(
 ) -> Result<Config> {
     let invalid = || anyhow::anyhow!("invalid or unsupported local service configuration");
     let (value, environment) = resolved(bytes, base, lookup)?;
-    let shape = shape_digest(&value);
+    let (plane_digest, host_digests) = settings_digests(&value);
     // Interpolated values may be secrets, so deserialization errors stay generic too.
     let document: Document = serde_json::from_value(value).map_err(|_| invalid())?;
     ensure!(
@@ -501,7 +577,9 @@ pub(crate) fn parse(
             notify,
             database,
             logging,
+            traces,
             time_zone,
+            partition_grace_seconds,
         } = service
         {
             ensure!(plane.is_none(), "configure at most one local Control Plane");
@@ -621,6 +699,7 @@ pub(crate) fn parse(
             plane = Some(Plane {
                 listen,
                 audit_log,
+                traces: traces.as_ref().map(Traces::setting).transpose()?,
                 provision: sources,
                 notify: Notifications {
                     destinations,
@@ -628,6 +707,7 @@ pub(crate) fn parse(
                 },
                 database,
                 time_zone: time_zone.clone(),
+                partition_grace_seconds: *partition_grace_seconds,
             });
             plane_name = Some(name.clone());
         }
@@ -666,12 +746,14 @@ pub(crate) fn parse(
         let Service::Host {
             control_plane,
             auth_key,
+            operator_token,
             harnesses,
             adapter,
             adapter_args,
             models,
             workspaces,
             skills,
+            control_plane_ca,
             unsandboxed,
             sandboxed,
             opencode_auth_file,
@@ -765,8 +847,8 @@ pub(crate) fn parse(
             None
         } else {
             validate_endpoint(target)?;
-            // A tunnel URL's path routes the upgrade, so only an origin loses its trailing slash.
-            if supertag_transport::tunneled_uri(target).is_ok_and(|tunnel| tunnel.is_some()) {
+            // A path routes the tunnel upgrade, so only an origin loses its trailing slash.
+            if url::Url::parse(target).is_ok_and(|url| url.path() != "/") {
                 Some(target.to_owned())
             } else {
                 Some(target.trim_end_matches('/').to_owned())
@@ -790,6 +872,18 @@ pub(crate) fn parse(
         ensure!(
             remote.is_some() || key.is_none(),
             "local hosts enroll using the local operator credential"
+        );
+        let operator_token = operator_token
+            .as_ref()
+            .map(|secret| {
+                secrets.get(secret).cloned().with_context(|| {
+                    format!("host {name}: operator-token must reference a named environment or file secret")
+                })
+            })
+            .transpose()?;
+        ensure!(
+            remote.is_some() || operator_token.is_none(),
+            "host {name}: operator-token is for a host of a remote Control Plane; local hosts land with the local operator credential"
         );
         ensure!(
             (adapter.is_some() && harnesses.is_empty())
@@ -876,14 +970,19 @@ pub(crate) fn parse(
                 }
             };
             match landing {
-                Some(landing) if remote.is_none() => {
+                Some(landing) if remote.is_none() || operator_token.is_some() => {
                     session_branches.insert(id.clone(), landing);
                 }
+                // A remote host writes its Session branches; merging or pushing them needs an
+                // Operator Token for its Control Plane.
+                Some(landing) => ensure!(
+                    landing.merge.is_none() && landing.push.is_none(),
+                    "Workspace {id}: a host of a remote Control Plane merges or pushes Sessions only with an operator-token secret"
+                ),
                 // `land: patch`: the host writes no Session branch into the repository.
                 None => {
                     setups.push(OsString::from(format!("--workspace-patch={id}")));
                 }
-                _ => {}
             }
             mapping.extend([
                 OsString::from("--workspace-id"),
@@ -1031,11 +1130,15 @@ pub(crate) fn parse(
             name,
             control_plane: remote,
             key,
+            operator_token,
             harnesses: selected,
             concurrency,
             attempt_timeout_seconds,
             labels,
             skills,
+            control_plane_ca: control_plane_ca
+                .map(|p| resolve_path(base, &p))
+                .transpose()?,
             restart,
             network_credentials: credential_secrets,
             session_branches,
@@ -1051,17 +1154,48 @@ pub(crate) fn parse(
         plane.is_some() || !hosts.is_empty(),
         "configuration has no runnable services"
     );
+    // One repository has one landing: hosts that map the same Workspace must agree on where its
+    // Sessions land, or one host's merge and check would silently replace another's.
+    let mut landings: BTreeMap<&str, (&str, &crate::delivery_branches::LocalLanding)> =
+        BTreeMap::new();
+    for host in &hosts {
+        for (workspace, landing) in &host.session_branches {
+            if let Some((first, other)) = landings.insert(workspace, (&host.name, landing))
+                && other != landing
+            {
+                bail!(
+                    "Workspace {workspace}: hosts {first} and {} give it different land, setup, or check settings; one repository lands one way, so give both the same",
+                    host.name
+                );
+            }
+        }
+    }
     Ok(Config {
         name: instance,
         path: PathBuf::new(),
         digest: String::new(),
-        shape,
+        plane_digest,
+        host_digests,
         service_unit,
         plane,
         hosts,
         environment,
         shell_variables: BTreeSet::new(),
         surfaces: document.surfaces,
+        updates: document
+            .updates
+            .map(|updates| -> Result<Updates> {
+                ensure!(
+                    !updates.verify.trim().is_empty()
+                        && updates.verify.len() <= 4096
+                        && !updates.verify.contains('\0'),
+                    "updates.verify must be a command of 1 to 4096 bytes"
+                );
+                Ok(Updates {
+                    verify: updates.verify,
+                })
+            })
+            .transpose()?,
     })
 }
 
@@ -1398,21 +1532,15 @@ fn provision_files(base: &Path, path: &Path) -> Result<Vec<crate::manifests::Pro
         .map(crate::manifests::ProvisionSource::File)
         .collect())
 }
-/// An `https://` origin or a `wss://` tunnel URL, or the loopback cleartext `http://` and `ws://`
-/// forms. A tunnel URL may carry a path; it dials the native origin `tunneled_uri` names.
+/// An `https://` URL, or the loopback cleartext `http://` form. It may carry a path for a
+/// tunnel behind a platform edge, but no credentials, query, or fragment.
 fn validate_endpoint(value: &str) -> Result<()> {
-    let tunnel = supertag_transport::tunneled_uri(value)
-        .map_err(|error| anyhow::anyhow!("invalid Control Plane endpoint: {error}"))?;
-    let uri: tonic::transport::Uri = tunnel
-        .as_deref()
-        .unwrap_or(value)
-        .parse()
-        .context("invalid Control Plane endpoint")?;
+    let uri: tonic::transport::Uri = value.parse().context("invalid Control Plane endpoint")?;
     ensure!(
         uri.authority().is_some_and(|a| !a.as_str().contains('@'))
             && uri.query().is_none()
-            && uri.path() == "/",
-        "Control Plane endpoint must be an origin or tunnel URL without credentials"
+            && !value.contains('#'),
+        "Control Plane endpoint must be a URL without credentials, query, or fragment"
     );
     match uri.scheme_str() {
         Some("https") => {}
@@ -1423,7 +1551,7 @@ fn validate_endpoint(value: &str) -> Result<()> {
                 .is_ok_and(|ip| ip.is_loopback())),
             "cleartext Control Plane must use a literal loopback address"
         ),
-        _ => bail!("Control Plane must use HTTPS, WSS, or loopback HTTP or WS"),
+        _ => bail!("Control Plane must use HTTPS, or HTTP on a loopback address"),
     };
     Ok(())
 }
@@ -1503,6 +1631,31 @@ secrets:
         .unwrap();
         assert!(c.plane.is_none());
         assert!(c.hosts[0].key.is_some());
+    }
+    #[test]
+    fn control_plane_ca_resolves_from_the_configuration_directory() {
+        let c = parse(
+            br#"services:
+  control-plane: {type: control-plane}
+  relative: {type: host, harnesses: [codex], control-plane-ca: ./ca.pem}
+  absolute: {type: host, harnesses: [codex], control-plane-ca: /etc/ca.pem}
+  unset: {type: host, harnesses: [codex]}
+"#,
+            Path::new("/trusted"),
+            |_| None,
+        )
+        .unwrap();
+        let ca = |name: &str| {
+            c.hosts
+                .iter()
+                .find(|host| host.name == name)
+                .unwrap()
+                .control_plane_ca
+                .clone()
+        };
+        assert_eq!(ca("relative"), Some(PathBuf::from("/trusted/./ca.pem")));
+        assert_eq!(ca("absolute"), Some(PathBuf::from("/etc/ca.pem")));
+        assert_eq!(ca("unset"), None);
     }
     #[test]
     fn network_credentials_reach_only_codex_lanes_by_name() {
@@ -1591,6 +1744,35 @@ secrets:
             audit_log("/var/log/audit.jsonl").as_deref(),
             Some("/var/log/audit.jsonl")
         );
+    }
+    #[test]
+    fn traces_go_to_the_database_a_host_or_a_named_volume() {
+        let traces = |value: &str| {
+            parse(
+                format!("services:\n  control-plane: {{type: control-plane, traces: {value}}}\n")
+                    .as_bytes(),
+                Path::new("/trusted"),
+                |_| None,
+            )
+            .map(|config| config.plane.unwrap().traces)
+        };
+        assert_eq!(traces("database").unwrap().as_deref(), Some("database"));
+        assert_eq!(traces("host").unwrap().as_deref(), Some("host"));
+        assert_eq!(
+            traces("{volume: vault}").unwrap().as_deref(),
+            Some("volume=vault")
+        );
+        for invalid in ["s3", "{volume: Not Valid}", "{bucket: x}", "volume=vault"] {
+            assert!(traces(invalid).is_err(), "{invalid}");
+        }
+        // Unset, the Control Plane's own default applies: its database.
+        let unset = parse(
+            b"services:\n  control-plane: {type: control-plane}\n",
+            Path::new("/trusted"),
+            |_| None,
+        )
+        .unwrap();
+        assert_eq!(unset.plane.unwrap().traces, None);
     }
     #[test]
     fn one_host_serves_several_harnesses_with_per_harness_settings() {
@@ -1779,6 +1961,8 @@ secrets:
             br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, land: {}}}}}"#,
             br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, delivery: patch}}}}"#,
             br#"services: {h: {type: host, adapter: ./a, control-plane: "https://p.example", workspaces: {app: {path: ./app, typo: 1}}}}"#,
+            // Two hosts that map one repository land it the same way.
+            br#"services: {control-plane: {type: control-plane, ports: ["127.0.0.1:0"]}, a: {type: host, adapter: ./a, workspaces: {app: {path: ./app, land: {merge: main}}}}, b: {type: host, adapter: ./a, workspaces: {app: ./app}}}"#,
             // A check runs on a merge, so it needs one, and its command and limit are bounded.
             br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, check: {command: make check}}}}}"#,
             br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, land: {push: origin}, check: {command: make check}}}}}"#,
@@ -1786,6 +1970,26 @@ secrets:
             br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, land: {merge: main}, check: {command: make, timeout-seconds: 0}}}}}"#,
             br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, land: {merge: main}, check: {command: make, timeout-seconds: 14401}}}}}"#,
             br#"services: {h: {type: host, adapter: ./a, workspaces: {app: {path: ./app, land: {merge: main}, check: {command: make, timeout: 60}}}}}"#,
+        ] {
+            assert!(parse(invalid, Path::new("/trusted"), |_| None).is_err());
+        }
+        // Automatic updates name the command a new release must pass first.
+        let updating = parse(
+            br#"{services: {control-plane: {type: control-plane, ports: ["127.0.0.1:0"]}}, updates: {verify: ./verify.sh}}"#,
+            Path::new("/trusted"),
+            |_| None,
+        )
+        .unwrap();
+        assert_eq!(
+            updating.updates,
+            Some(Updates {
+                verify: "./verify.sh".into()
+            })
+        );
+        for invalid in [
+            &br#"{services: {control-plane: {type: control-plane}}, updates: {verify: " "}}"#[..],
+            br#"{services: {control-plane: {type: control-plane}}, updates: {verify: x, every: 1h}}"#,
+            br#"{services: {control-plane: {type: control-plane}}, updates: {}}"#,
         ] {
             assert!(parse(invalid, Path::new("/trusted"), |_| None).is_err());
         }
@@ -2013,7 +2217,7 @@ secrets:
     fn host_control_plane_tunnel_paths_are_kept_verbatim() {
         let c = parse(
             br#"services:
-  tunnel: {type: host, control-plane: "wss://plane.example/supertag/", adapter: ./adapter, workspaces: {app: ./app}}
+  tunnel: {type: host, control-plane: "https://plane.example/supertag/", adapter: ./adapter, workspaces: {app: ./app}}
   origin: {type: host, control-plane: "https://plane.example/", adapter: ./adapter, workspaces: {app: ./app}}
 "#,
             Path::new("/trusted"),
@@ -2030,7 +2234,7 @@ secrets:
         };
         assert_eq!(
             control_plane("tunnel").as_deref(),
-            Some("wss://plane.example/supertag/")
+            Some("https://plane.example/supertag/")
         );
         assert_eq!(
             control_plane("origin").as_deref(),
@@ -2038,26 +2242,39 @@ secrets:
         );
     }
     #[test]
-    fn host_control_planes_may_be_websocket_tunnels() {
+    fn host_control_planes_are_https_urls_with_an_optional_path() {
         for value in [
             "https://plane.example",
-            "wss://plane.example",
-            "wss://plane.example:8443/supertag",
-            "ws://127.0.0.1:7001/tunnel",
+            "https://plane.example:8443/supertag",
+            "http://127.0.0.1:7001/tunnel",
             "http://[::1]:7001",
         ] {
             assert!(validate_endpoint(value).is_ok(), "{value}");
         }
         for value in [
-            "ws://plane.example",
-            "ws://localhost:7001",
-            "wss://user:secret@plane.example",
-            "wss://plane.example/?query",
-            "https://plane.example/path",
+            "wss://plane.example",
+            "ws://127.0.0.1:7001",
+            "http://plane.example",
+            "http://localhost:7001",
+            "https://user:secret@plane.example",
+            "https://plane.example/?query",
+            "https://plane.example/#fragment",
             "ftp://plane.example",
         ] {
             assert!(validate_endpoint(value).is_err(), "{value}");
         }
+    }
+
+    #[test]
+    fn control_plane_partition_grace_is_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = parse(
+            b"services: {cp: {type: control-plane, partition-grace-seconds: 600}}",
+            temp.path(),
+            |_| None,
+        )
+        .unwrap();
+        assert_eq!(config.plane.unwrap().partition_grace_seconds, Some(600));
     }
 
     #[test]
@@ -2142,6 +2359,39 @@ secrets:
                 .expect("must reject");
             assert!(!error.to_string().contains("literal-secret"));
         }
+    }
+    #[test]
+    fn remote_hosts_land_sessions_only_with_an_operator_token() {
+        let parsed = |host: &str| {
+            let input = format!(
+                "services: {{laptop: {{type: host, control-plane: https://example.com, harnesses: [codex], workspaces: {{repo: {{path: /trusted/repo, land: {{merge: main}}}}}}{host}}}}}\nsecrets: {{token: {{environment: TOKEN}}}}"
+            );
+            parse(input.as_bytes(), Path::new("/trusted"), |_| None)
+        };
+        let error = parsed("").err().expect("land needs a token").to_string();
+        assert!(
+            error.contains("only with an operator-token secret"),
+            "{error}"
+        );
+        let config = parsed(", operator-token: token").unwrap();
+        let host = &config.hosts[0];
+        assert!(host.operator_token.is_some());
+        assert!(host.session_branches.contains_key("repo"));
+        let error = parsed(", operator-token: missing")
+            .err()
+            .expect("an unknown secret")
+            .to_string();
+        assert!(error.contains("operator-token must reference"), "{error}");
+        // A host of this file's own Control Plane lands with the local operator credential.
+        let local = "services: {cp: {type: control-plane}, laptop: {type: host, harnesses: [codex], operator-token: token}}\nsecrets: {token: {environment: TOKEN}}";
+        let error = parse(local.as_bytes(), Path::new("/trusted"), |_| None)
+            .err()
+            .expect("a local host refuses a token")
+            .to_string();
+        assert!(
+            error.contains("for a host of a remote Control Plane"),
+            "{error}"
+        );
     }
     #[test]
     fn local_vm_hosts_run_claude_code_cursor_and_opencode_with_a_workspace() {
@@ -2391,26 +2641,38 @@ services: {vm: {type: host, control-plane: https://example.com, environment: loc
     }
 
     #[test]
-    fn shape_ignores_only_host_concurrency() {
-        let shape = |text: &str| {
-            parse(text.as_bytes(), Path::new("/trusted"), |_| None)
-                .unwrap()
-                .shape
+    fn host_digests_ignore_concurrency_and_leave_the_plane_alone() {
+        let digests = |text: &str| {
+            let config = parse(text.as_bytes(), Path::new("/trusted"), |_| None).unwrap();
+            (config.plane_digest, config.host_digests)
         };
-        let two = shape(
+        let two = digests(
             "services:\n  cp: {type: control-plane}\n  laptop: {type: host, harnesses: [codex], concurrency: 2}\n",
         );
-        let six = shape(
+        let six = digests(
             "services:\n  cp: {type: control-plane}\n  laptop: {type: host, harnesses: [codex], concurrency: 6}\n",
         );
-        let unset = shape(
+        let unset = digests(
             "services:\n  cp: {type: control-plane}\n  laptop: {type: host, harnesses: [codex]}\n",
         );
-        let other = shape(
+        let other = digests(
             "services:\n  cp: {type: control-plane}\n  laptop: {type: host, harnesses: [claude-code], concurrency: 2}\n",
+        );
+        let added = digests(
+            "services:\n  cp: {type: control-plane}\n  laptop: {type: host, harnesses: [codex], concurrency: 2}\n  spare: {type: host, harnesses: [codex]}\n",
+        );
+        let plane = digests(
+            "services:\n  cp: {type: control-plane, ports: [\"7001\"]}\n  laptop: {type: host, harnesses: [codex], concurrency: 2}\n",
         );
         assert_eq!(two, six);
         assert_eq!(two, unset);
-        assert_ne!(two, other);
+        assert_eq!(two.0, other.0);
+        assert_ne!(two.1["laptop"], other.1["laptop"]);
+        // Adding a host changes neither the plane nor the other hosts.
+        assert_eq!(two.0, added.0);
+        assert_eq!(two.1["laptop"], added.1["laptop"]);
+        assert!(added.1.contains_key("spare"));
+        assert_ne!(two.0, plane.0);
+        assert_eq!(two.1, plane.1);
     }
 }

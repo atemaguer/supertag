@@ -16,16 +16,20 @@ class RemoveUserRequest(_message.Message):
     def __init__(self, name: _Optional[str] = ..., transfer_to: _Optional[str] = ...) -> None: ...
 
 class RemoveUserResponse(_message.Message):
-    __slots__ = ("user", "transferred_tag_ids", "transferred_objective_ids", "revoked_principals")
+    __slots__ = ("user", "transferred_tag_ids", "transferred_objective_ids", "revoked_principals", "sponsored_tag_ids", "led_team_ids")
     USER_FIELD_NUMBER: _ClassVar[int]
     TRANSFERRED_TAG_IDS_FIELD_NUMBER: _ClassVar[int]
     TRANSFERRED_OBJECTIVE_IDS_FIELD_NUMBER: _ClassVar[int]
     REVOKED_PRINCIPALS_FIELD_NUMBER: _ClassVar[int]
+    SPONSORED_TAG_IDS_FIELD_NUMBER: _ClassVar[int]
+    LED_TEAM_IDS_FIELD_NUMBER: _ClassVar[int]
     user: User
     transferred_tag_ids: _containers.RepeatedScalarFieldContainer[str]
     transferred_objective_ids: _containers.RepeatedScalarFieldContainer[str]
     revoked_principals: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, user: _Optional[_Union[User, _Mapping]] = ..., transferred_tag_ids: _Optional[_Iterable[str]] = ..., transferred_objective_ids: _Optional[_Iterable[str]] = ..., revoked_principals: _Optional[_Iterable[str]] = ...) -> None: ...
+    sponsored_tag_ids: _containers.RepeatedScalarFieldContainer[str]
+    led_team_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, user: _Optional[_Union[User, _Mapping]] = ..., transferred_tag_ids: _Optional[_Iterable[str]] = ..., transferred_objective_ids: _Optional[_Iterable[str]] = ..., revoked_principals: _Optional[_Iterable[str]] = ..., sponsored_tag_ids: _Optional[_Iterable[str]] = ..., led_team_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class User(_message.Message):
     __slots__ = ("name", "display_name", "created_at_ms", "role", "allowed_tag_ids", "removed_at_ms", "transferred_to")

@@ -68,6 +68,50 @@ pub enum TaskCommand {
         #[arg(long, default_value_t = 0)]
         after: u64,
     },
+    /// Print the trace of a Task Attempt: what its harness reasoned, each tool call with its
+    /// input and output, and what it said, as one ATIF document. Operators only.
+    Trace {
+        task_id: String,
+        /// The Task Attempt whose trace to print. Default: the Task's latest that stored one.
+        #[arg(long)]
+        attempt: Option<String>,
+        /// Print the harness's own session records, as JSON lines, instead of the ATIF document.
+        #[arg(long)]
+        raw: bool,
+        /// With traces kept on Worker Hosts: the artifact directory of the Worker Host that
+        /// holds this one, on this machine. Default: the local services' host of that name.
+        #[arg(long, value_name = "DIRECTORY")]
+        host_storage: Option<PathBuf>,
+    },
+    /// Search the stored traces for steps that hold every word: what a harness reasoned, its
+    /// tool calls, the start of each tool output, and what it said. Prints pointers, newest
+    /// first, each with a snippet; `task trace` prints the trace a hit names. Operators only.
+    Search {
+        /// Words to find, matched whole in any case. Words joined by punctuation, or inside
+        /// double quotes, must be side by side.
+        query: String,
+        /// Only this Tag's traces.
+        #[arg(long)]
+        tag: Option<String>,
+        /// Only this Session's traces.
+        #[arg(long)]
+        session: Option<String>,
+        /// Only traces of this harness, such as claude-code.
+        #[arg(long)]
+        harness: Option<String>,
+        /// Only steps indexed at or after this RFC 3339 time or UTC date.
+        #[arg(long)]
+        since: Option<String>,
+        /// Only steps indexed before this RFC 3339 time or UTC date.
+        #[arg(long)]
+        until: Option<String>,
+        /// Most hits to return, up to 50.
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+        /// Continue from the next_before the previous page returned.
+        #[arg(long)]
+        before: Option<u64>,
+    },
     /// Read native token usage recorded for a Task Attempt.
     Usage {
         task_id: String,
@@ -177,29 +221,61 @@ pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
                 .into_inner();
             print_task(&task)?;
         }
+        TaskCommand::Trace {
+            task_id,
+            attempt,
+            raw,
+            host_storage,
+        } => crate::traces::print(connection, task_id, attempt, raw, host_storage).await?,
+        TaskCommand::Search {
+            query,
+            tag,
+            session,
+            harness,
+            since,
+            until,
+            limit,
+            before,
+        } => {
+            let time = |flag: &str, value: Option<String>| {
+                value
+                    .map(|value| crate::traces::time_ms(flag, &value))
+                    .transpose()
+            };
+            let search = supertag_protocol::v2::SearchTracesRequest {
+                query,
+                tag_id: tag.unwrap_or_default(),
+                session_id: session.unwrap_or_default(),
+                harness: harness.unwrap_or_default(),
+                since_ms: time("--since", since)?,
+                until_ms: time("--until", until)?,
+                limit,
+                before,
+            };
+            crate::traces::search(connection, search).await?;
+        }
         TaskCommand::Events { task_id, after } => {
             let (mut operator, token) = crate::operator(connection).await?;
-            let events = operator
-                .list_events(request(
-                    ListEventsRequest {
-                        task_id,
-                        after_sequence: after,
-                        limit: 100,
-                    },
-                    &token,
-                )?)
-                .await?
-                .into_inner();
-            for event in events.events {
-                let kind = match event.kind() {
-                    TaskEventKind::Message => "message",
-                    TaskEventKind::Activity => "activity",
-                    TaskEventKind::Progress => "progress",
-                    TaskEventKind::Unspecified => "unspecified",
-                };
-                crate::terminal::print_json(
-                    &json!({ "sequence": event.sequence, "kind": kind, "text": event.text }),
-                )?;
+            // The Control Plane returns a page at a time; read until a page comes back empty.
+            let mut after = after;
+            loop {
+                let events = operator
+                    .list_events(request(
+                        ListEventsRequest {
+                            task_id: task_id.clone(),
+                            after_sequence: after,
+                            limit: 100,
+                        },
+                        &token,
+                    )?)
+                    .await?
+                    .into_inner()
+                    .events;
+                let Some(last) = events.last() else { break };
+                after = last.sequence;
+                for event in events {
+                    crate::terminal::print_json(&event_json(&event))?;
+                }
             }
         }
         TaskCommand::Usage {
@@ -271,6 +347,23 @@ pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// One line of `supertag task events`.
+fn event_json(event: &supertag_protocol::v2::TaskEvent) -> Value {
+    let kind = match event.kind() {
+        TaskEventKind::Message => "message",
+        TaskEventKind::Activity => "activity",
+        TaskEventKind::Progress => "progress",
+        TaskEventKind::ToolDecision => "tool_decision",
+        TaskEventKind::Unspecified => "unspecified",
+    };
+    json!({
+        "sequence": event.sequence,
+        "recorded_at_ms": event.recorded_at_ms,
+        "kind": kind,
+        "text": event.text,
+    })
 }
 
 /// A Session of a Tag's conversation, which only the Conversations service sends to.
@@ -355,6 +448,25 @@ pub(crate) async fn fetch(channel: ProtocolChannel, token: &str, task_id: String
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_event_shows_when_it_was_recorded() {
+        use supertag_protocol::v2::{TaskEvent, TaskEventKind};
+        assert_eq!(
+            super::event_json(&TaskEvent {
+                sequence: 3,
+                text: "Reading".into(),
+                kind: TaskEventKind::Activity as i32,
+                recorded_at_ms: Some(1_700_000_000_000),
+            }),
+            serde_json::json!({
+                "sequence": 3,
+                "recorded_at_ms": 1_700_000_000_000_i64,
+                "kind": "activity",
+                "text": "Reading",
+            })
+        );
+    }
+
     #[test]
     fn conversation_sessions_are_refused_before_any_call() {
         assert!(super::conversation_session("conversation/8fa5d323"));

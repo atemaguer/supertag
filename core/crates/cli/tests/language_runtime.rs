@@ -672,9 +672,9 @@ async fn claude_sdk_calls_only_the_frozen_scoped_stdio_mcp_tool(database: String
     exercise_stdio_mcp(directory.path(), &database).await
 }
 
-/// The Worker Host launches a stdio MCP server for each Attempt with only its catalog `env`,
+/// The Worker Host launches a stdio MCP server once per run with only its catalog `env`,
 /// exposes only granted tools, holds the gated call for exact approval, withholds a result that
-/// reflects the server's credential, and stops the server when the Attempt ends.
+/// reflects the server's credential, and stops the server when the host stops.
 async fn exercise_stdio_mcp(directory: &Path, database: &str) -> Result<()> {
     let node =
         std::env::var_os("SUPERTAG_RUST_TEST_NODE").context("Node test executable required")?;
@@ -838,8 +838,7 @@ async fn exercise_stdio_mcp(directory: &Path, database: &str) -> Result<()> {
     let resumed_id = decision["continuation_task_id"]
         .as_str()
         .context("MCP continuation Task")?;
-    // This Worker Host keeps running after the Attempt, so a stopped server proves the Attempt
-    // closed it, not that the host exited.
+    // This Worker Host keeps running after the Attempt, and so does the server it started.
     let mut serving = services.serving_worker(
         "claude-code",
         // The host that wrote the Session's checkpoint, so the continuation resumes it.
@@ -858,24 +857,24 @@ async fn exercise_stdio_mcp(directory: &Path, database: &str) -> Result<()> {
         .lines()
         .map(serde_json::from_str)
         .collect::<Result<Vec<Value>, _>>()?;
-    assert_eq!(effects.len(), 5);
+    // The server the first host started closed when that host exited. This host's is still
+    // running, so nothing closed after the call.
+    assert_eq!(effects.len(), 4);
     assert_eq!(
         effects[3],
         serde_json::json!({"tool":"publish","arguments":{"owner":"acme","repo":"docs"}})
     );
-    assert_eq!(effects[4], serde_json::json!({"closed":true}));
     let exact = services.operator(&["get", "approval", exact_id]).await?;
     assert!(exact["consumed_at_ms"].is_i64());
-    // One launch per Attempt, each with only the catalog env and the minimal default, and each
-    // stopped when its Attempt ended.
+    // One launch per Worker Host run, not per Attempt, each with only the catalog env and the
+    // minimal default.
     let prefix = "mcp-stdio.jsonl.";
-    let mut launches = 0;
+    let mut launched = Vec::new();
     for entry in std::fs::read_dir(directory)? {
         let name = entry?.file_name().to_string_lossy().into_owned();
         if !(name.starts_with(prefix) && name.ends_with(".launch")) {
             continue;
         }
-        launches += 1;
         let launch: Value = serde_json::from_slice(&std::fs::read(directory.join(&name))?)?;
         let environment = launch["env"].as_object().context("launch environment")?;
         assert_eq!(environment["CATALOG_TOKEN"], "synthetic-catalog-credential");
@@ -893,19 +892,38 @@ async fn exercise_stdio_mcp(directory: &Path, database: &str) -> Result<()> {
                 "unexpected stdio MCP variable {key}"
             );
         }
-        let pid = launch["pid"].as_i64().context("launch pid")?;
-        // SAFETY: signal 0 only checks for the process.
-        assert!(
-            unsafe { libc::kill(pid as libc::pid_t, 0) } != 0,
-            "stdio MCP server outlived its Attempt"
-        );
+        launched.push(launch["pid"].as_i64().context("launch pid")?);
     }
-    assert_eq!(launches, 2);
+    // SAFETY: signal 0 only checks for the process.
+    let alive = |pid: i64| unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
+    assert_eq!(launched.len(), 2);
+    assert_eq!(
+        launched.iter().filter(|pid| alive(**pid)).count(),
+        1,
+        "only the running host's server runs"
+    );
     assert!(
         serving.try_wait()?.is_none(),
         "the Worker Host must still be running"
     );
-    serving.kill().await?;
+    // Stopping the host stops the server it kept running.
+    let host = serving.id().context("Worker Host process")?;
+    // SAFETY: the signal goes to the Worker Host this test started.
+    unsafe { libc::kill(host as libc::pid_t, libc::SIGTERM) };
+    tokio::time::timeout(Duration::from_secs(30), serving.wait()).await??;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while launched.iter().any(|pid| alive(*pid)) {
+        ensure!(
+            tokio::time::Instant::now() < deadline,
+            "a stdio MCP server outlived its Worker Host"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let closed = std::fs::read_to_string(&journal)?;
+    assert!(
+        closed.trim_end().ends_with(r#"{"closed":true}"#),
+        "{closed}"
+    );
     services.stop().await
 }
 
@@ -1141,7 +1159,7 @@ async fn volume_journey_continues_a_session_on_another_host_after_the_first_is_g
             "files:read",
             "--allow",
             "files:write",
-            "--workspace-id",
+            "--workspace",
             "journey",
             "--workspace-base",
             base.trim(),
@@ -2043,7 +2061,7 @@ async fn claude_keeps_native_memory_in_remote_workspaces_across_hosts(
             "claude-code",
             "--allow",
             "files:read",
-            "--workspace-id",
+            "--workspace",
             "remote",
             "--workspace-base",
             base.trim(),
@@ -2200,7 +2218,7 @@ async fn claude_remote(
     for action in allow {
         tag.extend(["--allow", action]);
     }
-    tag.extend(["--workspace-id", "remote", "--workspace-base", base.trim()]);
+    tag.extend(["--workspace", "remote", "--workspace-base", base.trim()]);
     services.operator(&tag).await?;
     let task = services
         .operator(&[
@@ -2423,7 +2441,7 @@ async fn claude_runs_commands_in_a_local_vm_container(database: String) -> Resul
             "files:write",
             "--allow",
             "commands:execute",
-            "--workspace-id",
+            "--workspace",
             "local",
             "--workspace-base",
             base.trim(),
@@ -2551,7 +2569,7 @@ async fn claude_captures_selected_workspace_files_for_the_operator(database: Str
             "files:read",
             "--allow",
             "files:write",
-            "--workspace-id",
+            "--workspace",
             "evidence",
             "--workspace-base",
             base.trim(),

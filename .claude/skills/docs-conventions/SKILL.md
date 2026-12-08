@@ -50,6 +50,8 @@ Account**.
 Operational resources: **Objective, Team, Workstream, Mailbox, Session, Schedule, Memory, Task,
 Task Attempt, Worker Host, Auth Key, Operator Token, User**.
 
+One relation: **Sponsor**, the person accountable for a Tag.
+
 Extension contracts (as named in `api-stability.md`): **Connector**. Write *harness* and *harness
 adapter* in lowercase, like other industry terms, and keep code identifiers such as `Harness` as
 written.

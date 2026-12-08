@@ -1,5 +1,7 @@
-//! `supertag update`: install the latest or a named release the way `install.sh` does, then
-//! restart the local services on it when nothing is running.
+//! `supertag update`: install the latest or a named release the way `install.sh` does, verify it
+//! when asked, then restart the local services on it when nothing is running: with their SQLite
+//! database backed up first, and back on the previous release and that backup when the new one
+//! does not start.
 //!
 //! The release, its checks, and the layout are `install.sh`'s, so either can replace the other:
 //! the platform's `supertag-VERSION-PLATFORM-complete.tar.gz` from the release's `SHA256SUMS`,
@@ -23,11 +25,15 @@ use supertag_protocol::v2::{ListHostsRequest, operator_client::OperatorClient};
 
 use crate::{
     lifecycle::{self, Supervisor},
-    local, local_config,
+    local_config,
 };
 
-/// Where releases are published: `latest/download/NAME` and `download/vVERSION/NAME`.
+/// Where releases are published: `download/vVERSION/NAME`.
 const RELEASES: &str = "https://github.com/atemaguer/supertag/releases";
+/// GitHub's latest release: the newest published release that is neither a draft nor a
+/// prerelease, or the one marked Latest. `releases/latest/download/NAME` answers from a cache
+/// that can lag a new release by minutes, so the latest release's tag is read here first.
+const LATEST_RELEASE: &str = "https://api.github.com/repos/atemaguer/supertag/releases/latest";
 const INSTALL_SCRIPT: &str = "curl -fsSL https://supertag.sh/install | sh";
 const RECEIPT: &str = ".supertag-install.json";
 const RECEIPT_FORMAT: &str = "supertag-native-install-v1";
@@ -50,6 +56,15 @@ pub struct UpdateArgs {
     /// SUPERTAG_STATE_DIR).
     #[arg(long)]
     state_directory: Option<PathBuf>,
+    /// Before switching to the new release, run this shell command with SUPERTAG_UPDATE_BINARY
+    /// naming the new release's supertag, such as an end-to-end test against a throwaway
+    /// instance. If it fails, nothing changes.
+    #[arg(long, value_name = "COMMAND", conflicts_with = "check")]
+    verify: Option<String>,
+    /// When Task Attempts are running, wait for them to finish and then restart the local
+    /// services, instead of leaving them on the previous release.
+    #[arg(long, conflicts_with = "check")]
+    wait: bool,
 }
 
 /// A release's build for this platform, as its `SHA256SUMS` lists it.
@@ -107,12 +122,17 @@ pub async fn run(args: UpdateArgs) -> Result<()> {
             Ordering::Greater => {}
         }
     }
-    let base = release_url(requested.as_deref())?;
+    let base = release_url(&release.version)?;
     outln!(
         "Downloading SuperTag {} for {platform} from {base}...",
         release.version
     );
-    install_release(&client, &install, &base, &release, &platform).await?;
+    let previous = fs::read_link(&install.command).ok();
+    let target = install_release(&client, &install, &base, &release, &platform).await?;
+    if let Some(verify) = &args.verify {
+        verify_release(verify, &target.join("supertag"), &release.version, current)?;
+    }
+    switch_link(&install.command, &target.join("supertag"), &release.version)?;
     outln!(
         "Updated SuperTag: {current} → {} at {}.",
         release.version,
@@ -122,10 +142,98 @@ pub async fn run(args: UpdateArgs) -> Result<()> {
     restart(
         args.state_directory,
         &install.command,
+        previous.as_deref(),
         &release.version,
         older,
+        args.wait,
     )
     .await
+}
+
+/// Runs `command` with `SUPERTAG_UPDATE_BINARY` naming the new release's `supertag`, before the
+/// command link switches to it.
+fn verify_release(command: &str, binary: &Path, version: &str, current: &str) -> Result<()> {
+    outln!("Verifying SuperTag {version} before switching to it: {command}");
+    let status = Command::new("/bin/sh")
+        .args(["-c", command])
+        .env("SUPERTAG_UPDATE_BINARY", binary)
+        .stdin(Stdio::null())
+        .status()
+        .context("run the verification command")?;
+    ensure!(
+        status.success(),
+        "SuperTag {version} failed its verification ({status}), so nothing changed: supertag still runs {current}"
+    );
+    Ok(())
+}
+
+/// How often the supervisor looks for a new release, with `updates` in `supertag.yaml`.
+const UPDATE_INTERVAL: Duration = Duration::from_secs(60 * 60);
+
+/// `updates` in `supertag.yaml`: while the supervisor runs, look for a newer release every
+/// [`UPDATE_INTERVAL`] and install it with `supertag update --wait --verify VERIFY` in a process
+/// of its own, which outlives this supervisor while it restarts the services. A release that
+/// failed is not tried again until a newer one appears. Its output goes to `logs/update.log`.
+pub(crate) async fn follow_releases(state: PathBuf, verify: String) {
+    let mut tried: Option<String> = None;
+    let log = state.join("logs").join("update.log");
+    let note = |line: &str| {
+        let stamp = lifecycle::timestamp(std::time::SystemTime::now());
+        if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&log) {
+            let _ = writeln!(file, "{stamp} {line}");
+        }
+    };
+    loop {
+        tokio::time::sleep(UPDATE_INTERVAL).await;
+        let current = env!("CARGO_PKG_VERSION");
+        let latest = match async {
+            let client = client()?;
+            find_release(&client, None, &platform()?).await
+        }
+        .await
+        {
+            Ok(release) => release.version,
+            Err(error) => {
+                note(&format!("Could not look for a new release: {error:#}"));
+                continue;
+            }
+        };
+        if compare(&latest, current) != Ordering::Greater || tried.as_deref() == Some(&latest) {
+            continue;
+        }
+        let command = match locate() {
+            Ok(install) => install.command,
+            Err(error) => {
+                note(&format!(
+                    "SuperTag {latest} is out, but this supertag cannot update itself: {error:#}"
+                ));
+                tried = Some(latest);
+                continue;
+            }
+        };
+        note(&format!(
+            "SuperTag {latest} is out; installing it with supertag update --wait --verify."
+        ));
+        tried = Some(latest);
+        let Ok(output) = fs::OpenOptions::new().create(true).append(true).open(&log) else {
+            continue;
+        };
+        let Ok(errors) = output.try_clone() else {
+            continue;
+        };
+        let mut update = Command::new(&command);
+        update
+            .args(["update", "--wait", "--verify", &verify, "--state-directory"])
+            .arg(&state)
+            .stdin(Stdio::null())
+            .stdout(output)
+            .stderr(errors);
+        // Its own process group, so stopping this supervisor never stops the update.
+        std::os::unix::process::CommandExt::process_group(&mut update, 0);
+        if let Err(error) = update.spawn() {
+            note(&format!("Could not start supertag update: {error}"));
+        }
+    }
 }
 
 /// `v0.3.5` or `0.3.5` as `0.3.5`, with `install.sh`'s character rule.
@@ -184,7 +292,21 @@ fn translated() -> bool {
 }
 
 /// The directory holding a release's assets.
-pub(crate) fn release_url(version: Option<&str>) -> Result<String> {
+pub(crate) fn release_url(version: &str) -> Result<String> {
+    Ok(format!("{}/download/v{version}", releases_base()?))
+}
+
+/// Where GitHub answers which release is the latest; a test build reads `latest.json` beside
+/// its releases.
+fn latest_url() -> Result<String> {
+    #[cfg(feature = "test-fixtures")]
+    if std::env::var_os("SUPERTAG_RELEASES_URL").is_some() {
+        return Ok(format!("{}/latest.json", releases_base()?));
+    }
+    Ok(LATEST_RELEASE.to_owned())
+}
+
+fn releases_base() -> Result<String> {
     let base = RELEASES;
     // A test build reads releases from a local server instead.
     #[cfg(feature = "test-fixtures")]
@@ -201,10 +323,7 @@ pub(crate) fn release_url(version: Option<&str>) -> Result<String> {
         }
         None => base,
     };
-    Ok(match version {
-        None => format!("{base}/latest/download"),
-        Some(version) => format!("{base}/download/v{version}"),
-    })
+    Ok(base.to_owned())
 }
 
 /// https:, or http: to a loopback address, as a test server is.
@@ -240,13 +359,56 @@ pub(crate) fn client() -> Result<reqwest::Client> {
         .context("set up the HTTPS client")
 }
 
+/// The version of GitHub's latest release, from its `tag_name`.
+async fn latest_version(client: &reqwest::Client) -> Result<String> {
+    let url = latest_url()?;
+    let response = client
+        .get(&url)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .header(reqwest::header::CACHE_CONTROL, "no-cache")
+        .send()
+        .await
+        .with_context(|| format!("could not reach {url}; check your network connection"))?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        bail!("there is no published SuperTag release at {url}");
+    }
+    ensure!(
+        response.status().is_success(),
+        "could not read the latest release from {url}: HTTP {}",
+        response.status()
+    );
+    let body = response
+        .bytes()
+        .await
+        .with_context(|| format!("could not download {url}; check your network connection"))?;
+    ensure!(
+        body.len() as u64 <= MAX_SUMS_BYTES,
+        "{url} is larger than a release description"
+    );
+    tag_version(&body).with_context(|| format!("{url} names no release tag"))
+}
+
+/// `0.3.27` from a release's JSON with `"tag_name": "v0.3.27"`.
+fn tag_version(body: &[u8]) -> Result<String> {
+    #[derive(serde::Deserialize)]
+    struct Latest {
+        tag_name: String,
+    }
+    let latest: Latest = serde_json::from_slice(body)?;
+    normalized(&latest.tag_name)
+}
+
 /// Read `SHA256SUMS` from the latest release or the named one, and find this platform's build.
 async fn find_release(
     client: &reqwest::Client,
     version: Option<&str>,
     platform: &str,
 ) -> Result<Release> {
-    let base = release_url(version)?;
+    let version = match version {
+        Some(version) => version.to_owned(),
+        None => latest_version(client).await?,
+    };
+    let base = release_url(&version)?;
     let url = format!("{base}/SHA256SUMS");
     let mut response = client
         .get(&url)
@@ -254,10 +416,7 @@ async fn find_release(
         .await
         .with_context(|| format!("could not reach {url}; check your network connection"))?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
-        match version {
-            Some(version) => bail!("there is no SuperTag release {version} at {base}"),
-            None => bail!("there is no published SuperTag release at {base}"),
-        }
+        bail!("there is no SuperTag release {version} at {base}");
     }
     ensure!(
         response.status().is_success(),
@@ -277,19 +436,12 @@ async fn find_release(
         );
     }
     let sums = String::from_utf8(sums).with_context(|| format!("{url} is not text"))?;
-    let release = listed(&sums, platform, version).with_context(|| {
-        format!(
-            "the release at {base} has no {}build for {platform}",
-            version.map_or_else(String::new, |version| format!("{version} "))
-        )
-    })?;
-    normalized(&release.version).context("the release lists an invalid version")?;
-    Ok(release)
+    listed(&sums, platform, &version)
+        .with_context(|| format!("the release at {base} has no {version} build for {platform}"))
 }
 
-/// The first `<sha256>  supertag-<version>-<platform>-complete.tar.gz` line, as `install.sh`
-/// reads it: of `version` when one is named.
-fn listed(sums: &str, platform: &str, version: Option<&str>) -> Option<Release> {
+/// The `<sha256>  supertag-<version>-<platform>-complete.tar.gz` line, as `install.sh` reads it.
+fn listed(sums: &str, platform: &str, version: &str) -> Option<Release> {
     let suffix = format!("-{platform}-complete.tar.gz");
     sums.lines().find_map(|line| {
         let fields: Vec<&str> = line.split_whitespace().collect();
@@ -305,7 +457,7 @@ fn listed(sums: &str, platform: &str, version: Option<&str>) -> Option<Release> 
             return None;
         }
         let found = name.strip_prefix("supertag-")?.strip_suffix(&suffix)?;
-        (!found.is_empty() && version.is_none_or(|version| version == found)).then(|| Release {
+        (version == found).then(|| Release {
             version: found.to_owned(),
             sha256: sha256.to_owned(),
         })
@@ -435,7 +587,7 @@ async fn install_release(
     base: &str,
     release: &Release,
     platform: &str,
-) -> Result<()> {
+) -> Result<PathBuf> {
     let version = &release.version;
     let staging = tempfile::Builder::new()
         .prefix(".update.")
@@ -521,7 +673,7 @@ async fn install_release(
         fs::rename(&package, &target)
             .with_context(|| format!("install the release at {}", target.display()))?;
     }
-    switch_link(&install.command, &target.join("supertag"), version)
+    Ok(target)
 }
 
 /// Stream `url` to `path`, returning its SHA-256.
@@ -609,16 +761,19 @@ fn check_versions(package: &Path, version: &str) -> Result<()> {
 
 /// Point the command link at `target` with one rename, and go back to the previous release if
 /// the linked command then fails its version check.
+/// Points the command link at `target`, replacing it with one rename.
+fn point_link(command: &Path, target: &Path) -> Result<()> {
+    let directory = command.parent().context("no parent directory")?;
+    let staged = directory.join(format!(".supertag.update.{}", std::process::id()));
+    let _ = fs::remove_file(&staged);
+    symlink(target, &staged)
+        .with_context(|| format!("create a link in {}", directory.display()))?;
+    fs::rename(&staged, command).with_context(|| format!("replace {}", command.display()))
+}
+
 fn switch_link(command: &Path, target: &Path, version: &str) -> Result<()> {
     let previous = fs::read_link(command).ok();
-    let directory = command.parent().context("no parent directory")?;
-    let replace = |target: &Path| -> Result<()> {
-        let staged = directory.join(format!(".supertag.update.{}", std::process::id()));
-        let _ = fs::remove_file(&staged);
-        symlink(target, &staged)
-            .with_context(|| format!("create a link in {}", directory.display()))?;
-        fs::rename(&staged, command).with_context(|| format!("replace {}", command.display()))
-    };
+    let replace = |target: &Path| point_link(command, target);
     replace(target)?;
     let reported = Command::new(command)
         .arg("--version")
@@ -644,8 +799,10 @@ fn switch_link(command: &Path, target: &Path, version: &str) -> Result<()> {
 async fn restart(
     state_directory: Option<PathBuf>,
     command: &Path,
+    previous: Option<&Path>,
     installed: &str,
     older: bool,
+    wait: bool,
 ) -> Result<()> {
     let explicit = state_directory.clone();
     let state = local_config::state_directory(state_directory)?;
@@ -687,41 +844,228 @@ async fn restart(
         );
         return Ok(());
     }
-    match running_attempts(&state).await {
+    let waited = if wait {
+        wait_for_attempts(&state, |attempts| {
+            format!(
+                "Task Attempts are running ({attempts}); the local services restart on SuperTag {installed} when they finish."
+            )
+        })
+        .await
+    } else {
+        attempts_running(&state).await.map(|attempts| {
+            if attempts > 0 {
+                outln!(
+                    "Task Attempts are running ({attempts}), so the local services keep running SuperTag {running}. When they finish, run {later} to restart them on {installed}."
+                );
+            }
+            attempts == 0
+        })
+    };
+    match waited {
         Err(error) => {
             outln!(
                 "Could not check for running Task Attempts ({}), so the local services keep running SuperTag {running}. Run {later} to restart them on {installed}.",
                 crate::terminal::text(&format!("{error:#}"))
             );
+            Ok(())
         }
-        Ok(attempts) if attempts > 0 => {
-            outln!(
-                "Task Attempts are running ({attempts}), so the local services keep running SuperTag {running}. When they finish, run {later} to restart them on {installed}."
-            );
+        Ok(false) => Ok(()),
+        Ok(true) => {
+            replace_services(&state, explicit.as_deref(), command, previous, installed).await
         }
-        Ok(_) => {
-            outln!("Restarting the local services on SuperTag {installed}.");
-            let mut up = Command::new(command);
-            up.arg("up");
-            if let Some(directory) = &explicit {
-                up.arg("--state-directory").arg(directory);
-            }
-            let status = up
-                .stdin(Stdio::null())
-                .status()
-                .with_context(|| format!("run {} up", command.display()))?;
-            ensure!(
-                status.success(),
-                "SuperTag {installed} is installed, but supertag up could not restart the local services on it; see supertag logs supervisor"
-            );
+    }
+}
+
+/// Wait until no Task Attempt runs on the local services in `state`, saying once what it waits
+/// for. `supertag update --wait` and `supertag up` onto a newer build restart only after it.
+/// Returns `true` when none runs.
+pub(crate) async fn wait_for_attempts(
+    state: &Path,
+    announce: impl Fn(u64) -> String,
+) -> Result<bool> {
+    let mut announced = false;
+    loop {
+        let attempts = attempts_running(state).await?;
+        if attempts == 0 {
+            return Ok(true);
+        }
+        if !announced {
+            outln!("{}", announce(attempts));
+            announced = true;
+        }
+        tokio::time::sleep(attempt_poll()).await;
+    }
+}
+
+/// Running Task Attempts as the Control Plane counts them, or from the hosts' journals when it
+/// cannot answer this CLI, as a Control Plane from another protocol cannot.
+async fn attempts_running(state: &Path) -> Result<u64> {
+    match running_attempts(state).await {
+        Ok(attempts) => Ok(attempts),
+        Err(_) => journal_attempts(state, None),
+    }
+}
+
+fn attempt_poll() -> Duration {
+    #[cfg(feature = "test-fixtures")]
+    if let Some(seconds) = std::env::var("SUPERTAG_TEST_ATTEMPT_POLL_SECONDS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+    {
+        return Duration::from_secs(seconds);
+    }
+    Duration::from_secs(15)
+}
+
+/// Stops the local services, backs up their SQLite database, and starts them on `command`'s
+/// release. When that release does not start and answer, goes back: the database from before,
+/// the command link on `previous`, and the services on it again.
+async fn replace_services(
+    state: &Path,
+    explicit: Option<&Path>,
+    command: &Path,
+    previous: Option<&Path>,
+    installed: &str,
+) -> Result<()> {
+    let run = |program: &Path, verb: &str| -> Result<bool> {
+        let mut invocation = Command::new(program);
+        invocation.arg(verb);
+        if let Some(directory) = explicit {
+            invocation.arg("--state-directory").arg(directory);
+        }
+        Ok(invocation
+            .stdin(Stdio::null())
+            .status()
+            .with_context(|| format!("run {} {verb}", program.display()))?
+            .success())
+    };
+    outln!("Restarting the local services on SuperTag {installed}.");
+    // The running release's own CLI stops its services.
+    ensure!(
+        run(previous.unwrap_or(command), "down")?,
+        "could not stop the local services to back up their database, so they keep running the previous release; run supertag up to restart them on {installed}"
+    );
+    let backup = backup_database(state, installed)?;
+    match &backup {
+        Some(directory) => outln!("Backed up the database to {}.", directory.display()),
+        None => outln!(
+            "The Control Plane keeps no SQLite database in {}; back up its PostgreSQL database yourself.",
+            state.display()
+        ),
+    }
+    if run(command, "up")? && answers(state).await {
+        return Ok(());
+    }
+    outln!(
+        "SuperTag {installed} did not start and answer, so the local services go back to the previous release."
+    );
+    let _ = run(command, "down");
+    if let Some(directory) = &backup {
+        restore_database(state, directory)?;
+    }
+    if let Some(previous) = previous {
+        point_link(command, previous)?;
+    }
+    ensure!(
+        run(previous.unwrap_or(command), "up")?,
+        "SuperTag {installed} did not start, and the previous release did not start again either; see supertag logs supervisor"
+    );
+    bail!(
+        "SuperTag {installed} did not start, so the local services run the previous release again{}, and supertag names it again; see supertag logs supervisor",
+        if backup.is_some() {
+            " on the database from before the update"
+        } else {
+            ""
+        }
+    )
+}
+
+/// Whether the services in `state` run and their Control Plane answers, within a minute.
+async fn answers(state: &Path) -> bool {
+    for _ in 0..60 {
+        if matches!(lifecycle::inspect(state), Ok(Supervisor::Running(_)))
+            && running_attempts(state).await.is_ok()
+        {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    false
+}
+
+/// How many database backups `update` keeps in `STATE/backups`.
+const BACKUPS: usize = 3;
+
+/// Copies the stopped Control Plane's SQLite database into `STATE/backups/TIME-pre-VERSION`,
+/// keeping the newest [`BACKUPS`]. `None` when it has no SQLite database there.
+fn backup_database(state: &Path, version: &str) -> Result<Option<PathBuf>> {
+    let database = state.join("runtime.sqlite3");
+    if !database.is_file() {
+        return Ok(None);
+    }
+    let backups = state.join("backups");
+    fs::create_dir_all(&backups)?;
+    fs::set_permissions(&backups, fs::Permissions::from_mode(0o700))?;
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    let directory = backups.join(format!("{seconds}-pre-{version}"));
+    fs::create_dir(&directory)?;
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
+    for name in [
+        "runtime.sqlite3",
+        "runtime.sqlite3-wal",
+        "runtime.sqlite3-shm",
+    ] {
+        let file = state.join(name);
+        if file.is_file() {
+            fs::copy(&file, directory.join(name))
+                .with_context(|| format!("back up {}", file.display()))?;
+        }
+    }
+    let mut kept: Vec<PathBuf> = fs::read_dir(&backups)?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.is_dir())
+        .collect();
+    kept.sort();
+    let surplus = kept.len().saturating_sub(BACKUPS);
+    for old in &kept[..surplus] {
+        fs::remove_dir_all(old)?;
+    }
+    Ok(Some(directory))
+}
+
+/// Puts a backup from [`backup_database`] back in place of the stopped Control Plane's database.
+fn restore_database(state: &Path, backup: &Path) -> Result<()> {
+    for name in [
+        "runtime.sqlite3",
+        "runtime.sqlite3-wal",
+        "runtime.sqlite3-shm",
+    ] {
+        let file = state.join(name);
+        let saved = backup.join(name);
+        if saved.is_file() {
+            fs::copy(&saved, &file).with_context(|| format!("restore {}", file.display()))?;
+        } else if file.is_file() {
+            fs::remove_file(&file)?;
         }
     }
     Ok(())
 }
 
-/// Task Attempts running on the local Control Plane's Worker Hosts.
+/// Task Attempts running on this machine's Worker Hosts: those serving the local Control Plane as
+/// it counts them, plus, from their journals, those serving another Control Plane, which the
+/// local one does not see.
 async fn running_attempts(state: &Path) -> Result<u64> {
-    let (url, token) = local::connection(state)?;
+    let Some(local) = supertag_local_state::control_plane(state)? else {
+        return journal_attempts(state, None);
+    };
+    Ok(local_attempts(local.url.clone(), local.token).await?
+        + journal_attempts(state, Some(&local.url))?)
+}
+
+/// Task Attempts the local Control Plane counts on its Worker Hosts.
+async fn local_attempts(url: String, token: String) -> Result<u64> {
     let endpoint = crate::network::endpoint(url).await?;
     let mut client = OperatorClient::new(crate::network::operator_channel(&endpoint).await?);
     let mut total = 0;
@@ -751,9 +1095,134 @@ async fn running_attempts(state: &Path) -> Result<u64> {
     Ok(total)
 }
 
+/// Task Attempts the local hosts' journals hold: each Worker slot keeps `attempt.json` while it
+/// runs one (and `claim.json` while it waits for work). With `local`, only hosts enrolled with
+/// another Control Plane count: the local one counts its own hosts itself, which take its
+/// credentials without an enrollment or enroll with it. Journals alone are not used for them
+/// because a slot's journal outlives a host that stopped mid-Attempt until it starts again. A host
+/// whose enrollment cannot be read counts, so `up` errs toward waiting.
+fn journal_attempts(state: &Path, local: Option<&str>) -> Result<u64> {
+    let mut total = 0;
+    let hosts = match fs::read_dir(state.join("hosts")) {
+        Ok(hosts) => hosts,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error.into()),
+    };
+    for host in hosts {
+        let host = host?.path();
+        if let Some(local) = local
+            && let Ok(enrolled) = enrolled_control_plane(&host)
+            && enrolled.is_none_or(|enrolled| crate::removed_hosts::same_origin(local, &enrolled))
+        {
+            continue;
+        }
+        total += host_journal_attempts(&host)?;
+    }
+    Ok(total)
+}
+
+/// Task Attempts one Worker Host's slot journal records as running.
+pub(crate) fn host_journal_attempts(host: &Path) -> Result<u64> {
+    let mut total = 0;
+    let slots = match fs::read_dir(host.join("slots")) {
+        Ok(slots) => slots,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error.into()),
+    };
+    for slot in slots {
+        if slot?.path().join("attempt.json").exists() {
+            total += 1;
+        }
+    }
+    Ok(total)
+}
+
+/// The Control Plane a host's state directory enrolled with, read from `enrollment.json` without
+/// the journal's lock, which the host's running Worklet holds.
+fn enrolled_control_plane(host: &Path) -> Result<Option<String>> {
+    let text = match fs::read_to_string(host.join("enrollment.json")) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let enrollment: serde_json::Value = serde_json::from_str(&text)?;
+    Ok(Some(
+        enrollment["control_plane"]
+            .as_str()
+            .context("its enrollment names no Control Plane")?
+            .to_owned(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_journals_count_only_slots_running_an_attempt() -> Result<()> {
+        let state = tempfile::tempdir()?;
+        assert_eq!(journal_attempts(state.path(), None)?, 0);
+        for (host, slot, file) in [
+            ("laptop", "0", "attempt.json"),
+            ("laptop", "1", "claim.json"),
+            ("verify", "0", "attempt.json"),
+        ] {
+            let directory = state
+                .path()
+                .join("hosts")
+                .join(host)
+                .join("slots")
+                .join(slot);
+            fs::create_dir_all(&directory)?;
+            fs::write(directory.join(file), "{}")?;
+        }
+        fs::create_dir_all(state.path().join("hosts/idle/slots/0"))?;
+        assert_eq!(journal_attempts(state.path(), None)?, 2);
+        Ok(())
+    }
+
+    /// The 2026-12-05 case: `laptop` serves a remote Control Plane while `~/.supertag` also runs
+    /// a local one. Its running Attempt counts; the local Control Plane counts its own hosts, so
+    /// their journals are left out even when one holds an Attempt.
+    #[test]
+    fn counts_attempts_on_hosts_serving_another_control_plane() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt as _;
+        const LOCAL: &str = "https://127.0.0.1:7443";
+        let state = tempfile::tempdir()?;
+        for (host, control_plane) in [
+            ("local", LOCAL),
+            ("laptop", "https://control-plane.example"),
+        ] {
+            let directory = state.path().join("hosts").join(host);
+            fs::create_dir_all(directory.join("slots/0"))?;
+            fs::write(directory.join("slots/0/attempt.json"), "{}")?;
+            let enrollment = directory.join("enrollment.json");
+            fs::write(
+                &enrollment,
+                serde_json::json!({
+                    "control_plane": format!("{control_plane}/"),
+                    "role": "host",
+                    "name": host,
+                    "operation_id": "o",
+                    "token": "secret",
+                    "revision": 1,
+                })
+                .to_string(),
+            )?;
+            fs::set_permissions(&enrollment, fs::Permissions::from_mode(0o600))?;
+        }
+        // A host serving the local Control Plane with its credentials holds no enrollment.
+        fs::create_dir_all(state.path().join("hosts/builder/slots/0"))?;
+        fs::write(
+            state.path().join("hosts/builder/slots/0/attempt.json"),
+            "{}",
+        )?;
+        assert_eq!(journal_attempts(state.path(), Some(LOCAL))?, 1);
+        fs::remove_file(state.path().join("hosts/laptop/slots/0/attempt.json"))?;
+        assert_eq!(journal_attempts(state.path(), Some(LOCAL))?, 0);
+        assert_eq!(journal_attempts(state.path(), None)?, 2);
+        Ok(())
+    }
 
     const SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -771,14 +1240,27 @@ mod tests {
             version: version.into(),
             sha256: SHA.into(),
         };
-        assert_eq!(listed(&sums, "darwin-arm64", None), Some(release("0.3.6")));
         assert_eq!(
-            listed(&sums, "linux-amd64", Some("0.3.6")),
+            listed(&sums, "darwin-arm64", "0.3.6"),
             Some(release("0.3.6"))
         );
-        assert_eq!(listed(&sums, "linux-amd64", Some("0.3.5")), None);
-        assert_eq!(listed(&sums, "darwin-amd64", None), None);
-        assert_eq!(listed(&sums, "linux-arm64", None), None);
+        assert_eq!(
+            listed(&sums, "linux-amd64", "0.3.6"),
+            Some(release("0.3.6"))
+        );
+        assert_eq!(listed(&sums, "linux-amd64", "0.3.5"), None);
+        assert_eq!(listed(&sums, "darwin-amd64", "0.3.6"), None);
+        assert_eq!(listed(&sums, "linux-arm64", "0.3.6"), None);
+    }
+
+    #[test]
+    fn the_latest_release_is_the_tag_github_names_latest() -> Result<()> {
+        let body =
+            br#"{"tag_name":"v0.3.27","name":"SuperTag 0.3.27","draft":false,"prerelease":false}"#;
+        assert_eq!(tag_version(body)?, "0.3.27");
+        assert!(tag_version(br#"{"tag_name":"v0.3.27; rm -rf /"}"#).is_err());
+        assert!(tag_version(br#"{"message":"Not Found"}"#).is_err());
+        Ok(())
     }
 
     #[test]

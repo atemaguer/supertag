@@ -516,6 +516,8 @@ mod tests {
 
     fn attempt() -> crate::worklet::journal::Attempt {
         crate::worklet::journal::Attempt {
+            trace_store: None,
+            trace_search_index: false,
             task_id: "task".into(),
             attempt_id: "attempt".into(),
             lease_token: "lease".into(),
@@ -540,9 +542,11 @@ mod tests {
             valid_for_ms: 1_000,
             registration: Proto(Default::default()),
             protocol: 1,
+            protocol_minor: 0,
             data_endpoint: "http://127.0.0.1:1".into(),
             secrets: Default::default(),
             resume_captures: None,
+            catalogs: Default::default(),
         }
     }
 
@@ -758,6 +762,7 @@ mod tests {
             valid_for_ms: 1_000,
             registration: Proto(Default::default()),
             protocol: 1,
+            protocol_minor: 0,
             data_endpoint: "http://127.0.0.1:1".into(),
             secrets: crate::local::AttemptSecrets {
                 provider: [("OPENAI_API_KEY".to_owned(), "sk-harness".to_owned())].into(),
@@ -765,6 +770,7 @@ mod tests {
                 redact: vec![],
             },
             resume_captures: None,
+            catalogs: Default::default(),
         };
         // The Assign has no field for it: what the Worker receives is its Attempt's credential
         // and its harness's own secrets.

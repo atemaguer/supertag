@@ -2,7 +2,7 @@
 //! `ps`, and `logs`. One supervisor process per state directory owns the Control Plane, the
 //! Gateway, and every configured Worker Host; it records what it runs in `supervisor.json`.
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     fs::{self, DirBuilder, File, OpenOptions, TryLockError},
     io::{self, Read as _, Seek as _, SeekFrom},
@@ -20,7 +20,9 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, ValueEnum};
 use serde::{Deserialize, Serialize};
 use supertag_protocol::{
-    negotiation::{NegotiationError, PROTOCOL_MINOR, PROTOCOL_VERSIONS},
+    negotiation::{
+        LEGACY_PROTOCOL_MAJOR, LEGACY_PROTOCOL_MINOR, NegotiationError, PROTOCOL, Spoken, Version,
+    },
     v2::{GetHostRequest, SetHostDrainingRequest, operator_client::OperatorClient},
 };
 
@@ -82,20 +84,27 @@ pub struct SupervisorStatus {
     pub version: String,
     pub instance: String,
     pub fingerprint: String,
-    /// The configuration's digest without host `concurrency`; see `local_config::Config::shape`.
+    /// The configuration's digest without its hosts; see `local_config::Config::plane_digest`.
     #[serde(default)]
-    pub shape: String,
+    pub plane: String,
+    /// Each host's digest without its `concurrency`; see `local_config::Config::host_digests`.
+    #[serde(default)]
+    pub hosts: BTreeMap<String, String>,
     pub started_at_ms: u64,
     pub endpoint: Option<String>,
     pub services: Vec<ServiceStatus>,
-    /// The protocol versions the supervisor's build speaks. Releases through 0.3.0 did not
+    /// The legacy protocol majors the supervisor's build speaks. Releases through 0.3.0 did not
     /// record them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub protocols: Vec<u32>,
-    /// The supervisor's minor of its newest protocol major. Releases through 0.3.17 did not
-    /// record it.
+    /// The supervisor's legacy minor of its newest legacy major. Releases through 0.3.17 did
+    /// not record it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol_minor: Option<u32>,
+    /// The supervisor's protocol version, such as `0.1.0`. Releases before protocol versions
+    /// did not record it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
     /// The executable the supervisor runs. Releases through 0.3.0 did not record it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executable: Option<Executable>,
@@ -137,36 +146,34 @@ pub fn remember_build() {
 /// Whether a supervisor runs this CLI's build: its version, protocols and executable.
 pub fn same_build(status: &SupervisorStatus) -> bool {
     status.version == env!("CARGO_PKG_VERSION")
-        && status.protocols == PROTOCOL_VERSIONS
+        && status.protocols == [LEGACY_PROTOCOL_MAJOR]
+        && status.protocol.as_deref().and_then(Version::parse) == Some(PROTOCOL)
         && this_executable().is_none_or(|this| status.executable.as_ref() == Some(this))
 }
 
-/// `protocol 3`, or `protocols 2, 3`. A known `minor` belongs to the newest major:
-/// `protocol 8.1`.
-fn spoken(protocols: &[u32], minor: Option<u32>) -> String {
-    let mut items: Vec<String> = protocols.iter().map(u32::to_string).collect();
-    if let (Some(newest), Some(minor)) = (items.last_mut(), minor) {
-        *newest = format!("{newest}.{minor}");
-    }
-    match items.as_slice() {
-        [one] => format!("protocol {one}"),
-        _ => format!("protocols {}", items.join(", ")),
+/// What a supervisor's build speaks.
+fn spoken(status: &SupervisorStatus) -> Spoken {
+    Spoken {
+        protocol: status.protocol.as_deref().and_then(Version::parse),
+        legacy: status.protocols.clone(),
+        legacy_minor: status.protocol_minor,
     }
 }
 
-/// `0.3.0 (protocol 2)`, `0.3.18 (protocol 8.1)`, or `0.3.0` when the protocols are unknown.
-fn release(version: &str, protocols: &[u32], minor: Option<u32>) -> String {
+/// `0.3.32 (protocol 0.1.0)`, `0.3.18 (legacy protocol 8.1)`, or `0.3.0` when the protocols are
+/// unknown.
+fn release(version: &str, spoken: &Spoken) -> String {
     let version = crate::terminal::text(version);
-    if protocols.is_empty() {
+    if spoken.protocol.is_none() && spoken.legacy.is_empty() {
         version
     } else {
-        format!("{version} ({})", spoken(protocols, minor))
+        format!("{version} ({spoken})")
     }
 }
 
-/// A supervisor's release and protocol, such as `0.3.18 (protocol 8.1)`.
+/// A supervisor's release and protocol, such as `0.3.32 (protocol 0.1.0)`.
 pub fn supervisor_release(status: &SupervisorStatus) -> String {
-    release(&status.version, &status.protocols, status.protocol_minor)
+    release(&status.version, &spoken(status))
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -191,6 +198,10 @@ pub struct ServiceStatus {
     /// fenced its registration, because another process registered the host, or revoked it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fenced: Option<String>,
+    /// Why a host's Worklet is not running while the supervisor retries it with a growing
+    /// delay, such as a missed readiness; the host's other Worklets keep running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failing: Option<String>,
 }
 
 fn now_ms() -> u64 {
@@ -208,7 +219,8 @@ fn started_at_ms() -> u64 {
 pub fn record(
     directory: &Path,
     fingerprint: &str,
-    shape: &str,
+    plane: &str,
+    hosts: &BTreeMap<String, String>,
     instance: &str,
     endpoint: Option<&str>,
     services: Vec<ServiceStatus>,
@@ -219,12 +231,14 @@ pub fn record(
         version: env!("CARGO_PKG_VERSION").into(),
         instance: instance.into(),
         fingerprint: fingerprint.into(),
-        shape: shape.into(),
+        plane: plane.into(),
+        hosts: hosts.clone(),
         started_at_ms: started_at_ms(),
         endpoint: endpoint.map(str::to_owned),
         services,
-        protocols: PROTOCOL_VERSIONS.to_vec(),
-        protocol_minor: Some(PROTOCOL_MINOR),
+        protocols: vec![LEGACY_PROTOCOL_MAJOR],
+        protocol_minor: Some(LEGACY_PROTOCOL_MINOR),
+        protocol: Some(PROTOCOL.to_string()),
         executable: this_executable().cloned(),
     };
     write_private(directory, STATUS, &serde_json::to_vec_pretty(&status)?)
@@ -402,7 +416,10 @@ pub struct Background {
 
 /// Start the supervisor in the background, or under a per-user service unit when a service
 /// sets `restart: unless-stopped`, and return once it is ready. An unchanged running
-/// supervisor is left alone; a changed one is drained, stopped and started again.
+/// supervisor is left alone. When only hosts changed, it starts the new ones, stops the removed
+/// ones, and restarts each changed one once its Task Attempts finish; the others keep running.
+/// When the Control Plane, the Gateway or a file-wide setting changed, everything restarts once
+/// no Task Attempt runs. `--force` stops and restarts without waiting.
 pub async fn up(options: Background) -> Result<()> {
     let config = &options.config;
     let fingerprint = config.digest.clone();
@@ -424,19 +441,30 @@ pub async fn up(options: Background) -> Result<()> {
             // speaks, and start this one under the same settings.
             outln!(
                 "SuperTag {} runs in {}, a different build than this CLI, so it restarts with this one.",
-                release(&status.version, &status.protocols, status.protocol_minor),
+                supervisor_release(&status),
                 options.state.display()
             );
-            let undrained = stop(&options.state, Some(&status), options.force).await?;
+            // As `supertag update --wait` does: the restart waits for running Task Attempts
+            // rather than cutting them off. `--force` restarts at once.
+            if !options.force {
+                crate::update::wait_for_attempts(&options.state, |attempts| {
+                    format!(
+                        "Task Attempts are running ({attempts}); the local services restart on SuperTag {} when they finish.",
+                        env!("CARGO_PKG_VERSION")
+                    )
+                })
+                .await?;
+            }
+            let undrained =
+                stop(&options.state, Some(&status), options.force, Restart::Yes).await?;
             if let Some(undrained) = &undrained {
                 outln!("{}", undrained.notice(&status));
             }
-            // A refusal names the peer's majors only.
-            let (protocols, minor) = undrained.and_then(|undrained| undrained.peer).map_or(
-                (status.protocols.clone(), status.protocol_minor),
-                |(_, protocols)| (protocols, None),
-            );
-            upgraded = Some(release(&status.version, &protocols, minor));
+            // A refusal names the peer's legacy majors and protocol version only.
+            let spoken = undrained
+                .and_then(|undrained| undrained.peer)
+                .map_or_else(|| spoken(&status), |(_, spoken)| spoken);
+            upgraded = Some(release(&status.version, &spoken));
         }
         Supervisor::Running(status) => {
             let unit_current = match (&unit, &manager) {
@@ -464,23 +492,38 @@ pub async fn up(options: Background) -> Result<()> {
             }
             if fenced.is_empty()
                 && unit_current
-                && !status.shape.is_empty()
-                && status.shape == config.shape
+                && !status.plane.is_empty()
+                && status.plane == config.plane_digest
             {
-                change_concurrency(&options.state, &status, config).await?;
+                change_hosts(&options.state, &status, config, options.force).await?;
                 retire_removed_hosts(&options.state, config).await;
                 return Ok(());
             }
             if fenced.is_empty() {
-                outln!("SuperTag's settings changed, so it restarts.");
+                outln!(
+                    "SuperTag's Control Plane, Gateway or file-wide settings changed, so every service restarts."
+                );
+                // As `supertag update --wait` does: the restart waits for running Task Attempts
+                // rather than cutting them off. `--force` restarts at once.
+                if !options.force {
+                    let hosts = host_names(&status, |_| true);
+                    crate::update::wait_for_attempts(&options.state, |attempts| {
+                        format!(
+                            "Waiting for {attempts} Task Attempts on {hosts}; SuperTag restarts when they finish. Pass --force to restart now."
+                        )
+                    })
+                    .await?;
+                }
             }
-            if let Some(undrained) = stop(&options.state, Some(&status), options.force).await? {
+            if let Some(undrained) =
+                stop(&options.state, Some(&status), options.force, Restart::Yes).await?
+            {
                 outln!("{}", undrained.notice(&status));
             }
         }
         Supervisor::Starting => {
             bail!(
-                "SuperTag is starting in {}; wait for it, then run supertag up again",
+                "SuperTag is starting or stopping in {}; wait for it, then run supertag up again",
                 options.state.display()
             )
         }
@@ -548,11 +591,7 @@ pub async fn up(options: Background) -> Result<()> {
         _ => "in the background",
     };
     if let Some(previous) = upgraded {
-        let this = release(
-            env!("CARGO_PKG_VERSION"),
-            PROTOCOL_VERSIONS,
-            Some(PROTOCOL_MINOR),
-        );
+        let this = release(env!("CARGO_PKG_VERSION"), &Spoken::current());
         if previous == this {
             let path = this_executable().map_or_else(String::new, |executable| {
                 format!(" at {}", crate::terminal::text(&executable.path))
@@ -572,6 +611,19 @@ pub async fn up(options: Background) -> Result<()> {
         "Follow the logs with supertag logs -f, list services with supertag ps, and stop with supertag down."
     );
     retire_removed_hosts(&state, config).await;
+    // The healthy services keep running and the supervisor keeps retrying the others, but the
+    // start this command asked for did not fully happen.
+    let failing: Vec<&str> = status
+        .services
+        .iter()
+        .filter(|service| service.kind == HOST && service.failing.is_some())
+        .map(|service| service.name.as_str())
+        .collect();
+    ensure!(
+        failing.is_empty(),
+        "Worklet {} did not become ready; the other services keep running, and SuperTag starts it again with a growing delay",
+        crate::terminal::text(&failing.join(", "))
+    );
     Ok(())
 }
 
@@ -630,22 +682,26 @@ async fn retire_removed_hosts(state: &Path, config: &local_config::Config) {
     }
 }
 
-/// A running supervisor's request to change some hosts' concurrency, written
-/// by `supertag up` when nothing else in supertag.yaml changed.
+/// A running supervisor's request to bring its hosts to supertag.yaml, written by `supertag up`
+/// when the file's Control Plane, Gateway and file-wide settings did not change. The supervisor
+/// reads the file again, stops the hosts it no longer names and those in `restart`, starts the
+/// new and restarted ones, and resizes the others in place.
 #[derive(Serialize, Deserialize)]
-pub struct ConcurrencyRequest {
+pub struct ServicesRequest {
     /// The file digest the supervisor records once it applied the request.
     pub fingerprint: String,
-    /// Each configured host's `concurrency`.
-    pub hosts: std::collections::BTreeMap<String, u32>,
+    /// The hosts whose settings changed, beyond their `concurrency`.
+    pub restart: BTreeSet<String>,
+    /// Each configured host's digest, which the supervisor records with it.
+    pub host_digests: BTreeMap<String, String>,
 }
 
-pub const CONCURRENCY_REQUEST: &str = "concurrency-request.json";
+pub const SERVICES_REQUEST: &str = "services-request.json";
 
 /// Read and remove a pending request. A request that cannot be read is removed and ignored:
 /// the next `supertag up` writes it again.
-pub fn take_concurrency_request(directory: &Path) -> Option<ConcurrencyRequest> {
-    let path = directory.join(CONCURRENCY_REQUEST);
+pub fn take_services_request(directory: &Path) -> Option<ServicesRequest> {
+    let path = directory.join(SERVICES_REQUEST);
     fs::symlink_metadata(&path).ok()?;
     let request = read_bounded(&path)
         .ok()
@@ -654,36 +710,116 @@ pub fn take_concurrency_request(directory: &Path) -> Option<ConcurrencyRequest> 
     request
 }
 
-/// Remove a request no supervisor applied. A new supervisor starts with its file's
-/// `concurrency`, so an older request must not resize it.
-pub fn clear_concurrency_request(directory: &Path) -> io::Result<()> {
-    remove_if_present(&directory.join(CONCURRENCY_REQUEST))
+/// Remove a request no supervisor applied. A new supervisor starts with its file's settings,
+/// so an older request must not change it.
+pub fn clear_services_request(directory: &Path) -> io::Result<()> {
+    remove_if_present(&directory.join(SERVICES_REQUEST))
 }
 
-/// Change the running hosts' concurrency in place: the Worklet
-/// grows its pool under its current registration, and slots beyond the new size finish their
-/// Attempt and stop, so running work is neither
-/// drained nor restarted.
-async fn change_concurrency(
+/// The running hosts `keep` selects, by name, joined for a message.
+fn host_names(status: &SupervisorStatus, keep: impl Fn(&str) -> bool) -> String {
+    let names: Vec<&str> = status
+        .services
+        .iter()
+        .filter(|service| service.kind == HOST && keep(&service.name))
+        .map(|service| service.name.as_str())
+        .collect();
+    if names.is_empty() {
+        "this machine's Worker Hosts".into()
+    } else {
+        crate::terminal::text(&names.join(", "))
+    }
+}
+
+/// What `supertag up` does to each host when only hosts changed.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct HostChanges {
+    /// Hosts the file adds.
+    start: Vec<String>,
+    /// Hosts whose settings changed beyond `concurrency`.
+    restart: Vec<String>,
+    /// Hosts the file no longer names.
+    stop: Vec<String>,
+}
+
+fn host_changes(status: &SupervisorStatus, config: &local_config::Config) -> HostChanges {
+    let running: Vec<&str> = status
+        .services
+        .iter()
+        .filter(|service| service.kind == HOST)
+        .map(|service| service.name.as_str())
+        .collect();
+    let mut changes = HostChanges::default();
+    for host in &config.hosts {
+        if !running.contains(&host.name.as_str()) {
+            changes.start.push(host.name.clone());
+        } else if status.hosts.get(&host.name) != config.host_digests.get(&host.name) {
+            changes.restart.push(host.name.clone());
+        }
+    }
+    for name in running {
+        if !config.hosts.iter().any(|host| host.name == name) {
+            changes.stop.push(name.to_owned());
+        }
+    }
+    changes
+}
+
+/// Start, stop, restart and resize hosts in the running supervisor, leaving the unchanged ones
+/// and their Task Attempts alone. A host that stops or restarts is drained first, and waited
+/// for until its Task Attempts finish, unless `force`.
+async fn change_hosts(
     state: &Path,
     status: &SupervisorStatus,
     config: &local_config::Config,
+    force: bool,
 ) -> Result<()> {
-    let request = ConcurrencyRequest {
+    let changes = host_changes(status, config);
+    let leaving: BTreeSet<&str> = changes
+        .restart
+        .iter()
+        .chain(&changes.stop)
+        .map(String::as_str)
+        .collect();
+    if !leaving.is_empty() && !force {
+        wait_for_hosts(state, status, &leaving).await?;
+    }
+    let request = ServicesRequest {
         fingerprint: config.digest.clone(),
-        hosts: config
-            .hosts
-            .iter()
-            .map(|host| (host.name.clone(), host.concurrency))
-            .collect(),
+        restart: changes.restart.iter().cloned().collect(),
+        host_digests: config.host_digests.clone(),
     };
-    write_private(state, CONCURRENCY_REQUEST, &serde_json::to_vec(&request)?)?;
+    write_private(state, SERVICES_REQUEST, &serde_json::to_vec(&request)?)?;
     let pid = status.pid;
     let log_start = log_length(state, SUPERVISOR);
     let applied = wait_ready(state, |status| status.pid == pid && status.fingerprint == request.fingerprint, None, log_start)
         .await
-        .context("the running supervisor did not apply the concurrency change; run supertag up --force to restart it")?;
-    let mut changed = false;
+        .context("the running supervisor did not apply the changed settings; run supertag up --force to restart it")?;
+    let mut said = false;
+    let running = |name: &str| {
+        applied
+            .services
+            .iter()
+            .any(|service| service.kind == HOST && service.name == name && service.pid.is_some())
+    };
+    for (names, done) in [(&changes.start, "Started"), (&changes.restart, "Restarted")] {
+        for name in names {
+            said = true;
+            if running(name) {
+                outln!("{done} Worker Host {}.", crate::terminal::text(name));
+            } else {
+                outln!(
+                    "Worker Host {} did not start; see supertag logs {}.",
+                    crate::terminal::text(name),
+                    crate::terminal::text(name)
+                );
+            }
+        }
+    }
+    for name in &changes.stop {
+        said = true;
+        outln!("Stopped Worker Host {}.", crate::terminal::text(name));
+    }
     for host in &config.hosts {
         let before = status
             .services
@@ -692,8 +828,9 @@ async fn change_concurrency(
             .and_then(|service| service.concurrency);
         if let Some(before) = before
             && before != host.concurrency
+            && !changes.restart.contains(&host.name)
         {
-            changed = true;
+            said = true;
             outln!(
                 "Worker Host {} runs up to {} Task Attempts at once, changed from {before} without a restart.",
                 host.name,
@@ -701,11 +838,67 @@ async fn change_concurrency(
             );
         }
     }
-    if !changed {
+    if !said {
         outln!("SuperTag already runs with these settings, so it was left alone.");
+    } else {
+        outln!("The other services kept running.");
     }
     summary(state, &applied);
     Ok(())
+}
+
+/// Drain the local hosts in `names` and wait until they run no Task Attempt; a host of a remote
+/// Control Plane is waited for through its slot journal. The other hosts keep taking work.
+async fn wait_for_hosts(
+    state: &Path,
+    status: &SupervisorStatus,
+    names: &BTreeSet<&str>,
+) -> Result<()> {
+    let mut selected = status.clone();
+    selected
+        .services
+        .retain(|service| service.kind == HOST && names.contains(service.name.as_str()));
+    if let Some(error) = drain(state, &selected, false, Restart::Yes).await? {
+        return Err(error.context(
+            "could not drain the changed Worker Hosts; run supertag up --force to restart them now",
+        ));
+    }
+    let remote: Vec<&ServiceStatus> = selected
+        .services
+        .iter()
+        .filter(|service| service.remote)
+        .collect();
+    let started = Instant::now();
+    let mut announced = false;
+    loop {
+        let mut running = Vec::new();
+        for service in &remote {
+            let directory = service
+                .state_directory
+                .clone()
+                .unwrap_or_else(|| state.join("hosts").join(&service.name));
+            let attempts = crate::update::host_journal_attempts(&directory)?;
+            if attempts > 0 {
+                running.push(format!("{} ({attempts} Task Attempts)", service.name));
+            }
+        }
+        if running.is_empty() {
+            return Ok(());
+        }
+        ensure!(
+            started.elapsed() < drain_timeout(),
+            "Worker Hosts still run Task Attempts: {}. They keep running with their earlier settings; restart them now with supertag up --force",
+            crate::terminal::text(&running.join(", "))
+        );
+        if !announced {
+            outln!(
+                "Waiting for running Task Attempts before restarting: {}. Pass --force to restart now.",
+                crate::terminal::text(&running.join(", "))
+            );
+            announced = true;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
 }
 
 /// The Control Plane's lines since `since` that say it migrated the database, so `up` can
@@ -751,6 +944,13 @@ fn summary(state: &Path, status: &SupervisorStatus) {
                 .as_deref()
                 .unwrap_or("unknown Control Plane")
         );
+        // The other services run, and the supervisor retries this one.
+        if let Some(reason) = &service.failing {
+            outln!(
+                "  Not ready: {}. SuperTag starts it again with a growing delay; check supertag ps.",
+                crate::terminal::text(reason)
+            );
+        }
     }
     outln!("State: {}", state.display());
 }
@@ -874,8 +1074,8 @@ fn port_taken_hint(log: &str) -> String {
 
 /// Why `stop` stopped a supervisor without draining its hosts through its Control Plane.
 struct Undrained {
-    /// The Control Plane's release and protocols, when it refused this CLI's protocol.
-    peer: Option<(String, Vec<u32>)>,
+    /// The Control Plane's release and what it speaks, when it refused this CLI's protocol.
+    peer: Option<(String, Spoken)>,
     error: anyhow::Error,
 }
 
@@ -884,8 +1084,8 @@ impl Undrained {
         let peer = match error.downcast_ref::<NegotiationError>() {
             Some(NegotiationError::Mismatch(mismatch)) => mismatch
                 .peer_build()
-                .zip(mismatch.peer_versions())
-                .map(|(build, versions)| (build.to_owned(), versions.to_vec())),
+                .zip(mismatch.peer_spoken())
+                .map(|(build, spoken)| (build.to_owned(), spoken.clone())),
             _ => None,
         };
         Self { peer, error }
@@ -894,25 +1094,22 @@ impl Undrained {
     /// What `down` or `up` says after stopping the services this way.
     fn notice(&self, status: &SupervisorStatus) -> String {
         let why = match (&self.peer, self.error.downcast_ref::<NegotiationError>()) {
-            (Some((build, protocols)), _) => {
+            (Some((build, spoken)), _) => {
                 return format!(
                     "Stopped SuperTag {} services ({}) without draining through the Control Plane, because this CLI speaks {}. Their Worklets stopped gracefully; Task Attempts they were running follow the recovery rules.",
                     crate::terminal::text(build),
-                    spoken(protocols, None),
-                    spoken(PROTOCOL_VERSIONS, Some(PROTOCOL_MINOR))
+                    spoken,
+                    Spoken::current()
                 );
             }
             (None, Some(NegotiationError::Mismatch(_))) => {
-                format!(
-                    "this CLI speaks {}",
-                    spoken(PROTOCOL_VERSIONS, Some(PROTOCOL_MINOR))
-                )
+                format!("this CLI speaks {}", Spoken::current())
             }
             _ => "this CLI could not reach it".to_owned(),
         };
         format!(
             "Stopped SuperTag {} services without draining through the Control Plane, because {why}: {}. Their Worklets stopped gracefully; Task Attempts they were running follow the recovery rules.",
-            release(&status.version, &status.protocols, status.protocol_minor),
+            supervisor_release(status),
             crate::terminal::text(&format!("{:#}", self.error)).trim_end_matches('.')
         )
     }
@@ -927,10 +1124,13 @@ async fn stop(
     state: &Path,
     status: Option<&SupervisorStatus>,
     force: bool,
+    restart: Restart,
 ) -> Result<Option<Undrained>> {
     let directory = private_directory(state)?;
     let undrained = match status {
-        Some(status) => drain(&directory, status, force).await?.map(Undrained::new),
+        Some(status) => drain(&directory, status, force, restart)
+            .await?
+            .map(Undrained::new),
         None => None,
     };
     let manager = ServiceManager::for_platform().ok();
@@ -974,10 +1174,20 @@ async fn stop(
 /// Take no new Task Attempts on this supervisor's local hosts and wait for running ones.
 /// Returns why the Control Plane could not drain them, when it could not be reached or
 /// refused this CLI's protocol; fails only when running work outlasts the drain timeout.
+/// Whether the stop is part of a restart. When the drain gives up, a restart's Worker Hosts take
+/// work again, since SuperTag keeps running; a stop's stay drained, so their running Task
+/// Attempts finish and the next `supertag down` stops at once.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Restart {
+    Yes,
+    No,
+}
+
 async fn drain(
     directory: &Path,
     status: &SupervisorStatus,
     force: bool,
+    restart: Restart,
 ) -> Result<Option<anyhow::Error>> {
     let hosts: BTreeSet<String> = status
         .services
@@ -1056,15 +1266,47 @@ async fn drain(
         if running.is_empty() {
             return Ok(None);
         }
-        if started.elapsed() >= drain_timeout() {
+        if started.elapsed() >= drain_timeout() && restart == Restart::No {
             bail!(
                 "Worker Hosts still run Task Attempts: {}. SuperTag remains running; stop now with supertag down --force",
                 running.join(", ")
             );
         }
+        if started.elapsed() >= drain_timeout() {
+            // SuperTag keeps running, so its Worker Hosts take work again rather than stay
+            // drained until the next restart.
+            for host_id in &hosts {
+                match client
+                    .set_host_draining(crate::request(
+                        SetHostDrainingRequest {
+                            host_id: host_id.clone(),
+                            draining: false,
+                        },
+                        &token,
+                    )?)
+                    .await
+                {
+                    Ok(_) => {}
+                    Err(error) if error.code() == tonic::Code::NotFound => {}
+                    Err(error) => {
+                        return Err(anyhow::Error::from(error)
+                            .context(format!("resume Worker Host {host_id}")));
+                    }
+                }
+            }
+            clear_drained_hosts(directory)?;
+            bail!(
+                "Worker Hosts still run Task Attempts: {}. SuperTag remains running and its Worker Hosts take work again; stop now with supertag down --force",
+                running.join(", ")
+            );
+        }
         if reported.is_none_or(|at| at.elapsed() >= DRAIN_PROGRESS) {
+            let before = match restart {
+                Restart::Yes => "restarting",
+                Restart::No => "stopping",
+            };
             outln!(
-                "Waiting for running Task Attempts before stopping: {}. Press Ctrl-C or pass --force to stop waiting.",
+                "Waiting for running Task Attempts before {before}: {}. Press Ctrl-C or pass --force to stop waiting.",
                 running.join(", ")
             );
             reported = Some(Instant::now());
@@ -1142,7 +1384,7 @@ pub async fn down(args: DownArgs) -> Result<()> {
     }
     let stopped = match &status {
         Supervisor::Running(status) => {
-            match stop(&state, Some(status), args.force).await? {
+            match stop(&state, Some(status), args.force, Restart::No).await? {
                 None => outln!("Stopped SuperTag (process {}).", status.pid),
                 Some(undrained) => outln!("{}", undrained.notice(status)),
             }
@@ -1226,6 +1468,9 @@ struct Row {
     /// Why a host stopped for good: the Control Plane fenced or revoked its registration.
     #[serde(skip_serializing_if = "Option::is_none")]
     fenced: Option<String>,
+    /// Why the host's Worklet is not running while the supervisor starts it again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failing: Option<String>,
     /// The host's running Worker processes, one per Task Attempt, as its Worklet lists them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     workers: Vec<WorkerRow>,
@@ -1395,6 +1640,7 @@ pub async fn ps(args: PsArgs) -> Result<()> {
                         // Its Worklet stopped for good; the Control Plane's status, if any, is
                         // the other registration's.
                         (false, _) if service.fenced.is_some() => "fenced",
+                        (false, _) if service.failing.is_some() => "failing",
                         (false, _) => "stopped",
                         (true, Some(false)) => "unhealthy",
                         (true, _) => "running",
@@ -1419,6 +1665,7 @@ pub async fn ps(args: PsArgs) -> Result<()> {
                         .filter(|total| *total > 0),
                     power_warning: None,
                     fenced: service.fenced.clone().filter(|_| !running),
+                    failing: service.failing.clone().filter(|_| !running),
                     workers: if service.kind == HOST {
                         worker_rows(service, running)
                     } else {
@@ -1489,6 +1736,7 @@ fn stopped_row(name: &str, kind: &str, state: &'static str) -> Row {
         uncertain_total: None,
         power_warning: None,
         fenced: None,
+        failing: None,
         workers: Vec::new(),
     }
 }
@@ -1633,6 +1881,12 @@ fn format_ps(report: &PsReport, supervisor: &Supervisor) -> String {
         if let Some(reason) = &service.fenced {
             out.push_str(&format!(
                 "  Stopped for good: {}. Another process registered this Worker Host with its credential, or it was revoked. Stop the other process, then run supertag up.\n",
+                text(reason)
+            ));
+        }
+        if let Some(reason) = &service.failing {
+            out.push_str(&format!(
+                "  Not ready: {}. The supervisor starts it again with a growing delay; see supertag logs.\n",
                 text(reason)
             ));
         }
@@ -1895,6 +2149,7 @@ mod tests {
             uncertain_total: None,
             power_warning: None,
             fenced: None,
+            failing: None,
             workers: Vec::new(),
         };
         let report = PsReport {
@@ -1950,6 +2205,7 @@ mod tests {
             uncertain_total: Some(3),
             power_warning: None,
             fenced: None,
+            failing: None,
             workers: Vec::new(),
         };
         let report = PsReport {
@@ -2012,6 +2268,7 @@ mod tests {
                 uncertain_total: None,
                 power_warning: None,
                 fenced: None,
+                failing: None,
                 workers: Vec::new(),
             }],
         };
@@ -2046,6 +2303,7 @@ mod tests {
                     "warning: Task Attempts are running, but closing the lid will sleep it.".into(),
                 ),
                 fenced: None,
+                failing: None,
                 workers: Vec::new(),
             }],
         };
@@ -2087,6 +2345,27 @@ mod tests {
     }
 
     #[test]
+    fn ps_says_why_a_failing_host_is_not_running() {
+        let mut row = stopped_row("laptop", HOST, "failing");
+        row.failing = Some("Worklet laptop did not become ready".into());
+        let report = PsReport {
+            state_directory: "/tmp/state".into(),
+            supervisor: None,
+            services: vec![row],
+        };
+        let text = format_ps(&report, &Supervisor::Stopped);
+        assert!(text.contains("laptop   host  failing"), "{text}");
+        assert!(
+            text.contains(
+                "  Not ready: Worklet laptop did not become ready. The supervisor starts it again"
+            ),
+            "{text}"
+        );
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["services"][0]["state"], "failing");
+    }
+
+    #[test]
     fn ps_lists_each_worker_under_its_host_row() {
         let worker = supertag_worker_host::RunningWorker {
             pid: 4242,
@@ -2116,6 +2395,7 @@ mod tests {
                 uncertain_total: None,
                 power_warning: None,
                 fenced: None,
+                failing: None,
                 workers: vec![WorkerRow::from(worker, 1_000 + 754_000)],
             }],
         };

@@ -46,6 +46,8 @@ class InboxItemKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     INBOX_ITEM_KIND_TASK_ATTENTION: _ClassVar[InboxItemKind]
     INBOX_ITEM_KIND_APPROVAL: _ClassVar[InboxItemKind]
     INBOX_ITEM_KIND_WAKE_LIMIT: _ClassVar[InboxItemKind]
+    INBOX_ITEM_KIND_TEAM_HALT: _ClassVar[InboxItemKind]
+    INBOX_ITEM_KIND_CREDENTIAL_EXPIRY: _ClassVar[InboxItemKind]
     INBOX_ITEM_KIND_MCP_LOGIN: _ClassVar[InboxItemKind]
 
 class InboxNotificationStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
@@ -80,6 +82,7 @@ class WorkSessionCloseReason(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     WORK_SESSION_CLOSE_REASON_UPGRADE: _ClassVar[WorkSessionCloseReason]
     WORK_SESSION_CLOSE_REASON_IDLE: _ClassVar[WorkSessionCloseReason]
     WORK_SESSION_CLOSE_REASON_MERGED: _ClassVar[WorkSessionCloseReason]
+    WORK_SESSION_CLOSE_REASON_DISCARDED: _ClassVar[WorkSessionCloseReason]
 
 class MessageKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -203,6 +206,13 @@ class HarnessKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     HARNESS_KIND_OPENCODE: _ClassVar[HarnessKind]
     HARNESS_KIND_CURSOR: _ClassVar[HarnessKind]
 
+class SponsorSource(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    SPONSOR_SOURCE_UNSPECIFIED: _ClassVar[SponsorSource]
+    SPONSOR_SOURCE_OWNER: _ClassVar[SponsorSource]
+    SPONSOR_SOURCE_NAMED: _ClassVar[SponsorSource]
+    SPONSOR_SOURCE_TEAM_LEAD: _ClassVar[SponsorSource]
+
 class ExecutionLimitOutcome(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
     EXECUTION_LIMIT_OUTCOME_UNSPECIFIED: _ClassVar[ExecutionLimitOutcome]
@@ -253,6 +263,7 @@ class TaskEventKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     TASK_EVENT_KIND_MESSAGE: _ClassVar[TaskEventKind]
     TASK_EVENT_KIND_ACTIVITY: _ClassVar[TaskEventKind]
     TASK_EVENT_KIND_PROGRESS: _ClassVar[TaskEventKind]
+    TASK_EVENT_KIND_TOOL_DECISION: _ClassVar[TaskEventKind]
 
 class ExecutionLimitEnforcement(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -280,6 +291,13 @@ class WorkspaceArtifactKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     WORKSPACE_ARTIFACT_KIND_PATCH: _ClassVar[WorkspaceArtifactKind]
     WORKSPACE_ARTIFACT_KIND_BUNDLE: _ClassVar[WorkspaceArtifactKind]
     WORKSPACE_ARTIFACT_KIND_COMPLETE_BUNDLE: _ClassVar[WorkspaceArtifactKind]
+
+class TraceBackend(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    TRACE_BACKEND_UNSPECIFIED: _ClassVar[TraceBackend]
+    TRACE_BACKEND_DATABASE: _ClassVar[TraceBackend]
+    TRACE_BACKEND_VOLUME: _ClassVar[TraceBackend]
+    TRACE_BACKEND_HOST: _ClassVar[TraceBackend]
 
 class ObjectiveStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -364,6 +382,8 @@ INBOX_ITEM_KIND_OBJECTIVE_LIMIT: InboxItemKind
 INBOX_ITEM_KIND_TASK_ATTENTION: InboxItemKind
 INBOX_ITEM_KIND_APPROVAL: InboxItemKind
 INBOX_ITEM_KIND_WAKE_LIMIT: InboxItemKind
+INBOX_ITEM_KIND_TEAM_HALT: InboxItemKind
+INBOX_ITEM_KIND_CREDENTIAL_EXPIRY: InboxItemKind
 INBOX_ITEM_KIND_MCP_LOGIN: InboxItemKind
 INBOX_NOTIFICATION_STATUS_UNSPECIFIED: InboxNotificationStatus
 INBOX_NOTIFICATION_STATUS_NOT_CONFIGURED: InboxNotificationStatus
@@ -386,6 +406,7 @@ WORK_SESSION_CLOSE_REASON_OBJECTIVE_CLOSED: WorkSessionCloseReason
 WORK_SESSION_CLOSE_REASON_UPGRADE: WorkSessionCloseReason
 WORK_SESSION_CLOSE_REASON_IDLE: WorkSessionCloseReason
 WORK_SESSION_CLOSE_REASON_MERGED: WorkSessionCloseReason
+WORK_SESSION_CLOSE_REASON_DISCARDED: WorkSessionCloseReason
 MESSAGE_KIND_UNSPECIFIED: MessageKind
 MESSAGE_KIND_NOTE: MessageKind
 MESSAGE_KIND_QUESTION: MessageKind
@@ -463,6 +484,10 @@ HARNESS_KIND_CLAUDE_CODE: HarnessKind
 HARNESS_KIND_OPENAI_AGENTS: HarnessKind
 HARNESS_KIND_OPENCODE: HarnessKind
 HARNESS_KIND_CURSOR: HarnessKind
+SPONSOR_SOURCE_UNSPECIFIED: SponsorSource
+SPONSOR_SOURCE_OWNER: SponsorSource
+SPONSOR_SOURCE_NAMED: SponsorSource
+SPONSOR_SOURCE_TEAM_LEAD: SponsorSource
 EXECUTION_LIMIT_OUTCOME_UNSPECIFIED: ExecutionLimitOutcome
 EXECUTION_LIMIT_OUTCOME_NOT_REQUESTED: ExecutionLimitOutcome
 EXECUTION_LIMIT_OUTCOME_PENDING: ExecutionLimitOutcome
@@ -493,6 +518,7 @@ TASK_EVENT_KIND_UNSPECIFIED: TaskEventKind
 TASK_EVENT_KIND_MESSAGE: TaskEventKind
 TASK_EVENT_KIND_ACTIVITY: TaskEventKind
 TASK_EVENT_KIND_PROGRESS: TaskEventKind
+TASK_EVENT_KIND_TOOL_DECISION: TaskEventKind
 EXECUTION_LIMIT_ENFORCEMENT_UNSPECIFIED: ExecutionLimitEnforcement
 EXECUTION_LIMIT_ENFORCEMENT_HARNESS_GUARD: ExecutionLimitEnforcement
 EXECUTION_LIMIT_ENFORCEMENT_INTERRUPT_ON_REPORT: ExecutionLimitEnforcement
@@ -508,6 +534,10 @@ WORKSPACE_ARTIFACT_KIND_UNSPECIFIED: WorkspaceArtifactKind
 WORKSPACE_ARTIFACT_KIND_PATCH: WorkspaceArtifactKind
 WORKSPACE_ARTIFACT_KIND_BUNDLE: WorkspaceArtifactKind
 WORKSPACE_ARTIFACT_KIND_COMPLETE_BUNDLE: WorkspaceArtifactKind
+TRACE_BACKEND_UNSPECIFIED: TraceBackend
+TRACE_BACKEND_DATABASE: TraceBackend
+TRACE_BACKEND_VOLUME: TraceBackend
+TRACE_BACKEND_HOST: TraceBackend
 OBJECTIVE_STATUS_UNSPECIFIED: ObjectiveStatus
 OBJECTIVE_STATUS_WORKING: ObjectiveStatus
 OBJECTIVE_STATUS_BLOCKED: ObjectiveStatus
@@ -767,7 +797,7 @@ class ListInboxItemsResponse(_message.Message):
     def __init__(self, as_of_ms: _Optional[int] = ..., items: _Optional[_Iterable[_Union[InboxItem, _Mapping]]] = ..., next_cursor: _Optional[str] = ..., truncated_kinds: _Optional[_Iterable[_Union[InboxItemKind, str]]] = ...) -> None: ...
 
 class InboxItem(_message.Message):
-    __slots__ = ("key", "occurrence", "kind", "objective_id", "task_id", "attempt_id", "operator_eligible", "actionable_since_ms", "reason", "question", "approval", "notification", "uncertain_attempt")
+    __slots__ = ("key", "occurrence", "kind", "objective_id", "task_id", "attempt_id", "operator_eligible", "actionable_since_ms", "reason", "question", "approval", "notification", "uncertain_attempt", "team_halt", "credential_expiry")
     KEY_FIELD_NUMBER: _ClassVar[int]
     OCCURRENCE_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
@@ -781,6 +811,8 @@ class InboxItem(_message.Message):
     APPROVAL_FIELD_NUMBER: _ClassVar[int]
     NOTIFICATION_FIELD_NUMBER: _ClassVar[int]
     UNCERTAIN_ATTEMPT_FIELD_NUMBER: _ClassVar[int]
+    TEAM_HALT_FIELD_NUMBER: _ClassVar[int]
+    CREDENTIAL_EXPIRY_FIELD_NUMBER: _ClassVar[int]
     key: str
     occurrence: str
     kind: InboxItemKind
@@ -794,7 +826,29 @@ class InboxItem(_message.Message):
     approval: InboxApproval
     notification: InboxNotification
     uncertain_attempt: InboxUncertainAttempt
-    def __init__(self, key: _Optional[str] = ..., occurrence: _Optional[str] = ..., kind: _Optional[_Union[InboxItemKind, str]] = ..., objective_id: _Optional[str] = ..., task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., operator_eligible: _Optional[bool] = ..., actionable_since_ms: _Optional[int] = ..., reason: _Optional[str] = ..., question: _Optional[_Union[InboxQuestion, _Mapping]] = ..., approval: _Optional[_Union[InboxApproval, _Mapping]] = ..., notification: _Optional[_Union[InboxNotification, _Mapping]] = ..., uncertain_attempt: _Optional[_Union[InboxUncertainAttempt, _Mapping]] = ...) -> None: ...
+    team_halt: InboxTeamHalt
+    credential_expiry: InboxCredentialExpiry
+    def __init__(self, key: _Optional[str] = ..., occurrence: _Optional[str] = ..., kind: _Optional[_Union[InboxItemKind, str]] = ..., objective_id: _Optional[str] = ..., task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., operator_eligible: _Optional[bool] = ..., actionable_since_ms: _Optional[int] = ..., reason: _Optional[str] = ..., question: _Optional[_Union[InboxQuestion, _Mapping]] = ..., approval: _Optional[_Union[InboxApproval, _Mapping]] = ..., notification: _Optional[_Union[InboxNotification, _Mapping]] = ..., uncertain_attempt: _Optional[_Union[InboxUncertainAttempt, _Mapping]] = ..., team_halt: _Optional[_Union[InboxTeamHalt, _Mapping]] = ..., credential_expiry: _Optional[_Union[InboxCredentialExpiry, _Mapping]] = ...) -> None: ...
+
+class InboxCredentialExpiry(_message.Message):
+    __slots__ = ("credential", "name", "expires_at_ms")
+    CREDENTIAL_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    credential: str
+    name: str
+    expires_at_ms: int
+    def __init__(self, credential: _Optional[str] = ..., name: _Optional[str] = ..., expires_at_ms: _Optional[int] = ...) -> None: ...
+
+class InboxTeamHalt(_message.Message):
+    __slots__ = ("team_id", "name", "halted_at_ms")
+    TEAM_ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    HALTED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    team_id: str
+    name: str
+    halted_at_ms: int
+    def __init__(self, team_id: _Optional[str] = ..., name: _Optional[str] = ..., halted_at_ms: _Optional[int] = ...) -> None: ...
 
 class InboxUncertainAttempt(_message.Message):
     __slots__ = ("tag_id", "session_id", "blocked_tasks", "execution_report", "auto_resolve_at_ms", "held_reason")
@@ -1015,7 +1069,7 @@ class AskQuestionRequest(_message.Message):
     def __init__(self, operation_id: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
 
 class AttemptCapabilities(_message.Message):
-    __slots__ = ("may_ask_objective_question", "may_use_workstream", "may_read_mailbox", "may_send_tag_message", "may_start_work_session", "may_continue_work_session", "may_ask_work_session_question", "may_request_commit_review", "may_read_tag_sessions", "tag_portfolio", "objective_ongoing", "may_schedule", "time_zone", "open_work_sessions", "max_work_sessions", "memory_trusted", "may_stay_quiet", "may_read_own_session", "may_ask_tag", "delivery_note")
+    __slots__ = ("may_ask_objective_question", "may_use_workstream", "may_read_mailbox", "may_send_tag_message", "may_start_work_session", "may_continue_work_session", "may_ask_work_session_question", "may_request_commit_review", "may_read_tag_sessions", "tag_portfolio", "objective_ongoing", "may_schedule", "time_zone", "open_work_sessions", "max_work_sessions", "memory_trusted", "may_stay_quiet", "may_read_own_session", "may_ask_tag", "delivery_note", "may_close_work_session")
     MAY_ASK_OBJECTIVE_QUESTION_FIELD_NUMBER: _ClassVar[int]
     MAY_USE_WORKSTREAM_FIELD_NUMBER: _ClassVar[int]
     MAY_READ_MAILBOX_FIELD_NUMBER: _ClassVar[int]
@@ -1036,6 +1090,7 @@ class AttemptCapabilities(_message.Message):
     MAY_READ_OWN_SESSION_FIELD_NUMBER: _ClassVar[int]
     MAY_ASK_TAG_FIELD_NUMBER: _ClassVar[int]
     DELIVERY_NOTE_FIELD_NUMBER: _ClassVar[int]
+    MAY_CLOSE_WORK_SESSION_FIELD_NUMBER: _ClassVar[int]
     may_ask_objective_question: bool
     may_use_workstream: bool
     may_read_mailbox: bool
@@ -1056,21 +1111,26 @@ class AttemptCapabilities(_message.Message):
     may_read_own_session: bool
     may_ask_tag: bool
     delivery_note: str
-    def __init__(self, may_ask_objective_question: _Optional[bool] = ..., may_use_workstream: _Optional[bool] = ..., may_read_mailbox: _Optional[bool] = ..., may_send_tag_message: _Optional[bool] = ..., may_start_work_session: _Optional[bool] = ..., may_continue_work_session: _Optional[bool] = ..., may_ask_work_session_question: _Optional[bool] = ..., may_request_commit_review: _Optional[bool] = ..., may_read_tag_sessions: _Optional[bool] = ..., tag_portfolio: _Optional[str] = ..., objective_ongoing: _Optional[bool] = ..., may_schedule: _Optional[bool] = ..., time_zone: _Optional[str] = ..., open_work_sessions: _Optional[int] = ..., max_work_sessions: _Optional[int] = ..., memory_trusted: _Optional[bool] = ..., may_stay_quiet: _Optional[bool] = ..., may_read_own_session: _Optional[bool] = ..., may_ask_tag: _Optional[bool] = ..., delivery_note: _Optional[str] = ...) -> None: ...
+    may_close_work_session: bool
+    def __init__(self, may_ask_objective_question: _Optional[bool] = ..., may_use_workstream: _Optional[bool] = ..., may_read_mailbox: _Optional[bool] = ..., may_send_tag_message: _Optional[bool] = ..., may_start_work_session: _Optional[bool] = ..., may_continue_work_session: _Optional[bool] = ..., may_ask_work_session_question: _Optional[bool] = ..., may_request_commit_review: _Optional[bool] = ..., may_read_tag_sessions: _Optional[bool] = ..., tag_portfolio: _Optional[str] = ..., objective_ongoing: _Optional[bool] = ..., may_schedule: _Optional[bool] = ..., time_zone: _Optional[str] = ..., open_work_sessions: _Optional[int] = ..., max_work_sessions: _Optional[int] = ..., memory_trusted: _Optional[bool] = ..., may_stay_quiet: _Optional[bool] = ..., may_read_own_session: _Optional[bool] = ..., may_ask_tag: _Optional[bool] = ..., delivery_note: _Optional[str] = ..., may_close_work_session: _Optional[bool] = ...) -> None: ...
 
 class CloseWorkSessionRequest(_message.Message):
-    __slots__ = ("work_session_id", "delivery_pulled")
+    __slots__ = ("work_session_id", "delivery_pulled", "discard")
     WORK_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     DELIVERY_PULLED_FIELD_NUMBER: _ClassVar[int]
+    DISCARD_FIELD_NUMBER: _ClassVar[int]
     work_session_id: str
     delivery_pulled: bool
-    def __init__(self, work_session_id: _Optional[str] = ..., delivery_pulled: _Optional[bool] = ...) -> None: ...
+    discard: bool
+    def __init__(self, work_session_id: _Optional[str] = ..., delivery_pulled: _Optional[bool] = ..., discard: _Optional[bool] = ...) -> None: ...
 
 class CloseAttemptWorkSessionRequest(_message.Message):
-    __slots__ = ("work_session_id",)
+    __slots__ = ("work_session_id", "discard")
     WORK_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    DISCARD_FIELD_NUMBER: _ClassVar[int]
     work_session_id: str
-    def __init__(self, work_session_id: _Optional[str] = ...) -> None: ...
+    discard: bool
+    def __init__(self, work_session_id: _Optional[str] = ..., discard: _Optional[bool] = ...) -> None: ...
 
 class WorkSession(_message.Message):
     __slots__ = ("work_session_id", "title", "parent_tag_id", "parent_session_id", "starter_task_id", "tag_id", "latest_task_id", "latest_task_state", "report_task_id", "report_task_state", "objective_id", "workspace_delivery", "created_order", "question", "closed_at_ms", "close_reason", "steering_offered", "running_task_id")
@@ -1169,18 +1229,20 @@ class AskWorkSessionQuestionRequest(_message.Message):
     def __init__(self, operation_id: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
 
 class ListWorkSessionsRequest(_message.Message):
-    __slots__ = ("parent_tag_id", "parent_session_id", "starter_task_id", "limit", "cursor")
+    __slots__ = ("parent_tag_id", "parent_session_id", "starter_task_id", "limit", "cursor", "unlanded")
     PARENT_TAG_ID_FIELD_NUMBER: _ClassVar[int]
     PARENT_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     STARTER_TASK_ID_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
     CURSOR_FIELD_NUMBER: _ClassVar[int]
+    UNLANDED_FIELD_NUMBER: _ClassVar[int]
     parent_tag_id: str
     parent_session_id: str
     starter_task_id: str
     limit: int
     cursor: str
-    def __init__(self, parent_tag_id: _Optional[str] = ..., parent_session_id: _Optional[str] = ..., starter_task_id: _Optional[str] = ..., limit: _Optional[int] = ..., cursor: _Optional[str] = ...) -> None: ...
+    unlanded: bool
+    def __init__(self, parent_tag_id: _Optional[str] = ..., parent_session_id: _Optional[str] = ..., starter_task_id: _Optional[str] = ..., limit: _Optional[int] = ..., cursor: _Optional[str] = ..., unlanded: _Optional[bool] = ...) -> None: ...
 
 class ListWorkSessionsResponse(_message.Message):
     __slots__ = ("work_sessions", "next_cursor", "open_work_sessions", "max_work_sessions")
@@ -1485,7 +1547,7 @@ class HostHarnessCapacities(_message.Message):
     def __init__(self, harnesses: _Optional[_Iterable[_Union[HostHarnessCapacity, _Mapping]]] = ...) -> None: ...
 
 class WorkerHostStatus(_message.Message):
-    __slots__ = ("host_id", "generation", "phase", "draining", "capacity", "available_slots", "active_attempts", "reason", "harness_kind", "workspace_ids", "enrolled_at_ms", "last_seen_at_ms", "presence_expires_at_ms", "revoked_at_ms", "execution_profile", "disk_space", "labels", "granted_labels", "ephemeral", "removed_at_ms", "harnesses", "credential_revision", "uncertain_attempts", "total_uncertain_attempts", "contribution")
+    __slots__ = ("host_id", "generation", "phase", "draining", "capacity", "available_slots", "active_attempts", "reason", "harness_kind", "workspace_ids", "enrolled_at_ms", "last_seen_at_ms", "presence_expires_at_ms", "revoked_at_ms", "execution_profile", "disk_space", "labels", "granted_labels", "ephemeral", "removed_at_ms", "harnesses", "credential_revision", "uncertain_attempts", "total_uncertain_attempts", "contribution", "all_tags", "tag_ids", "work_session_tag_ids")
     HOST_ID_FIELD_NUMBER: _ClassVar[int]
     GENERATION_FIELD_NUMBER: _ClassVar[int]
     PHASE_FIELD_NUMBER: _ClassVar[int]
@@ -1511,6 +1573,9 @@ class WorkerHostStatus(_message.Message):
     UNCERTAIN_ATTEMPTS_FIELD_NUMBER: _ClassVar[int]
     TOTAL_UNCERTAIN_ATTEMPTS_FIELD_NUMBER: _ClassVar[int]
     CONTRIBUTION_FIELD_NUMBER: _ClassVar[int]
+    ALL_TAGS_FIELD_NUMBER: _ClassVar[int]
+    TAG_IDS_FIELD_NUMBER: _ClassVar[int]
+    WORK_SESSION_TAG_IDS_FIELD_NUMBER: _ClassVar[int]
     host_id: str
     generation: int
     phase: HostPhase
@@ -1536,7 +1601,10 @@ class WorkerHostStatus(_message.Message):
     uncertain_attempts: _containers.RepeatedCompositeFieldContainer[HostUncertainAttempt]
     total_uncertain_attempts: int
     contribution: HostContribution
-    def __init__(self, host_id: _Optional[str] = ..., generation: _Optional[int] = ..., phase: _Optional[_Union[HostPhase, str]] = ..., draining: _Optional[bool] = ..., capacity: _Optional[int] = ..., available_slots: _Optional[int] = ..., active_attempts: _Optional[int] = ..., reason: _Optional[_Union[HostReadinessReason, str]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., workspace_ids: _Optional[_Iterable[str]] = ..., enrolled_at_ms: _Optional[int] = ..., last_seen_at_ms: _Optional[int] = ..., presence_expires_at_ms: _Optional[int] = ..., revoked_at_ms: _Optional[int] = ..., execution_profile: _Optional[_Union[HarnessExecutionProfile, _Mapping]] = ..., disk_space: _Optional[_Union[HostDiskSpace, _Mapping]] = ..., labels: _Optional[_Iterable[str]] = ..., granted_labels: _Optional[_Iterable[str]] = ..., ephemeral: _Optional[bool] = ..., removed_at_ms: _Optional[int] = ..., harnesses: _Optional[_Iterable[_Union[HostHarnessCapacity, _Mapping]]] = ..., credential_revision: _Optional[int] = ..., uncertain_attempts: _Optional[_Iterable[_Union[HostUncertainAttempt, _Mapping]]] = ..., total_uncertain_attempts: _Optional[int] = ..., contribution: _Optional[_Union[HostContribution, _Mapping]] = ...) -> None: ...
+    all_tags: bool
+    tag_ids: _containers.RepeatedScalarFieldContainer[str]
+    work_session_tag_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, host_id: _Optional[str] = ..., generation: _Optional[int] = ..., phase: _Optional[_Union[HostPhase, str]] = ..., draining: _Optional[bool] = ..., capacity: _Optional[int] = ..., available_slots: _Optional[int] = ..., active_attempts: _Optional[int] = ..., reason: _Optional[_Union[HostReadinessReason, str]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., workspace_ids: _Optional[_Iterable[str]] = ..., enrolled_at_ms: _Optional[int] = ..., last_seen_at_ms: _Optional[int] = ..., presence_expires_at_ms: _Optional[int] = ..., revoked_at_ms: _Optional[int] = ..., execution_profile: _Optional[_Union[HarnessExecutionProfile, _Mapping]] = ..., disk_space: _Optional[_Union[HostDiskSpace, _Mapping]] = ..., labels: _Optional[_Iterable[str]] = ..., granted_labels: _Optional[_Iterable[str]] = ..., ephemeral: _Optional[bool] = ..., removed_at_ms: _Optional[int] = ..., harnesses: _Optional[_Iterable[_Union[HostHarnessCapacity, _Mapping]]] = ..., credential_revision: _Optional[int] = ..., uncertain_attempts: _Optional[_Iterable[_Union[HostUncertainAttempt, _Mapping]]] = ..., total_uncertain_attempts: _Optional[int] = ..., contribution: _Optional[_Union[HostContribution, _Mapping]] = ..., all_tags: _Optional[bool] = ..., tag_ids: _Optional[_Iterable[str]] = ..., work_session_tag_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class HostContribution(_message.Message):
     __slots__ = ("deliveries", "work_session_deliveries", "landed", "last_delivered_at_ms")
@@ -1597,6 +1665,28 @@ class SetHostDrainingRequest(_message.Message):
     host_id: str
     draining: bool
     def __init__(self, host_id: _Optional[str] = ..., draining: _Optional[bool] = ...) -> None: ...
+
+class BindHostTagsRequest(_message.Message):
+    __slots__ = ("operation_id", "host_id", "tag_ids", "work_session_tag_ids")
+    OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    HOST_ID_FIELD_NUMBER: _ClassVar[int]
+    TAG_IDS_FIELD_NUMBER: _ClassVar[int]
+    WORK_SESSION_TAG_IDS_FIELD_NUMBER: _ClassVar[int]
+    operation_id: str
+    host_id: str
+    tag_ids: _containers.RepeatedScalarFieldContainer[str]
+    work_session_tag_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, operation_id: _Optional[str] = ..., host_id: _Optional[str] = ..., tag_ids: _Optional[_Iterable[str]] = ..., work_session_tag_ids: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class UnbindHostTagsRequest(_message.Message):
+    __slots__ = ("operation_id", "host_id", "tag_ids")
+    OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    HOST_ID_FIELD_NUMBER: _ClassVar[int]
+    TAG_IDS_FIELD_NUMBER: _ClassVar[int]
+    operation_id: str
+    host_id: str
+    tag_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, operation_id: _Optional[str] = ..., host_id: _Optional[str] = ..., tag_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class BlobHolder(_message.Message):
     __slots__ = ("host_id", "attempt_id")
@@ -1998,10 +2088,12 @@ class HarnessPostWorkstreamRequest(_message.Message):
     def __init__(self, operation_id: _Optional[str] = ..., body: _Optional[str] = ..., to_tag_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class HarnessCloseWorkSessionRequest(_message.Message):
-    __slots__ = ("work_session_id",)
+    __slots__ = ("work_session_id", "discard")
     WORK_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    DISCARD_FIELD_NUMBER: _ClassVar[int]
     work_session_id: str
-    def __init__(self, work_session_id: _Optional[str] = ...) -> None: ...
+    discard: bool
+    def __init__(self, work_session_id: _Optional[str] = ..., discard: _Optional[bool] = ...) -> None: ...
 
 class HarnessContinueWorkSessionRequest(_message.Message):
     __slots__ = ("operation_id", "work_session_id", "message")
@@ -2240,7 +2332,7 @@ class HostRecord(_message.Message):
     def __init__(self, host_id: _Optional[str] = ..., generation: _Optional[int] = ..., revoked: _Optional[bool] = ..., data_endpoint: _Optional[str] = ...) -> None: ...
 
 class PutTagRequest(_message.Message):
-    __slots__ = ("tag_id", "instructions", "allowed_actions", "workspace", "harness_kind", "approval_rules", "execution", "name", "expected_revision", "lead", "max_work_sessions", "work_session_harness", "memory", "start_rate", "volume")
+    __slots__ = ("tag_id", "instructions", "allowed_actions", "workspace", "harness_kind", "approval_rules", "execution", "name", "expected_revision", "lead", "max_work_sessions", "work_session_harness", "memory", "start_rate", "volume", "sponsor", "home_team")
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     INSTRUCTIONS_FIELD_NUMBER: _ClassVar[int]
     ALLOWED_ACTIONS_FIELD_NUMBER: _ClassVar[int]
@@ -2256,6 +2348,8 @@ class PutTagRequest(_message.Message):
     MEMORY_FIELD_NUMBER: _ClassVar[int]
     START_RATE_FIELD_NUMBER: _ClassVar[int]
     VOLUME_FIELD_NUMBER: _ClassVar[int]
+    SPONSOR_FIELD_NUMBER: _ClassVar[int]
+    HOME_TEAM_FIELD_NUMBER: _ClassVar[int]
     tag_id: str
     instructions: str
     allowed_actions: _containers.RepeatedScalarFieldContainer[str]
@@ -2271,7 +2365,9 @@ class PutTagRequest(_message.Message):
     memory: bool
     start_rate: StartRate
     volume: str
-    def __init__(self, tag_id: _Optional[str] = ..., instructions: _Optional[str] = ..., allowed_actions: _Optional[_Iterable[str]] = ..., workspace: _Optional[_Union[WorkspaceSpec, _Mapping]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., approval_rules: _Optional[_Iterable[_Union[ApprovalRule, _Mapping]]] = ..., execution: _Optional[_Union[_policy_pb2.PolicyExecutionSettings, _Mapping]] = ..., name: _Optional[str] = ..., expected_revision: _Optional[int] = ..., lead: _Optional[bool] = ..., max_work_sessions: _Optional[int] = ..., work_session_harness: _Optional[str] = ..., memory: _Optional[bool] = ..., start_rate: _Optional[_Union[StartRate, _Mapping]] = ..., volume: _Optional[str] = ...) -> None: ...
+    sponsor: str
+    home_team: str
+    def __init__(self, tag_id: _Optional[str] = ..., instructions: _Optional[str] = ..., allowed_actions: _Optional[_Iterable[str]] = ..., workspace: _Optional[_Union[WorkspaceSpec, _Mapping]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., approval_rules: _Optional[_Iterable[_Union[ApprovalRule, _Mapping]]] = ..., execution: _Optional[_Union[_policy_pb2.PolicyExecutionSettings, _Mapping]] = ..., name: _Optional[str] = ..., expected_revision: _Optional[int] = ..., lead: _Optional[bool] = ..., max_work_sessions: _Optional[int] = ..., work_session_harness: _Optional[str] = ..., memory: _Optional[bool] = ..., start_rate: _Optional[_Union[StartRate, _Mapping]] = ..., volume: _Optional[str] = ..., sponsor: _Optional[str] = ..., home_team: _Optional[str] = ...) -> None: ...
 
 class StartRate(_message.Message):
     __slots__ = ("starts", "per_ms")
@@ -2282,7 +2378,7 @@ class StartRate(_message.Message):
     def __init__(self, starts: _Optional[int] = ..., per_ms: _Optional[int] = ...) -> None: ...
 
 class Tag(_message.Message):
-    __slots__ = ("tag_id", "instructions", "allowed_actions", "revision", "workspace", "harness_kind", "approval_rules", "execution", "name", "retired_at_ms", "runs_on", "lead", "max_work_sessions", "open_work_sessions", "work_session_harness", "memory", "memory_reviewed_at_ms", "attention", "start_rate", "volume", "starts_in_window", "native_memory", "idle_objectives", "owner")
+    __slots__ = ("tag_id", "instructions", "allowed_actions", "revision", "workspace", "harness_kind", "approval_rules", "execution", "name", "retired_at_ms", "runs_on", "lead", "max_work_sessions", "open_work_sessions", "work_session_harness", "memory", "memory_reviewed_at_ms", "attention", "start_rate", "volume", "starts_in_window", "native_memory", "idle_objectives", "owner", "sponsor", "home_team")
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     INSTRUCTIONS_FIELD_NUMBER: _ClassVar[int]
     ALLOWED_ACTIONS_FIELD_NUMBER: _ClassVar[int]
@@ -2307,6 +2403,8 @@ class Tag(_message.Message):
     NATIVE_MEMORY_FIELD_NUMBER: _ClassVar[int]
     IDLE_OBJECTIVES_FIELD_NUMBER: _ClassVar[int]
     OWNER_FIELD_NUMBER: _ClassVar[int]
+    SPONSOR_FIELD_NUMBER: _ClassVar[int]
+    HOME_TEAM_FIELD_NUMBER: _ClassVar[int]
     tag_id: str
     instructions: str
     allowed_actions: _containers.RepeatedScalarFieldContainer[str]
@@ -2331,7 +2429,93 @@ class Tag(_message.Message):
     native_memory: _containers.RepeatedCompositeFieldContainer[NativeMemoryStore]
     idle_objectives: _containers.RepeatedCompositeFieldContainer[IdleObjective]
     owner: str
-    def __init__(self, tag_id: _Optional[str] = ..., instructions: _Optional[str] = ..., allowed_actions: _Optional[_Iterable[str]] = ..., revision: _Optional[int] = ..., workspace: _Optional[_Union[WorkspaceSpec, _Mapping]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., approval_rules: _Optional[_Iterable[_Union[ApprovalRule, _Mapping]]] = ..., execution: _Optional[_Union[_policy_pb2.PolicyExecutionSettings, _Mapping]] = ..., name: _Optional[str] = ..., retired_at_ms: _Optional[int] = ..., runs_on: _Optional[_Iterable[str]] = ..., lead: _Optional[bool] = ..., max_work_sessions: _Optional[int] = ..., open_work_sessions: _Optional[int] = ..., work_session_harness: _Optional[str] = ..., memory: _Optional[bool] = ..., memory_reviewed_at_ms: _Optional[int] = ..., attention: _Optional[_Union[AttentionSummary, _Mapping]] = ..., start_rate: _Optional[_Union[StartRate, _Mapping]] = ..., volume: _Optional[str] = ..., starts_in_window: _Optional[int] = ..., native_memory: _Optional[_Iterable[_Union[NativeMemoryStore, _Mapping]]] = ..., idle_objectives: _Optional[_Iterable[_Union[IdleObjective, _Mapping]]] = ..., owner: _Optional[str] = ...) -> None: ...
+    sponsor: str
+    home_team: str
+    def __init__(self, tag_id: _Optional[str] = ..., instructions: _Optional[str] = ..., allowed_actions: _Optional[_Iterable[str]] = ..., revision: _Optional[int] = ..., workspace: _Optional[_Union[WorkspaceSpec, _Mapping]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., approval_rules: _Optional[_Iterable[_Union[ApprovalRule, _Mapping]]] = ..., execution: _Optional[_Union[_policy_pb2.PolicyExecutionSettings, _Mapping]] = ..., name: _Optional[str] = ..., retired_at_ms: _Optional[int] = ..., runs_on: _Optional[_Iterable[str]] = ..., lead: _Optional[bool] = ..., max_work_sessions: _Optional[int] = ..., open_work_sessions: _Optional[int] = ..., work_session_harness: _Optional[str] = ..., memory: _Optional[bool] = ..., memory_reviewed_at_ms: _Optional[int] = ..., attention: _Optional[_Union[AttentionSummary, _Mapping]] = ..., start_rate: _Optional[_Union[StartRate, _Mapping]] = ..., volume: _Optional[str] = ..., starts_in_window: _Optional[int] = ..., native_memory: _Optional[_Iterable[_Union[NativeMemoryStore, _Mapping]]] = ..., idle_objectives: _Optional[_Iterable[_Union[IdleObjective, _Mapping]]] = ..., owner: _Optional[str] = ..., sponsor: _Optional[str] = ..., home_team: _Optional[str] = ...) -> None: ...
+
+class GetOrganizationRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class GetServerInfoRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class ServerInfo(_message.Message):
+    __slots__ = ("release", "protocol", "schema_version", "database", "capabilities")
+    RELEASE_FIELD_NUMBER: _ClassVar[int]
+    PROTOCOL_FIELD_NUMBER: _ClassVar[int]
+    SCHEMA_VERSION_FIELD_NUMBER: _ClassVar[int]
+    DATABASE_FIELD_NUMBER: _ClassVar[int]
+    CAPABILITIES_FIELD_NUMBER: _ClassVar[int]
+    release: str
+    protocol: str
+    schema_version: int
+    database: str
+    capabilities: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, release: _Optional[str] = ..., protocol: _Optional[str] = ..., schema_version: _Optional[int] = ..., database: _Optional[str] = ..., capabilities: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class Organization(_message.Message):
+    __slots__ = ("users", "tags", "teams", "truncated")
+    USERS_FIELD_NUMBER: _ClassVar[int]
+    TAGS_FIELD_NUMBER: _ClassVar[int]
+    TEAMS_FIELD_NUMBER: _ClassVar[int]
+    TRUNCATED_FIELD_NUMBER: _ClassVar[int]
+    users: _containers.RepeatedCompositeFieldContainer[OrganizationUser]
+    tags: _containers.RepeatedCompositeFieldContainer[OrganizationTag]
+    teams: _containers.RepeatedCompositeFieldContainer[OrganizationTeam]
+    truncated: bool
+    def __init__(self, users: _Optional[_Iterable[_Union[OrganizationUser, _Mapping]]] = ..., tags: _Optional[_Iterable[_Union[OrganizationTag, _Mapping]]] = ..., teams: _Optional[_Iterable[_Union[OrganizationTeam, _Mapping]]] = ..., truncated: _Optional[bool] = ...) -> None: ...
+
+class OrganizationUser(_message.Message):
+    __slots__ = ("name", "display_name")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    DISPLAY_NAME_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    display_name: str
+    def __init__(self, name: _Optional[str] = ..., display_name: _Optional[str] = ...) -> None: ...
+
+class OrganizationTag(_message.Message):
+    __slots__ = ("tag_id", "name", "role_ids", "owner", "sponsor", "lead", "home_team", "sponsor_source", "sponsor_team")
+    TAG_ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    ROLE_IDS_FIELD_NUMBER: _ClassVar[int]
+    OWNER_FIELD_NUMBER: _ClassVar[int]
+    SPONSOR_FIELD_NUMBER: _ClassVar[int]
+    LEAD_FIELD_NUMBER: _ClassVar[int]
+    HOME_TEAM_FIELD_NUMBER: _ClassVar[int]
+    SPONSOR_SOURCE_FIELD_NUMBER: _ClassVar[int]
+    SPONSOR_TEAM_FIELD_NUMBER: _ClassVar[int]
+    tag_id: str
+    name: str
+    role_ids: _containers.RepeatedScalarFieldContainer[str]
+    owner: str
+    sponsor: str
+    lead: bool
+    home_team: str
+    sponsor_source: SponsorSource
+    sponsor_team: str
+    def __init__(self, tag_id: _Optional[str] = ..., name: _Optional[str] = ..., role_ids: _Optional[_Iterable[str]] = ..., owner: _Optional[str] = ..., sponsor: _Optional[str] = ..., lead: _Optional[bool] = ..., home_team: _Optional[str] = ..., sponsor_source: _Optional[_Union[SponsorSource, str]] = ..., sponsor_team: _Optional[str] = ...) -> None: ...
+
+class OrganizationTeam(_message.Message):
+    __slots__ = ("team_id", "name", "member_tag_ids", "parent", "lead", "member_users", "halted_at_ms", "stopped_by")
+    TEAM_ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    MEMBER_TAG_IDS_FIELD_NUMBER: _ClassVar[int]
+    PARENT_FIELD_NUMBER: _ClassVar[int]
+    LEAD_FIELD_NUMBER: _ClassVar[int]
+    MEMBER_USERS_FIELD_NUMBER: _ClassVar[int]
+    HALTED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    STOPPED_BY_FIELD_NUMBER: _ClassVar[int]
+    team_id: str
+    name: str
+    member_tag_ids: _containers.RepeatedScalarFieldContainer[str]
+    parent: str
+    lead: str
+    member_users: _containers.RepeatedScalarFieldContainer[str]
+    halted_at_ms: int
+    stopped_by: str
+    def __init__(self, team_id: _Optional[str] = ..., name: _Optional[str] = ..., member_tag_ids: _Optional[_Iterable[str]] = ..., parent: _Optional[str] = ..., lead: _Optional[str] = ..., member_users: _Optional[_Iterable[str]] = ..., halted_at_ms: _Optional[int] = ..., stopped_by: _Optional[str] = ...) -> None: ...
 
 class IdleObjective(_message.Message):
     __slots__ = ("objective_id", "outcome", "idle_since_ms")
@@ -2622,7 +2806,7 @@ class ExecutionLimits(_message.Message):
     def __init__(self, max_reported_tokens: _Optional[int] = ..., max_reported_cost: _Optional[_Union[ReportedCostLimit, _Mapping]] = ..., max_native_agents: _Optional[int] = ...) -> None: ...
 
 class Task(_message.Message):
-    __slots__ = ("task_id", "tag_id", "session_id", "prompt", "instructions", "allowed_actions", "tag_revision", "state", "result", "attempt_id", "workspace", "workspace_delivery", "harness_kind", "approval_rules", "policy_snapshot", "execution_limits", "execution_selection", "attempt_execution", "artifacts", "output_policy", "input_artifacts", "quiet", "applied_execution_limits", "workspace_mount_writes", "execution_report", "network_logs", "waiting_for_holder")
+    __slots__ = ("task_id", "tag_id", "session_id", "prompt", "instructions", "allowed_actions", "tag_revision", "state", "result", "attempt_id", "workspace", "workspace_delivery", "harness_kind", "approval_rules", "policy_snapshot", "execution_limits", "execution_selection", "attempt_execution", "artifacts", "output_policy", "input_artifacts", "quiet", "applied_execution_limits", "workspace_mount_writes", "execution_report", "network_logs", "waiting_for_holder", "revoked_actions", "traces", "accepted_at_ms", "claimed_at_ms", "started_at_ms", "finished_at_ms", "attempts")
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
@@ -2650,6 +2834,13 @@ class Task(_message.Message):
     EXECUTION_REPORT_FIELD_NUMBER: _ClassVar[int]
     NETWORK_LOGS_FIELD_NUMBER: _ClassVar[int]
     WAITING_FOR_HOLDER_FIELD_NUMBER: _ClassVar[int]
+    REVOKED_ACTIONS_FIELD_NUMBER: _ClassVar[int]
+    TRACES_FIELD_NUMBER: _ClassVar[int]
+    ACCEPTED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    CLAIMED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    STARTED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    FINISHED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    ATTEMPTS_FIELD_NUMBER: _ClassVar[int]
     task_id: str
     tag_id: str
     session_id: str
@@ -2677,7 +2868,32 @@ class Task(_message.Message):
     execution_report: TaskExecutionReport
     network_logs: _containers.RepeatedCompositeFieldContainer[AttemptNetworkLog]
     waiting_for_holder: str
-    def __init__(self, task_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., prompt: _Optional[str] = ..., instructions: _Optional[str] = ..., allowed_actions: _Optional[_Iterable[str]] = ..., tag_revision: _Optional[int] = ..., state: _Optional[_Union[TaskState, str]] = ..., result: _Optional[str] = ..., attempt_id: _Optional[str] = ..., workspace: _Optional[_Union[WorkspaceSpec, _Mapping]] = ..., workspace_delivery: _Optional[_Union[WorkspaceDeliveryReference, _Mapping]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., approval_rules: _Optional[_Iterable[_Union[ApprovalRule, _Mapping]]] = ..., policy_snapshot: _Optional[_Union[_policy_pb2.TaskPolicySnapshot, _Mapping]] = ..., execution_limits: _Optional[_Union[ExecutionLimits, _Mapping]] = ..., execution_selection: _Optional[_Union[ExecutionSelection, _Mapping]] = ..., attempt_execution: _Optional[_Union[AttemptExecutionSelection, _Mapping]] = ..., artifacts: _Optional[_Iterable[_Union[ArtifactSelection, _Mapping]]] = ..., output_policy: _Optional[_Union[TaskOutputPolicy, _Mapping]] = ..., input_artifacts: _Optional[_Iterable[_Union[AcceptedTaskArtifactInput, _Mapping]]] = ..., quiet: _Optional[bool] = ..., applied_execution_limits: _Optional[_Union[AppliedExecutionLimits, _Mapping]] = ..., workspace_mount_writes: _Optional[_Iterable[_Union[AttemptWorkspaceMountWrites, _Mapping]]] = ..., execution_report: _Optional[_Union[TaskExecutionReport, _Mapping]] = ..., network_logs: _Optional[_Iterable[_Union[AttemptNetworkLog, _Mapping]]] = ..., waiting_for_holder: _Optional[str] = ...) -> None: ...
+    revoked_actions: _containers.RepeatedScalarFieldContainer[str]
+    traces: _containers.RepeatedCompositeFieldContainer[TaskTrace]
+    accepted_at_ms: int
+    claimed_at_ms: int
+    started_at_ms: int
+    finished_at_ms: int
+    attempts: _containers.RepeatedCompositeFieldContainer[TaskAttempt]
+    def __init__(self, task_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., prompt: _Optional[str] = ..., instructions: _Optional[str] = ..., allowed_actions: _Optional[_Iterable[str]] = ..., tag_revision: _Optional[int] = ..., state: _Optional[_Union[TaskState, str]] = ..., result: _Optional[str] = ..., attempt_id: _Optional[str] = ..., workspace: _Optional[_Union[WorkspaceSpec, _Mapping]] = ..., workspace_delivery: _Optional[_Union[WorkspaceDeliveryReference, _Mapping]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., approval_rules: _Optional[_Iterable[_Union[ApprovalRule, _Mapping]]] = ..., policy_snapshot: _Optional[_Union[_policy_pb2.TaskPolicySnapshot, _Mapping]] = ..., execution_limits: _Optional[_Union[ExecutionLimits, _Mapping]] = ..., execution_selection: _Optional[_Union[ExecutionSelection, _Mapping]] = ..., attempt_execution: _Optional[_Union[AttemptExecutionSelection, _Mapping]] = ..., artifacts: _Optional[_Iterable[_Union[ArtifactSelection, _Mapping]]] = ..., output_policy: _Optional[_Union[TaskOutputPolicy, _Mapping]] = ..., input_artifacts: _Optional[_Iterable[_Union[AcceptedTaskArtifactInput, _Mapping]]] = ..., quiet: _Optional[bool] = ..., applied_execution_limits: _Optional[_Union[AppliedExecutionLimits, _Mapping]] = ..., workspace_mount_writes: _Optional[_Iterable[_Union[AttemptWorkspaceMountWrites, _Mapping]]] = ..., execution_report: _Optional[_Union[TaskExecutionReport, _Mapping]] = ..., network_logs: _Optional[_Iterable[_Union[AttemptNetworkLog, _Mapping]]] = ..., waiting_for_holder: _Optional[str] = ..., revoked_actions: _Optional[_Iterable[str]] = ..., traces: _Optional[_Iterable[_Union[TaskTrace, _Mapping]]] = ..., accepted_at_ms: _Optional[int] = ..., claimed_at_ms: _Optional[int] = ..., started_at_ms: _Optional[int] = ..., finished_at_ms: _Optional[int] = ..., attempts: _Optional[_Iterable[_Union[TaskAttempt, _Mapping]]] = ...) -> None: ...
+
+class TaskAttempt(_message.Message):
+    __slots__ = ("attempt_id", "claimed_at_ms", "started_at_ms", "finished_at_ms", "cost_amount_minor", "cost_currency", "cost_estimated")
+    ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
+    CLAIMED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    STARTED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    FINISHED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    COST_AMOUNT_MINOR_FIELD_NUMBER: _ClassVar[int]
+    COST_CURRENCY_FIELD_NUMBER: _ClassVar[int]
+    COST_ESTIMATED_FIELD_NUMBER: _ClassVar[int]
+    attempt_id: str
+    claimed_at_ms: int
+    started_at_ms: int
+    finished_at_ms: int
+    cost_amount_minor: int
+    cost_currency: str
+    cost_estimated: bool
+    def __init__(self, attempt_id: _Optional[str] = ..., claimed_at_ms: _Optional[int] = ..., started_at_ms: _Optional[int] = ..., finished_at_ms: _Optional[int] = ..., cost_amount_minor: _Optional[int] = ..., cost_currency: _Optional[str] = ..., cost_estimated: _Optional[bool] = ...) -> None: ...
 
 class ReportWaitingForHolderRequest(_message.Message):
     __slots__ = ("attempt", "waiting")
@@ -2985,6 +3201,20 @@ class AttemptExecutionSelection(_message.Message):
     task_artifact_inputs: bool
     def __init__(self, selection: _Optional[_Union[ExecutionSelection, _Mapping]] = ..., model_source: _Optional[_Union[ModelSource, str]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., effort_applied: _Optional[bool] = ..., remote_file_workspace: _Optional[bool] = ..., mcp_servers: _Optional[_Iterable[_Union[_mcp_pb2.McpServerCapability, _Mapping]]] = ..., task_artifact_inputs: _Optional[bool] = ...) -> None: ...
 
+class GateAttemptToolRequest(_message.Message):
+    __slots__ = ("operation_id", "action", "tool", "arguments_sha256", "subject")
+    OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    ACTION_FIELD_NUMBER: _ClassVar[int]
+    TOOL_FIELD_NUMBER: _ClassVar[int]
+    ARGUMENTS_SHA256_FIELD_NUMBER: _ClassVar[int]
+    SUBJECT_FIELD_NUMBER: _ClassVar[int]
+    operation_id: str
+    action: str
+    tool: str
+    arguments_sha256: str
+    subject: str
+    def __init__(self, operation_id: _Optional[str] = ..., action: _Optional[str] = ..., tool: _Optional[str] = ..., arguments_sha256: _Optional[str] = ..., subject: _Optional[str] = ...) -> None: ...
+
 class WorkspaceMcpRecord(_message.Message):
     __slots__ = ("digest", "servers")
     DIGEST_FIELD_NUMBER: _ClassVar[int]
@@ -3124,7 +3354,7 @@ class ClaimTaskResponse(_message.Message):
     def __init__(self, assignment: _Optional[_Union[Assignment, _Mapping]] = ...) -> None: ...
 
 class Assignment(_message.Message):
-    __slots__ = ("task", "attempt_id", "lease_token", "joined", "native_memory", "volume", "redelivery")
+    __slots__ = ("task", "attempt_id", "lease_token", "joined", "native_memory", "volume", "redelivery", "trace_store")
     TASK_FIELD_NUMBER: _ClassVar[int]
     ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
     LEASE_TOKEN_FIELD_NUMBER: _ClassVar[int]
@@ -3132,6 +3362,7 @@ class Assignment(_message.Message):
     NATIVE_MEMORY_FIELD_NUMBER: _ClassVar[int]
     VOLUME_FIELD_NUMBER: _ClassVar[int]
     REDELIVERY_FIELD_NUMBER: _ClassVar[int]
+    TRACE_STORE_FIELD_NUMBER: _ClassVar[int]
     task: Task
     attempt_id: str
     lease_token: str
@@ -3139,7 +3370,8 @@ class Assignment(_message.Message):
     native_memory: NativeMemoryGrant
     volume: AssignedVolume
     redelivery: Redelivery
-    def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ..., attempt_id: _Optional[str] = ..., lease_token: _Optional[str] = ..., joined: _Optional[_Iterable[_Union[JoinedMessage, _Mapping]]] = ..., native_memory: _Optional[_Union[NativeMemoryGrant, _Mapping]] = ..., volume: _Optional[_Union[AssignedVolume, _Mapping]] = ..., redelivery: _Optional[_Union[Redelivery, _Mapping]] = ...) -> None: ...
+    trace_store: TraceStore
+    def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ..., attempt_id: _Optional[str] = ..., lease_token: _Optional[str] = ..., joined: _Optional[_Iterable[_Union[JoinedMessage, _Mapping]]] = ..., native_memory: _Optional[_Union[NativeMemoryGrant, _Mapping]] = ..., volume: _Optional[_Union[AssignedVolume, _Mapping]] = ..., redelivery: _Optional[_Union[Redelivery, _Mapping]] = ..., trace_store: _Optional[_Union[TraceStore, _Mapping]] = ...) -> None: ...
 
 class Redelivery(_message.Message):
     __slots__ = ("interrupted_attempts", "already_said")
@@ -3414,14 +3646,16 @@ class AppendEventRequest(_message.Message):
     def __init__(self, sequence: _Optional[int] = ..., text: _Optional[str] = ..., kind: _Optional[_Union[TaskEventKind, str]] = ...) -> None: ...
 
 class TaskEvent(_message.Message):
-    __slots__ = ("sequence", "text", "kind")
+    __slots__ = ("sequence", "text", "kind", "recorded_at_ms")
     SEQUENCE_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
+    RECORDED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     sequence: int
     text: str
     kind: TaskEventKind
-    def __init__(self, sequence: _Optional[int] = ..., text: _Optional[str] = ..., kind: _Optional[_Union[TaskEventKind, str]] = ...) -> None: ...
+    recorded_at_ms: int
+    def __init__(self, sequence: _Optional[int] = ..., text: _Optional[str] = ..., kind: _Optional[_Union[TaskEventKind, str]] = ..., recorded_at_ms: _Optional[int] = ...) -> None: ...
 
 class FinishTaskRequest(_message.Message):
     __slots__ = ("task_id", "attempt_id", "lease_token", "result", "succeeded", "objective_signal", "checkpoint_sha256", "workspace_delivery", "waiting_approval_ids", "artifacts", "quiet", "failure_detail")
@@ -3941,6 +4175,124 @@ class HarnessCompleteResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
+class TaskTrace(_message.Message):
+    __slots__ = ("attempt_id", "backend", "volume_id", "holder_host_id", "key_prefix", "harness", "normalized", "schema_version", "step_count", "created_at_ms", "closed_at_ms", "objects", "indexed_steps", "index_partial")
+    ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
+    BACKEND_FIELD_NUMBER: _ClassVar[int]
+    VOLUME_ID_FIELD_NUMBER: _ClassVar[int]
+    HOLDER_HOST_ID_FIELD_NUMBER: _ClassVar[int]
+    KEY_PREFIX_FIELD_NUMBER: _ClassVar[int]
+    HARNESS_FIELD_NUMBER: _ClassVar[int]
+    NORMALIZED_FIELD_NUMBER: _ClassVar[int]
+    SCHEMA_VERSION_FIELD_NUMBER: _ClassVar[int]
+    STEP_COUNT_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    CLOSED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    OBJECTS_FIELD_NUMBER: _ClassVar[int]
+    INDEXED_STEPS_FIELD_NUMBER: _ClassVar[int]
+    INDEX_PARTIAL_FIELD_NUMBER: _ClassVar[int]
+    attempt_id: str
+    backend: TraceBackend
+    volume_id: str
+    holder_host_id: str
+    key_prefix: str
+    harness: str
+    normalized: bool
+    schema_version: str
+    step_count: int
+    created_at_ms: int
+    closed_at_ms: int
+    objects: _containers.RepeatedCompositeFieldContainer[TraceObject]
+    indexed_steps: int
+    index_partial: bool
+    def __init__(self, attempt_id: _Optional[str] = ..., backend: _Optional[_Union[TraceBackend, str]] = ..., volume_id: _Optional[str] = ..., holder_host_id: _Optional[str] = ..., key_prefix: _Optional[str] = ..., harness: _Optional[str] = ..., normalized: _Optional[bool] = ..., schema_version: _Optional[str] = ..., step_count: _Optional[int] = ..., created_at_ms: _Optional[int] = ..., closed_at_ms: _Optional[int] = ..., objects: _Optional[_Iterable[_Union[TraceObject, _Mapping]]] = ..., indexed_steps: _Optional[int] = ..., index_partial: _Optional[bool] = ...) -> None: ...
+
+class TraceStore(_message.Message):
+    __slots__ = ("backend", "volume_id", "search_index")
+    BACKEND_FIELD_NUMBER: _ClassVar[int]
+    VOLUME_ID_FIELD_NUMBER: _ClassVar[int]
+    SEARCH_INDEX_FIELD_NUMBER: _ClassVar[int]
+    backend: TraceBackend
+    volume_id: str
+    search_index: bool
+    def __init__(self, backend: _Optional[_Union[TraceBackend, str]] = ..., volume_id: _Optional[str] = ..., search_index: _Optional[bool] = ...) -> None: ...
+
+class TraceObject(_message.Message):
+    __slots__ = ("name", "segment", "byte_length", "sha256")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    SEGMENT_FIELD_NUMBER: _ClassVar[int]
+    BYTE_LENGTH_FIELD_NUMBER: _ClassVar[int]
+    SHA256_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    segment: int
+    byte_length: int
+    sha256: str
+    def __init__(self, name: _Optional[str] = ..., segment: _Optional[int] = ..., byte_length: _Optional[int] = ..., sha256: _Optional[str] = ...) -> None: ...
+
+class PutTraceObjectRequest(_message.Message):
+    __slots__ = ("attempt", "object", "content", "part", "parts")
+    ATTEMPT_FIELD_NUMBER: _ClassVar[int]
+    OBJECT_FIELD_NUMBER: _ClassVar[int]
+    CONTENT_FIELD_NUMBER: _ClassVar[int]
+    PART_FIELD_NUMBER: _ClassVar[int]
+    PARTS_FIELD_NUMBER: _ClassVar[int]
+    attempt: InspectAttemptRequest
+    object: TraceObject
+    content: bytes
+    part: int
+    parts: int
+    def __init__(self, attempt: _Optional[_Union[InspectAttemptRequest, _Mapping]] = ..., object: _Optional[_Union[TraceObject, _Mapping]] = ..., content: _Optional[bytes] = ..., part: _Optional[int] = ..., parts: _Optional[int] = ...) -> None: ...
+
+class PutTraceObjectResponse(_message.Message):
+    __slots__ = ("key_prefix",)
+    KEY_PREFIX_FIELD_NUMBER: _ClassVar[int]
+    key_prefix: str
+    def __init__(self, key_prefix: _Optional[str] = ...) -> None: ...
+
+class CloseTraceRequest(_message.Message):
+    __slots__ = ("attempt", "normalized", "schema_version", "step_count")
+    ATTEMPT_FIELD_NUMBER: _ClassVar[int]
+    NORMALIZED_FIELD_NUMBER: _ClassVar[int]
+    SCHEMA_VERSION_FIELD_NUMBER: _ClassVar[int]
+    STEP_COUNT_FIELD_NUMBER: _ClassVar[int]
+    attempt: InspectAttemptRequest
+    normalized: bool
+    schema_version: str
+    step_count: int
+    def __init__(self, attempt: _Optional[_Union[InspectAttemptRequest, _Mapping]] = ..., normalized: _Optional[bool] = ..., schema_version: _Optional[str] = ..., step_count: _Optional[int] = ...) -> None: ...
+
+class CloseTraceResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class TraceIndexStep(_message.Message):
+    __slots__ = ("trajectory_id", "step", "source", "text", "output")
+    TRAJECTORY_ID_FIELD_NUMBER: _ClassVar[int]
+    STEP_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    OUTPUT_FIELD_NUMBER: _ClassVar[int]
+    trajectory_id: str
+    step: int
+    source: str
+    text: str
+    output: str
+    def __init__(self, trajectory_id: _Optional[str] = ..., step: _Optional[int] = ..., source: _Optional[str] = ..., text: _Optional[str] = ..., output: _Optional[str] = ...) -> None: ...
+
+class IndexTraceStepsRequest(_message.Message):
+    __slots__ = ("attempt", "steps", "partial")
+    ATTEMPT_FIELD_NUMBER: _ClassVar[int]
+    STEPS_FIELD_NUMBER: _ClassVar[int]
+    PARTIAL_FIELD_NUMBER: _ClassVar[int]
+    attempt: InspectAttemptRequest
+    steps: _containers.RepeatedCompositeFieldContainer[TraceIndexStep]
+    partial: bool
+    def __init__(self, attempt: _Optional[_Union[InspectAttemptRequest, _Mapping]] = ..., steps: _Optional[_Iterable[_Union[TraceIndexStep, _Mapping]]] = ..., partial: _Optional[bool] = ...) -> None: ...
+
+class IndexTraceStepsResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
 class CreateObjectiveRequest(_message.Message):
     __slots__ = ("operation_id", "objective_id", "owner_tag_id", "outcome", "ongoing", "deadline_ms", "budget_limit_minor", "budget_currency", "runtime_actions", "notification_task_id")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
@@ -3972,7 +4324,7 @@ class RuntimeActions(_message.Message):
     def __init__(self, actions: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class Objective(_message.Message):
-    __slots__ = ("objective_id", "owner_tag_id", "session_id", "outcome", "ongoing", "starting_task_id", "status", "revision", "deadline_ms", "budget_limit_minor", "budget_currency", "paused_at_ms", "reported_spend_minor", "runtime_actions", "completion_summary", "cancelled_at_ms", "cancellation_reason", "created_by", "notification_task_id", "idle_since_ms")
+    __slots__ = ("objective_id", "owner_tag_id", "session_id", "outcome", "ongoing", "starting_task_id", "status", "revision", "deadline_ms", "budget_limit_minor", "budget_currency", "paused_at_ms", "reported_spend_minor", "runtime_actions", "completion_summary", "cancelled_at_ms", "cancellation_reason", "created_by", "notification_task_id", "idle_since_ms", "created_at_ms", "updated_at_ms", "closed_at_ms")
     OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
     OWNER_TAG_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
@@ -3993,6 +4345,9 @@ class Objective(_message.Message):
     CREATED_BY_FIELD_NUMBER: _ClassVar[int]
     NOTIFICATION_TASK_ID_FIELD_NUMBER: _ClassVar[int]
     IDLE_SINCE_MS_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    UPDATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    CLOSED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     objective_id: str
     owner_tag_id: str
     session_id: str
@@ -4013,7 +4368,10 @@ class Objective(_message.Message):
     created_by: str
     notification_task_id: str
     idle_since_ms: int
-    def __init__(self, objective_id: _Optional[str] = ..., owner_tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., outcome: _Optional[str] = ..., ongoing: _Optional[bool] = ..., starting_task_id: _Optional[str] = ..., status: _Optional[_Union[ObjectiveStatus, str]] = ..., revision: _Optional[int] = ..., deadline_ms: _Optional[int] = ..., budget_limit_minor: _Optional[int] = ..., budget_currency: _Optional[str] = ..., paused_at_ms: _Optional[int] = ..., reported_spend_minor: _Optional[int] = ..., runtime_actions: _Optional[_Union[RuntimeActions, _Mapping]] = ..., completion_summary: _Optional[str] = ..., cancelled_at_ms: _Optional[int] = ..., cancellation_reason: _Optional[str] = ..., created_by: _Optional[str] = ..., notification_task_id: _Optional[str] = ..., idle_since_ms: _Optional[int] = ...) -> None: ...
+    created_at_ms: int
+    updated_at_ms: int
+    closed_at_ms: int
+    def __init__(self, objective_id: _Optional[str] = ..., owner_tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., outcome: _Optional[str] = ..., ongoing: _Optional[bool] = ..., starting_task_id: _Optional[str] = ..., status: _Optional[_Union[ObjectiveStatus, str]] = ..., revision: _Optional[int] = ..., deadline_ms: _Optional[int] = ..., budget_limit_minor: _Optional[int] = ..., budget_currency: _Optional[str] = ..., paused_at_ms: _Optional[int] = ..., reported_spend_minor: _Optional[int] = ..., runtime_actions: _Optional[_Union[RuntimeActions, _Mapping]] = ..., completion_summary: _Optional[str] = ..., cancelled_at_ms: _Optional[int] = ..., cancellation_reason: _Optional[str] = ..., created_by: _Optional[str] = ..., notification_task_id: _Optional[str] = ..., idle_since_ms: _Optional[int] = ..., created_at_ms: _Optional[int] = ..., updated_at_ms: _Optional[int] = ..., closed_at_ms: _Optional[int] = ...) -> None: ...
 
 class TeamWakeLimits(_message.Message):
     __slots__ = ("mutual_per_task", "per_tag_per_hour", "per_objective_per_hour")
@@ -4026,7 +4384,7 @@ class TeamWakeLimits(_message.Message):
     def __init__(self, mutual_per_task: _Optional[int] = ..., per_tag_per_hour: _Optional[int] = ..., per_objective_per_hour: _Optional[int] = ...) -> None: ...
 
 class Team(_message.Message):
-    __slots__ = ("team_id", "name", "member_tag_ids", "revision", "created_at_ms", "updated_at_ms", "wake_limits")
+    __slots__ = ("team_id", "name", "member_tag_ids", "revision", "created_at_ms", "updated_at_ms", "wake_limits", "halted_at_ms", "parent", "lead", "member_users")
     TEAM_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     MEMBER_TAG_IDS_FIELD_NUMBER: _ClassVar[int]
@@ -4034,6 +4392,10 @@ class Team(_message.Message):
     CREATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     UPDATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     WAKE_LIMITS_FIELD_NUMBER: _ClassVar[int]
+    HALTED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    PARENT_FIELD_NUMBER: _ClassVar[int]
+    LEAD_FIELD_NUMBER: _ClassVar[int]
+    MEMBER_USERS_FIELD_NUMBER: _ClassVar[int]
     team_id: str
     name: str
     member_tag_ids: _containers.RepeatedScalarFieldContainer[str]
@@ -4041,21 +4403,31 @@ class Team(_message.Message):
     created_at_ms: int
     updated_at_ms: int
     wake_limits: TeamWakeLimits
-    def __init__(self, team_id: _Optional[str] = ..., name: _Optional[str] = ..., member_tag_ids: _Optional[_Iterable[str]] = ..., revision: _Optional[int] = ..., created_at_ms: _Optional[int] = ..., updated_at_ms: _Optional[int] = ..., wake_limits: _Optional[_Union[TeamWakeLimits, _Mapping]] = ...) -> None: ...
+    halted_at_ms: int
+    parent: str
+    lead: str
+    member_users: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, team_id: _Optional[str] = ..., name: _Optional[str] = ..., member_tag_ids: _Optional[_Iterable[str]] = ..., revision: _Optional[int] = ..., created_at_ms: _Optional[int] = ..., updated_at_ms: _Optional[int] = ..., wake_limits: _Optional[_Union[TeamWakeLimits, _Mapping]] = ..., halted_at_ms: _Optional[int] = ..., parent: _Optional[str] = ..., lead: _Optional[str] = ..., member_users: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class CreateTeamRequest(_message.Message):
-    __slots__ = ("operation_id", "team_id", "name", "member_tag_ids", "wake_limits")
+    __slots__ = ("operation_id", "team_id", "name", "member_tag_ids", "wake_limits", "parent", "lead", "member_users")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     TEAM_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     MEMBER_TAG_IDS_FIELD_NUMBER: _ClassVar[int]
     WAKE_LIMITS_FIELD_NUMBER: _ClassVar[int]
+    PARENT_FIELD_NUMBER: _ClassVar[int]
+    LEAD_FIELD_NUMBER: _ClassVar[int]
+    MEMBER_USERS_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     team_id: str
     name: str
     member_tag_ids: _containers.RepeatedScalarFieldContainer[str]
     wake_limits: TeamWakeLimits
-    def __init__(self, operation_id: _Optional[str] = ..., team_id: _Optional[str] = ..., name: _Optional[str] = ..., member_tag_ids: _Optional[_Iterable[str]] = ..., wake_limits: _Optional[_Union[TeamWakeLimits, _Mapping]] = ...) -> None: ...
+    parent: str
+    lead: str
+    member_users: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, operation_id: _Optional[str] = ..., team_id: _Optional[str] = ..., name: _Optional[str] = ..., member_tag_ids: _Optional[_Iterable[str]] = ..., wake_limits: _Optional[_Union[TeamWakeLimits, _Mapping]] = ..., parent: _Optional[str] = ..., lead: _Optional[str] = ..., member_users: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class GetTeamRequest(_message.Message):
     __slots__ = ("team",)
@@ -4087,21 +4459,35 @@ class TeamMembers(_message.Message):
     tag_ids: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, tag_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
+class TeamUsers(_message.Message):
+    __slots__ = ("names",)
+    NAMES_FIELD_NUMBER: _ClassVar[int]
+    names: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, names: _Optional[_Iterable[str]] = ...) -> None: ...
+
 class UpdateTeamRequest(_message.Message):
-    __slots__ = ("operation_id", "team", "expected_revision", "name", "members", "wake_limits")
+    __slots__ = ("operation_id", "team", "expected_revision", "name", "members", "wake_limits", "halted", "parent", "lead", "member_users")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     TEAM_FIELD_NUMBER: _ClassVar[int]
     EXPECTED_REVISION_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     MEMBERS_FIELD_NUMBER: _ClassVar[int]
     WAKE_LIMITS_FIELD_NUMBER: _ClassVar[int]
+    HALTED_FIELD_NUMBER: _ClassVar[int]
+    PARENT_FIELD_NUMBER: _ClassVar[int]
+    LEAD_FIELD_NUMBER: _ClassVar[int]
+    MEMBER_USERS_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     team: str
     expected_revision: int
     name: str
     members: TeamMembers
     wake_limits: TeamWakeLimits
-    def __init__(self, operation_id: _Optional[str] = ..., team: _Optional[str] = ..., expected_revision: _Optional[int] = ..., name: _Optional[str] = ..., members: _Optional[_Union[TeamMembers, _Mapping]] = ..., wake_limits: _Optional[_Union[TeamWakeLimits, _Mapping]] = ...) -> None: ...
+    halted: bool
+    parent: str
+    lead: str
+    member_users: TeamUsers
+    def __init__(self, operation_id: _Optional[str] = ..., team: _Optional[str] = ..., expected_revision: _Optional[int] = ..., name: _Optional[str] = ..., members: _Optional[_Union[TeamMembers, _Mapping]] = ..., wake_limits: _Optional[_Union[TeamWakeLimits, _Mapping]] = ..., halted: _Optional[bool] = ..., parent: _Optional[str] = ..., lead: _Optional[str] = ..., member_users: _Optional[_Union[TeamUsers, _Mapping]] = ...) -> None: ...
 
 class DeleteTeamRequest(_message.Message):
     __slots__ = ("operation_id", "team", "dry_run")
@@ -4206,10 +4592,12 @@ class ListObjectivesRequest(_message.Message):
     def __init__(self, limit: _Optional[int] = ..., after_id: _Optional[str] = ...) -> None: ...
 
 class ListObjectivesResponse(_message.Message):
-    __slots__ = ("objectives",)
+    __slots__ = ("objectives", "next_cursor")
     OBJECTIVES_FIELD_NUMBER: _ClassVar[int]
+    NEXT_CURSOR_FIELD_NUMBER: _ClassVar[int]
     objectives: _containers.RepeatedCompositeFieldContainer[Objective]
-    def __init__(self, objectives: _Optional[_Iterable[_Union[Objective, _Mapping]]] = ...) -> None: ...
+    next_cursor: str
+    def __init__(self, objectives: _Optional[_Iterable[_Union[Objective, _Mapping]]] = ..., next_cursor: _Optional[str] = ...) -> None: ...
 
 class ListObjectiveCommitReviewsRequest(_message.Message):
     __slots__ = ("objective_id", "limit", "before_order")

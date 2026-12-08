@@ -7,13 +7,23 @@ import type { Tag } from "../../../../harnesses/sdk/src/rust-harness/gen/superta
 import type { GatewayRelease, Tag as WindowTag } from "../model/gateway";
 import { tag } from "./convert";
 import type { Target } from "./endpoint";
-import { checkBearer, INCOMPATIBLE, rpc, rpcError, statusOf, UNREACHABLE } from "./errors";
+import {
+  checkBearer,
+  controlPlaneAddress,
+  INCOMPATIBLE,
+  rpc,
+  rpcError,
+  statusOf,
+  UNREACHABLE,
+} from "./errors";
 import {
   Code,
   createGatewayClient,
   type GatewayClient,
+  type Negotiation,
   PrincipalRole,
   ProtocolMismatchError,
+  ReachedControlPlaneError,
 } from "./sdk";
 
 /** Every unary call's deadline. */
@@ -47,12 +57,13 @@ export interface Tls {
 export interface SessionOptions {
   /** The release the app names while negotiating. */
   readonly buildVersion: string;
-  /** A private certificate authority, for tests of `https://` and `wss://` Gateways. */
+  /** A private certificate authority, for tests of `https://` Gateways. */
   readonly ca?: string | Buffer;
 }
 
 /** Why connecting failed, as the window shows it. */
 export function connectError(error: unknown): string {
+  if (error instanceof ReachedControlPlaneError) return controlPlaneAddress(error.gatewayUrl);
   if (error instanceof ProtocolMismatchError) {
     // Names both releases, where the Gateway runs, and which to upgrade.
     if (error.peerVersions !== undefined) {
@@ -65,7 +76,15 @@ export function connectError(error: unknown): string {
 }
 
 /** What a session knows of a Gateway it has not negotiated with yet. */
-const UNNEGOTIATED: GatewayRelease = { build: "unknown", protocol: 0, protocolMinor: 0 };
+const UNNEGOTIATED: GatewayRelease = { build: "unknown", protocol: "" };
+
+/** The release a negotiation names, and the protocol version both sides use. */
+export function releaseOf(agreed: Negotiation): GatewayRelease {
+  return {
+    build: agreed.gatewayBuild,
+    protocol: agreed.protocol ?? `legacy ${agreed.protocolVersion}.${agreed.protocolMinor}`,
+  };
+}
 
 export class Session {
   constructor(
@@ -97,12 +116,7 @@ export class Session {
     }
     let release: GatewayRelease;
     try {
-      const agreed = await client.negotiation();
-      release = {
-        build: agreed.gatewayBuild,
-        protocol: agreed.protocolVersion,
-        protocolMinor: agreed.protocolMinor,
-      };
+      release = releaseOf(await client.negotiation());
     } catch (error) {
       client.close();
       throw connectError(error);

@@ -43,11 +43,13 @@ use supertag_protocol::v2::{
 use supertag_protocol::v2::{
     ListTagObjectivesRequest, ListTagObjectivesResponse, ListTagSessionsRequest,
     ListTagSessionsResponse, Objective, ReadTagObjectiveRequest, ReadTagSessionRequest,
-    ReadTagSessionResponse, ReadTagTurnRequest, ReadTagTurnResponse, SearchTagSessionsRequest,
-    SearchTagSessionsResponse, TagObjectiveSummary, TagObjectiveView, TagSessionAudience,
-    TagSessionEntry, TagSessionSearchHit, TagSessionSummary, TaskState,
+    ReadTagSessionResponse, ReadTagTraceRequest, ReadTagTraceResponse, ReadTagTurnRequest,
+    ReadTagTurnResponse, SearchTagSessionsRequest, SearchTagSessionsResponse, TagObjectiveSummary,
+    TagObjectiveView, TagSessionAudience, TagSessionEntry, TagSessionSearchHit, TagSessionSummary,
+    TagTraceSubagent, TagTurnTrace, TaskState,
     harness_tag_sessions_server::{HarnessTagSessions, HarnessTagSessionsServer},
 };
+use supertag_protocol::v2::{SearchTracesRequest, SearchTracesResponse, TraceSearchHit};
 use supertag_protocol::{
     MAX_CHECKPOINT_BYTES, MAX_MESSAGE_BYTES, matches_bearer,
     v2::{
@@ -323,6 +325,7 @@ impl Harness for HarnessFixture {
             sequence: event.sequence,
             text: event.text.clone(),
             kind: event.kind,
+            recorded_at_ms: None,
         };
         observed.events.push(event);
         Ok(Response::new(result))
@@ -746,8 +749,93 @@ impl HarnessTagSessions for HarnessFixture {
                 sequence: 3,
                 text: format!("tag-turn-receipt {KEY}"),
                 kind: TaskEventKind::Activity as i32,
+                recorded_at_ms: None,
             }],
             next_after: None,
+            trace: Some(TagTurnTrace {
+                attempt_id: "earlier-attempt".into(),
+                normalized: true,
+                step_count: 9,
+            }),
+        }))
+    }
+    async fn read_trace(
+        &self,
+        request: Request<ReadTagTraceRequest>,
+    ) -> Result<Response<ReadTagTraceResponse>, Status> {
+        self.authenticate(&request)?;
+        assert_eq!(
+            request.get_ref(),
+            &ReadTagTraceRequest {
+                task_id: "earlier-task".into(),
+                attempt_id: String::new(),
+                after: 6,
+                limit: 1,
+                trajectory_id: String::new(),
+            }
+        );
+        self.observed
+            .lock()
+            .await
+            .tag_session_calls
+            .push("read_trace");
+        Ok(Response::new(ReadTagTraceResponse {
+            session_id: "conversation/earlier".into(),
+            attempt_id: "earlier-attempt".into(),
+            harness: "claude-code".into(),
+            schema_version: "ATIF-v1.8".into(),
+            step_count: 9,
+            steps: vec![
+                serde_json::json!({
+                    "step_id": 7,
+                    "source": "agent",
+                    "message": format!("tag-trace-receipt {KEY}"),
+                })
+                .to_string(),
+            ],
+            next_after: Some(7),
+            cuts: vec!["Step 7: tool output cut; read_trace returns no more of it.".into()],
+            subagents: vec![TagTraceSubagent {
+                trajectory_id: "subagents/agent-7".into(),
+                step_count: 2,
+            }],
+            unreadable: String::new(),
+        }))
+    }
+    async fn search_traces(
+        &self,
+        request: Request<SearchTracesRequest>,
+    ) -> Result<Response<SearchTracesResponse>, Status> {
+        self.authenticate(&request)?;
+        assert_eq!(
+            request.get_ref(),
+            &SearchTracesRequest {
+                query: "lease \"renewal race\"".into(),
+                harness: "claude-code".into(),
+                since_ms: Some(1_796_083_200_000),
+                limit: 5,
+                ..Default::default()
+            }
+        );
+        self.observed
+            .lock()
+            .await
+            .tag_session_calls
+            .push("search_traces");
+        Ok(Response::new(SearchTracesResponse {
+            hits: vec![TraceSearchHit {
+                tag_id: "docs".into(),
+                session_id: "conversation/earlier".into(),
+                task_id: "earlier-task".into(),
+                attempt_id: "earlier-attempt".into(),
+                trajectory_id: "subagents/agent-7".into(),
+                step: 2,
+                source: "agent".into(),
+                harness: "claude-code".into(),
+                at_ms: 1_796_083_260_000,
+                snippet: format!("tag-trace-search-receipt {KEY}"),
+            }],
+            next_before: Some(4096),
         }))
     }
     async fn list_objectives(
@@ -1343,6 +1431,20 @@ impl NativeFixture {
         })
     }
 
+    /// The normalized trace the adapter left in the Attempt's trace directory.
+    fn trace(&self) -> Result<Value> {
+        Ok(serde_json::from_slice(&std::fs::read(
+            self.directory.path().join("trace/trace.atif.json"),
+        )?)?)
+    }
+
+    /// The harness records the adapter left there: what the turn added to the thread's rollout.
+    fn raw(&self) -> Result<String> {
+        Ok(std::fs::read_to_string(
+            self.directory.path().join("trace/raw/thread.jsonl"),
+        )?)
+    }
+
     fn options(&self) -> CodexOptions {
         CodexOptions {
             executable: self.command.clone(),
@@ -1356,6 +1458,10 @@ impl NativeFixture {
                 ("HOME".into(), self.directory.path().as_os_str().to_owned()),
                 ("CODEX_HOME".into(), self.source_home.as_os_str().to_owned()),
                 ("CODEX_API_KEY".into(), KEY.into()),
+                (
+                    supertag_protocol::traces::DIRECTORY.into(),
+                    self.directory.path().join("trace").into_os_string(),
+                ),
                 ("OPENAI_API_KEY".into(), "unselected-openai-secret".into()),
                 (
                     "SUPERTAG_HOST_TOKEN".into(),
@@ -2793,6 +2899,20 @@ async fn continuation_restores_native_history_in_a_new_home_and_reapplies_curren
     let next = outcome.checkpoint.as_ref().unwrap();
     assert_ne!(next.sha256, checkpoint.sha256);
     assert!(std::str::from_utf8(&next.payload)?.contains("second native turn"));
+    // The checkpoint holds the whole thread; each turn's trace holds only what it added: the
+    // raw rollout lines, and the same as ATIF.
+    let trace = second.trace()?;
+    assert_eq!(supertag_protocol::atif::validate(&trace), Ok(1));
+    assert_eq!(trace["session_id"], "native-thread");
+    assert_eq!(trace["agent"]["name"], "codex");
+    assert_eq!(trace["steps"][0]["message"], "second native turn");
+    assert_eq!(
+        trace["extra"]["supertag"],
+        json!({"tag_id": "native-tag", "session_id": "native-session", "task_id": "native-task", "attempt_id": "native-attempt"})
+    );
+    let raw = second.raw()?;
+    assert_eq!(raw.lines().count(), 2, "{raw}");
+    assert!(raw.contains("second native turn") && !raw.contains("literal original checkout"));
     // A new Attempt has its own cumulative usage sequence and counters.
     assert_eq!(observed.usage[0].sequence, 1);
     assert_eq!(
@@ -2803,6 +2923,35 @@ async fn continuation_restores_native_history_in_a_new_home_and_reapplies_curren
             .input_tokens,
         4
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_thread_too_big_to_checkpoint_still_leaves_its_trace() -> Result<()> {
+    let fixture = NativeFixture::new(&successful("read the big file"), "exit 0")?;
+    let mut seed = fixture.read("seed.jsonl")?;
+    // One tool output over the 8 MiB a checkpointed rollout may hold.
+    let output = "x".repeat(9 * 1024 * 1024);
+    for record in [
+        json!({"type":"response_item","payload":{"type":"function_call","name":"shell","call_id":"call-1","arguments":"{\"command\":[\"cat\",\"big.txt\"]}"}}),
+        json!({"type":"response_item","payload":{"type":"function_call_output","call_id":"call-1","output":output}}),
+    ] {
+        seed.push_str(&format!("{record}\n"));
+    }
+    std::fs::write(fixture.directory.path().join("seed.jsonl"), seed)?;
+    let server = HarnessProcess::start(&["files:read"]).await?;
+    run(fixture.options(), server.bootstrap.clone()).await?;
+    let observed = server.observed.lock().await;
+    let outcome = observed.outcome.as_ref().unwrap();
+    assert!(outcome.succeeded, "{}", outcome.result);
+    assert!(outcome.checkpoint.is_none());
+    // The whole output is in both forms: the Worker cuts it when it ships the directory.
+    let trace = fixture.trace()?;
+    assert_eq!(supertag_protocol::atif::validate(&trace), Ok(2));
+    let result = &trace["steps"][1]["observation"]["results"][0];
+    assert_eq!(result["source_call_id"], "call-1");
+    assert_eq!(result["content"].as_str().unwrap().len(), output.len());
+    assert!(fixture.raw()?.len() > output.len());
     Ok(())
 }
 
@@ -3452,7 +3601,7 @@ async fn native_tag_session_tools_read_and_carry_the_portfolio() -> Result<()> {
         // a fresh thread without them.
         assert_eq!(
             String::from_utf8_lossy(&saved.payload)
-                .contains(r#""tool_manifest":"none-v1+tag-sessions-v2""#),
+                .contains(r#""tool_manifest":"none-v1+tag-sessions-v4""#),
             read
         );
         if checkpoint.is_none() {
@@ -3465,6 +3614,8 @@ async fn native_tag_session_tools_read_and_carry_the_portfolio() -> Result<()> {
                 "search_sessions",
                 "read_session",
                 "read_turn",
+                "read_trace",
+                "search_traces",
                 "list_objectives",
                 "read_objective",
             ]
@@ -3482,6 +3633,12 @@ async fn native_tag_session_tools_read_and_carry_the_portfolio() -> Result<()> {
                 "tag-search-receipt",
                 "tag-read-receipt [REDACTED]",
                 "tag-turn-receipt [REDACTED]",
+                // read_turn says the turn has a trace, and read_trace returns its steps as JSON.
+                "earlier-attempt",
+                "tag-trace-receipt [REDACTED]",
+                "subagents/agent-7",
+                // search_traces returns pointers, each with a snippet.
+                "tag-trace-search-receipt [REDACTED]",
                 "tag-objectives-receipt",
                 "Keep docs current",
             ] {
@@ -3491,6 +3648,7 @@ async fn native_tag_session_tools_read_and_carry_the_portfolio() -> Result<()> {
             for refusal in [
                 "limit must be an integer from 1 to 20",
                 "limit must be an integer from 1 to 100",
+                "limit must be an integer from 1 to 50",
             ] {
                 assert!(logs.contains(refusal), "{refusal} missing from {logs}");
             }

@@ -5,7 +5,8 @@
 //! - A merge follow-up, whose prompt lists files with conflict markers, keeps both sides of each
 //!   conflict and removes the markers, as its prompt asks.
 //! - A check follow-up, whose prompt holds a `<check-failure>`, appends `fixed` to
-//!   `workspace.txt` and answers with the failure's last line.
+//!   `workspace.txt` and answers with the failure's last line; it fails when the file has a line
+//!   `crash`.
 //! - Anything else, such as a Work Session's report, changes nothing.
 //!
 //! With `--journey-environment=DIR`, each turn first writes the environment it received to
@@ -79,6 +80,11 @@ pub async fn exercise(
             .context("prepared workspace was not supplied")?;
         let path = workspace.join("workspace.txt");
         let before = std::fs::read_to_string(&path)?;
+        // A line `crash` makes the follow-up itself fail, as a provider outage would.
+        ensure!(
+            !before.lines().any(|line| line == "crash"),
+            "the follow-up crashed"
+        );
         std::fs::write(&path, format!("{before}fixed\n"))?;
         let reported = task
             .prompt

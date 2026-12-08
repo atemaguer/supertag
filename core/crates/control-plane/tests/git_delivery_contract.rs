@@ -406,7 +406,40 @@ async fn catalog_contract(url: String) {
         )
         .await
         .unwrap_err();
-    assert!(matches!(used, StoreError::FailedPrecondition(_)));
+    assert!(
+        matches!(&used, StoreError::FailedPrecondition(message) if message.contains("Tag engineer;")),
+        "{used:?}"
+    );
+    // Detaching through the Tag's own update frees the Workspace, which then deletes.
+    let detached = store
+        .put_tag_spec(PutTagRequest {
+            tag_id: "engineer".into(),
+            instructions: "Change the handbook".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(detached.workspace.is_none());
+    store
+        .delete_workspace(
+            OP,
+            &DeleteWorkspaceRequest {
+                operation_id: Uuid::new_v4().to_string(),
+                workspace_id: "project".into(),
+                expected_revision: created.revision,
+                dry_run: false,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        store
+            .list_workspaces(OP, &ListWorkspacesRequest::default())
+            .await
+            .unwrap()
+            .workspaces
+            .is_empty()
+    );
     // Only git delivery pins sources and claims landings.
     assert!(matches!(
         store
@@ -566,6 +599,19 @@ async fn branch_contract(url: String) {
             .landing
             .is_none()
     );
+    // Hosts poll for landings: a claim that finds none keeps no receipt, which would pile up.
+    let receipts: i64 = {
+        let mut database = sqlx::AnyConnection::connect(&url).await.unwrap();
+        let count = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM supertag_v2_workspace_landing_operations WHERE principal='host:other-host'",
+        )
+        .fetch_one(&mut database)
+        .await
+        .unwrap();
+        database.close().await.unwrap();
+        count
+    };
+    assert_eq!(receipts, 0);
     let lease = WorkspaceLandingLease {
         landing_id: landing.landing_id.clone(),
         lease_token: claimed.lease_token.clone(),
@@ -774,6 +820,7 @@ async fn merge_contract(url: String) {
             &CloseWorkSessionRequest {
                 work_session_id: work.work_session_id.clone(),
                 delivery_pulled: false,
+                discard: false,
             },
         )
         .await
@@ -844,6 +891,7 @@ async fn merge_contract(url: String) {
             &CloseWorkSessionRequest {
                 work_session_id: work.work_session_id.clone(),
                 delivery_pulled: false,
+                discard: false,
             },
         )
         .await
@@ -854,6 +902,87 @@ async fn merge_contract(url: String) {
             .landing
             .is_none()
     );
+    store.close().await;
+}
+
+/// A Work Session closed for landing and then discarded lands nothing: a landing still queued
+/// is superseded, and one a host already claimed brings no follow-up when it conflicts.
+async fn discard_contract(url: String, claimed_first: bool) {
+    let store = Store::open(&url).await.unwrap();
+    setup(
+        &store,
+        Some(workspace_land::Mode::Merge(WorkspaceLandMerge {
+            target: "drafts".into(),
+        })),
+    )
+    .await;
+    let host = support::register_host(&store, "docs-host").await;
+    support::hold_artifacts(&store, &host).await;
+    let head = "2".repeat(40);
+    let work = work_session(&store, &host, &head).await;
+    let pushed = claim_landing(&store, LandingClaimer::Host(&host)).await;
+    record(
+        &store,
+        LandingClaimer::Host(&host),
+        &pushed,
+        RecordWorkspaceLandingRequest {
+            state: WorkspaceLandingState::Landed as i32,
+            landed_commit: head.clone(),
+            ..Default::default()
+        },
+    )
+    .await;
+    let close = |discard| CloseWorkSessionRequest {
+        work_session_id: work.work_session_id.clone(),
+        delivery_pulled: false,
+        discard,
+    };
+    store.close_work_session(OP, &close(false)).await.unwrap();
+    let claimed = if claimed_first {
+        Some(claim_landing(&store, LandingClaimer::Host(&host)).await)
+    } else {
+        None
+    };
+    let discarded = store.close_work_session(OP, &close(true)).await.unwrap();
+    assert_eq!(
+        discarded.close_reason(),
+        WorkSessionCloseReason::Discarded,
+        "a discard after closing for landing is recorded"
+    );
+    match claimed {
+        None => assert!(
+            claim_landing(&store, LandingClaimer::Host(&host))
+                .await
+                .landing
+                .is_none(),
+            "the queued landing no longer lands"
+        ),
+        Some(claimed) => {
+            let conflict = record(
+                &store,
+                LandingClaimer::Host(&host),
+                &claimed,
+                RecordWorkspaceLandingRequest {
+                    state: WorkspaceLandingState::Conflict as i32,
+                    reason: "the Session's changes conflict with drafts in 1 file(s)".into(),
+                    target_commit: "4".repeat(40),
+                    conflicts: vec!["notes.md".into()],
+                    ..Default::default()
+                },
+            )
+            .await;
+            assert_eq!(
+                conflict.follow_up_task_id, None,
+                "no follow-up for discarded work"
+            );
+            assert!(
+                claim_landing(&store, LandingClaimer::Host(&host))
+                    .await
+                    .landing
+                    .is_none()
+            );
+        }
+    }
     store.close().await;
 }
 
@@ -1197,6 +1326,33 @@ async fn sqlite_branch_landing() {
 async fn sqlite_merge_landing() {
     let directory = tempfile::tempdir().unwrap();
     Box::pin(merge_contract(sqlite(&directory, "merge.db"))).await;
+}
+
+#[tokio::test]
+async fn sqlite_discard_withdraws_a_queued_landing() {
+    let directory = tempfile::tempdir().unwrap();
+    Box::pin(discard_contract(
+        sqlite(&directory, "discard-queued.db"),
+        false,
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn sqlite_discard_stops_follow_ups_of_a_claimed_landing() {
+    let directory = tempfile::tempdir().unwrap();
+    Box::pin(discard_contract(
+        sqlite(&directory, "discard-claimed.db"),
+        true,
+    ))
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE"]
+async fn postgres_discard_landing() {
+    postgres(|url| Box::pin(discard_contract(url, false))).await;
+    postgres(|url| Box::pin(discard_contract(url, true))).await;
 }
 
 #[tokio::test]

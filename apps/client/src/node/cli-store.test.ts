@@ -41,7 +41,7 @@ it("reads the CLI's store format, with optional TLS files", () => {
         { name: "work", url: "https://g.example.com", token: "t1", server_ca_file: "/ca.pem" },
         {
           name: "mtls",
-          url: "wss://g.example.com/supertag",
+          url: "https://g.example.com/supertag",
           token: "t2",
           server_ca_file: "",
           client_cert_file: "/c.pem",
@@ -54,7 +54,7 @@ it("reads the CLI's store format, with optional TLS files", () => {
     { name: "work", url: "https://g.example.com", token: "t1", serverCaFile: "/ca.pem" },
     {
       name: "mtls",
-      url: "wss://g.example.com/supertag",
+      url: "https://g.example.com/supertag",
       token: "t2",
       clientCertFile: "/c.pem",
       clientKeyFile: "/k.pem",

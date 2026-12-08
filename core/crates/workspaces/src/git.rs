@@ -32,6 +32,8 @@ const CHECKOUT_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// advertisement is read line by line, so what stays buffered is a listing of one tree or of a
 /// checkout's changes: 256 MiB holds the `ls-tree` of a tree of about two million files.
 const MAX_OUTPUT: usize = 268_435_456;
+/// The most commits since a checkout's base one read-only checkout reference adds.
+const MAX_REFERENCE_COMMITS: usize = 2_000;
 /// How much of a line of a remote's ref listing is read: an object ID, a tab, and a ref name.
 const MAX_LINE: usize = 4096;
 /// The longest entry of a tree listing: a mode, an object ID, and a path. No file system this
@@ -254,6 +256,51 @@ impl Repository {
             oid_length,
             bare: true,
         })
+    }
+
+    /// The Git repository a Task's checkout carries in `directory/.git`, which the harness may
+    /// write: every command first checks it as [`Self::git`] does, so it runs no hook, filter, or
+    /// helper the harness put there.
+    pub(crate) fn of_checkout(directory: &Path, oid_length: usize) -> Self {
+        Self {
+            root: directory.to_owned(),
+            git_dir: directory.join(".git"),
+            oid_length,
+            bare: false,
+        }
+    }
+
+    /// The tree and message of the commit `HEAD` names, or `None` when there is no `HEAD`
+    /// commit. The message is untrusted text, at most 64 KiB.
+    pub(crate) async fn head_commit(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<Option<(String, String, String)>> {
+        let Ok(head) = self
+            .command(
+                &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+                &[],
+                &[],
+                cancel,
+            )
+            .await
+        else {
+            return Ok(None);
+        };
+        let head = output_oid(head)?;
+        let raw = self
+            .command(&["cat-file", "commit", &head], &[], &[], cancel)
+            .await?;
+        let text = String::from_utf8_lossy(&raw);
+        let (headers, message) = text.split_once("\n\n").unwrap_or((&text, ""));
+        let tree = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("tree "))
+            .context("a commit without a tree")?
+            .to_owned();
+        validate_oid(&tree)?;
+        ensure!(message.len() <= 65_536, "the commit message is too long");
+        Ok(Some((head, tree, message.to_owned())))
     }
 
     /// A complete bundle of `head`, its whole history, naming it as `reference`. Built with
@@ -1235,6 +1282,155 @@ impl Repository {
             .await?;
         check_cancelled(cancel)?;
         Ok(checkout)
+    }
+
+    /// The subject of the first commit on `start`'s first-parent line since `base`: a Session's
+    /// first commit. `None` when `start` is `base`.
+    pub(crate) async fn first_subject(
+        &self,
+        base: &str,
+        start: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Option<String>> {
+        validate_oid(base)?;
+        validate_oid(start)?;
+        let not_base = format!("^{base}");
+        let line = self
+            .command(
+                &["rev-list", "--first-parent", "--reverse", start, &not_base],
+                &[],
+                &[],
+                cancel,
+            )
+            .await?;
+        let Some(first) = std::str::from_utf8(&line)?.lines().next() else {
+            return Ok(None);
+        };
+        validate_oid(first)?;
+        let raw = self
+            .command(&["cat-file", "commit", first], &[], &[], cancel)
+            .await?;
+        let text = String::from_utf8_lossy(&raw);
+        let message = text.split_once("\n\n").map_or("", |(_, message)| message);
+        Ok(message
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .map(|line| line.chars().filter(|ch| !ch.is_control()).collect()))
+    }
+
+    /// Adds `references` to the checkout at `directory`, built by [`Self::checkout_metadata`] from
+    /// `base` and `start`: each name, such as `refs/remotes/origin/main`, points at its commit,
+    /// whose commits since `base` and their objects are copied from this repository. The
+    /// checkout's history stays cut at `base`, and `HEAD`, the index and the files are untouched.
+    /// A reference with more than `MAX_REFERENCE_COMMITS` commits since `base` is skipped, as is
+    /// one this repository does not hold; the names of those added are returned.
+    pub(crate) async fn add_checkout_references(
+        &self,
+        directory: &Path,
+        (base, start): (&str, &str),
+        references: &[(String, String)],
+        cancel: &CancellationToken,
+    ) -> Result<Vec<String>> {
+        validate_oid(base)?;
+        validate_oid(start)?;
+        let checkout = Self::of_checkout(directory, self.oid_length);
+        let (not_base, not_start) = (format!("^{base}"), format!("^{start}"));
+        let held = self
+            .command(&["rev-list", start, &not_base], &[], &[], cancel)
+            .await?;
+        let mut held: BTreeSet<String> = std::str::from_utf8(&held)?
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        held.insert(base.to_owned());
+        let mut added = Vec::new();
+        let mut commits = BTreeSet::new();
+        let mut tips = Vec::new();
+        for (name, commit) in references {
+            validate_oid(commit)?;
+            ensure!(
+                name.strip_prefix("refs/remotes/origin/")
+                    .is_some_and(supertag_protocol::valid_git_branch),
+                "a checkout reference must be a remote-tracking branch"
+            );
+            if self.verify_commit(commit, cancel).await.is_err() {
+                continue;
+            }
+            let count = self
+                .command(
+                    &["rev-list", "--count", commit, &not_base, &not_start],
+                    &[],
+                    &[],
+                    cancel,
+                )
+                .await?;
+            let count: usize = std::str::from_utf8(&count)?.trim().parse()?;
+            if count > MAX_REFERENCE_COMMITS {
+                continue;
+            }
+            let since = self
+                .command(
+                    &["rev-list", commit, &not_base, &not_start],
+                    &[],
+                    &[],
+                    cancel,
+                )
+                .await?;
+            commits.extend(std::str::from_utf8(&since)?.lines().map(str::to_owned));
+            // A tip the checkout's history already holds, or one older than `base`.
+            if !held.contains(commit) {
+                commits.insert(commit.clone());
+            }
+            tips.push((name.clone(), commit.clone()));
+        }
+        commits.retain(|commit| !held.contains(commit));
+        if !commits.is_empty() {
+            let list: String = commits.iter().map(|commit| format!("{commit}\n")).collect();
+            let parents = self
+                .command(
+                    &["rev-list", "--parents", "--no-walk", "--stdin"],
+                    list.as_bytes(),
+                    &[],
+                    cancel,
+                )
+                .await?;
+            let own = self.shallow()?;
+            let mut shallow = checkout.shallow()?;
+            for line in std::str::from_utf8(&parents)?.lines() {
+                let mut oids = line.split(' ');
+                let Some(commit) = oids.next() else { continue };
+                if own.contains(commit)
+                    || oids.any(|parent| !commits.contains(parent) && !held.contains(parent))
+                {
+                    shallow.insert(commit.to_owned());
+                }
+            }
+            checkout.write_shallow(&shallow)?;
+            // Each commit with its complete tree, as the checkout's own commits are: excluding
+            // what `base` holds would walk past it, and could skip a blob of an older tree the
+            // checkout lacks. Objects it holds already are only packed twice.
+            checkout
+                .copy_objects(
+                    vec![
+                        self.git(&["rev-list", "--objects", "--no-walk", "--stdin"], &[])?,
+                        self.git(&["pack-objects", "--stdout"], &[])?,
+                    ],
+                    list.as_bytes(),
+                    Checks::OwnHistory,
+                    cancel,
+                )
+                .await
+                .context("copy the checkout references' objects")?;
+        }
+        for (name, commit) in tips {
+            checkout
+                .command(&["update-ref", &name, &commit], &[], &[], cancel)
+                .await?;
+            added.push(name);
+        }
+        check_cancelled(cancel)?;
+        Ok(added)
     }
 
     /// The `names` Git ignores at `start`. With `excludes`, a file of patterns read like

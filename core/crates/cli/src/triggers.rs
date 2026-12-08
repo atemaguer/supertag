@@ -1,0 +1,253 @@
+//! `supertag trigger test|deliveries`, and the Trigger rows of `get` and `delete`. A Trigger lets
+//! another system wake a Tag by posting a signed JSON event to `<gateway>/triggers/<id>`;
+//! operators declare one with a `kind: Trigger` manifest.
+use std::{path::PathBuf, time::Duration};
+
+use anyhow::{Context, Result};
+use clap::{Args, Subcommand};
+use serde_json::{Value, json};
+use supertag_protocol::negotiation::ProtocolChannel;
+use supertag_protocol::{
+    MAX_MESSAGE_BYTES, MAX_TRIGGER_EVENT_BYTES, TRIGGER_SIGNATURE_HEADER, TriggerSecret,
+    v2::{
+        GetTriggerRequest, ListTriggerDeliveriesRequest, ListTriggersRequest, Trigger,
+        TriggerDelivery, triggers_client::TriggersClient,
+    },
+};
+
+use crate::{Connection, connect_operator, request};
+
+#[derive(Subcommand)]
+pub enum TriggerCommand {
+    /// Post an event to a Trigger as another system would: sign the body with the Trigger's
+    /// secret and send it to the Gateway's Trigger endpoint. An accepted event wakes the Tag. The
+    /// secret is read on this machine: its secret file, or its credential in the credential
+    /// store this machine's environment selects, as the Gateway's own.
+    Test {
+        /// Trigger ID.
+        trigger_id: String,
+        /// A file holding the JSON event to post, at most 64 KB.
+        #[arg(long, value_name = "FILE")]
+        body: PathBuf,
+        /// For a Trigger whose secret is a credential.
+        #[command(flatten)]
+        deployment: crate::gateway_credentials::Deployment,
+    },
+    /// List a Trigger's recent deliveries, newest first: accepted, filtered, duplicate, or with a
+    /// bad signature, from the last 7 days.
+    Deliveries {
+        /// Trigger ID.
+        trigger_id: String,
+    },
+}
+
+/// Options for `supertag get triggers`.
+#[derive(Args)]
+pub struct ListArgs {
+    /// Only this Tag's Triggers.
+    #[arg(long, conflicts_with = "id")]
+    tag: Option<String>,
+}
+
+/// Options for `supertag delete trigger`.
+#[derive(Args)]
+pub struct DeleteArgs {
+    /// Check that the Trigger exists and show what would be deleted, without deleting it.
+    #[arg(long)]
+    pub(crate) dry_run: bool,
+}
+
+pub(crate) fn client(channel: ProtocolChannel) -> TriggersClient<ProtocolChannel> {
+    TriggersClient::new(channel)
+        .max_decoding_message_size(MAX_MESSAGE_BYTES)
+        .max_encoding_message_size(MAX_MESSAGE_BYTES)
+}
+
+pub async fn run(connection: Connection, command: TriggerCommand) -> Result<()> {
+    match command {
+        TriggerCommand::Test {
+            trigger_id,
+            body,
+            deployment,
+        } => test(connection, trigger_id, body, deployment).await,
+        TriggerCommand::Deliveries { trigger_id } => {
+            let (channel, token) = connect_operator(connection).await?;
+            let listed = client(channel)
+                .list_deliveries(request(
+                    ListTriggerDeliveriesRequest { trigger_id },
+                    &token,
+                )?)
+                .await?
+                .into_inner();
+            crate::terminal::print_json(&json!({
+                "deliveries": listed.deliveries.iter().map(delivery_json).collect::<Vec<_>>(),
+            }))?;
+            Ok(())
+        }
+    }
+}
+
+async fn test(
+    connection: Connection,
+    trigger_id: String,
+    body: PathBuf,
+    deployment: crate::gateway_credentials::Deployment,
+) -> Result<()> {
+    let target = crate::resolve_target(connection)?;
+    let channel =
+        crate::network::operator_channel(&target.endpoint(Duration::from_secs(15)).await?).await?;
+    let trigger = client(channel)
+        .get(request(
+            GetTriggerRequest {
+                trigger_id: trigger_id.clone(),
+            },
+            &target.token,
+        )?)
+        .await?
+        .into_inner();
+    let body = std::fs::read(&body).with_context(|| format!("read {}", body.display()))?;
+    anyhow::ensure!(
+        body.len() <= MAX_TRIGGER_EVENT_BYTES,
+        "a Trigger event holds at most 64 KB"
+    );
+    let secret = match TriggerSecret::parse(&trigger.secret) {
+        Some(TriggerSecret::File(path)) => supertag_gateway::triggers::read_secret_file(path)
+            .await
+            .with_context(|| {
+                format!(
+                    "read the Trigger's secret file {}",
+                    crate::terminal::text(path)
+                )
+            })?,
+        Some(TriggerSecret::Credential(name)) => {
+            let (vault, _) = deployment.vault()?;
+            supertag_gateway::triggers::credential_secret(&vault, name)
+                .await
+                .with_context(|| {
+                    format!(
+                        "read the Trigger's secret from credential {name} on this machine; store it with `supertag gateway credential store {name}`, or pass the deployment's --config"
+                    )
+                })?
+        }
+        None => anyhow::bail!(
+            "the Trigger names neither a secret file nor a credential: {}",
+            crate::terminal::text(&trigger.secret)
+        ),
+    };
+    let url = format!("{}/triggers/{trigger_id}", target.url.trim_end_matches('/'));
+    let mut http = reqwest::Client::builder().timeout(Duration::from_secs(15));
+    let server_ca = target
+        .tls
+        .as_ref()
+        .and_then(|files| files.server_ca.clone())
+        .or_else(|| std::env::var_os("SUPERTAG_SERVER_CA_FILE").map(PathBuf::from));
+    if let Some(path) = server_ca {
+        let pem = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+        http = http.add_root_certificate(reqwest::Certificate::from_pem(&pem)?);
+    }
+    let response = http
+        .build()?
+        .post(&url)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .header(
+            TRIGGER_SIGNATURE_HEADER,
+            supertag_gateway::triggers::sign(&secret, &body),
+        )
+        .body(body)
+        .send()
+        .await
+        .with_context(|| format!("post to {}", crate::terminal::text(&url)))?;
+    let status = response.status();
+    let answer: Value = response.json().await.unwrap_or(Value::Null);
+    crate::terminal::print_json(&json!({
+        "status": status.as_u16(),
+        "delivery": answer.get("delivery"),
+        "error": answer.get("error"),
+    }))?;
+    anyhow::ensure!(
+        status.is_success(),
+        "the Gateway refused the event ({status})"
+    );
+    Ok(())
+}
+
+pub(crate) async fn fetch(
+    channel: ProtocolChannel,
+    token: &str,
+    trigger_id: String,
+) -> Result<Value> {
+    Ok(trigger_json(
+        &client(channel)
+            .get(request(GetTriggerRequest { trigger_id }, token)?)
+            .await?
+            .into_inner(),
+    ))
+}
+
+pub(crate) async fn list(connection: Connection, args: ListArgs) -> Result<Value> {
+    let (channel, token) = connect_operator(connection).await?;
+    let listed = client(channel)
+        .list(request(ListTriggersRequest { tag_id: args.tag }, &token)?)
+        .await?
+        .into_inner();
+    Ok(json!({
+        "triggers": listed.triggers.iter().map(trigger_json).collect::<Vec<_>>(),
+    }))
+}
+
+/// Deletes a Trigger and its deliveries. A turn it already queued stays queued.
+pub(crate) async fn delete(connection: Connection, id: String, args: DeleteArgs) -> Result<Value> {
+    let (channel, token) = connect_operator(connection).await?;
+    let mut client = client(channel);
+    let input = request(GetTriggerRequest { trigger_id: id }, &token)?;
+    let trigger = if args.dry_run {
+        client.get(input).await?
+    } else {
+        client.delete(input).await?
+    };
+    Ok(trigger_json(&trigger.into_inner()))
+}
+
+fn at(ms: i64) -> Value {
+    chrono::DateTime::from_timestamp_millis(ms).map_or(Value::Null, |time| {
+        json!(time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+    })
+}
+
+/// As a manifest declares it: `{"file": PATH}` or `{"credential": NAME}`.
+fn secret_json(reference: &str) -> Value {
+    match TriggerSecret::parse(reference) {
+        Some(TriggerSecret::Credential(name)) => json!({ "credential": name }),
+        _ => json!({ "file": reference }),
+    }
+}
+
+fn trigger_json(trigger: &Trigger) -> Value {
+    json!({
+        "trigger_id": trigger.trigger_id,
+        "tag_id": trigger.tag_id,
+        "session_id": trigger.session_id,
+        "secret": secret_json(&trigger.secret),
+        "dedupe": trigger.dedupe,
+        "prompt": trigger.prompt,
+        "filter": trigger.filter,
+        "enabled": trigger.enabled,
+        "created_at": at(trigger.created_at_ms),
+        "updated_at": at(trigger.updated_at_ms),
+    })
+}
+
+fn delivery_json(delivery: &TriggerDelivery) -> Value {
+    json!({
+        "delivery_id": delivery.delivery_id,
+        "outcome": delivery
+            .outcome()
+            .as_str_name()
+            .trim_start_matches("TRIGGER_DELIVERY_OUTCOME_")
+            .to_ascii_lowercase(),
+        "received_at": at(delivery.received_at_ms),
+        "dedupe_id": delivery.dedupe_id,
+        "task_id": delivery.task_id,
+        "body_bytes": delivery.body_bytes,
+    })
+}

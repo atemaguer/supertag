@@ -643,6 +643,7 @@ async fn team_overrides(f: &Fixture) {
                     mutual_per_task: Some(1001),
                     ..Default::default()
                 }),
+                ..Default::default()
             },
         )
         .await;

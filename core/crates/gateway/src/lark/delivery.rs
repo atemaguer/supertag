@@ -1,6 +1,7 @@
 use super::{Connector, DELIVERY_TIMEOUT, bounded_json, valid_id};
 use crate::delivery_journal::{
-    Claim, Entry, Hold, Outcome, claim_call, settle_call, with_claim_lease,
+    Claim, Entry, Hold, Outcome, Refused, claim_call, paced, rate_limited, settle_call,
+    with_claim_lease,
 };
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
@@ -85,7 +86,13 @@ impl Connector {
                             target: target.clone(),
                         })?;
                         supertag_protocol::crash_point("gateway.lark-reply", "sending-journaled");
-                        let outcome = self.post(&reply, &token).await;
+                        let reply = &reply;
+                        let outcome = paced(
+                            token,
+                            |token| async move { self.post(reply, &token).await },
+                            || async { self.access_token().await.ok() },
+                        )
+                        .await;
                         supertag_protocol::crash_point("gateway.lark-reply", "provider-answered");
                         self.journal.save(&Entry::Settle {
                             target: target.clone(),
@@ -141,56 +148,59 @@ impl Connector {
         Ok(true)
     }
 
-    async fn post(&self, reply: &Reply, token: &str) -> Outcome {
+    async fn post(&self, reply: &Reply, token: &str) -> Result<Outcome, Refused> {
         let Some(destination) = &reply.destination else {
-            return Outcome::Failed;
+            return Ok(Outcome::Failed);
         };
         let Some(root) = destination
             .thread_id
             .as_deref()
             .filter(|id| valid_id(id, "om_"))
         else {
-            return Outcome::Failed;
+            return Ok(Outcome::Failed);
         };
         if reply.account_id != self.config.account_id
             || destination.conversation_id != self.config.chat_id
             || reply.state() != ReplyState::Claimed
             || reply.text.trim().is_empty()
         {
-            return Outcome::Failed;
+            return Ok(Outcome::Failed);
         }
         let url = match self
             .origin
             .join(&format!("open-apis/im/v1/messages/{root}/reply"))
         {
             Ok(url) => url,
-            Err(_) => return Outcome::Failed,
+            Err(_) => return Ok(Outcome::Failed),
         };
         let content = match super::render::card(&reply.text) {
             Ok(card) => card.to_string(),
-            Err(_) => return Outcome::Failed,
+            Err(_) => return Ok(Outcome::Failed),
         };
         let response=self.http.post(url).bearer_auth(token).json(&json!({"msg_type":"interactive","content":content,"reply_in_thread":true,"uuid":reply.reply_id})).send().await;
         let Ok(response) = response else {
-            return Outcome::Uncertain;
+            return Ok(Outcome::Uncertain);
         };
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             *self.token.lock().await = None;
-            return Outcome::Failed;
+            return Err(Refused::Unauthorized);
+        }
+        if let Some(refused) = rate_limited(&response) {
+            return Err(refused);
         }
         if matches!(
             response.status().as_u16(),
-            400 | 403 | 404 | 405 | 410 | 422 | 429
+            400 | 403 | 404 | 405 | 410 | 422
         ) {
-            return Outcome::Failed;
+            return Ok(Outcome::Failed);
         }
         if response.status() != reqwest::StatusCode::OK {
-            return Outcome::Uncertain;
+            return Ok(Outcome::Uncertain);
         }
-        match bounded_json(response).await {
+        Ok(match bounded_json(response).await {
             Ok(value) => provider_outcome(&value, &self.config.chat_id, root),
             Err(_) => Outcome::Uncertain,
-        }
+        })
     }
 }
 fn provider_outcome(value: &Value, chat: &str, root: &str) -> Outcome {

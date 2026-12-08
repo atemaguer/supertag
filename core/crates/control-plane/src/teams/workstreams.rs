@@ -281,28 +281,26 @@ pub(crate) async fn workstream_for_task_in(
     if objective.is_some() {
         return Err(StoreError::PermissionDenied);
     }
-    let teams: Vec<String> = sqlx::query_scalar(
-        "SELECT team_id FROM supertag_v2_team_members WHERE tag_id=$1 ORDER BY team_id LIMIT 2",
-    )
-    .bind(author)
-    .fetch_all(&mut **tx)
-    .await?;
-    let id = match teams.as_slice() {
-        [only] => only.clone(),
-        [] => {
-            return Err(StoreError::FailedPrecondition(
-                "this Tag is in no Team".into(),
-            ));
-        }
-        _ => {
-            return Err(StoreError::FailedPrecondition(
-                "this Tag is in several Teams, so it has no one Workstream".into(),
-            ));
-        }
+    // A Tag's Workstream is its home Team's: its only Team, or the one named among several.
+    let Some(id) = crate::tags::home_team_in(tx, author).await? else {
+        let member: Option<String> = sqlx::query_scalar(
+            "SELECT team_id FROM supertag_v2_team_members WHERE tag_id=$1 LIMIT 1",
+        )
+        .bind(author)
+        .fetch_optional(&mut **tx)
+        .await?;
+        return Err(StoreError::FailedPrecondition(
+            if member.is_some() {
+                "this Tag is in several Teams and none is named as its home Team, so it has no one Workstream"
+            } else {
+                "this Tag is in no Team"
+            }
+            .into(),
+        ));
     };
     let team = team_by_id_in(tx, &id)
         .await?
-        .ok_or_else(|| StoreError::NotFound("Team was not found".into()))?;
+        .ok_or_else(|| super::not_found(&id))?;
     if !team.member_tag_ids.iter().any(|id| id == author) {
         return Err(StoreError::PermissionDenied);
     }

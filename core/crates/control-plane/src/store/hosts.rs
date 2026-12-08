@@ -1,10 +1,13 @@
 use sqlx::{Any, Row, Transaction, any::AnyRow};
-use supertag_protocol::v2::{HostRecord, TaskState};
+use supertag_protocol::v2::{
+    BindHostTagsRequest, HostRecord, TaskState, UnbindHostTagsRequest, WorkerHostStatus,
+};
 
 use super::{
     Result, Store, StoreError,
+    authority::{AUTOMATIC_PRINCIPAL, settle_lost_attempt_in},
     enrollments::{Role, enrollee_name, revoke_enrollment_in},
-    name,
+    name, task_row,
 };
 
 /// An ephemeral host that joined but never came online is removed after this window.
@@ -44,7 +47,9 @@ impl HostAuthority {
 }
 
 impl Store {
-    /// A work-only binding may receive minted Workspace credentials for this Task.
+    /// Whether this host may receive only minted Workspace credentials for this Task, never a
+    /// stored token or key: a work-only binding, or a host a User owns, the least trusted
+    /// machines.
     pub async fn minted_credentials_only(
         &self,
         host: &HostAuthority,
@@ -57,8 +62,167 @@ impl Store {
         .bind(task_id)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(value == Some(1))
+        if value == Some(1) {
+            return Ok(true);
+        }
+        let owned: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM supertag_v2_hosts WHERE host_id=$1 AND owner_user IS NOT NULL",
+        )
+        .bind(host.id())
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(owned.is_some())
     }
+}
+
+/// Most Tags one bind or unbind names.
+const MAX_BINDING_TAGS: usize = 256;
+
+impl Store {
+    /// Binds an enrolled Worker Host to more Tags, in full or for their Work Sessions only,
+    /// without enrolling it again. A Tag already bound takes the list it is named in now.
+    pub async fn bind_host_tags(
+        &self,
+        principal: &str,
+        input: &BindHostTagsRequest,
+    ) -> Result<WorkerHostStatus> {
+        crate::policy::operator(principal)?;
+        name("operation ID", &input.operation_id)?;
+        host_id(&input.host_id)?;
+        let tags = binding_tags(&input.tag_ids)?;
+        let work_tags = binding_tags(&input.work_session_tag_ids)?;
+        if tags.len() + work_tags.len() > MAX_BINDING_TAGS
+            || (tags.is_empty() && work_tags.is_empty())
+        {
+            return Err(StoreError::InvalidArgument(
+                "supply 1–256 Tag IDs to run in full or for their Work Sessions".into(),
+            ));
+        }
+        if let Some(both) = work_tags.iter().find(|tag| tags.contains(tag)) {
+            return Err(StoreError::InvalidArgument(format!(
+                "Tag {both} is run in full or for its Work Sessions, not both"
+            )));
+        }
+        let digest = crate::policy::digest("bind-host-tags", input);
+        let (mut transaction, _) = self.write().await?;
+        if let Some(prior) =
+            crate::policy::replay(&mut transaction, principal, &input.operation_id, &digest).await?
+        {
+            return Ok(prior);
+        }
+        let owner = bindable_host_in(&mut transaction, &input.host_id).await?;
+        for tag in tags.iter().chain(&work_tags) {
+            crate::tags::require_active(&mut transaction, tag).await?;
+            // A User's Worker Host runs only that User's Tags.
+            if let Some(owner) = &owner
+                && super::users::owner_in(&mut transaction, tag)
+                    .await?
+                    .as_ref()
+                    != Some(owner)
+            {
+                return Err(StoreError::FailedPrecondition(format!(
+                    "Worker Host {} belongs to User {owner} and runs only their Tags, not {tag}",
+                    input.host_id
+                )));
+            }
+        }
+        for (tag, work_only) in tags
+            .iter()
+            .map(|tag| (tag, 0))
+            .chain(work_tags.iter().map(|tag| (tag, 1)))
+        {
+            sqlx::query("INSERT INTO supertag_v2_host_tags (host_id,tag_id,work_sessions_only) VALUES ($1,$2,$3) ON CONFLICT (host_id,tag_id) DO UPDATE SET work_sessions_only=excluded.work_sessions_only")
+                .bind(&input.host_id).bind(tag).bind(work_only as i64)
+                .execute(&mut *transaction).await?;
+        }
+        let view =
+            super::readiness::status_in(&mut transaction, &input.host_id, self.execution_now_ms())
+                .await?;
+        crate::policy::receipt(
+            &mut transaction,
+            principal,
+            &input.operation_id,
+            &digest,
+            &view,
+        )
+        .await?;
+        transaction.commit().await?;
+        Ok(view)
+    }
+
+    /// Removes Tags from a Worker Host's bindings. It claims no new Task of them; Task Attempts
+    /// it already holds run to the end. A Tag it is not bound to is left as it is.
+    pub async fn unbind_host_tags(
+        &self,
+        principal: &str,
+        input: &UnbindHostTagsRequest,
+    ) -> Result<WorkerHostStatus> {
+        crate::policy::operator(principal)?;
+        name("operation ID", &input.operation_id)?;
+        host_id(&input.host_id)?;
+        let tags = binding_tags(&input.tag_ids)?;
+        if tags.is_empty() || tags.len() > MAX_BINDING_TAGS {
+            return Err(StoreError::InvalidArgument(
+                "supply 1–256 Tag IDs to unbind".into(),
+            ));
+        }
+        let digest = crate::policy::digest("unbind-host-tags", input);
+        let (mut transaction, _) = self.write().await?;
+        if let Some(prior) =
+            crate::policy::replay(&mut transaction, principal, &input.operation_id, &digest).await?
+        {
+            return Ok(prior);
+        }
+        bindable_host_in(&mut transaction, &input.host_id).await?;
+        for tag in &tags {
+            sqlx::query("DELETE FROM supertag_v2_host_tags WHERE host_id=$1 AND tag_id=$2")
+                .bind(&input.host_id)
+                .bind(tag)
+                .execute(&mut *transaction)
+                .await?;
+        }
+        let view =
+            super::readiness::status_in(&mut transaction, &input.host_id, self.execution_now_ms())
+                .await?;
+        crate::policy::receipt(
+            &mut transaction,
+            principal,
+            &input.operation_id,
+            &digest,
+            &view,
+        )
+        .await?;
+        transaction.commit().await?;
+        Ok(view)
+    }
+}
+
+/// Sorted, distinct, valid Tag IDs.
+fn binding_tags(tags: &[String]) -> Result<Vec<String>> {
+    let mut tags = tags.to_vec();
+    for tag in &tags {
+        name("Tag ID", tag)?;
+    }
+    tags.sort_unstable();
+    tags.dedup();
+    Ok(tags)
+}
+
+/// The User who owns a Worker Host whose bindings may change; refused for an unknown or revoked
+/// host.
+async fn bindable_host_in(
+    transaction: &mut Transaction<'_, Any>,
+    id: &str,
+) -> Result<Option<String>> {
+    let row = host_in(transaction, id)
+        .await?
+        .ok_or_else(|| StoreError::NotFound(format!("Worker Host {id} was not found")))?;
+    if row.try_get::<Option<i64>, _>("revoked_at_ms")?.is_some() {
+        return Err(StoreError::FailedPrecondition(format!(
+            "Worker Host {id} is revoked"
+        )));
+    }
+    Ok(row.try_get("owner_user")?)
 }
 
 impl Store {
@@ -191,7 +355,7 @@ impl Store {
                 .ok_or(StoreError::PermissionDenied)?
                 .try_get("generation")?;
             fence_execution_in(&mut transaction, &id, generation, now).await?;
-            settle_removed_host_in(&mut transaction, &id, generation).await?;
+            settle_removed_host_in(&mut transaction, &id, generation, now).await?;
             sqlx::query("UPDATE supertag_v2_hosts SET generation=$1,revoked_at_ms=$2,removed_at_ms=$2,all_tags=0 WHERE host_id=$3")
                 .bind(next_generation(generation)?).bind(now).bind(&id)
                 .execute(&mut *transaction).await?;
@@ -305,25 +469,68 @@ async fn fence_execution_in(
     Ok(())
 }
 
-/// A removed ephemeral host can never report again, so its interrupted
-/// Attempts count as stopped: a running Task is queued to run elsewhere and a
-/// cancelled one finishes its cleanup.
+/// A removed ephemeral host can never report again, so its interrupted Attempts count as
+/// stopped, and the Control Plane decides for each as it does when a host reclaims one (see
+/// [`settle_lost_attempt_in`]): a Task whose Attempt did nothing that cannot be repeated is
+/// queued to run elsewhere, any other fails saying why, because the removed host may still be
+/// running it, and a cancelled one finishes its cleanup.
 async fn settle_removed_host_in(
     transaction: &mut Transaction<'_, Any>,
     id: &str,
     generation: i64,
+    now: i64,
 ) -> Result<()> {
     if generation == 0 {
         return Ok(());
     }
     let principal = format!("host:{id}");
-    sqlx::query("UPDATE supertag_v2_tasks SET state=$1,result=NULL,attempt_id=NULL,host_principal=NULL,host_generation=NULL,lease_token=NULL,lease_expires_at_ms=NULL,cleanup_pending=0,cleanup_observed=0,cleanup_failure=NULL,event_sequence_base=0,finish_objective_signal=0 WHERE host_principal=$2 AND host_generation=$3 AND state=$4")
-        .bind(TaskState::Queued as i64).bind(&principal).bind(generation).bind(TaskState::Uncertain as i64)
-        .execute(&mut **transaction).await?;
+    let rows = sqlx::query("SELECT * FROM supertag_v2_tasks t WHERE host_principal=$1 AND host_generation=$2 AND state=$3 AND attempt_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM supertag_v2_attempt_resolutions r WHERE r.attempt_id=t.attempt_id) ORDER BY task_id")
+        .bind(&principal).bind(generation).bind(TaskState::Uncertain as i64)
+        .fetch_all(&mut **transaction).await?;
+    for row in rows {
+        let task = task_row(&row)?;
+        let Some(attempt_id) = task.attempt_id.clone() else {
+            continue;
+        };
+        settle_lost_attempt_in(
+            transaction,
+            &task,
+            &attempt_id,
+            TaskState::Failed,
+            AUTOMATIC_PRINCIPAL,
+            &format!("Ephemeral Worker Host {id} went offline and was removed."),
+            false,
+            removed_host_result,
+            now,
+        )
+        .await?;
+        crate::audit::insert_in(
+            transaction,
+            None,
+            now,
+            crate::operator_access::AuditRecord {
+                actor: AUTOMATIC_PRINCIPAL.into(),
+                action: "attempt.resolve".into(),
+                target: format!("Task/{}", task.task_id),
+                succeeded: true,
+                code: "OK".into(),
+                method: "automatic".into(),
+            },
+            "Task",
+        )
+        .await?;
+    }
     sqlx::query("UPDATE supertag_v2_tasks SET cleanup_pending=0,cleanup_observed=1 WHERE host_principal=$1 AND host_generation=$2 AND state=$3 AND cleanup_pending=1")
         .bind(&principal).bind(generation).bind(TaskState::Cancelled as i64)
         .execute(&mut **transaction).await?;
-    Ok(())
+    crate::teams::requeue_halted_in(transaction, now).await
+}
+
+/// The result of a Task that is not run again after its ephemeral Worker Host was removed.
+fn removed_host_result(reason: &str) -> String {
+    format!(
+        "Execution was interrupted before the harness finished: its ephemeral Worker Host went offline and was removed. The outcome is unknown, and SuperTag did not run the Task again because {reason}."
+    )
 }
 
 fn next_generation(generation: i64) -> Result<i64> {

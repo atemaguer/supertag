@@ -101,6 +101,54 @@ pub(crate) fn granted_credential(
     })
 }
 
+/// A Work Session's Session ID begins with this.
+const WORK_SESSION_PREFIX: &str = "work/";
+
+/// Most read-only references one checkout gets: its Workspace's branch and its Work Sessions'.
+const MAX_CHECKOUT_REFERENCES: usize = 64;
+
+/// A Work Session's commits are titled after the Work Session: its first Task's prompt names
+/// it as `Work Session: <title>`, and a later Task's commit takes its first commit's subject.
+fn commit_title(task: &Task) -> Option<supertag_workspaces::CommitTitle> {
+    if !task.session_id.starts_with(WORK_SESSION_PREFIX) {
+        return None;
+    }
+    Some(
+        match task
+            .prompt
+            .strip_prefix("Work Session: ")
+            .and_then(|rest| rest.lines().next())
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+        {
+            Some(title) => supertag_workspaces::CommitTitle::Given(title.to_owned()),
+            None => supertag_workspaces::CommitTitle::FirstCommit,
+        },
+    )
+}
+
+/// Adds `references` that the Workspace's source holds to the prepared `checkout`.
+async fn add_references(
+    workspace: &Workspace,
+    checkout: &Checkout,
+    mut references: Vec<(String, String)>,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    references.truncate(MAX_CHECKOUT_REFERENCES);
+    let mut held = Vec::with_capacity(references.len());
+    for (branch, commit) in references {
+        // A Work Session delivered on another host is not in this host's source.
+        match workspace.import_source_commit(&commit, cancel).await {
+            Ok(()) => held.push((branch, commit)),
+            Err(error) => tracing::debug!("checkout reference {branch} is not held: {error:#}"),
+        }
+    }
+    if !held.is_empty() {
+        workspace.add_references(checkout, &held, cancel).await?;
+    }
+    Ok(())
+}
+
 /// The Attempt cannot read its Session's last delivery yet, and waits for `holder`: it has not
 /// pushed it, or it holds a local Workspace, which continues only there.
 fn waits_for(holder: &str) -> Status {
@@ -460,6 +508,7 @@ impl Workspaces {
                     setup: mapping.setup.clone(),
                     merge_commit,
                     author,
+                    title: commit_title(task),
                 },
                 cancel,
             )
@@ -470,10 +519,59 @@ impl Workspaces {
                     Err(error) => error,
                 },
             )?;
+        // A Session that is no Work Session reads what it may integrate with git: its
+        // Workspace's current branch and its Work Sessions' delivered branches.
+        if !task.session_id.starts_with(WORK_SESSION_PREFIX)
+            && let WorkspaceSource::Local(source) = &mapping.source
+        {
+            let references = self
+                .read_references(task, attempt, (spec, source), transfers, cancel)
+                .await;
+            if let Err(error) = add_references(&workspace, &checkout, references, cancel).await {
+                crate::failures::note("the checkout's read-only references were not added", &error);
+            }
+        }
         Ok(Some(PreparedWorkspace {
             workspace_id: spec.workspace_id.clone(),
             checkout,
         }))
+    }
+
+    /// The branches a root Session's checkout may read, and their commits: the branch its
+    /// Workspace follows, as the source names it now, and its Work Sessions' delivered branches.
+    /// Each lookup that fails is left out.
+    async fn read_references(
+        &self,
+        task: &Task,
+        attempt: &Attempt,
+        (spec, source): (&WorkspaceSpec, &Path),
+        transfers: &Transfers,
+        cancel: &CancellationToken,
+    ) -> Vec<(String, String)> {
+        let mut references = Vec::new();
+        if !spec.base_ref.is_empty() {
+            match supertag_workspaces::base_ref::resolve(source, &spec.base_ref, cancel).await {
+                Ok(Some(commit)) => references.push((spec.base_ref.clone(), commit)),
+                Ok(None) => {}
+                Err(error) => crate::failures::note("the Workspace branch was not read", &error),
+            }
+        }
+        if !attempt.attempt_credential.is_empty() {
+            let delivered = tokio::select! {
+                delivered = transfers.delivered_work_sessions(attempt, &task.session_id, &spec.workspace_id) => delivered,
+                _ = cancel.cancelled() => return references,
+            };
+            match delivered {
+                Ok(delivered) => references.extend(delivered),
+                // A turn of no Objective has none to read.
+                Err(error) if error.code() == tonic::Code::NotFound => {}
+                Err(error) => crate::failures::note(
+                    "the Session's Work Session deliveries were not read",
+                    &error.message(),
+                ),
+            }
+        }
+        references
     }
 
     /// A Worker-owned snapshot of the Task's base commit for its Workspace MCP servers.
@@ -799,6 +897,46 @@ fn read_blob(path: &Path, reference: &BlobReference) -> Result<Vec<u8>, Status> 
 }
 
 impl Transfers {
+    /// The `(branch, commit)` each Work Session `parent` started delivered in Workspace
+    /// `workspace_id` last, as the Control Plane's view of the Attempt's Objective names them.
+    /// The Attempt's own credential reads it, so it sees what the turn may see; a turn of no
+    /// Objective reads none.
+    async fn delivered_work_sessions(
+        &self,
+        attempt: &Attempt,
+        parent: &str,
+        workspace_id: &str,
+    ) -> Result<Vec<(String, String)>, Status> {
+        let mut request = supertag_protocol::authenticated_request(
+            ReadTagObjectiveRequest { objective_id: None },
+            &attempt.attempt_credential,
+            None,
+        )?;
+        request.set_timeout(Duration::from_secs(10));
+        let view = attempt_tag_sessions_client::AttemptTagSessionsClient::with_interceptor(
+            self.channel.clone(),
+            self.headers.clone(),
+        )
+        .max_decoding_message_size(MAX_MESSAGE_BYTES)
+        .read_objective(request)
+        .await?
+        .into_inner();
+        Ok(view
+            .sessions
+            .into_iter()
+            .filter(|session| session.parent_session_id == parent)
+            .filter_map(|session| session.delivery)
+            .filter(|delivery| {
+                delivery.committed
+                    && delivery.workspace_id == workspace_id
+                    && supertag_protocol::valid_git_commit(&delivery.head_commit)
+                    && delivery.branch.starts_with("supertag/session/")
+                    && supertag_protocol::valid_git_branch(&delivery.branch)
+            })
+            .map(|delivery| (delivery.branch, delivery.head_commit))
+            .collect())
+    }
+
     /// Verifies a Worker's output remote for it, as the host.
     pub(crate) async fn verify_output_remote_request(
         &self,
@@ -1101,6 +1239,176 @@ mod tests {
         Ok(())
     }
 
+    fn prepare_request(session: &str, task: &str, expected_head: &str) -> PrepareRequest {
+        PrepareRequest {
+            task_id: task.into(),
+            attempt_id: format!("{task}-attempt"),
+            session_id: session.into(),
+            expected_head: Some(expected_head.into()),
+            setup: None,
+            merge_commit: None,
+            author: None,
+            title: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_root_checkout_reads_main_and_its_work_sessions_branches_with_git() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let source = root.path().join("source");
+        fs::create_dir(&source)?;
+        git(&source, &["init", "--quiet", "--initial-branch=main"])?;
+        fs::write(source.join("readme"), "original\n")?;
+        git(&source, &["add", "readme"])?;
+        git(&source, &["commit", "--quiet", "-m", "base"])?;
+        let base = git(&source, &["rev-parse", "HEAD"])?;
+        // A Work Session delivered a branch, and main moved on since the root Session began.
+        git(
+            &source,
+            &["checkout", "--quiet", "-b", "supertag/session/abc"],
+        )?;
+        fs::write(source.join("feature"), "work\n")?;
+        git(&source, &["add", "feature"])?;
+        git(&source, &["commit", "--quiet", "-m", "Build the feature"])?;
+        let delivered = git(&source, &["rev-parse", "HEAD"])?;
+        git(&source, &["checkout", "--quiet", "main"])?;
+        fs::write(source.join("other"), "landed\n")?;
+        git(&source, &["add", "other"])?;
+        git(&source, &["commit", "--quiet", "-m", "Land other work"])?;
+        let main = git(&source, &["rev-parse", "HEAD"])?;
+        let workspaces = Workspaces::new(
+            &root.path().join("host"),
+            vec![WorkspaceMapping {
+                workspace_id: "project".into(),
+                source: WorkspaceSource::Local(source.clone()),
+                setup: None,
+                session_branches: true,
+            }],
+        )?;
+        let workspace = workspaces.open("project", &base)?;
+        let cancel = CancellationToken::new();
+        let checkout = workspace
+            .prepare(prepare_request("objective/1", "task", &base), &cancel)
+            .await?;
+        fs::write(checkout.path.join("readme"), "edited by the owner\n")?;
+        add_references(
+            &workspace,
+            &checkout,
+            vec![
+                ("main".into(), main.clone()),
+                ("supertag/session/abc".into(), delivered.clone()),
+                // Delivered on another host: not in this source, so left out.
+                ("supertag/session/gone".into(), "1".repeat(base.len())),
+            ],
+            &cancel,
+        )
+        .await?;
+        let path = checkout.path.as_path();
+        assert_eq!(git(path, &["rev-parse", "HEAD"])?, base);
+        assert_eq!(git(path, &["rev-parse", "origin/main"])?, main);
+        assert_eq!(
+            git(
+                path,
+                &["diff", "--name-only", "HEAD", "origin/supertag/session/abc"]
+            )?,
+            "feature"
+        );
+        assert_eq!(
+            git(path, &["log", "--format=%s", "HEAD..origin/main"])?,
+            "Land other work"
+        );
+        assert_eq!(
+            git(
+                path,
+                &["for-each-ref", "--format=%(refname)", "refs/remotes"]
+            )?,
+            "refs/remotes/origin/main\nrefs/remotes/origin/supertag/session/abc"
+        );
+        // The owner's own change stays, and the checkout still delivers it from its base.
+        assert_eq!(
+            fs::read_to_string(path.join("readme"))?,
+            "edited by the owner\n"
+        );
+        assert_eq!(git(path, &["diff", "--name-only"])?, "readme");
+        git(path, &["fsck", "--connectivity-only", "--no-dangling"])?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn work_session_commits_are_titled_after_the_work_session() -> Result<()> {
+        let task = |session: &str, prompt: &str| Task {
+            session_id: session.into(),
+            prompt: prompt.into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            commit_title(&task("objective/1", "Work Session: Fix it\n\nGo")),
+            None
+        );
+        let first = commit_title(&task(
+            "work/1",
+            "Work Session:  Fix the parser \n\nMake the parser accept tabs.",
+        ));
+        assert_eq!(
+            first,
+            Some(supertag_workspaces::CommitTitle::Given(
+                "Fix the parser".into()
+            ))
+        );
+        let later = commit_title(&task("work/1", "Continue Work Session \"work/1\" ..."));
+        assert_eq!(later, Some(supertag_workspaces::CommitTitle::FirstCommit));
+
+        let root = tempfile::tempdir()?;
+        let source = root.path().join("source");
+        fs::create_dir(&source)?;
+        git(&source, &["init", "--quiet"])?;
+        fs::write(source.join("parser"), "spaces\n")?;
+        git(&source, &["add", "parser"])?;
+        git(&source, &["commit", "--quiet", "-m", "base"])?;
+        let base = git(&source, &["rev-parse", "HEAD"])?;
+        let workspace = Workspace::open(WorkspaceConfig {
+            state_dir: root.path().join("state"),
+            source,
+            base_commit: base.clone(),
+        })?;
+        let cancel = CancellationToken::new();
+        let mut head = base;
+        for (turn, (title, summary)) in [
+            (first, "I stopped where you asked."),
+            (later, "Done: tabs now parse.\nTests pass."),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut request = prepare_request("work/1", &format!("task{turn}"), &head);
+            request.title = title;
+            let checkout = workspace.prepare(request, &cancel).await?;
+            fs::write(checkout.path.join("parser"), format!("tabs {turn}\n"))?;
+            let delivery = workspace
+                .finalize(
+                    &checkout,
+                    FinalizeRequest {
+                        summary: summary.into(),
+                        outcome: Outcome::Completed,
+                        output_directory: None,
+                        file_scope: None,
+                    },
+                    &cancel,
+                )
+                .await?;
+            let repository = root.path().join("state/repository.git");
+            assert_eq!(
+                git(
+                    &repository,
+                    &["log", "-1", "--format=%B", &delivery.head_commit]
+                )?,
+                format!("Fix the parser\n\n{summary}")
+            );
+            head = delivery.head_commit;
+        }
+        Ok(())
+    }
+
     fn git(source: &Path, arguments: &[&str]) -> Result<String> {
         let output = Command::new("/usr/bin/git")
             .arg("-C")
@@ -1149,6 +1457,7 @@ mod tests {
                     setup: None,
                     merge_commit: None,
                     author: None,
+                    title: None,
                 },
                 &CancellationToken::new(),
             )
@@ -1158,6 +1467,8 @@ mod tests {
         let journal = Journal::open(&state)?;
         journal.save(&Entry::Finalizing {
             attempt: Attempt {
+                trace_store: None,
+                trace_search_index: false,
                 attempt_credential: String::new(),
                 native_memory: None,
                 task_id: "task".into(),

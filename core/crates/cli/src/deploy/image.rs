@@ -23,7 +23,7 @@ pub(crate) async fn resolve(image: Option<&str>, version: Option<&str>) -> Resul
         return Ok(image.to_owned());
     }
     let version = update::normalized(version.unwrap_or(env!("CARGO_PKG_VERSION")))?;
-    let base = update::release_url(Some(&version))?;
+    let base = update::release_url(&version)?;
     let client = update::client()?;
     let reference = fetch(&client, &format!("{base}/{ASSET}")).await?.with_context(|| {
         format!(

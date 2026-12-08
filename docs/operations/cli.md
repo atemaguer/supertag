@@ -19,7 +19,7 @@ the Gateway in this order:
 | You pass | Commands use |
 | --- | --- |
 | `--gateway NAME` | A Gateway saved under `NAME` by `supertag connect` or the desktop app |
-| `--gateway https://HOST` or `wss://HOST` | That Gateway, with the Operator Token in `SUPERTAG_OPERATOR_TOKEN` |
+| `--gateway https://HOST[/PATH]` | That Gateway, with the Operator Token in `SUPERTAG_OPERATOR_TOKEN` |
 | `--state-directory DIR` | The Gateway that `supertag up` runs from `DIR`, with that directory's local operator credential |
 | `SUPERTAG_GATEWAY_URL` set to a saved name or a URL | That Gateway, as with `--gateway` |
 | Nothing | The Gateway that `supertag up` runs on this machine, from `SUPERTAG_STATE_DIR` or `~/.supertag` |
@@ -42,8 +42,9 @@ supertag init
 ```
 
 `init` finds the harnesses on your `PATH`, checks each one's sign-in with the credentials a
-Worker Host will have, and asks for a Control Plane port, a harness, a Workspace name, and the
-Tag's name; for OpenCode it also asks for a model (see
+Worker Host will have, and asks for a Control Plane port and a harness. In a repository it then
+offers, defaulting to yes, to add the repository as a Workspace with a lead Tag that works in it,
+and asks for their names; for OpenCode it also asks for a model (see
 [Run SuperTag on open-weight models](../guides/open-models.md#start-with-supertag-init)). Claude Code runs through Node.js
 22.13.0 or later; without it on `PATH`, `init` says so and doesn't offer Claude Code. It writes
 `~/.supertag/supertag.yaml` with two services and starts them in the background:
@@ -150,12 +151,16 @@ A script or app can run `init` without a terminal:
 | `supertag ps` | Lists this machine's services and their state, and under each Worker Host its running Workers |
 | `supertag logs -f` | Follows the service logs; name `control-plane`, `gateway`, or a host to narrow them |
 | `supertag config` | Prints the resolved `supertag.yaml`, or every problem in it |
-| `supertag status` | Shows Worker Hosts, Tags, unfinished Objectives, and the operator inbox |
+| `supertag status` | Shows Worker Hosts, Tags with the Workspace each works in and its folder on this machine, unfinished Objectives, reusable Auth Keys and Operator Tokens that expire within 7 days, and the operator inbox |
 | `supertag version` | Prints this CLI's version and the version of the running services |
 | `supertag update` | Installs the latest release and restarts the local services on it when no Task Attempt is running |
 
-Run `supertag up` again after editing `supertag.yaml`. It restarts only the services that
-changed and waits for their running Task Attempts unless you pass `--force`. After you install a
+Run `supertag up` again after editing `supertag.yaml`. It starts hosts you added and stops hosts
+you removed, and leaves unchanged services running. A host whose settings changed is drained and
+restarts once its running Task Attempts finish, and a changed `concurrency` applies without a
+restart. A change to the Control Plane, the Gateway or a file-wide setting such as `env_file`
+restarts every service once no Task Attempt runs. `up` says what it started, what it waits for,
+and what it restarted. `--force` stops and restarts at once, without waiting. After you install a
 new CLI, `supertag up` restarts services that run another build with the new one.
 `supertag update` installs the new CLI and does this for you; see [Upgrade](install.md#upgrade).
 
@@ -166,14 +171,30 @@ A service with `restart: unless-stopped` makes `supertag up` install a per-user 
 `supertag down --remove-services` also uninstalls the unit.
 
 
+### Start outside a repository
+
+Outside a Git repository, `supertag init` sets up this machine the same way, with no Workspace and
+no lead Tag: the `control-plane` service with its Permission Set, Context Set, and Role, and the
+`host` service. Create a Tag with `supertag tag put`, or run `supertag init` in a repository later
+to add it with a lead Tag. A folder named with `--directory` must be a repository.
+
 ### Add another repository
 
 Run `supertag init` in another repository to add it. On a machine that is already set up, `init`
-offers, defaulting to yes, to add the repository as a Workspace of the local host and to create a
-Tag named after it, on the lead's harness and Roles, that works in it. It then restarts the
-services. Talk to that Tag to work in that repository. If you have edited `supertag.yaml` by hand
-(comments, variables, or several local hosts), `init` leaves the file alone and prints the steps
-instead.
+adds only what is missing, prints what it added, and leaves every other service as it is:
+
+- With no `control-plane` service or no local `host` service, such as a file whose only host
+  joins a shared Control Plane, it asks the setup questions and adds the missing service. A host
+  named like the existing one gets a `-2` suffix.
+- In a repository no local host maps yet, it offers, defaulting to yes, to add the repository as a
+  Workspace of the local host, with a Tag that works in it, bound as `supertag tag put
+  --workspace` binds one: beside a lead Tag, a Tag named after the repository on the lead's
+  harness and Roles; without one, the lead Tag `lead`, on the host's first harness.
+
+It then restarts the services. Talk to that Tag to work in that repository. If you have edited
+`supertag.yaml` by hand (comments, variables, or several local hosts), `init` leaves the file
+alone and prints the steps instead. To replace the file rather than add to it, see the end of
+[Try another harness](#try-another-harness).
 
 To add a repository as a Workspace without creating a Tag for it, run `supertag workspace add`
 with its folder:
@@ -204,7 +225,7 @@ the host does not run yet. To do it by hand, add the harness to the host's `harn
 ```sh
 supertag up
 supertag tag put codex-lead --instructions "Work in this repository." \
-  --harness codex --workspace-id WORKSPACE --workspace-ref BRANCH \
+  --harness codex --workspace WORKSPACE --workspace-ref BRANCH \
   --allow files:read --allow files:write --allow commands:execute --allow web:fetch
 ```
 
@@ -248,6 +269,8 @@ place to run the commands makes every Task of the lead wait, with `unsandboxed-c
 ## Talk to a Tag
 
 `supertag message TAG TEXT` sends to your conversation with a Tag and prints its reply.
+The Tag works in its Workspace wherever you run the command; from a folder of another git
+repository, the command first says on standard error where the Tag works.
 `supertag task submit` sends a turn in a Session you name, which `task events`, `task input`, and
 `task cancel` follow and steer. See
 [Talk to a Tag from your terminal](../guides/talk-to-a-tag.md) and its
@@ -273,7 +296,7 @@ name, or a URL with the Operator Token in `SUPERTAG_OPERATOR_TOKEN`), else to th
 `--gateway`, when SuperTag is set up on this machine but its services are stopped, it starts them
 with `supertag up` first, as the desktop app does; when they run an older release, it offers to
 restart them with this one (`supertag down`, then `supertag up`), which interrupts their running
-Tasks; and when SuperTag is not set up, it says to run `supertag init` in a repository. The CLI
+Tasks; and when SuperTag is not set up, it says to run `supertag init`. The CLI
 passes it no credential. Outside a terminal, plain `supertag` prints the help instead; when the
 terminal UI isn't installed, the help ends with a line that says so.
 
@@ -304,7 +327,10 @@ supertag watch objective flaky-tests
 ```
 
 `get task` without an ID lists the Tasks you may see, newest first, 20 at a time; `--tag` and `--session`
-narrow it, and `--cursor` with the `next_cursor` it returns reads the next page.
+narrow it, and `--cursor` with the `next_cursor` it returns reads the next page. A page holds
+fewer than `--limit` Tasks when more would not fit in one response, and still names the next
+page. Each Task carries `accepted_at_ms`, `claimed_at_ms`, `started_at_ms`, and `finished_at_ms`;
+`get task ID` adds each Task Attempt under `attempts`, with its times and `reported_cost`.
 
 `watch` streams change notices and reconnects from its last resume token. `watch objective ID`
 follows one Objective as a timeline until it closes. `supertag metrics` prints counts of Tasks,
@@ -376,11 +402,28 @@ local Workspace, or pushes it to a remote Workspace's git server, where you `git
 
 ```sh
 supertag spend --by tag
+supertag spend --by team
 supertag audit --since 2026-11-01
 ```
 
-`spend` reports recorded spend by Objective, Tag, or day. `audit` lists operator changes, newest
-first, with who made them.
+`spend` reports recorded spend by Objective, Tag, day, or Team. `audit` lists operator changes,
+newest first, with who made them.
+
+`--by team` prints the Team tree, as `supertag get org` does. A Tag's spend counts toward its
+[home Team](../reference/coordination.md#the-home-team). Each line shows the spend of the Tags
+whose home is that Team, and a Team with spend under it also shows the total with the Teams
+under it:
+
+```text
+Engineering (eng) | 1 Attempt(s) | cost $1.00 | tokens 1200 | with the Teams under it: 3 Attempt(s) | cost $7.00 | tokens 9400
+  Platform (platform) | 2 Attempt(s) | cost $6.00 | tokens 8200
+no-home-team | 1 Attempt(s) | cost $0.50 | tokens 700
+```
+
+`no-home-team` holds the Tags with no home Team, so the lines at the left edge add up to all
+recorded spend. A Team with no spend in it or under it has no line. The report uses the home
+Team each Tag has now, not the one it had when the work ran. `--output json` gives each Team's
+`parent` and its `rolled_up` totals.
 
 ## Join a teammate's Control Plane
 
@@ -397,7 +440,9 @@ supertag get objective --gateway team
 ```
 
 Commands also read the names the desktop app saves. Add `--server-ca-file` when the
-Control Plane's certificate comes from a private CA. `supertag disconnect team` forgets the
+Control Plane's certificate comes from a private CA. When the Gateway moves to a new URL,
+`supertag connect NEW_URL --name team --keep-credential` points the saved name there with the
+credential it has, after checking it at the new URL. `supertag disconnect team` forgets the
 Gateway and its credential on this device. See
 [Manage a remote Control Plane](control-plane.md#manage-a-remote-control-plane).
 

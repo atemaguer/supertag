@@ -32,7 +32,7 @@ use sha2::{Digest, Sha256};
 use supertag_protocol::v2::{HarnessKind, NativeMemoryGrant, NativeMemorySeed};
 
 /// The environment variable naming the Attempt's working copy for the adapter.
-pub(crate) const DIRECTORY: &str = "SUPERTAG_NATIVE_MEMORY_DIRECTORY";
+pub const DIRECTORY: &str = "SUPERTAG_NATIVE_MEMORY_DIRECTORY";
 pub(crate) const MAX_FILES: usize = 1_000;
 pub(crate) const MAX_BYTES: u64 = 4 * 1024 * 1024;
 pub(crate) const MAX_FILE_BYTES: u64 = 256 * 1024;
@@ -249,8 +249,31 @@ impl Lock {
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
             return Err(std::io::Error::last_os_error()).context("lock native memory");
         }
+        recover(store)?;
         Ok(Self(file))
     }
+}
+
+/// Finishes a replacement of the current revision that a crash interrupted (see
+/// [`replace_current`]), under the store's lock. A crash between its two renames leaves the old
+/// revision set aside and no current one, which would read as an empty memory: the old revision
+/// is put back. One set aside beside a current revision was already replaced and is removed.
+fn recover(store: &Path) -> Result<()> {
+    let mut set_aside: Vec<PathBuf> = fs::read_dir(store)?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("previous-"))
+        .map(|entry| entry.path())
+        .collect();
+    set_aside.sort();
+    let current = store.join("current");
+    for previous in set_aside {
+        if fs::symlink_metadata(&current).is_ok() {
+            remove(&previous)?;
+        } else {
+            fs::rename(&previous, &current)?;
+        }
+    }
+    Ok(())
 }
 
 impl Drop for Lock {
@@ -776,6 +799,29 @@ mod tests {
             .iter()
             .map(|(path, contents)| ((*path).to_owned(), contents.as_bytes().to_vec()))
             .collect()
+    }
+
+    #[test]
+    fn a_replacement_interrupted_between_its_renames_keeps_the_old_revision() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path();
+        let old = files(&[("MEMORY.md", "remembered")]);
+        // A crash after the old revision was set aside and before the new one took its place.
+        write_tree(&store.join("previous-turn"), &old).unwrap();
+        write_tree(&store.join("next-turn"), &files(&[("MEMORY.md", "new")])).unwrap();
+        drop(Lock::take(store).unwrap());
+        assert_eq!(snapshot(&store.join("current")).unwrap(), old);
+        assert!(!store.join("previous-turn").exists());
+
+        // One left beside a current revision was already replaced.
+        write_tree(
+            &store.join("previous-turn"),
+            &files(&[("MEMORY.md", "older")]),
+        )
+        .unwrap();
+        drop(Lock::take(store).unwrap());
+        assert_eq!(snapshot(&store.join("current")).unwrap(), old);
+        assert!(!store.join("previous-turn").exists());
     }
 
     fn grant(generation: u64) -> NativeMemoryGrant {

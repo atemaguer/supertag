@@ -224,6 +224,20 @@ message Role {
   RoleStatus status = 7;
   uint64 revision = 8;
   PolicyExecutionSettings execution = 9;
+  // The Role's ongoing duties, in the order the Tag reads them.
+  repeated RoleResponsibility responsibilities = 10;
+  // What success looks like in this Role. The Tag reads it with its instructions.
+  string success = 11;
+}
+// One ongoing duty of a Role. A standing one becomes an ongoing Objective, owned by each Tag
+// that holds the Role, for as long as the Tag holds it.
+message RoleResponsibility {
+  // Unique within the Role. The Control Plane sets a standing responsibility's empty ID to the
+  // first 12 hex digits of the SHA-256 of its text, so rewording one without an ID replaces its
+  // Objectives.
+  string id = 1;
+  string text = 2;
+  bool standing = 3;
 }
 enum RoleAssignmentStatus {
   ROLE_ASSIGNMENT_STATUS_UNSPECIFIED = 0;

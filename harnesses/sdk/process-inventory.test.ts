@@ -14,6 +14,7 @@ import {
   parseProcUptime,
   platformProcessInventory,
   procInventory,
+  rescanning,
   resolveLsof,
 } from "./src/process-inventory.ts";
 
@@ -161,6 +162,23 @@ describe("Linux /proc inventory", () => {
       expect([...snapshot.uncertain]).toEqual([11]);
     },
   );
+
+  it("reads a live process's children past a thread that exited during the scan", async () => {
+    const root = await fakeProc([{ pid: 20, parent: 1, started: 200 }]);
+    const task = join(root, "20", "task");
+    await mkdir(join(task, "20"), { recursive: true });
+    await writeFile(join(task, "20", "children"), "21 ");
+    // A thread that exited is a zombie that keeps its directory and loses its children file.
+    await mkdir(join(task, "22"));
+    await writeFile(join(task, "22", "stat"), stat(22, "node", "Z", 1, 200));
+    const inventory = procInventory({ root, selfPid: 10 });
+    await expect(inventory.children(20, "200")).resolves.toEqual([21]);
+    // A live thread without a children file is unreadable, not an empty list.
+    await writeFile(join(task, "22", "stat"), stat(22, "node", "S", 1, 200));
+    await expect(inventory.children(20, "200")).rejects.toBeInstanceOf(
+      ProcessInventoryUnavailableError,
+    );
+  });
 
   it("lists live processes, skips zombies and vanished entries, and reads markers and cwds", async () => {
     const attempt = await temporary("fake-attempt-");
@@ -387,6 +405,60 @@ describe("Linux /proc inventory", () => {
     await expect(procInventory({ root: broken, selfPid: 10 }).snapshot({})).rejects.toBeInstanceOf(
       ProcessInventoryUnavailableError,
     );
+  });
+});
+
+describe("rescanning", () => {
+  const empty: ProcessInventorySnapshot = {
+    entries: [],
+    marked: new Set(),
+    inDirectory: new Set(),
+    uncertain: new Set(),
+  };
+  function failing(failures: Error[]): ProcessInventory & { calls: number } {
+    const inventory = {
+      calls: 0,
+      async snapshot() {
+        inventory.calls += 1;
+        const failure = failures.shift();
+        if (failure) throw failure;
+        return empty;
+      },
+      async started() {
+        return undefined;
+      },
+      async signal() {},
+      now: () => undefined,
+    };
+    return inventory;
+  }
+  const unlisted = () =>
+    new ProcessInventoryUnavailableError(
+      "Process inventory is unavailable: ps does not list this Worker",
+    );
+
+  it("scans again when one listing missed this Worker", async () => {
+    const inner = failing([unlisted(), unlisted()]);
+    await expect(rescanning(inner, { delayMs: 1 }).snapshot({})).resolves.toBe(empty);
+    expect(inner.calls).toBe(3);
+  });
+
+  it("still fails closed when this Worker stays unlisted", async () => {
+    const inner = failing([unlisted(), unlisted(), unlisted(), unlisted(), unlisted()]);
+    await expect(rescanning(inner, { delayMs: 1 }).snapshot({})).rejects.toThrow(
+      /does not list this Worker/,
+    );
+    expect(inner.calls).toBe(4);
+  });
+
+  it("does not retry any other unavailable inventory", async () => {
+    const inner = failing([
+      new ProcessInventoryUnavailableError("macOS process details are unavailable"),
+    ]);
+    await expect(rescanning(inner, { delayMs: 1 }).snapshot({})).rejects.toThrow(
+      /details are unavailable/,
+    );
+    expect(inner.calls).toBe(1);
   });
 });
 
@@ -733,9 +805,13 @@ it.runIf(linuxUser)(
       await tracker.signalKnown("SIGKILL");
       await new Promise((resolve) => root.once("exit", resolve));
       const until = Date.now() + 5000;
-      while (!(await tracker.gone()) && Date.now() < until)
+      // Each gone() rescans the whole host; assert the scan the wait ended on, not a new one.
+      let gone = await tracker.gone();
+      while (!gone && Date.now() < until) {
         await new Promise((resolve) => setTimeout(resolve, 50));
-      await expect(tracker.gone()).resolves.toBe(true);
+        gone = await tracker.gone();
+      }
+      expect(gone).toBe(true);
       expect(() => process.kill(unrelated.pid ?? 0, 0)).not.toThrow();
     } finally {
       unrelated.kill("SIGKILL");
@@ -776,9 +852,13 @@ it.runIf(linuxUser)(
         expect(findByComm("pocsleep")).toEqual([orphan]);
         process.kill(orphan ?? 0, "SIGKILL");
         const until = Date.now() + 5000;
-        while (!(await tracker.gone()) && Date.now() < until)
+        // Each gone() rescans the whole host; assert the scan the wait ended on, not a new one.
+        let gone = await tracker.gone();
+        while (!gone && Date.now() < until) {
           await new Promise((resolve) => setTimeout(resolve, 50));
-        await expect(tracker.gone()).resolves.toBe(true);
+          gone = await tracker.gone();
+        }
+        expect(gone).toBe(true);
       } finally {
         for (const pid of findByComm("pocsleep")) process.kill(pid, "SIGKILL");
         await tracker.close();

@@ -279,28 +279,26 @@ fn plain_path(raw: &str) -> bool {
         })
 }
 
-/// The form a Gateway URL is saved in: lowercase scheme and host and no default port, plus the
-/// path of a `ws://` or `wss://` tunnel URL.
+/// The form a Gateway URL is saved in: lowercase scheme and host and no default port, plus its
+/// path when it has one, as a Gateway behind a platform edge may.
 fn gateway_origin(raw: &str) -> Result<String> {
     let url = url::Url::parse(raw.trim()).context("enter a Gateway URL")?;
-    let tunnel = matches!(url.scheme(), "ws" | "wss");
     ensure!(
-        matches!(url.scheme(), "http" | "https" | "ws" | "wss")
+        matches!(url.scheme(), "http" | "https")
             && url.host_str().is_some_and(|host| !host.is_empty())
             && url.username().is_empty()
             && url.password().is_none()
-            && (tunnel || matches!(url.path(), "" | "/"))
             && url.query().is_none()
             && url.fragment().is_none()
             && raw.len() <= 2048,
-        "enter a Gateway origin without credentials, path, query or fragment, or a ws or wss tunnel URL without credentials, query or fragment"
+        "enter an https:// Gateway URL without credentials, query or fragment"
     );
     ensure!(
-        !tunnel || plain_path(raw),
-        "a tunnel URL path must not contain backslashes or . or .. segments"
+        plain_path(raw),
+        "a Gateway URL path must not contain backslashes or . or .. segments"
     );
     let host = url.host().context("enter a Gateway URL")?;
-    if matches!(url.scheme(), "http" | "ws") {
+    if url.scheme() == "http" {
         let loopback = match host {
             url::Host::Ipv4(address) => address.is_loopback(),
             url::Host::Ipv6(address) => address.is_loopback(),
@@ -308,18 +306,14 @@ fn gateway_origin(raw: &str) -> Result<String> {
         };
         ensure!(
             loopback,
-            "remote Gateways require HTTPS or WSS; HTTP and WS require a loopback IP"
+            "remote Gateways require HTTPS; HTTP requires a loopback IP"
         );
     }
     let host = match host {
         url::Host::Ipv6(address) => format!("[{address}]"),
         other => other.to_string().to_lowercase(),
     };
-    let path = if tunnel && url.path() != "/" {
-        url.path()
-    } else {
-        ""
-    };
+    let path = if url.path() != "/" { url.path() } else { "" };
     Ok(match url.port() {
         Some(port) => format!("{}://{host}:{port}{path}", url.scheme()),
         None => format!("{}://{host}{path}", url.scheme()),
@@ -366,10 +360,8 @@ fn check(saved: &NewGateway) -> Result<Checked> {
         "provide both the client certificate and key"
     );
     ensure!(
-        url.starts_with("https:")
-            || url.starts_with("wss:")
-            || (server_ca.is_empty() && client_cert.is_empty()),
-        "TLS files require an HTTPS or WSS Gateway"
+        url.starts_with("https:") || (server_ca.is_empty() && client_cert.is_empty()),
+        "TLS files require an HTTPS Gateway"
     );
     Ok(Checked {
         url,
@@ -385,9 +377,21 @@ pub fn checked_origin(saved: &NewGateway) -> Result<String> {
     Ok(check(saved)?.url)
 }
 
-/// Saves `saved` in the CLI's store. A name already saved for this origin is replaced only with
-/// `replace`; a name saved for another origin is refused.
-pub fn save(saved: &NewGateway, replace: bool) -> Result<PathBuf> {
+/// How `save` treats a name that is already saved.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Saving {
+    /// Refuse a name already saved.
+    New,
+    /// Replace a name already saved for the same origin.
+    Replace,
+    /// Point a saved name at any origin, keeping its credential: the name must still be saved
+    /// with the credential `save` is given.
+    Repoint,
+}
+
+/// Saves `saved` in the CLI's store. A name saved for another origin is refused unless
+/// `saving` repoints it.
+pub fn save(saved: &NewGateway, saving: Saving) -> Result<PathBuf> {
     let name = saved.name.as_str();
     let Checked {
         url,
@@ -406,24 +410,55 @@ pub fn save(saved: &NewGateway, replace: bool) -> Result<PathBuf> {
         }
     }
     update_store(true, |gateways| {
-        match gateways.iter_mut().find(|saved| saved["name"] == name) {
-            Some(saved) => {
-                let origin = saved["url"].as_str().map(gateway_origin);
+        let existing = gateways.iter_mut().find(|saved| saved["name"] == name);
+        if saving == Saving::Repoint {
+            // The credential was read before it was proven at the new origin; one removed or
+            // changed since then is left alone.
+            let existing = existing
+                .filter(|existing| existing["token"] == saved.token.as_str())
+                .with_context(|| {
+                    format!("Gateway {name:?} changed while it was being repointed; try again")
+                })?;
+            *existing = entry;
+            return Ok(true);
+        }
+        match existing {
+            Some(existing) => {
+                let origin = existing["url"].as_str().map(gateway_origin);
                 ensure!(
                     matches!(origin, Some(Ok(ref origin)) if origin == &url),
-                    "this name belongs to another Gateway URL"
+                    "this name belongs to another Gateway URL; pass --keep-credential to point it at this one"
                 );
                 ensure!(
-                    replace,
+                    saving == Saving::Replace,
                     "Gateway {name:?} is already saved; pass --replace to replace it"
                 );
-                *saved = entry;
+                *existing = entry;
             }
             None => gateways.push(entry),
         }
         Ok(true)
     })
     .map(|(path, _)| path)
+}
+
+/// The credential of the Gateway saved under `name` in the CLI's store, for repointing it. A
+/// name saved only in the desktop app is the app's to change.
+pub fn saved_credential(name: &str) -> Result<String> {
+    let found = match read_private(&cli_store()?, CLI_DIRECTORY_MASK)? {
+        Some(bytes) => cli_matches(&bytes, name)?,
+        None => Vec::new(),
+    };
+    let Some(saved) = found.into_iter().next() else {
+        bail!(
+            "no Gateway is saved under {name:?} with supertag connect; save it first with supertag connect URL --name {name}"
+        );
+    };
+    ensure!(
+        valid_token(&saved.token),
+        "saved Gateway {name:?} has an invalid credential"
+    );
+    Ok(saved.token)
 }
 
 /// Removes the Gateway saved under `name` from the CLI's store, for `supertag disconnect`.
@@ -439,6 +474,30 @@ pub fn remove(name: &str) -> Result<(PathBuf, bool)> {
         gateways.retain(|saved| saved["name"] != name);
         Ok(gateways.len() != before)
     })
+}
+
+/// Whether the CLI's store saves a Gateway under `name` for one of `urls`, as `supertag deploy`
+/// saves the deployment it rolled out; with `remove`, also removes it, for
+/// `supertag deploy down`. A Gateway saved under that name for another URL stays.
+pub(crate) fn remove_deployed(name: &str, urls: &[String], remove: bool) -> Result<bool> {
+    let origins: Vec<String> = urls
+        .iter()
+        .filter_map(|url| gateway_origin(url).ok())
+        .collect();
+    let mut found = false;
+    update_store(false, |gateways| {
+        let before = gateways.len();
+        gateways.retain(|saved| {
+            saved["name"] != name
+                || !saved["url"]
+                    .as_str()
+                    .and_then(|url| gateway_origin(url).ok())
+                    .is_some_and(|origin| origins.contains(&origin))
+        });
+        found = gateways.len() != before;
+        Ok(found && remove)
+    })?;
+    Ok(found)
 }
 
 /// Changes the CLI's saved Gateways under their lock: reads them, lets `change` edit the list,
@@ -548,7 +607,7 @@ pub fn replace_token(name: &str, token: &str) -> Result<PathBuf> {
             client_cert_file: saved.client_cert_file,
             client_key_file: saved.client_key_file,
         },
-        true,
+        Saving::Replace,
     )
 }
 
@@ -573,34 +632,34 @@ mod tests {
     }
 
     #[test]
-    fn saved_gateways_accept_tunnel_urls_in_their_saved_form() {
+    fn saved_gateways_keep_their_path_in_their_saved_form() {
         for (raw, saved) in [
-            ("WSS://Cp.Example:443/", "wss://cp.example"),
+            ("HTTPS://Cp.Example:443/", "https://cp.example"),
             (
-                "wss://cp.example:8443/Supertag",
-                "wss://cp.example:8443/Supertag",
+                "https://cp.example:8443/Supertag",
+                "https://cp.example:8443/Supertag",
             ),
-            ("ws://127.0.0.1:80/tunnel/", "ws://127.0.0.1/tunnel/"),
-            ("ws://[::1]:7001", "ws://[::1]:7001"),
-            ("https://Cp.Example:443/", "https://cp.example"),
+            ("http://127.0.0.1:80/tunnel/", "http://127.0.0.1/tunnel/"),
+            ("http://[::1]:7001", "http://[::1]:7001"),
         ] {
             assert_eq!(gateway_origin(raw).unwrap(), saved, "{raw}");
         }
         for raw in [
-            "wss://cp.example/a/../supertag",
-            "wss://cp.example/./supertag",
-            "wss://cp.example/a/%2E%2e/supertag",
-            "wss://cp.example/a\\supertag",
+            "https://cp.example/a/../supertag",
+            "https://cp.example/./supertag",
+            "https://cp.example/a/%2E%2e/supertag",
+            "https://cp.example/a\\supertag",
         ] {
             assert!(gateway_origin(raw).is_err(), "{raw}");
         }
         for raw in [
-            "ws://cp.example",
-            "ws://localhost:7001",
-            "wss://user:secret@cp.example",
-            "wss://cp.example/?token=secret",
-            "wss://cp.example/#secret",
-            "https://cp.example/path",
+            "wss://cp.example",
+            "ws://127.0.0.1:7001",
+            "http://cp.example",
+            "http://localhost:7001",
+            "https://user:secret@cp.example",
+            "https://cp.example/?token=secret",
+            "https://cp.example/#secret",
         ] {
             assert!(gateway_origin(raw).is_err(), "{raw}");
         }
@@ -612,8 +671,8 @@ mod tests {
             client_cert_file: None,
             client_key_file: None,
         };
-        assert!(check(&saved("wss://cp.example/supertag")).is_ok());
-        assert!(check(&saved("ws://127.0.0.1:7001")).is_err());
+        assert!(check(&saved("https://cp.example/supertag")).is_ok());
+        assert!(check(&saved("http://127.0.0.1:7001")).is_err());
     }
 
     #[test]

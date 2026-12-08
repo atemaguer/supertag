@@ -17,6 +17,9 @@ enum SpendGrouping {
   SPEND_GROUPING_TAG = 2;
   // UTC calendar day on which the Attempt was claimed.
   SPEND_GROUPING_DAY = 3;
+  // The home Team of the Attempt's Tag, as Team membership stands when the
+  // report is read.
+  SPEND_GROUPING_TEAM = 4;
 }
 
 message GetSpendRequest {
@@ -44,10 +47,12 @@ message SpendBudget {
 }
 
 message SpendGroup {
-  // Objective ID ("unassigned" for Tasks outside an Objective), Tag ID, or
-  // YYYY-MM-DD ("undated" for Attempts claimed before claim times were recorded).
+  // Objective ID ("unassigned" for Tasks outside an Objective), Tag ID,
+  // YYYY-MM-DD ("undated" for Attempts claimed before claim times were recorded),
+  // or Team ID ("no-home-team" for Tags with no home Team).
   string key = 1;
-  // Tag display name for the Tag grouping; otherwise empty.
+  // Tag display name for the Tag grouping and Team name for the Team grouping;
+  // otherwise empty.
   string name = 2;
   uint64 attempts = 3;
   // Sorted by currency. Empty when no Attempt reported cost.
@@ -63,11 +68,20 @@ message SpendGroup {
   uint64 unknown_token_attempts = 10;
   // Objective grouping only: the Objective's budget, when it has one.
   optional SpendBudget budget = 11;
+  // Team grouping only: the ID of the Team this Team is under. Empty for a Team
+  // under none and for "no-home-team".
+  string parent = 12;
+  // Team grouping only: this group's totals together with those of every Team
+  // under it. Its key, name, and parent are empty. The fields beside it count
+  // only the Tags whose home is this Team.
+  SpendGroup rolled_up = 13;
 }
 
 message SpendReport {
   SpendGrouping by = 1;
   optional int64 since_ms = 2;
-  // Sorted by key.
+  // Sorted by key. For the Team grouping: each Team with an Attempt in it or
+  // under it, a Team before the Teams under it and Teams side by side by name,
+  // then "no-home-team".
   repeated SpendGroup groups = 3;
 }

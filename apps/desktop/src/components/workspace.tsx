@@ -428,6 +428,7 @@ export function Workspace({
       gateway={gateway}
       watch={watch}
       tag={tag}
+      tagAdmin={tagAdmin}
       shell={shell}
       draft={drafts[tag.tagId] ?? { text: "" }}
       updateDraft={(update) => updateDraft(tag.tagId, update)}
@@ -510,6 +511,7 @@ function TagWorkspace({
   gateway,
   watch,
   tag,
+  tagAdmin,
   shell,
   draft,
   updateDraft,
@@ -523,6 +525,7 @@ function TagWorkspace({
   gateway: Gateway;
   watch?: WatchFeed;
   tag: Tag;
+  tagAdmin?: TagAdmin;
   shell: Omit<ShellProps, "children">;
   draft: Draft;
   updateDraft(update: (draft: Draft) => Draft): void;
@@ -549,6 +552,7 @@ function TagWorkspace({
           gateway={gateway}
           watch={watch}
           tag={tag}
+          tagAdmin={tagAdmin}
           draft={draft}
           updateDraft={updateDraft}
           onSummary={(summary) => onSummary(tagId, summary)}

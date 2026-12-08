@@ -20,9 +20,15 @@ The Control Plane reads Schedule times that name no time zone in its own time zo
 machine's, or `SUPERTAG_TIME_ZONE` for a hosted Control Plane. Each is an IANA name such as
 `Europe/Berlin`. Without either, it uses the machine's time zone, or UTC when that is unknown.
 
+A running [Task Attempt](../reference/glossary.md#task-attempt) survives its Worker Host losing
+contact with the Control Plane for up to 5 minutes; see
+[Losing contact with the Control Plane](../reference/scheduling-and-recovery.md#losing-contact-with-the-control-plane).
+The `control-plane` service's `partition-grace-seconds` in `supertag.yaml`, or
+`SUPERTAG_PARTITION_GRACE_SECONDS` for a hosted Control Plane, changes that.
+
 A Gateway can carry the data calls of running [Task Attempts](../reference/glossary.md#task-attempt), such as their events and streamed
-text. Set `SUPERTAG_DATA_ENDPOINT` to that Gateway's URL (`https://`, `wss://`, or a loopback
-`http://` or `ws://`). The Control Plane refuses to start with any other form. It names the URL to
+text. Set `SUPERTAG_DATA_ENDPOINT` to that Gateway's URL (`https://`, or a loopback
+`http://`). The Control Plane refuses to start with any other form. It names the URL to
 each Worker Host when the host registers, and that host's Workers send every data call there and
 nowhere else. Every Worker Host must then reach the Gateway at that URL, with the same TLS trust it
 uses for the Control Plane. Without the variable, Workers send these calls to the Control Plane
@@ -32,19 +38,29 @@ environment or the `control-plane` service's `env_file` names another.
 The Control Plane creates and migrates its schema when it starts. It stores no files: Session
 checkpoints stay on the Worker Host that wrote them, artifacts on the Worker Host that produced
 them or a Volume, and Workspace deliveries in the Workspace's git remote or the host's
-repository. No file passes through the Control Plane.
+repository. No file passes through the Control Plane, with one exception: unless you choose
+another store, it keeps each turn's [trace](../reference/control-plane.md#turn-traces) in this
+database, so plan for the database to grow with the work, or set `traces` to a Volume.
 
 ### Listeners
 
 | Flag | Serves |
 | --- | --- |
 | `--listen` | Native gRPC over HTTP/2. With TLS settings it requires TLS; without them it accepts only loopback clients |
-| `--websocket-listen` | The same gRPC carried in a WebSocket, for platforms that forward only HTTP/1.1. Clients use `wss://`, and the Control Plane's own TLS runs inside the tunnel. It also answers `GET /healthz` |
+| `--websocket-listen` | The same gRPC carried in a WebSocket, for platforms that forward only HTTP/1.1. Clients use the platform's `https://` URL. The Control Plane's own TLS runs inside the tunnel, or none in `SUPERTAG_TLS_MODE=platform`. It also answers `GET /healthz` |
+| `--websocket-forward PATH=ADDRESS` | Passes tunnel-listener requests for exactly `PATH`, unopened, to another listener, such as a Gateway's `--websocket-listen` beside it. TLS ends there, and the Control Plane refuses browsers on that path as on the tunnel. A target that does not answer in 10 seconds gets a `502`. Needs `--websocket-listen` |
 
 Listeners outside loopback require TLS: set `SUPERTAG_TLS_CERT_FILE` and `SUPERTAG_TLS_KEY_FILE`,
 and `SUPERTAG_TLS_CLIENT_CA_FILE` to require client certificates. Clients trust a private
 certificate authority through `SUPERTAG_SERVER_CA_FILE`, and present a client certificate through
 `SUPERTAG_CLIENT_CERT_FILE` and `SUPERTAG_CLIENT_KEY_FILE`.
+
+Behind a platform whose edge serves a public certificate, set `SUPERTAG_TLS_MODE=platform`
+instead. The Control Plane then holds no certificate of its own: the platform's TLS protects the
+tunnel, `--websocket-listen` may use any address, and the gRPC listener must use loopback or a
+private network address, where a Gateway beside it connects over `http://`. Clients reach it by
+its `https://` URL without `SUPERTAG_SERVER_CA_FILE`; a client that sets one refuses this mode's
+tunnels, so it is never downgraded. See [Control Plane API](../reference/control-plane-api.md#connect).
 
 A Gateway, a Worker Host, and every operator client authenticate each call with their own
 credential. TLS client certificates are an optional network filter in front of that
@@ -62,8 +78,10 @@ authentication. See [Identity and access](../reference/iam.md).
 
 An **Auth Key** enrolls Worker Hosts or Gateways, exactly one role, and never changes role. A
 one-time key enrolls one principal and lasts at most an hour; `--reusable` keys last up to 90
-days. `--tag` limits a host to the Tags it may run; `--all-tags` removes the limit. On a host key, `--label` gives every host that joins a placement label that a
-Tag's `runsOn` can select. `--work-sessions-of TAG` lets a host run only that Tag's
+days. `--tag` limits a host to the Tags it may run; `--all-tags` removes the limit. Change an
+enrolled host's Tags with `supertag host bind HOST --tag TAG` and `supertag host unbind`, not a new
+key; see [Keep a Tag's Tasks on the right hosts](../guides/workers.md#keep-a-tags-tasks-on-the-right-hosts).
+On a host key, `--label` gives every host that joins a placement label that a Tag's `runsOn` can select. `--work-sessions-of TAG` lets a host run only that Tag's
 [Work Sessions](../reference/coordination.md#work-sessions), the parallel helpers a Tag's turn starts, and nothing else
 of the Tag: not its conversations, inbox, Objectives, or reports. Use it for a machine that helps
 a lead Tag without running the lead itself, such as a contributor's computer. Such hosts receive
@@ -84,6 +102,10 @@ supertag get auth-key --gateway team
 supertag auth-key revoke laptops --gateway team
 ```
 
+`supertag get auth-key` shows each key's `expires_at_ms`. For the last 7 days of a reusable key,
+except a User's invite key, `supertag status` and the operator inbox warn that it expires; create
+a replacement before then.
+
 Rotate or revoke an enrolled principal with `host rotate-credential`, `client
 rotate-credential`, `gateway rotate-credential`, and the matching `revoke` commands. A revoked
 credential is refused at once, and its name is never reused.
@@ -102,8 +124,9 @@ The invite key is a reusable Auth Key that lasts 7 days (`--expires-in-seconds` 
 to 90 days). It joins every device Alice uses with `supertag connect`, and a computer she runs
 Tags on with `supertag host enroll`. Each device enrolls as its own `client:NAME`, so you can
 revoke one alone, but acts for Alice: her conversations and work follow her from her laptop to
-the desktop app. `--tag` names the shared Tags she may talk to. Inviting an existing User with
-only their name issues another key.
+the desktop app. `--tag` names the shared Tags she may talk to. She may also talk to every Tag
+you name her Sponsor of (`supertag tag put TAG --sponsor alice`), including Tags made after her
+invitation. Inviting an existing User with only their name issues another key.
 
 The invitation also creates Alice's [personal Tag](../reference/resource-model.md#personal-tags),
 `alice`. She chooses its harness and Workspace; what it may do comes from the `personal` Role you
@@ -140,8 +163,12 @@ supertag operator-token revoke laptop-2 --gateway team
 supertag get operator-token --gateway team
 ```
 
-Each command that issues a token prints its secret once. A token expires 90 days after it is
-created or rotated. Only the admin operator manages Operator Tokens.
+Each command that issues a token prints its secret once. Creating a name that already exists
+prints that token without its secret and issues nothing; rotate it for a new secret. Names are
+never reused, so a revoked name is refused. A token expires 90 days after it is
+created or rotated; `supertag get operator-token` shows `expires_at_ms`, and for its last 7 days
+`supertag status` and the operator inbox warn about it. Only the admin operator manages Operator
+Tokens.
 
 ### Audit log
 
@@ -169,6 +196,8 @@ The operator inbox lists what needs a person:
 | `task-attention` | A Task Attempt of any Task, a conversation turn included, is uncertain and needs `supertag task resolve-attempt`, or a Task needs you for another reason |
 | `approval` | An action that requires approval |
 | `mcp-login` | A Task is held until an MCP server is logged in on a Worker Host |
+| `team-halt` | A Team is halted; resume it with `supertag team resume TEAM_ID` |
+| `credential-expiry` | A reusable Auth Key or an Operator Token expires within 7 days; replace the key with `supertag auth-key create`, or run `supertag operator-token rotate NAME` |
 
 ```sh
 supertag get inbox-item --kind question --gateway team
@@ -255,6 +284,35 @@ received it, and reaches only the clients of that replica. Clients of other repl
 message when it is recorded.
 
 ## Back up
+
+`supertag export FILE` writes every row of the database to one file while the Control Plane
+runs. It reads one snapshot, so a write in progress is either all in the file or not in it. The
+command reads `SUPERTAG_DATABASE_URL`, otherwise the local state directory's SQLite database:
+
+```sh
+supertag export ~/supertag-2026-12-03.jsonl
+SUPERTAG_DATABASE_URL=postgresql://... supertag export backup.jsonl
+```
+
+The file holds Task prompts and results, and the hashes of Auth Keys and Operator Tokens, so
+keep it private. It does not hold the Gateway's credential vault, which you back up on its own.
+
+`supertag import FILE` loads an export into an empty database, SQLite or PostgreSQL, whichever
+kind the export came from. It creates the schema first and refuses a database that holds any
+table. Export and import need releases with the same database schema; an older database migrates
+when the Control Plane starts on it. To restore a local install on a new machine, import before
+the first `supertag up`:
+
+```sh
+supertag import ~/supertag-2026-12-03.jsonl
+supertag up
+```
+
+To move a local install from SQLite to PostgreSQL, export it, import it with
+`SUPERTAG_DATABASE_URL` set to the new database, and set the control-plane service's
+`database.url` in [`supertag.yaml`](../reference/supertag-yaml.md) to it.
+
+Copies of the database itself work too:
 
 - **PostgreSQL**: back it up with your provider's backups or `pg_dump`. Back up each Worker Host's
   artifact storage too: it holds the host's artifacts, deliveries, and Session checkpoints.

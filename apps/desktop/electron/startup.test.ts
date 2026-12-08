@@ -108,7 +108,7 @@ const connected: GatewayActivation = {
   connectionId: "1",
   tags: [],
   principal: "operator:local",
-  release: { build: "0.3.4", protocol: 8, protocolMinor: 1 },
+  release: { build: "0.3.4", protocol: "0.1.0" },
 };
 
 async function first(handlers: ReturnType<typeof table>) {

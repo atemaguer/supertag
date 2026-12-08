@@ -46,7 +46,9 @@ The Task freezes:
 - granted actions marked `approvalRequired: true`, with the Permission Sets that require them;
 - capture time.
 
-The Worklet receives this same snapshot. Later policy changes do not rewrite accepted work.
+The Worklet receives this same snapshot. Later policy changes do not rewrite accepted work, and
+never widen it; a change that removes an action stops a running Task's calls of it, as
+[Native tool calls](#native-tool-calls) describes.
 
 ## Effective authorization
 
@@ -89,7 +91,13 @@ spec:
       approvalRequired: true
     - target: runtime
       action: commands:execute
+      approvalRequired: true
 ```
+
+Here every shell command the Tag runs, like every merge in `acme/api`, waits for a decision by
+`release-oncall`. A runtime action marked this way is checked on each call,
+on harnesses that check native tool calls; see
+[Where SuperTag checks approval](#where-supertag-checks-approval).
 
 ### Precedence
 
@@ -102,9 +110,13 @@ its Roles. The result follows three rules, in order:
 3. Otherwise the grant allows the action.
 
 The approvers of a request are the union of the approvers of the sets that require it.
-The owner of a personal Tag may also decide that Tag’s requests, including publication and MCP
-actions, from any of their devices. Other Users cannot see or decide those requests. Operators
-retain their approval access.
+A Tag's [Sponsor](resource-model.md#sponsors), the person accountable for it, may also decide
+that Tag's requests, including publication and MCP actions, from any of their devices. The
+Sponsor is the first of: a personal Tag's owner; the User an operator named on the Tag; the User
+who leads the Tag's home [Team](coordination.md#teams); the User who leads the nearest Team
+above it. A Team that a Tag leads is passed over, so a Tag that leads a Team decides nothing.
+The Sponsor is read when someone decides, so a new lead or a move in the Team tree changes who
+may decide a pending request at once. Operators retain their approval access.
 
 ### Approvers
 
@@ -112,12 +124,24 @@ retain their approval access.
 | --- | --- |
 | `operator:<operatorId>` | That operator, authenticated to the Control Plane's operator RPCs |
 | `user:<name>` | That [User](resource-model.md#users), from any of their devices. For actions their Permission Sets allow, including MCP and publication |
+| The Tag's Sponsor, never listed | The User accountable for the Tag, for every request of that Tag, whatever `approvers` lists |
 
 A Permission Set that names a Tag (`tag:<id>`) as an approver is refused: approval is a person's
-check on a Tag's work, so no Tag decides one.
+check on a Tag's work, so no Tag decides one. Leading a Team does not change that.
 
-Without `approvers`, any authorized operator decides, and no client does. Listing operators
-restricts the decision to them. A gate must name at least one operator: a gated MCP tool call
+Without `approvers`, any authorized operator decides, and so does the Tag's Sponsor; no other
+User does. Listing operators restricts the operators who decide to them.
+
+Who sees a request follows who may be asked to decide it:
+
+| Tag | Who sees its requests |
+| --- | --- |
+| A personal Tag | Its owner and the operators. Other Users do not |
+| A Tag with a Sponsor, named on it or found through its Teams | The Sponsor, the operators, and whoever sees the Task that asked |
+| A Tag with no Sponsor | The operators, and whoever sees the Task that asked |
+
+A request from a person's private conversation is refused when its `approvers` omit that person
+and the Tag has no Sponsor. A gate must name at least one operator: a gated MCP tool call
 whose approvers name none is denied, a gated Workspace pull request accepts only operator
 approvers, and a gated runtime action whose approvers name none is not admitted.
 
@@ -127,7 +151,8 @@ approvers, and a gated runtime action whose approvers name none is not admitted.
 | --- | --- |
 | MCP server tool (`target: mcp`), including collaboration surface tools | The Worker's policy proxy asks the Control Plane before forwarding each call; see [MCP server tools](#mcp-server-tools) |
 | Posting to a Workstream or sending a Mailbox message (`workstream:post`, `mailbox:send`) | The harness's coordination tool asks the Control Plane before each post or message |
-| Other runtime actions, such as shell commands and file writes | Not checked per call; only through Task admission. A Task never receives one of these that requires approval |
+| A harness's own tools (`commands:execute`, `files:read`, `files:write`, `web:fetch`, `web:search`) | Claude Code asks its Worker before every call; see [Native tool calls](#native-tool-calls). An action that requires approval is left out of the Task, unless the Control Plane runs with `SUPERTAG_NATIVE_TOOL_APPROVALS=on`: then each call asks it, and a Task with such an action waits for a Claude Code host, since Codex, OpenCode, and Cursor don't check each call yet |
+| Other runtime actions, such as `schedule:create` | Only through Task admission. One that requires approval is left out of the Task |
 
 The Worklet fails closed. A gated call without a reachable Control Plane is not forwarded. The
 call returns "approval pending" with the request ID. Every turn except a conversation's own ends
@@ -147,6 +172,43 @@ A decision chooses its scope:
 
 An Objective-scope approval also covers later Tasks in that Objective. See [Approval requests](coordination.md#approval-requests) for the
 lifecycle.
+
+### Native tool calls
+
+A harness's own tools are the ones it ships, such as Claude Code's `Bash`, `Read`, and `Write`,
+as opposed to MCP server tools. Before Claude Code runs one, for its main agent or a subagent, its
+adapter asks the Worker, the process that runs the Task on the Worker Host. The Worker decides
+from the Task's [authorization snapshot](#authorization-snapshot) and whether its Task Attempt
+is still running, without a network round trip:
+
+| Call | Decision |
+| --- | --- |
+| It reads or writes the Tag's own memory directory | Allowed, whatever the Task's permissions: the memory is the Tag's, not the Workspace's |
+| Its action is not in the snapshot | Refused |
+| After a Tag or Team halt, a revocation, or a lost lease ends the Task Attempt | Refused, whatever its action |
+| A Permission Set change since the Task was accepted removed its action | Refused: `Permission Set changed; ACTION is no longer granted` |
+| Its action requires approval (only with `SUPERTAG_NATIVE_TOOL_APPROVALS=on`) | Asks the Control Plane, as an MCP tool call does. Refused when the Control Plane can't be reached |
+| Otherwise | Allowed |
+
+A Permission Set change that removes an action reaches a running Task within about 5 seconds,
+with the Task Attempt's next lease renewal; its calls of that action are then refused for the rest of
+the Task Attempt, without re-admission. A change that adds an action applies only to Tasks accepted
+after it. A Worker Host older than protocol 8.7 keeps the Task's snapshot until the Task ends.
+
+Per-call approval of a harness's own tools is off unless the Control Plane runs with
+`SUPERTAG_NATIVE_TOOL_APPROVALS=on`, because a Worker Host older than protocol 8.6 runs such a
+Task without asking. Turn it on once every Worker Host speaks protocol 8.6 or later.
+
+A refused call reaches the model as the tool's error, `denied by SuperTag policy: REASON`, and
+the turn goes on. A call that needs approval is refused with `approval pending` and the request
+ID, and the turn ends waiting on that request, as above. A `once` decision covers a retry of the
+same tool with the same arguments; an `objective` decision covers the Tag's later calls of that
+tool for that action in the Objective.
+
+Each decision is recorded as one of the Task's events, of kind `tool_decision`: JSON with the
+`decision` (`allow`, `deny`, or `pending`), the `tool`, its `action`, the `reason`, the
+`subject` (the command line, path, or URL, with known secrets masked), and any `approval_id`.
+`supertag task events TASK` lists them; conversations don't show them.
 
 ## Current action vocabulary
 
@@ -233,8 +295,10 @@ granted tool.
 
 ### How the Worker enforces grants
 
-When a Task Attempt starts, its Worker lists the tools of each granted server and keeps the
-granted ones. The harness reaches the server only through the per-Task policy proxy on the Worker
+The Worklet keeps each host catalog server running and holds its tool list; every Tag on the host
+shares the server. When a Task Attempt starts, its Worker takes that list and keeps the granted
+tools. For a Workspace's `.mcp.json` server, the Worker starts the server and lists its tools
+itself. The harness reaches a server only through the per-Task policy proxy on the Worker
 Host. The harness's own MCP configuration is never read. For every call, the proxy checks in
 order:
 
@@ -250,6 +314,11 @@ separator. A gated call without a reachable Control Plane returns "approval pend
 requirement limited to a resource also applies to a call whose resource the proxy cannot
 determine.
 
+Sharing a server changes none of these checks. A Worker reaches a shared server only through its
+Worklet, which checks the grant and the resource again against the Task it assigned that Worker.
+A Task with no `target: mcp` grant reaches no server. Each call's answer returns only to the Task
+Attempt that made it.
+
 ### Resource mappings
 
 A resource mapping tells the proxy which arguments of a tool name a resource. For example, a
@@ -264,7 +333,7 @@ Which granted servers a Task needs depends on whether it has a Workspace:
 
 | Task | Needs |
 | --- | --- |
-| With a Workspace, such as a work Session Task | Every server its grants name. A server comes from the host, which carries the label `mcp:NAME`, or from the Workspace's `.mcp.json` servers the Tag lists in [`workspace.mcp`](../guides/workspaces.md#select-repository-skills-and-mcp-servers). |
+| With a Workspace, such as a work Session Task | Every server its grants name. A server comes from the host, which carries the label `mcp:NAME` for each server its catalog declares, running or not, or from the Workspace's `.mcp.json` servers the Tag lists in [`workspace.mcp`](../guides/workspaces.md#select-repository-skills-and-mcp-servers). |
 | Without a Workspace, such as a conversation turn | Only the granted servers a bound Worker Host declares. |
 
 A conversation turn stays light. A granted server that no bound host declares, such as one only a

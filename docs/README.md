@@ -60,9 +60,10 @@ Follow this order on your first visit:
 | Keep a Tag responsible as conditions change | [Maintain an ongoing responsibility](guides/ongoing-responsibilities.md) |
 | Understand progress, blockers, and results | [Check an Objective's progress](guides/objective-overview.md) |
 | Answer a question, decide an approval, or review a result | [Respond to an Objective](guides/objective-decisions.md) |
+| Wake a Tag from CI, monitoring, or another system | [Wake a Tag from another system](guides/triggers.md) |
 | Get alerts for inbox decisions | [Set up operator notifications](guides/notifications.md) |
 | Start from a ready-made proactive Tag, teammates' Tags, or review team | [Example organizations](../examples/README.md) |
-| Connect Slack, GitHub, Lark/Feishu, Linear, or Teams | [Connection guides](surfaces/README.md) |
+| Connect Slack, GitHub, Lark/Feishu, Linear, Teams, or a mailbox | [Connection guides](surfaces/README.md) |
 | Run Codex, Claude Code, Cursor, OpenCode, or OpenAI Agents | [Run Worker Hosts](guides/workers.md) |
 | Run Tags on open-weight models such as GLM, Kimi, and DeepSeek | [Run SuperTag on open-weight models](guides/open-models.md) |
 | Let Tags change a repository on their own branches | [Work in a repository with Workspaces](guides/workspaces.md) |
@@ -80,7 +81,7 @@ Read these in order when you want the complete mental model:
 
 1. A [Tag](concepts/tags.md) is a persistent, proactive, multiplayer AI actor that holds Roles, owns Objectives, and
    performs work under delegated authority.
-2. A [Role](concepts/roles.md) describes how a Tag works and what it may do.
+2. A [Role](concepts/roles.md) describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do.
 3. An [Objective](guides/objectives.md) is a desired outcome with a budget, a deadline, and a
    status. A Session is one Tag's thread of work, and a [Task](concepts/tasks.md) is one turn of
    it.
@@ -123,6 +124,7 @@ Choose the tool your team already uses:
 - [Lark / Feishu](surfaces/lark.md)
 - [Linear](surfaces/linear.md)
 - [Microsoft Teams](surfaces/teams.md)
+- [Email](surfaces/email.md) — a mailbox for one Tag, read over IMAP
 
 ## Operate SuperTag
 
@@ -151,6 +153,7 @@ Choose the tool your team already uses:
 - [Talk to a Tag from your terminal](guides/talk-to-a-tag.md)
 - [Send messages between Tags](guides/tag-messaging.md)
 - [Maintain an ongoing responsibility](guides/ongoing-responsibilities.md)
+- [Wake a Tag from another system](guides/triggers.md) — a signed event from CI, monitoring, or any other system queues a turn
 - [Check an Objective's progress](guides/objective-overview.md)
 - [Respond to an Objective](guides/objective-decisions.md)
 - [Work in a repository with Workspaces](guides/workspaces.md)

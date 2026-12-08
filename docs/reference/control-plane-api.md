@@ -16,9 +16,23 @@ comments are the field-level reference.
 
 | URL | Transport |
 | --- | --- |
-| `https://HOST[:PORT]` | gRPC over HTTP/2 with TLS |
-| `wss://HOST[:PORT][/PATH]` | gRPC carried in a WebSocket. The Control Plane's TLS runs end to end inside it, so a platform edge that terminates its own TLS sees only ciphertext |
+| `https://HOST[:PORT][/PATH]` | gRPC over HTTP/2 with TLS, directly or inside a WebSocket tunnel |
 | `http://127.0.0.1:PORT` | Cleartext gRPC, loopback only |
+
+Behind a platform edge that forwards only HTTP/1.1, the Control Plane carries gRPC inside a
+WebSocket, the tunnel. A client finds out which by asking: each connection first sends one
+HTTP/1.1 WebSocket upgrade to the URL, with `Sec-WebSocket-Protocol: supertag.tls, supertag.plain`
+and no `Origin` header.
+
+| Answer | What follows |
+| --- | --- |
+| `101` with `supertag.tls` | The Control Plane's own TLS, with any client certificate, runs end to end inside the tunnel, so the edge sees only ciphertext |
+| `101` with `supertag.plain` | gRPC runs directly inside the tunnel, protected by the edge's public TLS. A Control Plane in `SUPERTAG_TLS_MODE=platform` answers this |
+| Anything else | The URL serves gRPC itself: open a native gRPC connection to its origin |
+
+A client configured with a CA file refuses `supertag.plain`, so a proxy cannot downgrade it, and
+no client accepts it over cleartext outside loopback. The tunnel listener refuses an upgrade that
+offers neither subprotocol.
 
 Trust a private certificate authority as the CLI does with `SUPERTAG_SERVER_CA_FILE`. A Control
 Plane may also require a TLS client certificate; that is a network filter, and every call still
@@ -27,14 +41,33 @@ authenticates with its own credential.
 ### Negotiate a protocol version
 
 Every connection starts with `ProtocolNegotiation.Negotiate`, which carries no credential. A
-protocol version is `MAJOR.MINOR`. Send your role, `SERVICE_ROLE_CLIENT` for an application, the
-protocol majors you speak in `protocol_versions`, and your minor of the newest one in
-`protocol_minor`. The answer names the selected major in `protocol_version` and the Control
-Plane's own minor in `protocol_minor`. Use the lower of the two minors. A peer that omits
-`protocol_minor` speaks minor 0. Then send the selected major in the `x-supertag-protocol`
-metadata header on every other call. A call without it, or with a major the Control Plane does
-not speak, fails with `FAILED_PRECONDITION`. Only negotiation and the standard gRPC health
-service are exempt.
+protocol version is `MAJOR.MINOR.PATCH`, such as `0.1.0`. Compatibility follows the protocol
+version, never the release; see [API stability](api-stability.md#cli-and-control-plane-versions)
+for which versions connect.
+
+Send your role, `SERVICE_ROLE_CLIENT` for an application, and your version in `protocol`. Also
+send the legacy fields that releases before protocol versions read: the legacy major in
+`protocol_versions` and the legacy minor in `protocol_minor`. The answer carries:
+
+| Field | Meaning |
+| --- | --- |
+| `protocol` | The Control Plane's own version. Use the lower of the two. Empty for a release before protocol versions. |
+| `protocol_version` | The selected legacy major. |
+| `protocol_minor` | The Control Plane's legacy minor. A peer that omits it speaks legacy minor 0. |
+| `status` | What the Control Plane says about your version: current, or deprecated. An older release omits it, which reads as current. |
+| `sunset_at_ms` | When a deprecated version stops working, in milliseconds since the Unix epoch. |
+| `minimum_version` | The lowest version the Control Plane accepts from your role. Empty when it sets none. |
+| `upgrade_to` | The release to install, in free text. May be empty. |
+
+A version in another unit, or below `minimum_version`, is refused with `FAILED_PRECONDITION`
+before any other call. Then send the selected legacy major in the `x-supertag-protocol` metadata
+header on every other call. A call without it, or with a major the Control Plane does not speak,
+fails with `FAILED_PRECONDITION`. Only negotiation and the standard gRPC health service are
+exempt.
+
+A Control Plane answers with role `SERVICE_ROLE_CONTROL_PLANE`. An application that needs a
+Gateway and gets this role reached the Control Plane's address. Clients connect to the
+deployment's Gateway, typically the same URL plus `/gateway`.
 
 SuperTag 0.3.0 speaks protocol 2, 0.3.1 speaks protocol 5, 0.3.2 speaks protocol 6, and 0.3.3
 through 0.3.16 speak protocol 7. SuperTag 0.3.17 speaks protocol 8.0, and 0.3.18 speaks
@@ -101,7 +134,7 @@ name in `supertag audit`.
 
 | Service | For |
 | --- | --- |
-| `Operator` | Tags, Tasks, Worker Hosts, Auth Keys, Task events and usage, reply deliveries, and recovery decisions |
+| `Operator` | Tags, Tasks, Worker Hosts, Auth Keys, Task events and usage, reply deliveries, recovery decisions, the organization directory, and server information |
 | `Conversations` | Your conversation with each Tag: its messages, sending one, following it as it changes, and how far you have read |
 | `OperatorEvents` | `Watch`: change notices with a resume token |
 | `Objectives` | Create an Objective, read and list them, change limits, pause, resume, cancel, review, and complete |
@@ -109,6 +142,7 @@ name in `supertag audit`.
 | `Inbox` | Inbox items, questions and their answers, and approval decisions |
 | `WorkSessions` | Work Sessions started from a parent Session, how many their Tag has open, and closing one |
 | `Schedules` | [Schedules](coordination.md#schedules) that wake a Tag in your conversation: create, read, list, pause, resume, and delete |
+| `Triggers` | [Triggers](resource-model.md#declared-triggers) that let another system wake a Tag: put, read, list, delete, and their recent deliveries. Gateways read them and deliver events |
 | `Memories` | Operators only: drop all of a Tag's [memory](coordination.md#memory) on every Worker Host |
 | `Teams` | Teams and their Workstream posts |
 | `Mailbox` | Messages between Tags and Mailbox grants |
@@ -127,6 +161,24 @@ name in `supertag audit`.
 
 The other services in the package serve Worklets, Gateways, and harness adapters.
 
+## Server information
+
+`Operator.GetServerInfo` says what a Control Plane is, to any caller: its `release`, the
+`protocol` it speaks, its database `schema_version` and `database` (`sqlite` or `postgresql`),
+and its named `capabilities`. A client checks for a capability before it offers what needs it,
+rather than guessing from a deployment's address or release. `supertag get server` prints it.
+
+| Capability | The Control Plane serves |
+| --- | --- |
+| `host-tag-bindings` | `Operator.BindHostTags` and `UnbindHostTags`, and each Worker Host's bindings in `GetHost` and `ListHosts` |
+| `organization-directory` | `Operator.GetOrganization` |
+| `report-turn-close` | A report turn closing the Work Session it reports |
+| `role-responsibilities` | A Role's `responsibilities` and `success`, and an Objective per standing responsibility for each Tag that holds the Role |
+| `tag-sponsors` | A Sponsor on shared Tags |
+| `trace-search` | A full-text index of turn traces: `ArtifactVolumes.SearchTraces` and a Tag's `search_traces` tool |
+| `triggers` | The `Triggers` service, and the Gateway's `POST /triggers/ID` endpoint |
+| `work-session-discard` | Closing a Work Session without landing it |
+
 ## Call it from your application
 
 Generated bindings for TypeScript and Python are checked in;
@@ -134,8 +186,8 @@ Generated bindings for TypeScript and Python are checked in;
 exposes messages and gRPC stubs.
 
 ```text
-1. Negotiate(role: SERVICE_ROLE_CLIENT, protocol_versions: [8], protocol_minor: 1)
-     → protocol_version: 8, protocol_minor: <the Control Plane's minor>
+1. Negotiate(role: SERVICE_ROLE_CLIENT, protocol: "0.1.0", protocol_versions: [8], protocol_minor: 8)
+     → protocol: <the Control Plane's version>, protocol_version: 8, status: PROTOCOL_STATUS_CURRENT
 2. Operator.SubmitTask(tag_id: "lead", session_id: "triage", operation_id: "...", prompt: "...")
      metadata: authorization: Bearer stop_..., x-supertag-protocol: 8
 3. OperatorEvents.Watch(...)  → change notices until the Task finishes

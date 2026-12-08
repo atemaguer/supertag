@@ -23,8 +23,11 @@ A Session stays warm for 5 minutes on the Worker Host its last Task finished on.
 2 seconds, a new Task of that Session is left for the warm host when that host can take it: it is
 waiting to claim and may run the Task, or, seen from another Control Plane replica, it is ready
 with a free slot, bound to the Tag, and serves the Task's harness. A busy, draining, or offline
-warm host is not waited for. Warm Sessions are recorded in the database, so every replica honours
-them and they survive a Control Plane restart.
+warm host is not waited for. Likewise, a Task that a waiting lane which runs commands in a
+sandbox (a `local-vm` lane, or Claude Code with `sandbox-commands`) can run is left to that lane
+rather than one that runs them unsandboxed. Warm Sessions and waiting claims are recorded in the
+database, so every replica honours them and they survive a Control Plane restart; a waiting claim
+whose replica stopped lapses within 3 seconds.
 
 `supertag placement explain TASK_ID` reports which condition keeps a Task queued, and
 `supertag describe task TASK_ID` includes the same explanation as `waiting_for`. Its
@@ -37,7 +40,8 @@ each host's state: busy, offline, draining, or a slot kept by an uncertain Task 
 `supertag task resolve-attempt` command that frees it. It is `harness` when no eligible host runs
 the Task's harness. A Task waiting for the Session's last delivery reports `workspace-holder` with
 the name of the Worker Host holding it: a local Workspace's Session continues only on that host,
-and a remote Workspace's waits until that host's Worklet has pushed the Session's branch. The desktop app shows this summary under a waiting message.
+and a remote Workspace's waits until that host's Worklet has pushed the Session's branch. It is
+`team-halted` while a [Team](coordination.md#halts-and-the-tree) the Task's Tag belongs to, or a Team above one, is halted, and names that Team. The desktop app shows this summary under a waiting message.
 
 ## Placement by harness and model
 
@@ -107,6 +111,27 @@ A host's Worklet holds a lease on each running Task Attempt and renews it while 
 runs. Each lease is fenced by the Task Attempt's generation: once a lease is lost, the Worklet can no longer
 record events, results, or deliveries for that Task Attempt.
 
+### Losing contact with the Control Plane
+
+A running Task Attempt's lease lasts 30 seconds past its last renewal, plus a partition grace of 5
+minutes. A Worker Host that loses contact with the Control Plane, for example when a network drop
+cuts its connection, keeps the harness running and keeps trying to renew. Once it is back in
+touch, the Task Attempt carries on with the same lease, as if nothing happened. Until the lease
+lapses, the Control Plane neither marks the Task Attempt uncertain nor gives the Task to another
+host.
+
+While out of touch, the harness's calls that need the Control Plane, such as sending a message or
+publishing an artifact, fail as unavailable and record nothing; the harness may try them again.
+A Task Attempt that ends while out of touch keeps its result on the Worker Host, which reports it
+once it is back in touch.
+
+The Worker Host stops the harness when its lease lapses without a renewal, or when, back in touch,
+the Control Plane answers that the Task Attempt is no longer its own: it was settled, cancelled,
+or given to another host. Set `partition-grace-seconds` on the
+[control-plane service](supertag-yaml.md) to change the grace; `0` makes a lease last 30 seconds.
+A Worker Host that dies keeps its Task Attempts from being recovered for this grace too, unless it
+restarts and reclaims them.
+
 ### Interrupted Task Attempts
 
 When a host or its Worklet stops or loses contact while a Task Attempt runs, the Control Plane cannot know
@@ -121,8 +146,8 @@ whether the work finished or changed anything outside SuperTag:
 - Otherwise, and always for a Task Attempt that used a remote sandbox, the
   Task Attempt is **uncertain**. It appears in the operator inbox as `task-attention`, whatever
   started it: a conversation turn, an Objective's turn, or a Work Session's. It also appears in
-  `supertag metrics` under recovery. An uncertain Task Attempt is never redelivered; a person
-  decides, or SuperTag records it as failed when it can [settle it alone](#settled-automatically).
+  `supertag metrics` under recovery. A person decides, or SuperTag runs it again or records it
+  as failed when it can [settle it alone](#settled-automatically).
 
 ### Redelivery
 
@@ -210,21 +235,25 @@ below); otherwise only an operator may run it again.
 
 #### Settled automatically
 
-SuperTag records an uncertain Task Attempt as failed on its own, 60 seconds after its lease lapsed,
-when both hold:
+SuperTag settles an uncertain Task Attempt on its own, 60 seconds after its lease lapsed, when both
+hold. A Task Attempt a Control Plane restart interrupted is the common case.
 
 1. Its Worker Host confirmed that execution stopped and reported no cleanup failure. The host's
-   late report that the Task Attempt ended counts, as does the removal of an ephemeral host.
+   late report that the Task Attempt ended counts. The Task Attempts of a removed
+   [ephemeral host](#ephemeral-hosts) are settled when it is removed.
 2. SuperTag recorded no effect for the Task that a person must judge: no reply, no message the Tag
    wrote to the person, and no post to a conversation or collaboration surface; no external write,
    MCP call, or approved action; no delivery of the Session's changes, Volume write, or published
    artifact; no message to another Tag or a Team; and no Work Session, Schedule, question, commit
    review, or note it started.
 
-The decision is recorded and audited as `control-plane`, and the Task's result says that the
-outcome is unknown and that anything the Task Attempt changed outside SuperTag, such as files or
-commands, is not undone. Failing runs nothing again, so it cannot repeat an effect, and the
-Session's next turn runs. Every other uncertain Task Attempt, including one whose host never
+The Task then runs again as a new Task Attempt, keeping its ID, exactly as a
+[redelivery](#redelivery) does, with its backoff and its limit of three Task Attempts. When a
+redelivery would be refused, for example because the Task Attempt could run commands that reach
+the network, SuperTag records it as failed instead: the Task's result says that the outcome is
+unknown, why it did not run again, and that anything the Task Attempt changed outside SuperTag,
+such as files or commands, is not undone, and the Session's next turn runs. The decision is
+recorded and audited as `control-plane`. Every other uncertain Task Attempt, including one whose host never
 confirmed it stopped, waits for a person. Until then its inbox item says why, or when SuperTag will
 settle it.
 
@@ -235,8 +264,14 @@ two executions of one Session never overlap.
 
 ### Ephemeral hosts
 
-A host that joined with an `--ephemeral` Auth Key is removed once it goes offline. Its running Task
-Attempts return to the queue.
+A host that joined with an `--ephemeral` Auth Key is removed once it goes offline. It cannot report
+again, so its running Task Attempts count as stopped, and SuperTag decides for each as it does for
+a [redelivery](#redelivery): the Task runs again on another host when its Task Attempt did nothing
+that running it again could do twice, and it has had fewer than three Task Attempts. Otherwise the
+Task fails, its result says why it was not run again, and the operator inbox shows it. A host that
+only lost its connection may still be running the Task Attempt, which is why a Task that could
+write outside SuperTag, such as one whose commands reach the network outside a sandbox, is not run
+a second time. The decision is recorded and audited as `control-plane`.
 
 ## Reclaiming capacity
 
@@ -245,9 +280,10 @@ A Task Attempt that ends, is cancelled, or is resolved frees its host slot. On a
 
 ## Automatic retries
 
-SuperTag runs a Task again on its own in two cases: a [redelivery](#redelivery) after its Worklet
-reclaimed a lost Task Attempt, and the Task Attempts of a removed
-[ephemeral host](#ephemeral-hosts). Claude Code retries retryable API errors
+SuperTag runs a Task again on its own in three cases: a [redelivery](#redelivery) after its Worklet
+reclaimed a lost Task Attempt, an uncertain Task Attempt it
+[settles automatically](#settled-automatically), and a Task Attempt of a removed
+[ephemeral host](#ephemeral-hosts) that is safe to repeat. Claude Code retries retryable API errors
 itself, such as overload, server, and connection errors, inside the same request before it produces
 output, and SuperTag records each retry as Task progress. Rate and usage limits end the Task
 Attempt.

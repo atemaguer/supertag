@@ -457,20 +457,6 @@ async fn hygiene_contract(url: &str) {
         .await
         .unwrap();
 
-    // A Tag keeps its harness, so a Session's checkpoint is always its own harness's.
-    assert!(matches!(
-        store
-            .put_tag_configured(
-                "owner",
-                "Inspect carefully",
-                vec!["files:read".into()],
-                None,
-                HarnessKind::ClaudeCode,
-            )
-            .await,
-        Err(StoreError::FailedPrecondition(reason)) if reason.contains("keeps its harness")
-    ));
-
     // An idle Session's checkpoint is not offered after 14 days, and the sweep drops it.
     let idle = reference("idle transcript");
     promoted(&store, &host, "idle", &idle).await;

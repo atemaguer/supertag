@@ -84,6 +84,7 @@ fn request(task: &str, attempt: &str, head: Option<String>) -> PrepareRequest {
         setup: None,
         merge_commit: None,
         author: None,
+        title: None,
     }
 }
 fn complete() -> FinalizeRequest {
@@ -827,6 +828,7 @@ fn setup_request(task: &str, attempt: &str, command: &str) -> PrepareRequest {
         setup: Some(command.into()),
         merge_commit: None,
         author: None,
+        title: None,
         session_id: task.into(),
         ..request(task, attempt, None)
     }
@@ -1313,4 +1315,100 @@ async fn a_merge_follow_up_checkout_holds_the_merged_tree_and_its_objects() {
         "A  target/new.txt"
     );
     git(&checkout.path, &["cat-file", "-e", ":target/new.txt"]);
+}
+
+/// A merge follow-up for a target its Session already contains (an earlier follow-up merged it)
+/// starts as an ordinary Attempt, and finishing without changes delivers nothing rather than an
+/// empty merge commit.
+#[tokio::test]
+async fn a_merge_follow_up_for_a_target_already_merged_delivers_nothing() {
+    let fixture = Fixture::new();
+    let workspace = fixture.workspace();
+    let cancel = CancellationToken::new();
+    let first = prepare(&workspace, "first", "first-attempt", None).await;
+    fs::write(first.path.join("README.md"), "the Session's work\n").unwrap();
+    let delivery = workspace
+        .finalize(&first, complete(), &cancel)
+        .await
+        .unwrap();
+    fs::write(fixture.source.join("target.txt"), "target work\n").unwrap();
+    git(&fixture.source, &["add", "-A"]);
+    git(&fixture.source, &["commit", "--quiet", "-m", "Target work"]);
+    let target = git(&fixture.source, &["rev-parse", "HEAD"]);
+    workspace
+        .import_source_commit(&target, &cancel)
+        .await
+        .unwrap();
+    let mut merge = request("merge", "merge-attempt", Some(delivery.head_commit.clone()));
+    merge.merge_commit = Some(target.clone());
+    let checkout = workspace.prepare(merge, &cancel).await.unwrap();
+    let merged = workspace
+        .finalize(&checkout, complete(), &cancel)
+        .await
+        .unwrap();
+    assert!(merged.committed);
+    assert_eq!(merged.changed_files, 1);
+
+    let mut again = request("again", "again-attempt", Some(merged.head_commit.clone()));
+    again.merge_commit = Some(target);
+    let checkout = workspace.prepare(again, &cancel).await.unwrap();
+    assert_eq!(git(&checkout.path, &["status", "--porcelain"]), "");
+    let delivery = workspace
+        .finalize(&checkout, complete(), &cancel)
+        .await
+        .unwrap();
+    assert!(!delivery.committed);
+    assert_eq!(delivery.head_commit, merged.head_commit);
+    assert_eq!(delivery.changed_files, 0);
+}
+
+/// A harness that committed its whole change keeps its own message on the delivered commit; one
+/// that left work uncommitted, or never committed, gets the first sentence of its result.
+#[tokio::test]
+async fn a_delivery_keeps_the_harness_commit_message_when_it_committed_everything() {
+    let fixture = Fixture::new();
+    let workspace = fixture.workspace();
+    let repository = fixture.state.join("repository.git");
+    let message = |head: &str| git(&repository, &["log", "-1", "--format=%B", head]);
+
+    let checkout = prepare(&workspace, "task-1", "attempt-1", None).await;
+    fs::write(checkout.path.join("README.md"), "rewrapped\n").unwrap();
+    git(&checkout.path, &["add", "-A"]);
+    git(
+        &checkout.path,
+        &[
+            "commit",
+            "--quiet",
+            "-m",
+            "Rewrap the README\n\nNo words changed.",
+        ],
+    );
+    let delivery = workspace
+        .finalize(&checkout, complete(), &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        message(&delivery.head_commit),
+        "Rewrap the README\n\nNo words changed."
+    );
+
+    // Work left out of the harness's commit: its message would not describe the delivery.
+    let checkout = prepare(
+        &workspace,
+        "task-2",
+        "attempt-2",
+        Some(delivery.head_commit),
+    )
+    .await;
+    fs::write(checkout.path.join("README.md"), "committed\n").unwrap();
+    git(
+        &checkout.path,
+        &["commit", "--quiet", "-am", "Only part of it"],
+    );
+    fs::write(checkout.path.join("later.txt"), "uncommitted\n").unwrap();
+    let delivery = workspace
+        .finalize(&checkout, complete(), &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(message(&delivery.head_commit), "Add the requested behavior");
 }

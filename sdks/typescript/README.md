@@ -37,23 +37,33 @@ try {
 }
 ```
 
-The URL is an `https://` origin, a loopback `http://` origin, or a WebSocket tunnel URL: `wss://`,
-or loopback `ws://`, with an optional path. A tunnel carries the same gRPC connection for hosts
-whose proxy forwards only HTTP/1.1, and the Gateway's own TLS runs end to end inside a `wss://`
-tunnel. The token is an operator token, Operator Token, enrolled credential, or Auth Key. Where
+The URL is an `https://` URL, or an `http://` URL on a loopback IP address, with an optional
+path. Each connection first asks that URL for a WebSocket tunnel, which carries the same gRPC
+connection through platforms whose proxy forwards only HTTP/1.1; when the URL answers anything
+else, the client dials native gRPC on the URL's origin. Inside a tunnel the Gateway picks either
+its own TLS, end to end, or plain gRPC behind the platform's TLS. A client given `ca` refuses a
+tunnel without the Gateway's own TLS. The token is an operator token, Operator Token, enrolled credential, or Auth Key. Where
 Node.js can read them (`tls.getCACertificates`), the client trusts the operating system's
 certificate authorities as well as Node.js's own; pass `ca` for a Gateway with a private
-certificate. Connecting times out after 5 seconds, or 30 through a tunnel; `connectTimeoutMs`
-changes it.
+certificate. Connecting times out after 30 seconds for an `https://` URL, or 5 for a loopback
+`http://` one; `connectTimeoutMs` changes it.
 
 Besides the operator services, the client has `enrollments` (`whoAmI`, and `enroll` with an
-Auth Key), `memories`, `networkLogs`, `schedules`, and `taskFiles`. A Gateway from a SuperTag
-release that speaks none of this client's protocol versions (`PROTOCOL_VERSIONS`) rejects every
-call with `ProtocolMismatchError`, whose `peerVersions` and `peerBuild` name the Gateway's
-release when it gave them. `client.negotiate()` checks this without sending the token, and
-`client.negotiation()` also returns the Gateway's release (`gatewayBuild`) and the protocol minor
-both sides may use (`protocolMinor`). Gateways with the same major connect whatever their minor
-(`PROTOCOL_MINOR` is this client's). Before a call that needs a newer minor,
+Auth Key), for operators `users` (`inviteUser`, `listUsers`, `removeUser`, and the rest of
+User management), `memories`, `networkLogs`, `schedules`, `taskFiles`, and, for operators, `spend`
+(`getSpend`, recorded spend by Objective, Tag, Team, or day) and `metrics` (`getMetrics`). A Gateway whose
+protocol version is incompatible with this client's (`PROTOCOL`) rejects every call with
+`ProtocolMismatchError`, whose `peerProtocol` and `peerBuild` name the Gateway's version and
+release when it gave them. Compatibility follows the protocol version, never the release. A
+Control Plane's address rejects with `ReachedControlPlaneError`: clients connect to the
+deployment's Gateway, typically the same URL plus `/gateway`, and a client given an `https://`
+URL with no path tries that address once by itself. `client.negotiate()` checks all of this
+without sending the token. `client.negotiation()` also returns the version both sides use
+(`protocol`), the Gateway's version and release (`gatewayProtocol`, `gatewayBuild`), and what
+the Gateway says about this client's version: `status` is `current` or `deprecated`, with
+`sunsetAtMs`, `minimumVersion`, and `upgradeTo`. A Gateway that no longer accepts this version
+rejects negotiation with an error naming the minimum. Before a call that needs a newer legacy
+minor, which only a Gateway before protocol versions lacks,
 `client.requireProtocolMinor(minor, "this command")` rejects with `ProtocolMinorError`, which
 names both versions and which side to upgrade. `buildVersion` names your application's release
 to the Gateway.

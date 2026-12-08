@@ -23,7 +23,10 @@ your repository  <──  branch supertag/session/HASH  <── delivery
 3. Each Task Attempt gets a separate checkout at the pinned commit. Later Tasks of the same
    Session continue on the Session's own branch, on top of the earlier ones.
 4. After the harness finishes, the Worklet commits the changes, verifies them, and delivers a Git
-   bundle and a patch. New files your `.gitignore` matches, and untracked caches such as
+   bundle and a patch. When the harness committed its whole change itself, the delivered commit
+   keeps the harness's message. Otherwise a work Session's commit is titled after the work
+   Session, with the Task's result as its body, and any other commit's message is the first
+   sentence of the Task's result. New files your `.gitignore` matches, and untracked caches such as
    `__pycache__/` and `node_modules/`, are left out; see
    [Worker Host reference](../reference/worker.md#workspaces).
 5. The delivery **lands**: the Worklet writes it into the repository its host maps as the branch
@@ -63,14 +66,14 @@ services:
       api: { path: ~/code/api, land: patch, setup: npm ci }
 ```
 
-A host without `supertag.yaml` uses `--workspace-id app --workspace-source /srv/app`, repeated for
+A host without `supertag.yaml` uses `--workspace app --workspace-source /srv/app`, repeated for
 each Workspace. Several hosts may map the same Workspace name to their own clones.
 
 ## 2. Bind a Tag to the Workspace
 
 ```sh
 supertag tag put builder --instructions "Implement bounded changes with tests." \
-  --workspace-id app --workspace-base "$(git -C ~/code/app rev-parse HEAD)" \
+  --workspace app --workspace-base "$(git -C ~/code/app rev-parse HEAD)" \
   --allow files:write --allow commands:execute
 ```
 
@@ -89,6 +92,23 @@ A local Workspace needs a full base commit or a branch to follow. With a base co
 start from it; move the Tag to a newer commit by putting the binding again. The Tag's Tasks run
 only on hosts that map the Workspace.
 
+`--workspace` also takes a folder, such as `.` or `~/code/app`: the local services add its
+repository as a Workspace first when they don't map it yet, as `supertag workspace add` does, and
+the Tag follows the branch checked out there unless `--workspace-ref` or `--workspace-base` says
+otherwise. A folder works only with this machine's local services, not over `--gateway`.
+
+### Attach, change, or detach a Tag's Workspace
+
+The Tag's `workspace` field is its attachment. To attach a Workspace to an existing Tag, change it,
+or detach it, put the Tag again with `supertag apply` of its manifest, with or without
+`workspace`. In the desktop app, an operator does the same from the Workspace field in the Tag's
+details panel, which can also add a folder of this machine on the spot; the New Tag form has the
+same picker.
+
+Detaching changes only the Tag: the Workspace, its Sessions' branches, and anything they landed
+stay. `supertag delete workspace NAME` refuses a Workspace a Tag still uses and names those Tags;
+detach it from them first.
+
 A Codex Tag on a code-mode-only model, such as gpt-6-sol, also needs `web:fetch` to run commands;
 see [Codex commands and models](../operations/requirements.md#codex-commands-and-models).
 
@@ -98,7 +118,7 @@ To start each new Session from wherever a local branch points, name the branch i
 commit:
 
 ```sh
-supertag tag put builder --workspace-id app --workspace-ref main
+supertag tag put builder --workspace app --workspace-ref main
 ```
 
 Or in the manifest: `workspace: { id: app, ref: main }`. A Tag sets `baseCommit` or `ref`, not
@@ -107,8 +127,10 @@ its branch itself. `ref` is a short branch name such as `main` or `release/2.1`,
 tag, or a remote-tracking branch.
 
 The Worklet that starts a Session's first Task looks the branch up in its host's checkout of the
-Workspace and records the commit it names. Every later Task of that Session works from the same
-commit, even after the branch moves; the next new Session looks the branch up again. A Work
+Workspace and records the commit it names. Once the Session has delivered a commit, every later
+Task of it works from that same commit and its own branch, even after the branch moves. Until
+then, each Task looks the branch up again, so a long-lived conversation or Objective that only
+directs work sees where the branch is now. The next new Session looks the branch up again too. A Work
 Session a turn starts is a new Session too: it starts from the branch's current commit, not from
 the commit its parent's Session recorded.
 `supertag get task ID` shows the branch as `ref` and the recorded commit as `base_commit`, which
@@ -188,11 +210,18 @@ workspaces:
 ```
 
 A Session merges once its work is reported done: its Tag or an operator closes its
-[Work Session](../reference/coordination.md#open-work-sessions), or its Objective closes. SuperTag
+[Work Session](../reference/coordination.md#open-work-sessions), or its Objective closes. A Work
+Session closed with `supertag session close ID --discard`, or by its Tag with `discard`, never
+merges. `supertag up` also looks for closed Work Sessions it has not merged when it starts and
+about once a minute, so a Session still lands if `supertag up` was stopped or lost its connection
+when the Work Session closed. SuperTag
 records a merge commit authored by the Tag, never rebases, and never force-pushes. With `push`, it
 first fetches the remote's branch and fast-forwards yours when others pushed there, so the Session
 merges with their commits and the push goes through; a branch that diverged from the remote's
-waits until you merge the two yourself. It refuses to
+waits until you merge the two yourself. It also catches your branch up about once a minute when
+nothing waits to merge, so new Sessions start from what others pushed. When a follow-up Task fails,
+such as when the provider's usage limit is reached, the merge runs again and gives the Session a
+new one; after three failed follow-ups it waits for you. It refuses to
 move a branch you have checked out, so merge into a branch you are not working on. A conflict is
 never resolved for you: the Session gets a follow-up Task that starts with the merge in its
 checkout and the conflicting files marked, and it merges again once that Task succeeds.
@@ -218,9 +247,17 @@ time, in order.
 
 When the check fails, nothing moves. The Session gets a follow-up Task that starts with your
 branch merged into its checkout and the end of the check's output in its prompt. Once that Task
-succeeds, the Session is merged and checked again. After three such follow-ups in a row, the
+succeeds, the Session is merged and checked again by itself: the Tag does not close it again. After three such follow-ups in a row, the
 Session gets no fourth: `supertag logs` says the merge waits for a person. Continue the Work
 Session with instructions, and its next delivery starts the count again.
+
+When the Session is a Work Session for an **Objective** (a goal its Tag works toward until it is
+met), the Objective's owner hears how its landing ended: once the Session merges, and when it
+stops and waits for a person. The news starts the owner's next turn, also when it reported
+itself blocked waiting for the merge. A follow-up that fixes a conflict or a failed check sends
+the owner no report of its own. Discarding the Work Session cancels its follow-up and merges
+nothing. `read_objective` shows each Work Session's close and landing after its title, such as
+`[closed to land; landing: landed at commit SHA]`.
 
 Like `setup`, the check runs on your machine outside any harness sandbox, with only `PATH`,
 `HOME`, `USER`, `LOGNAME`, `SHELL`, and the locale variables from your environment. It runs the
@@ -305,7 +342,7 @@ for remote Workspaces those hosts run.
 
 4. Serve it on Worker Hosts: in `supertag.yaml`, `workspaces: { handbook: { remote: true } }` in
    a host service, or `supertag worklet --remote-workspace handbook`. Bind a Tag with
-   `--workspace-id handbook` and no base commit or branch.
+   `--workspace handbook` and no base commit or branch.
 
 Each new Session starts from the commit `ref` names when the Session begins, and keeps that commit.
 Without `ref`, it follows the server's default branch.
@@ -425,7 +462,7 @@ only when the Tag lists them:
 
 ```sh
 supertag tag put builder --instructions "Implement bounded changes with tests." \
-  --workspace-id app --workspace-base COMMIT --workspace-mcp docs-search
+  --workspace app --workspace-base COMMIT --workspace-mcp docs-search
 ```
 
 The Worker reads `.mcp.json` from the Task's base commit, not from a Task's changes.

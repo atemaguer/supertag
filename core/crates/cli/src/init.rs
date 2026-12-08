@@ -34,7 +34,7 @@ pub struct InitArgs {
     /// Local state directory (default: ~/.supertag or SUPERTAG_STATE_DIR).
     #[arg(long)]
     state_directory: Option<PathBuf>,
-    /// The git repository to set up, instead of the current directory.
+    /// The git repository to add as a Workspace, instead of the current directory.
     #[arg(long, value_name = "PATH")]
     directory: Option<PathBuf>,
     /// The harness the lead Tag runs on, instead of the first signed-in one. Applies to a new
@@ -395,15 +395,15 @@ impl std::fmt::Display for RepositoryProblem {
         match self {
             Self::NoGit => write!(
                 f,
-                "supertag init needs git on PATH; install it and run supertag init again"
+                "git is not on PATH, so supertag init sets up no Workspace; install git and run supertag init in a repository to add one"
             ),
             Self::NotRepository => write!(
                 f,
-                "supertag init sets up SuperTag for a git repository; run it inside one, or run git init and make a first commit"
+                "This folder is not a git repository, so supertag init sets up no Workspace; run it inside one, or run git init and make a first commit, to add one"
             ),
             Self::NoCommits(root) => write!(
                 f,
-                "{} has no commits yet; Tasks start from a commit, so make one and run supertag init again",
+                "{} has no commits yet, so supertag init sets up no Workspace; Tasks start from a commit, so make one and run supertag init again to add it",
                 root.display()
             ),
         }
@@ -611,6 +611,12 @@ struct Answers {
     /// The host's `opencode-auth-file`, for an OpenCode lead whose provider's key is in it.
     opencode_auth_file: Option<PathBuf>,
     commands: Commands,
+    /// This repository's Workspace and lead Tag, when init runs in a git repository and they are
+    /// wanted.
+    lead: Option<Lead>,
+}
+
+struct Lead {
     workspace: String,
     tag: String,
 }
@@ -637,7 +643,7 @@ pub async fn init(args: InitArgs) -> Result<()> {
     crate::terminal::progress_to_stderr();
     let result = if args.yes {
         match apply(args).await {
-            Ok((path, root)) => applied(&path, &root),
+            Ok((path, root)) => applied(&path, root.as_deref()),
             Err(error) => Err(error),
         }
     } else {
@@ -656,9 +662,9 @@ pub async fn init(args: InitArgs) -> Result<()> {
     result.map(drop)
 }
 
-/// Sets up SuperTag, or adds the repository to the setup, and starts it. Returns supertag.yaml's
-/// path and the repository's root.
-async fn apply(args: InitArgs) -> Result<(PathBuf, PathBuf)> {
+/// Sets up SuperTag, or adds what an existing setup is missing, and starts it. Returns
+/// supertag.yaml's path and the repository's root, outside git none.
+async fn apply(args: InitArgs) -> Result<(PathBuf, Option<PathBuf>)> {
     // First, before any question or side effect: a harness must be installed.
     let installed = installed_harnesses();
     let named = args.harness.map(InitHarness::found);
@@ -712,41 +718,54 @@ Sign in to it, then run supertag init again. (OpenCode, with opencode on PATH, a
             "supertag init asks a few questions, so it needs a terminal. Run it in one, or pass --yes to accept the defaults."
         );
     }
-    let repository = repository(args.directory.as_deref())?;
+    // Outside git, init sets up this machine without a Workspace. A folder named with
+    // --directory must be a repository.
+    let repository = match repository(args.directory.as_deref()) {
+        Ok(repository) => Some(repository),
+        Err(error)
+            if args.directory.is_none() && error.downcast_ref::<RepositoryProblem>().is_some() =>
+        {
+            outln!("SuperTag setup for this machine");
+            outln!("{error}.");
+            None
+        }
+        Err(error) => return Err(error),
+    };
+    let root = repository
+        .as_ref()
+        .map(|repository| repository.root.clone());
     let state = local_config::state_directory(args.state_directory)?;
     let path = state.join("supertag.yaml");
     let mut prompter = ask.then(|| Prompter {
         input: io::stdin().lock(),
     });
-    outln!("SuperTag setup for {}", repository.root.display());
+    if let Some(root) = &root {
+        outln!("SuperTag setup for {}", root.display());
+    }
 
     if path.exists() {
         // Refuse a file that does not load before changing anything.
         local_config::load(Some(path.clone()), &state)?.context("supertag.yaml disappeared")?;
         outln!(
-            "\nSuperTag is already set up on this machine: {}",
+            "\nSuperTag is already set up on this machine: {}. supertag init adds what it is missing and leaves the rest as it is.",
             path.display()
         );
-        let keep = match &mut prompter {
-            Some(prompter) => {
-                prompter.confirm("Keep it, and make sure everything is running?", true)?
-            }
-            None => true,
-        };
-        if keep {
-            add_repository(&path, &repository, prompter.as_mut())?;
-            // Before add_skills, which finds the Role by its current name.
-            rename_role(&path)?;
-            add_skills(&path)?;
+        add_services(
+            &path,
+            &state,
+            &installed,
+            named,
+            args.model.as_deref(),
+            prompter.as_mut(),
+        )
+        .await?;
+        if let Some(repository) = &repository {
+            add_repository(&path, repository, prompter.as_mut())?;
         }
-        if !keep {
-            outln!(
-                "Nothing was changed. To try another harness, see https://github.com/atemaguer/supertag/blob/main/docs/operations/cli.md#try-another-harness; to start over, run supertag down and move {} aside, which leaves your Tags and conversations behind.",
-                state.display()
-            );
-            return Ok((path, repository.root));
-        }
-        // Adding this repository may have changed the file.
+        // Before add_skills, which finds the Role by its current name.
+        rename_role(&path)?;
+        add_skills(&path)?;
+        // Adding services or this repository may have changed the file.
         let config =
             local_config::load(Some(path.clone()), &state)?.context("supertag.yaml disappeared")?;
         let mut sign_ins = SignIns {
@@ -790,21 +809,112 @@ Sign in to it, then run supertag init again. (OpenCode, with opencode on PATH, a
         }
         up(&state, config).await?;
         // As a first init ends: which Tag works here, and how to talk to it.
-        match applied(&path, &repository.root)
-            .ok()
-            .and_then(|value| value["tag"].as_str().map(str::to_owned))
-        {
-            Some(tag) => outln!(
+        let tag = root
+            .as_deref()
+            .and_then(|root| applied(&path, Some(root)).ok())
+            .and_then(|value| value["tag"].as_str().map(str::to_owned));
+        match (tag, &root) {
+            (Some(tag), Some(root)) => outln!(
                 "\nTag {tag} works in {}. Run supertag in your terminal to talk to it.",
-                repository.root.display()
+                root.display()
             ),
-            None => outln!("\nRun supertag in your terminal to talk to your Tags."),
+            _ => outln!("\nRun supertag in your terminal to talk to your Tags."),
         }
-        return Ok((path, repository.root));
+        outln!(
+            "To replace supertag.yaml instead, run supertag down and move {} aside, then run supertag init again; that leaves your Tags and conversations behind.",
+            state.display()
+        );
+        return Ok((path, root));
     }
 
+    let answers = choose(
+        &installed,
+        named,
+        args.model.as_deref(),
+        &state,
+        prompter.as_mut(),
+        repository.as_ref(),
+        true,
+    )
+    .await?;
+    let document = document(&answers, repository.as_ref());
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&state)?;
+    let text = local_config::to_yaml(&document);
+    let temporary = state.join(format!(
+        ".supertag.yaml.{}.tmp",
+        uuid::Uuid::new_v4().simple()
+    ));
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temporary)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+    }
+    let config = match local_config::load(Some(temporary.clone()), &state) {
+        Ok(Some(config)) => config,
+        Ok(None) => unreachable!("an explicit file is always read"),
+        Err(error) => {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(error.context("supertag init wrote an invalid supertag.yaml"));
+        }
+    };
+    drop(config);
+    std::fs::rename(&temporary, &path)?;
+    outln!("\nWrote {}.", path.display());
+    let config =
+        local_config::load(Some(path.clone()), &state)?.context("supertag.yaml missing")?;
+    up(&state, config).await?;
+    let runs = match &answers.model {
+        Some(model) => format!("{} with {model}", answers.harness.harness()),
+        None => answers.harness.harness().to_owned(),
+    };
+    match (&answers.lead, &repository) {
+        (Some(lead), Some(repository)) => outln!(
+            "\nTag {} runs {runs} on this machine, in Workspace {} ({}), {}.",
+            lead.tag,
+            lead.workspace,
+            repository.root.display(),
+            repository.start.describe()
+        ),
+        _ => outln!(
+            "\nThis machine runs {runs} for your Tags. Create one with supertag tag put NAME, or run supertag init in a git repository to add it as a Workspace with a lead Tag."
+        ),
+    }
+    if !answers.also.is_empty() {
+        let names: Vec<&str> = answers.also.iter().map(|found| found.harness()).collect();
+        outln!(
+            "This machine also runs {} for Tags you create later.",
+            names.join(" and ")
+        );
+    }
+    outln!(
+        "Run supertag in your terminal to talk to it. To keep SuperTag running after restarts, add restart: unless-stopped to both services in {} and run supertag up.",
+        path.display()
+    );
+    Ok((path, root))
+}
+
+/// The new-setup questions and sign-in checks: the lead's harness, how it runs commands, the
+/// Control Plane's port when `ask_port`, and, in a repository, its Workspace and lead Tag.
+async fn choose(
+    installed: &[Found],
+    named: Option<Found>,
+    model: Option<&str>,
+    state: &Path,
+    mut prompter: Option<&mut Prompter>,
+    repository: Option<&Repository>,
+    ask_port: bool,
+) -> Result<Answers> {
+    let installed = installed.to_vec();
     let mut sign_ins = SignIns {
-        environment: local_config::default_environment(&state)?,
+        environment: local_config::default_environment(state)?,
         // The supertag.yaml init writes runs a background supervisor, which inherits this shell.
         supervisor: harness_checks::Supervisor::ThisProcess,
         quiet: false,
@@ -949,30 +1059,36 @@ Sign in to it, then run supertag init again. (OpenCode, with opencode on PATH, a
         model,
         opencode_auth.as_ref(),
         sign_ins.opencode_key_variable(model),
-        &state,
+        state,
     ) {
         Ok(OpencodeKey::None) => model.ends_with("-free"),
         Ok(_) => true,
         Err(_) => false,
     };
+    // Unused when the file already has a Control Plane.
+    let port = match ask_port {
+        true => port(prompter.as_deref_mut())?,
+        false => 0,
+    };
     let mut answers = answers(
-        prompter.as_mut(),
+        prompter,
         &installed,
         &signed_in,
-        &repository,
+        repository,
         named,
         Opencode {
-            model: args.model.as_deref(),
+            model,
             usable: &usable,
         },
-        &state,
+        state,
     )?;
+    answers.port = port;
     if let (Found::Opencode, Some(model)) = (answers.harness, answers.model.as_deref()) {
         let key = opencode_key(
             model,
             opencode_auth.as_ref(),
             sign_ins.opencode_key_variable(model),
-            &state,
+            state,
         )?;
         outln!("  {}", key.describe(model));
         if let OpencodeKey::File(path) = key {
@@ -1008,69 +1124,148 @@ Sign in to it, then run supertag init again. (OpenCode, with opencode on PATH, a
         .copied()
         .filter(|harness| *harness != answers.harness)
         .collect();
-    let document = document(&answers, &repository);
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&state)?;
-    let text = local_config::to_yaml(&document);
-    let temporary = state.join(format!(
-        ".supertag.yaml.{}.tmp",
-        uuid::Uuid::new_v4().simple()
-    ));
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-    }
-    let config = match local_config::load(Some(temporary.clone()), &state) {
-        Ok(Some(config)) => config,
-        Ok(None) => unreachable!("an explicit file is always read"),
-        Err(error) => {
-            let _ = std::fs::remove_file(&temporary);
-            return Err(error.context("supertag init wrote an invalid supertag.yaml"));
-        }
+    Ok(answers)
+}
+
+/// On an existing setup without a local Control Plane or a local Worker Host, such as a file with
+/// only hosts of a shared Control Plane: asks the new-setup questions and adds what is missing,
+/// leaving every other service as it is. A file with comments is left alone, with what to do.
+async fn add_services(
+    path: &Path,
+    state: &Path,
+    installed: &[Found],
+    named: Option<Found>,
+    model: Option<&str>,
+    prompter: Option<&mut Prompter>,
+) -> Result<()> {
+    let text = std::fs::read_to_string(path)?;
+    let mut file = yaml_document(&text)?;
+    let plane = has_plane(&file);
+    let host = !local_hosts(&file).is_empty();
+    let missing = match (plane, host) {
+        (true, true) => return Ok(()),
+        (false, false) => "local Control Plane or Worker Host",
+        (false, true) => "local Control Plane",
+        (true, false) => "local Worker Host",
     };
-    drop(config);
-    std::fs::rename(&temporary, &path)?;
-    outln!("\nWrote {}.", path.display());
-    let config =
-        local_config::load(Some(path.clone()), &state)?.context("supertag.yaml missing")?;
-    up(&state, config).await?;
-    outln!(
-        "\nTag {} runs {} on this machine, in Workspace {} ({}), {}.",
-        answers.tag,
-        match &answers.model {
-            Some(model) => format!("{} with {model}", answers.harness.harness()),
-            None => answers.harness.harness().to_owned(),
-        },
-        answers.workspace,
-        repository.root.display(),
-        repository.start.describe()
-    );
-    if !answers.also.is_empty() {
-        let names: Vec<&str> = answers.also.iter().map(|found| found.harness()).collect();
+    if !rewritable(&text) {
         outln!(
-            "This machine also runs {} for Tags you create later.",
-            names.join(" and ")
+            "\nsupertag.yaml has no {missing}, and it has comments or variables that rewriting it would lose, so supertag init leaves it alone. Add the service to {} by hand, as https://github.com/atemaguer/supertag/blob/main/docs/reference/supertag-yaml.md shows, and run supertag up.",
+            path.display()
         );
+        return Ok(());
     }
+    outln!("\nsupertag.yaml has no {missing}, so supertag init adds it.");
+    let answers = choose(installed, named, model, state, prompter, None, !plane).await?;
+    let added = merge_services(&mut file, &document(&answers, None));
+    rewrite(path, &file).context("adding services would make supertag.yaml invalid")?;
     outln!(
-        "Run supertag in your terminal to talk to it. To keep SuperTag running after restarts, add restart: unless-stopped to both services in {} and run supertag up.",
+        "Added {} to {}; every other service is unchanged.",
+        added.join(" and "),
         path.display()
     );
-    Ok((path, repository.root))
+    Ok(())
+}
+
+/// Whether `state` is the default state directory, `~/.supertag` under `home`.
+pub(crate) fn default_state_directory(state: &Path, home: Option<std::ffi::OsString>) -> bool {
+    home.is_some_and(|home| state == Path::new(&home).join(".supertag"))
+}
+
+/// `supertag up` on the default state directory, which always runs a local Control Plane and
+/// Gateway: when supertag.yaml at `path` has no local Control Plane, adds the one `supertag init`
+/// writes, on the first free port from 3434. A file with comments or variables is refused, with
+/// the entry to add.
+pub(crate) fn add_default_plane(path: &Path) -> Result<()> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).context("read local services file"),
+    };
+    let mut file = yaml_document(&text)?;
+    if has_plane(&file) {
+        return Ok(());
+    }
+    let port = port(None)?;
+    if !rewritable(&text) {
+        bail!(
+            "{} has no local Control Plane, which ~/.supertag always runs, and it has comments or variables that rewriting it would lose. Add this entry under services, then run supertag up:\n\n  control-plane:\n    type: control-plane\n    ports: [\"127.0.0.1:{port}\"]",
+            path.display()
+        );
+    }
+    let harness = installed_harnesses()
+        .first()
+        .copied()
+        .unwrap_or(Found::ClaudeCode);
+    let fresh = document(
+        &Answers {
+            port,
+            harness,
+            also: Vec::new(),
+            model: None,
+            opencode_auth_file: None,
+            commands: Commands::Unset,
+            lead: None,
+        },
+        None,
+    );
+    let plane = json!({ "services": {
+        "control-plane": fresh["services"]["control-plane"].clone(),
+    }});
+    merge_services(&mut file, &plane);
+    rewrite(path, &file)
+        .context("adding the local Control Plane would make supertag.yaml invalid")?;
+    outln!(
+        "{} had no local Control Plane, which ~/.supertag always runs, so supertag up added it on 127.0.0.1:{port}; every other service is unchanged.",
+        path.display()
+    );
+    Ok(())
+}
+
+/// Whether supertag.yaml has a local Control Plane.
+fn has_plane(document: &Value) -> bool {
+    document["services"].as_object().is_some_and(|services| {
+        services
+            .values()
+            .any(|service| service["type"] == "control-plane")
+    })
+}
+
+/// Adds to `document` the Control Plane and the local host of `fresh`, a new setup's file, when
+/// `document` has none, and returns the added services' names. Every other service is kept.
+fn merge_services(document: &mut Value, fresh: &Value) -> Vec<String> {
+    let plane = has_plane(document);
+    let host = !local_hosts(document).is_empty();
+    let mut added = Vec::new();
+    for (name, service) in fresh["services"].as_object().into_iter().flatten() {
+        let is_plane = service["type"] == "control-plane";
+        if (is_plane && plane) || (!is_plane && host) {
+            continue;
+        }
+        let services = &document["services"];
+        // A host of a shared Control Plane may already have this machine's name.
+        let name = if services.get(name).is_none() {
+            name.clone()
+        } else {
+            (2..)
+                .map(|number| format!("{name}-{number}"))
+                .find(|candidate| services.get(candidate).is_none())
+                .expect("a free service name")
+        };
+        document["services"][&name] = service.clone();
+        added.push(match is_plane {
+            true => "the Control Plane".to_owned(),
+            false => format!("host {name}"),
+        });
+    }
+    added
 }
 
 /// On an existing setup, run in a repository no local host maps yet: offers (default yes) to add
-/// it as a Workspace of the local host, with a Tag of its own that works in it on the lead's
-/// harness and Roles. `supertag up` then creates the Tag. A file with comments or more than one
-/// local host is left alone, with the steps to do it by hand.
+/// it as a Workspace of the local host, with a Tag that works in it. Beside a lead Tag, that Tag is
+/// named after the repository and runs on the lead's harness and Roles; without one, it is the
+/// lead Tag, on the host's first harness. `supertag up` then creates the Tag. A file with comments
+/// or more than one local host is left alone, with the steps to do it by hand.
 fn add_repository(
     path: &Path,
     repository: &Repository,
@@ -1080,39 +1275,38 @@ fn add_repository(
     let mut document = yaml_document(&text)?;
     let hosts = local_hosts(&document);
     let root = repository.root.canonicalize()?;
-    if maps(&document, &hosts, &root) || hosts.is_empty() {
+    if maps(&document, &hosts, &root) || hosts.is_empty() || !has_plane(&document) {
         return Ok(());
     }
     let name = repository.name.clone();
-    let lead = document["services"]["control-plane"]["provision"]
+    let manifests = document["services"]["control-plane"]["provision"]
         .as_array()
-        .and_then(|manifests| {
-            manifests
-                .iter()
-                .find(|manifest| manifest["kind"] == "Tag" && manifest["spec"]["lead"] == true)
-        })
+        .cloned()
+        .unwrap_or_default();
+    let lead = manifests
+        .iter()
+        .find(|manifest| manifest["kind"] == "Tag" && manifest["spec"]["lead"] == true)
         .cloned();
+    let manifest_named = |name: &str| {
+        manifests
+            .iter()
+            .any(|manifest| manifest["metadata"]["name"] == name)
+    };
     let taken = |name: &str| {
         hosts
             .iter()
             .any(|host| !document["services"][host]["workspaces"][name].is_null())
-            || document["services"]["control-plane"]["provision"]
-                .as_array()
-                .is_some_and(|manifests| {
-                    manifests
-                        .iter()
-                        .any(|manifest| manifest["metadata"]["name"] == name)
-                })
+            || manifest_named(name)
     };
     let by_hand = |reason: &str| {
         outln!(
-            "\nThis repository is not a Workspace of this machine yet, and {reason}, so supertag init leaves supertag.yaml alone. Add {name}: {} under a host's workspaces in {}, run supertag up, then create a Tag for it with supertag tag put {name} --workspace-id {name}.",
+            "\nThis repository is not a Workspace of this machine yet, and {reason}, so supertag init leaves supertag.yaml alone. Add {name}: {} under a host's workspaces in {}, run supertag up, then create a Tag for it with supertag tag put {name} --workspace {name}.",
             root.display(),
             path.display()
         );
     };
-    let (Some(lead), [host]) = (lead, hosts.as_slice()) else {
-        by_hand("the file has no single local host and lead Tag that init set up");
+    let [host] = hosts.as_slice() else {
+        by_hand("the file has more than one local host");
         return Ok(());
     };
     if !rewritable(&text) {
@@ -1123,13 +1317,61 @@ fn add_repository(
         by_hand(&format!("the name {name} is already used"));
         return Ok(());
     }
+    // Without a lead Tag, the new Tag is the lead, on the host's first harness.
+    let (tag, spec) = match &lead {
+        Some(lead) => {
+            let mut spec = json!({ "roles": lead["spec"]["roles"].clone() });
+            if !lead["spec"]["execution"].is_null() {
+                spec["execution"] = lead["spec"]["execution"].clone();
+            }
+            (name.clone(), spec)
+        }
+        None => {
+            let service = &document["services"][host];
+            let Some(harness) = service["harnesses"]
+                .as_array()
+                .and_then(|harnesses| harnesses.first())
+                .and_then(Value::as_str)
+            else {
+                by_hand(&format!("host {host} names no harness for its lead Tag"));
+                return Ok(());
+            };
+            let mut execution = json!({ "harness": harness });
+            if let Some(model) = service["models"][harness].as_str() {
+                execution["models"] = json!([model]);
+            }
+            let roles: Vec<&str> = manifests
+                .iter()
+                .any(|manifest| manifest["kind"] == "Role" && manifest["metadata"]["name"] == ROLE)
+                .then_some(ROLE)
+                .into_iter()
+                .collect();
+            let lead_taken = manifests.iter().any(|manifest| {
+                manifest["kind"] == "Tag" && manifest["metadata"]["name"] == "lead"
+            });
+            let tag = if lead_taken {
+                name.clone()
+            } else {
+                "lead".to_owned()
+            };
+            (
+                tag,
+                json!({ "lead": true, "roles": roles, "execution": execution }),
+            )
+        }
+    };
     outln!(
         "\n{} is not a Workspace of this machine yet.",
         root.display()
     );
+    let kind = if lead.is_some() {
+        "a Tag"
+    } else {
+        "a lead Tag"
+    };
     let add = match prompter {
         Some(prompter) => prompter.confirm(
-            &format!("Add it as Workspace {name}, with a Tag {name} that works in it?"),
+            &format!("Add it as Workspace {name}, with {kind} {tag} that works in it?"),
             true,
         )?,
         None => true,
@@ -1138,26 +1380,27 @@ fn add_repository(
         return Ok(());
     }
     document["services"][host]["workspaces"][&name] = json!(root);
-    let mut spec = json!({
-        "roles": lead["spec"]["roles"].clone(),
-        "workspace": repository.start.binding(&name),
+    let mut spec = spec;
+    spec["workspace"] = repository.start.binding(&name);
+    let tag_manifest = json!({
+        "apiVersion": "supertag/v1",
+        "kind": "Tag",
+        "metadata": { "name": tag },
+        "spec": spec,
     });
-    if !lead["spec"]["execution"].is_null() {
-        spec["execution"] = lead["spec"]["execution"].clone();
+    match document["services"]["control-plane"]["provision"].as_array_mut() {
+        Some(provision) => provision.push(tag_manifest),
+        None => document["services"]["control-plane"]["provision"] = json!([tag_manifest]),
     }
-    document["services"]["control-plane"]["provision"]
-        .as_array_mut()
-        .context("supertag.yaml has no provision list")?
-        .push(json!({
-            "apiVersion": "supertag/v1",
-            "kind": "Tag",
-            "metadata": { "name": name },
-            "spec": spec,
-        }));
     rewrite(path, &document).context("adding this repository would make supertag.yaml invalid")?;
     outln!(
-        "Added Workspace {name} ({}) to host {host}, and Tag {name}, which works in it on the lead's harness, {}.",
+        "Added Workspace {name} ({}) to host {host}, and {kind} {tag}, which works in it{}, {}.",
         root.display(),
+        if lead.is_some() {
+            " on the lead's harness"
+        } else {
+            ""
+        },
         repository.start.describe()
     );
     Ok(())
@@ -1317,9 +1560,28 @@ pub(crate) fn mapped_workspace(document: &Value, hosts: &[String], root: &Path) 
 }
 
 /// The `--json` object for an init that finished: the Tag that works in `root`, and where the
-/// Control Plane listens.
-fn applied(path: &Path, root: &Path) -> Result<Value> {
+/// Control Plane listens. Outside git, `root` is `None` and so are the Tag and Workspace.
+fn applied(path: &Path, root: Option<&Path>) -> Result<Value> {
     let document = yaml_document(&std::fs::read_to_string(path)?)?;
+    let state = path.parent().context("supertag.yaml has no directory")?;
+    let config =
+        local_config::load(Some(path.to_owned()), state)?.context("supertag.yaml missing")?;
+    let control_plane = config.plane.map(|plane| format!("http://{}", plane.listen));
+    let Some(root) = root else {
+        let harness = document["services"]["control-plane"]["provision"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|manifest| manifest["kind"] == "Tag" && manifest["spec"]["lead"] == true)
+            .and_then(|lead| lead["spec"]["execution"]["harness"].as_str());
+        return Ok(json!({
+            "version": 1,
+            "tag": null,
+            "workspace": null,
+            "harness": harness,
+            "control_plane": control_plane,
+        }));
+    };
     let root = root.canonicalize()?;
     let not_set_up = || Fixable {
         error: format!(
@@ -1351,19 +1613,16 @@ fn applied(path: &Path, root: &Path) -> Result<Value> {
         .into_iter()
         .flatten()
         .find_map(|tag| tag["spec"]["execution"]["harness"].as_str());
-    let state = path.parent().context("supertag.yaml has no directory")?;
-    let config =
-        local_config::load(Some(path.to_owned()), state)?.context("supertag.yaml missing")?;
     Ok(json!({
         "version": 1,
         "tag": tag["metadata"]["name"],
         "workspace": workspace,
         "harness": harness,
-        "control_plane": config.plane.map(|plane| format!("http://{}", plane.listen)),
+        "control_plane": control_plane,
     }))
 }
 
-fn expand_home(path: &str) -> PathBuf {
+pub(crate) fn expand_home(path: &str) -> PathBuf {
     match path.strip_prefix("~/") {
         Some(rest) => std::env::var_os("HOME")
             .map(|home| PathBuf::from(home).join(rest))
@@ -1640,7 +1899,8 @@ fn check_report(
         .collect();
     json!({
         "version": 1,
-        "ready": found.is_ok() && ready_harness,
+        // A folder outside git is set up without a Workspace.
+        "ready": ready_harness,
         "repository": repository,
         "harnesses": harnesses,
         "state": {
@@ -1731,19 +1991,12 @@ fn report(harness: Found, signed_in: bool) {
     );
 }
 
-fn answers(
-    mut ask: Option<&mut Prompter>,
-    installed: &[Found],
-    signed_in: &[Found],
-    repository: &Repository,
-    chosen: Option<Found>,
-    opencode: Opencode<'_>,
-    state: &Path,
-) -> Result<Answers> {
+/// The Control Plane's port: the first free one from 3434, or the one asked for.
+fn port(ask: Option<&mut Prompter>) -> Result<u16> {
     let free = (DEFAULT_PORT..=u16::MAX)
         .find(|port| port_free(*port))
         .context("no free local port for the Control Plane")?;
-    let port = match ask.as_deref_mut() {
+    Ok(match ask {
         None => free,
         Some(prompter) => loop {
             let answer = prompter.ask("Control Plane port", &free.to_string())?;
@@ -1753,7 +2006,18 @@ fn answers(
                 _ => outln!("Enter a port number from 1 to 65535."),
             }
         },
-    };
+    })
+}
+
+fn answers(
+    mut ask: Option<&mut Prompter>,
+    installed: &[Found],
+    signed_in: &[Found],
+    repository: Option<&Repository>,
+    chosen: Option<Found>,
+    opencode: Opencode<'_>,
+    state: &Path,
+) -> Result<Answers> {
     // Prefer a signed-in harness; with --yes, only a signed-in one that needs no model answer.
     let default = chosen
         .as_ref()
@@ -1818,29 +2082,39 @@ fn answers(
         }
         (_, prompter) => unsandboxed(harness, model.as_deref(), prompter, state)?,
     };
-    let workspace = match ask.as_deref_mut() {
-        None => repository.name.clone(),
-        Some(prompter) => loop {
-            let answer = prompter.ask("Workspace name", &repository.name)?;
-            match sanitize(&answer).filter(|name| *name == answer) {
-                Some(name) => break name,
-                None => outln!("Use lowercase letters, digits and hyphens."),
+    let lead = match (repository, ask) {
+        (None, _) => None,
+        (Some(repository), None) => Some(Lead {
+            workspace: repository.name.clone(),
+            tag: "lead".to_owned(),
+        }),
+        (Some(repository), Some(prompter)) => {
+            if prompter.confirm(
+                &format!(
+                    "Add {} as a Workspace, with a lead Tag that works in it?",
+                    repository.root.display()
+                ),
+                true,
+            )? {
+                let mut name = |question: &str, default: &str| loop {
+                    let answer = prompter.ask(question, default)?;
+                    match sanitize(&answer).filter(|name| *name == answer) {
+                        Some(name) => break Ok::<_, anyhow::Error>(name),
+                        None => outln!("Use lowercase letters, digits and hyphens."),
+                    }
+                };
+                let workspace = name("Workspace name", &repository.name)?;
+                let tag = name("Lead Tag name", "lead")?;
+                Some(Lead { workspace, tag })
+            } else {
+                None
             }
-        },
-    };
-    let tag = match ask {
-        None => "lead".to_owned(),
-        Some(prompter) => loop {
-            let answer = prompter.ask("Lead Tag name", "lead")?;
-            match sanitize(&answer).filter(|name| *name == answer) {
-                Some(name) => break name,
-                None => outln!("Use lowercase letters, digits and hyphens."),
-            }
-        },
+        }
     };
     outln!("  {}", web_access_line(harness, commands));
     Ok(Answers {
-        port,
+        // Set by choose, which asks it first.
+        port: DEFAULT_PORT,
         harness,
         // Set once the lead's harness is known to be signed in.
         also: Vec::new(),
@@ -1848,8 +2122,7 @@ fn answers(
         // Set once the model's sign-in is found.
         opencode_auth_file: None,
         commands,
-        workspace,
-        tag,
+        lead,
     })
 }
 
@@ -2329,7 +2602,9 @@ fn add_skills(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn document(answers: &Answers, repository: &Repository) -> Value {
+/// The supertag.yaml of a new setup: a local Control Plane and Worker Host, and with a repository
+/// and `answers.lead`, its Workspace and lead Tag.
+fn document(answers: &Answers, repository: Option<&Repository>) -> Value {
     let harness = answers.harness.harness();
     let mut execution = json!({ "harness": harness });
     if let Some(model) = &answers.model {
@@ -2346,8 +2621,11 @@ fn document(answers: &Answers, repository: &Repository) -> Value {
         "type": "host",
         "harnesses": harnesses,
         "concurrency": CONCURRENCY,
-        "workspaces": { answers.workspace.clone(): repository.root },
     });
+    let lead = answers.lead.as_ref().zip(repository);
+    if let Some((lead, repository)) = lead {
+        host["workspaces"] = json!({ lead.workspace.clone(): repository.root });
+    }
     if let Some(model) = &answers.model {
         host["models"] = json!({ harness: model });
     }
@@ -2401,20 +2679,9 @@ fn document(answers: &Answers, repository: &Repository) -> Value {
                         "kind": "Role",
                         "metadata": { "name": ROLE },
                         "spec": {
-                            "purpose": "Own Objectives for this repository: plan the work, make and verify changes, and report what changed.",
+                            "purpose": "Own Objectives: plan the work, make and verify changes, and report what changed.",
                             "permissionSets": [PERMISSION_SET],
                             "contextSets": [CONTEXT_SET],
-                        },
-                    },
-                    {
-                        "apiVersion": "supertag/v1",
-                        "kind": "Tag",
-                        "metadata": { "name": answers.tag },
-                        "spec": {
-                            "lead": true,
-                            "roles": [ROLE],
-                            "execution": execution,
-                            "workspace": repository.start.binding(&answers.workspace),
                         },
                     },
                 ],
@@ -2422,6 +2689,21 @@ fn document(answers: &Answers, repository: &Repository) -> Value {
             machine_name(): host,
         },
     });
+    if let Some((lead, repository)) = lead
+        && let Some(provision) = document["services"]["control-plane"]["provision"].as_array_mut()
+    {
+        provision.push(json!({
+            "apiVersion": "supertag/v1",
+            "kind": "Tag",
+            "metadata": { "name": lead.tag },
+            "spec": {
+                "lead": true,
+                "roles": [ROLE],
+                "execution": execution,
+                "workspace": repository.start.binding(&lead.workspace),
+            },
+        }));
+    }
     // Schedules read times in the machine's zone, which the Control Plane may not see as a service.
     if let Ok(zone) = iana_time_zone::get_timezone() {
         document["services"]["control-plane"]["time-zone"] = json!(zone);
@@ -2574,7 +2856,7 @@ mod tests {
         );
         assert!(value["harnesses"][0]["fix_command"].is_null());
 
-        // A folder that is no repository says what to do, and nothing is ready.
+        // A folder that is no repository says how to add a Workspace, and init still sets up.
         let missing: Result<Repository> = Err(RepositoryProblem::NotRepository.into());
         let value = check_report(
             Path::new("/tmp/notes"),
@@ -2582,6 +2864,7 @@ mod tests {
             &facts,
             (state, false, false),
         );
+        // Not ready only for its harness: init sets up outside git too.
         assert_eq!(value["ready"], false);
         assert_eq!(value["repository"]["git"], false);
         assert_eq!(value["repository"]["fix_command"], "git init");
@@ -2661,8 +2944,10 @@ mod tests {
             model: None,
             opencode_auth_file: None,
             commands: Commands::Unset,
-            workspace: "app".into(),
-            tag: "lead".into(),
+            lead: Some(Lead {
+                workspace: "app".into(),
+                tag: "lead".into(),
+            }),
         };
         let head = "4f2c0d1e9b8a7c6d5e4f3a2b1c0d9e8f7a6b5c4d";
         for (start, binding) in [
@@ -2680,7 +2965,7 @@ mod tests {
                 name: "app".into(),
                 start,
             };
-            let document = document(&answers, &repository);
+            let document = document(&answers, Some(&repository));
             let provision = document["services"]["control-plane"]["provision"]
                 .as_array()
                 .unwrap()
@@ -2725,6 +3010,238 @@ mod tests {
         }
     }
 
+    fn codex_answers(lead: Option<Lead>) -> Answers {
+        Answers {
+            port: DEFAULT_PORT,
+            harness: Found::Codex,
+            also: Vec::new(),
+            model: None,
+            opencode_auth_file: None,
+            commands: Commands::Unset,
+            lead,
+        }
+    }
+
+    fn write_yaml(path: &Path, document: &Value) {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::write(path, local_config::to_yaml(document)).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    #[test]
+    fn outside_git_init_writes_a_control_plane_and_host_without_a_workspace_or_lead_tag() {
+        let document = document(&codex_answers(None), None);
+        let host = &document["services"][machine_name()];
+        assert_eq!(host["type"], "host");
+        assert!(host.get("workspaces").is_none(), "{document}");
+        let kinds: Vec<&str> = document["services"]["control-plane"]["provision"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|manifest| manifest["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["PermissionSet", "ContextSet", "Role"]);
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("supertag.yaml");
+        write_yaml(&path, &document);
+        local_config::load(Some(path.clone()), temp.path())
+            .unwrap()
+            .unwrap();
+        let value = applied(&path, None).unwrap();
+        assert!(
+            value["tag"].is_null() && value["workspace"].is_null(),
+            "{value}"
+        );
+        assert_eq!(
+            value["control_plane"],
+            format!("http://127.0.0.1:{DEFAULT_PORT}")
+        );
+    }
+
+    #[test]
+    fn init_offers_a_workspace_and_lead_tag_only_inside_a_git_repository() {
+        let temp = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(temp.path())
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+        // Outside git, there is no repository to offer.
+        let error = repository(Some(temp.path())).err().unwrap();
+        assert!(matches!(
+            error.downcast_ref::<RepositoryProblem>(),
+            Some(RepositoryProblem::NotRepository)
+        ));
+        git(&["init", "--quiet", "--initial-branch=main"]);
+        git(&["commit", "--quiet", "--allow-empty", "-m", "first"]);
+        let found = repository(Some(temp.path())).unwrap();
+        let usable = |_: &str| true;
+        let state = temp.path().join("state");
+        let answer = |repository: Option<&Repository>| {
+            answers(
+                None,
+                &[Found::Codex],
+                &[Found::Codex],
+                repository,
+                None,
+                Opencode {
+                    model: None,
+                    usable: &usable,
+                },
+                &state,
+            )
+            .unwrap()
+        };
+        // With --yes, a repository's Workspace and lead Tag are taken, named by default.
+        let lead = answer(Some(&found)).lead.unwrap();
+        assert_eq!(
+            (lead.workspace, lead.tag),
+            (found.name.clone(), "lead".into())
+        );
+        assert!(answer(None).lead.is_none());
+    }
+
+    #[test]
+    fn init_in_a_repository_after_one_outside_git_adds_its_workspace_and_lead_tag() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap().join("app");
+        std::fs::create_dir(&root).unwrap();
+        let path = temp.path().join("supertag.yaml");
+        write_yaml(&path, &document(&codex_answers(None), None));
+        let repository = Repository {
+            root: root.clone(),
+            name: "app".into(),
+            start: Start::Branch("main".into()),
+        };
+        add_repository(&path, &repository, None).unwrap();
+        let document = yaml_document(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            document["services"][machine_name()]["workspaces"]["app"],
+            json!(root)
+        );
+        let tag = &document["services"]["control-plane"]["provision"][3];
+        assert_eq!(tag["metadata"]["name"], "lead");
+        assert_eq!(tag["spec"]["lead"], true);
+        assert_eq!(tag["spec"]["roles"], json!([ROLE]));
+        assert_eq!(tag["spec"]["execution"], json!({ "harness": "codex" }));
+        assert_eq!(
+            tag["spec"]["workspace"],
+            json!({ "id": "app", "ref": "main" })
+        );
+        assert_eq!(applied(&path, Some(&root)).unwrap()["tag"], "lead");
+    }
+
+    #[test]
+    fn init_on_a_file_with_only_shared_control_plane_hosts_adds_local_services_and_keeps_them() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap().join("app");
+        std::fs::create_dir(&root).unwrap();
+        let key = temp.path().join("laptop.key");
+        std::fs::write(&key, "key").unwrap();
+        // A host of a shared Control Plane, named as init names this machine's host.
+        let remote = json!({
+            "type": "host",
+            "control-plane": "https://supertag.acme.dev",
+            "auth-key": "laptop-key",
+            "harnesses": ["codex"],
+            "workspaces": { "shared": "/srv/shared" },
+        });
+        let mut file = json!({
+            "services": { machine_name(): remote.clone() },
+            "secrets": { "laptop-key": { "file": key } },
+        });
+        let mut added = merge_services(&mut file, &document(&codex_answers(None), None));
+        let local = format!("{}-2", machine_name());
+        // Services merge in name order, which depends on this machine's name.
+        added.sort();
+        let mut expected = [format!("host {local}"), "the Control Plane".to_owned()];
+        expected.sort();
+        assert_eq!(added, expected);
+        assert_eq!(file["services"][machine_name()], remote);
+        assert_eq!(local_hosts(&file), std::slice::from_ref(&local));
+        // A second run adds nothing.
+        let again = file.clone();
+        assert!(merge_services(&mut file, &document(&codex_answers(None), None)).is_empty());
+        assert_eq!(file, again);
+
+        let path = temp.path().join("supertag.yaml");
+        write_yaml(&path, &file);
+        let repository = Repository {
+            root: root.clone(),
+            name: "app".into(),
+            start: Start::Branch("main".into()),
+        };
+        add_repository(&path, &repository, None).unwrap();
+        let document = yaml_document(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(document["services"][machine_name()], remote);
+        assert_eq!(document["secrets"], file["secrets"]);
+        assert_eq!(
+            document["services"][&local]["workspaces"]["app"],
+            json!(root)
+        );
+        assert_eq!(applied(&path, Some(&root)).unwrap()["tag"], "lead");
+        local_config::load(Some(path.clone()), temp.path())
+            .unwrap()
+            .unwrap();
+    }
+
+    #[test]
+    fn up_adds_the_local_control_plane_to_a_default_file_with_only_shared_control_plane_hosts() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let state = home.join(".supertag");
+        std::fs::create_dir(&state).unwrap();
+        assert!(default_state_directory(&state, Some(home.clone().into())));
+        assert!(!default_state_directory(
+            &home.join("other"),
+            Some(home.clone().into())
+        ));
+        assert!(!default_state_directory(&state, None));
+        let key = state.join("laptop.key");
+        std::fs::write(&key, "key").unwrap();
+        let remote = json!({
+            "type": "host",
+            "control-plane": "https://supertag.acme.dev",
+            "auth-key": "laptop-key",
+            "harnesses": ["codex"],
+        });
+        let file = json!({
+            "version": 1,
+            "services": { "laptop": remote.clone() },
+            "secrets": { "laptop-key": { "file": key } },
+        });
+        let path = state.join("supertag.yaml");
+        write_yaml(&path, &file);
+        add_default_plane(&path).unwrap();
+        let written = yaml_document(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(written["services"]["laptop"], remote);
+        assert_eq!(written["secrets"], file["secrets"]);
+        assert_eq!(
+            written["services"]["control-plane"]["type"],
+            "control-plane"
+        );
+        let config = local_config::load(None, &state).unwrap().unwrap();
+        assert!(config.plane.is_some());
+        assert_eq!(config.hosts.len(), 1);
+        // A second run changes nothing.
+        let again = std::fs::read_to_string(&path).unwrap();
+        add_default_plane(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), again);
+
+        // A file with comments is refused, with the entry to add, and left alone.
+        let commented = format!("# mine\n{}", local_config::to_yaml(&file));
+        std::fs::write(&path, &commented).unwrap();
+        let refused = add_default_plane(&path).unwrap_err().to_string();
+        assert!(refused.contains("type: control-plane"), "{refused}");
+        assert!(refused.contains("ports: [\"127.0.0.1:"), "{refused}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), commented);
+    }
+
     #[test]
     fn running_init_again_renames_the_role_init_named_lead_before_ids_were_lowercase() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -2741,11 +3258,13 @@ mod tests {
             model: None,
             opencode_auth_file: None,
             commands: Commands::Unset,
-            workspace: "app".into(),
-            tag: "lead".into(),
+            lead: Some(Lead {
+                workspace: "app".into(),
+                tag: "lead".into(),
+            }),
         };
         // What init wrote before IDs were lowercase and before the skills Context Set.
-        let mut old = document(&answers, &repository);
+        let mut old = document(&answers, Some(&repository));
         let provision = old["services"]["control-plane"]["provision"]
             .as_array_mut()
             .unwrap();
@@ -2806,10 +3325,12 @@ mod tests {
             model: None,
             opencode_auth_file: None,
             commands: Commands::Unsandboxed,
-            workspace: "app".into(),
-            tag: "lead".into(),
+            lead: Some(Lead {
+                workspace: "app".into(),
+                tag: "lead".into(),
+            }),
         };
-        let document = document(&answers, &repository);
+        let document = document(&answers, Some(&repository));
         let permissions =
             &document["services"]["control-plane"]["provision"][0]["spec"]["permissions"];
         assert_eq!(permissions.as_array().unwrap().len(), 5, "{permissions}");
@@ -2830,7 +3351,7 @@ mod tests {
             commands: Commands::LocalVm,
             ..answers
         };
-        let permissions = super::document(&answers, &repository)["services"]["control-plane"]
+        let permissions = super::document(&answers, Some(&repository))["services"]["control-plane"]
             ["provision"][0]["spec"]["permissions"]
             .to_string();
         assert!(!permissions.contains("web:fetch"), "{permissions}");
@@ -2841,7 +3362,7 @@ mod tests {
             commands: Commands::Unsandboxed,
             ..answers
         };
-        let permissions = super::document(&answers, &repository)["services"]["control-plane"]
+        let permissions = super::document(&answers, Some(&repository))["services"]["control-plane"]
             ["provision"][0]["spec"]["permissions"]
             .to_string();
         assert!(!permissions.contains("web:fetch"), "{permissions}");
@@ -2862,10 +3383,12 @@ mod tests {
                 model: None,
                 opencode_auth_file: None,
                 commands,
-                workspace: "app".into(),
-                tag: "lead".into(),
+                lead: Some(Lead {
+                    workspace: "app".into(),
+                    tag: "lead".into(),
+                }),
             };
-            document(&answers, &repository)["services"]["control-plane"]["provision"][0]["spec"]
+            document(&answers, Some(&repository))["services"]["control-plane"]["provision"][0]["spec"]
                 ["permissions"]
                 .to_string()
         };
@@ -2900,10 +3423,12 @@ mod tests {
             model: None,
             opencode_auth_file: None,
             commands: Commands::LocalVm,
-            workspace: "app".into(),
-            tag: "lead".into(),
+            lead: Some(Lead {
+                workspace: "app".into(),
+                tag: "lead".into(),
+            }),
         };
-        let document = document(&answers, &repository);
+        let document = document(&answers, Some(&repository));
         let host = &document["services"][machine_name()];
         assert_eq!(host["environment"], "local-vm");
         assert!(host.get("allow-unsandboxed-commands").is_none(), "{host}");
@@ -2930,10 +3455,12 @@ mod tests {
             model: None,
             opencode_auth_file: None,
             commands: Commands::Sandboxed,
-            workspace: "app".into(),
-            tag: "lead".into(),
+            lead: Some(Lead {
+                workspace: "app".into(),
+                tag: "lead".into(),
+            }),
         };
-        let document = document(&answers, &repository);
+        let document = document(&answers, Some(&repository));
         let host = &document["services"][machine_name()];
         assert_eq!(host["sandbox-commands"], json!(["claude-code"]));
         assert!(host.get("allow-unsandboxed-commands").is_none(), "{host}");
@@ -3189,10 +3716,12 @@ mod tests {
             model: Some("opencode-go/glm-5.3".into()),
             opencode_auth_file: Some(auth.clone()),
             commands: Commands::LocalVm,
-            workspace: "app".into(),
-            tag: "lead".into(),
+            lead: Some(Lead {
+                workspace: "app".into(),
+                tag: "lead".into(),
+            }),
         };
-        let document = document(&answers, &repository);
+        let document = document(&answers, Some(&repository));
         let host = &document["services"][machine_name()];
         assert_eq!(host["harnesses"], json!(["opencode", "codex"]));
         assert_eq!(host["models"], json!({ "opencode": "opencode-go/glm-5.3" }));
@@ -3228,7 +3757,7 @@ mod tests {
             commands: Commands::Unset,
             ..answers
         };
-        let document = super::document(&answers, &repository);
+        let document = super::document(&answers, Some(&repository));
         let host = &document["services"][machine_name()];
         assert!(host.get("opencode-auth-file").is_none(), "{host}");
         // An OpenCode lead without a sandbox runs no commands.

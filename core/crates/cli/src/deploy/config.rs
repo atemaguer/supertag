@@ -2,8 +2,8 @@
 //! is committed with the repository, and a laptop and a CI job deploy the same thing from it.
 //!
 //! Settings that mean the same on every target sit at the top level: the release or image, the
-//! Gateway and its connectors, where the services read credentials, non-secret settings, and how
-//! the Control Plane gets its certificate. Everything only one target understands sits in a
+//! Gateway and its connectors, where the services read credentials, non-secret settings, and where
+//! the public TLS ends. Everything only one target understands sits in a
 //! block named after that target, so a new target adds a block and no top-level key.
 use std::{
     collections::BTreeMap,
@@ -50,7 +50,8 @@ pub(crate) struct Gateway {
     /// `false` keeps the connector flags in the file while the Gateway is off.
     #[serde(default = "enabled")]
     pub enabled: bool,
-    /// The Gateway's connector flags, one argument per item.
+    /// The Gateway's connector flags, one argument per item. None is fine: the Gateway then
+    /// serves clients at the deployment's `/gateway`, with no connector.
     #[serde(default)]
     pub flags: Vec<String>,
 }
@@ -59,22 +60,26 @@ fn enabled() -> bool {
     true
 }
 
-/// Where the Control Plane's certificate comes from.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+/// Where the public TLS ends and, when the Control Plane serves it, where its certificate
+/// comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum TlsMode {
+    /// The platform's edge ends TLS with its public certificate, and the services hold none
+    /// (`SUPERTAG_TLS_MODE=platform`). The only mode, and the default, on a hosted target.
+    Platform,
     /// `supertag deploy` issues a certificate authority and a certificate for the endpoint.
-    #[default]
+    /// Self-hosted targets only.
     Generated,
-    /// You supply the certificate and key as files.
+    /// You supply the certificate and key as files. Self-hosted targets only.
     Provided,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub(crate) struct Tls {
-    #[serde(default)]
-    pub mode: TlsMode,
+    /// Defaults to `platform` on a hosted target and `generated` on a self-hosted one.
+    mode: Option<TlsMode>,
     /// The certificate authority clients trust. Generated: where deploy writes it. Provided:
     /// the authority that issued your certificate, or absent for a publicly trusted one.
     pub ca_file: Option<PathBuf>,
@@ -94,6 +99,9 @@ pub(crate) struct Modal {
     pub workspace: Option<String>,
     /// The Modal environment, when not the workspace's default.
     pub environment: Option<String>,
+    /// The Modal region the container runs in, such as `us-east`, so it sits near its database.
+    /// Without it Modal places it anywhere, and every database round trip may cross an ocean.
+    pub region: Option<String>,
     /// A Modal secret with REGISTRY_USERNAME and REGISTRY_PASSWORD, for a private image.
     pub registry_secret: Option<String>,
 }
@@ -142,10 +150,18 @@ impl Config {
                     "gateway.flags holds an empty item or a line break"
                 );
             }
-            ensure!(
-                !gateway.enabled || !gateway.flags.is_empty(),
-                "gateway.flags must name the Gateway's connectors, such as --slack-socket-mode; a Gateway without one serves nothing"
-            );
+            // The hosted pair runs the Gateway's listeners and names its Control Plane itself; a
+            // second --websocket-listen made the Gateway exit, so the deployment never started.
+            for set_by_pair in ["--listen", "--websocket-listen", "--control-plane"] {
+                ensure!(
+                    !gateway
+                        .flags
+                        .iter()
+                        .any(|flag| flag == set_by_pair
+                            || flag.starts_with(&format!("{set_by_pair}="))),
+                    "gateway.flags must not set {set_by_pair}: the deployment sets it; remove it from gateway.flags"
+                );
+            }
         }
         for (key, value) in &self.env {
             ensure!(
@@ -168,7 +184,22 @@ impl Config {
                 "env {key} looks like a secret, and this file is not private; store it with `supertag deploy secret set {key}`"
             );
         }
-        match self.tls.mode {
+        match self.tls_mode() {
+            TlsMode::Platform => ensure!(
+                self.tls.cert_file.is_none()
+                    && self.tls.key_file.is_none()
+                    && self.tls.ca_file.is_none(),
+                "tls.mode: platform holds no certificate: remove tls.ca-file, tls.cert-file, and tls.key-file"
+            ),
+            mode if hosted(&self.target) => bail!(
+                "the {} target ends TLS at its own edge with a public certificate, so tls.mode must be platform, not {}; remove tls",
+                self.target,
+                if mode == TlsMode::Generated {
+                    "generated"
+                } else {
+                    "provided"
+                }
+            ),
             TlsMode::Generated => ensure!(
                 self.tls.cert_file.is_none() && self.tls.key_file.is_none(),
                 "tls.cert-file and tls.key-file need tls.mode: provided"
@@ -181,6 +212,15 @@ impl Config {
         Ok(())
     }
 
+    /// The TLS mode, with the target's default when the file names none.
+    pub(crate) fn tls_mode(&self) -> TlsMode {
+        self.tls.mode.unwrap_or(if hosted(&self.target) {
+            TlsMode::Platform
+        } else {
+            TlsMode::Generated
+        })
+    }
+
     /// The Gateway's connector flags when the Gateway is on.
     pub(crate) fn gateway_flags(&self) -> Option<&[String]> {
         self.gateway
@@ -190,14 +230,26 @@ impl Config {
     }
 
     /// The certificate authority file clients trust, resolved against the configuration's
-    /// directory. `None` for a provided certificate from a publicly trusted authority.
+    /// directory. `None` for a publicly trusted certificate: the platform's, or a provided one.
     pub(crate) fn ca_file(&self, directory: &Path) -> Option<PathBuf> {
-        match (&self.tls.ca_file, self.tls.mode) {
+        match (&self.tls.ca_file, self.tls_mode()) {
+            (_, TlsMode::Platform) => None,
             (Some(path), _) => Some(directory.join(path)),
             (None, TlsMode::Generated) => Some(directory.join(CA_FILE)),
             (None, TlsMode::Provided) => None,
         }
     }
+
+    /// The CA file an earlier `generated` mode wrote beside the configuration, which a
+    /// deployment in `platform` mode no longer uses.
+    pub(crate) fn generated_ca_file(directory: &Path) -> PathBuf {
+        directory.join(CA_FILE)
+    }
+}
+
+/// Targets on a platform whose edge ends public TLS, where the services hold no certificate.
+fn hosted(target: &str) -> bool {
+    matches!(target, "modal" | "cloudflare")
 }
 
 /// An image reference with a SHA-256 digest.
@@ -217,6 +269,7 @@ fn managed(key: &str) -> Option<&'static str> {
     match key {
         "SUPERTAG_CREDENTIAL_VAULT" => Some("credential-vault"),
         "SUPERTAG_STATE_DIR" => Some("the deployment target"),
+        "SUPERTAG_TLS_MODE" => Some("the tls section"),
         _ if deployment::TLS_KEYS.contains(&key) => Some("the tls section"),
         _ if key.starts_with("SUPERTAG_MODAL_") => Some("the modal section"),
         _ => None,
@@ -280,22 +333,22 @@ mod tests {
         let config = Config::parse(scaffold("modal")?.as_bytes())?;
         assert_eq!(config.target, "modal");
         assert_eq!(config.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
-        assert_eq!(config.tls.mode, TlsMode::Generated);
+        assert_eq!(config.tls_mode(), TlsMode::Platform);
         let modal = config.modal.as_ref().expect("the modal block");
         assert_eq!(modal.app.as_deref(), Some("supertag"));
         assert_eq!(modal.workspace, None);
         assert!(config.gateway_flags().is_none());
-        assert_eq!(
-            config.ca_file(Path::new("/repo")),
-            Some(PathBuf::from("/repo/supertag-deploy-ca.pem"))
-        );
+        assert_eq!(config.ca_file(Path::new("/repo")), None);
         assert!(scaffold("fly").is_err());
 
         for (text, message) in [
             ("target: modal\nplatfrom: x\n", "platfrom"),
             ("target: modal\nmodal: {apps: x}\n", "apps"),
             ("target: modal\ngateway: {flag: [x]}\n", "flag"),
-            ("target: modal\ntls: {mode: none}\n", "generated, provided"),
+            (
+                "target: modal\ntls: {mode: none}\n",
+                "platform, generated, provided",
+            ),
             (
                 "target: modal\nversion: 1.0.0\nimage: a@sha256:b\n",
                 "not both",
@@ -304,7 +357,6 @@ mod tests {
                 "target: modal\nimage: registry/x:latest\n",
                 "pinned by digest",
             ),
-            ("target: modal\ngateway: {}\n", "connectors"),
             ("target: modal\nenv: {lower: x}\n", "uppercase"),
             (
                 "target: modal\nenv: {SUPERTAG_DATABASE_URL: x}\n",
@@ -318,8 +370,30 @@ mod tests {
                 "target: modal\nenv: {SUPERTAG_CREDENTIAL_VAULT: env}\n",
                 "credential-vault",
             ),
-            ("target: modal\ntls: {cert-file: a.pem}\n", "provided"),
-            ("target: modal\ntls: {mode: provided}\n", "cert-file"),
+            (
+                "target: modal\nenv: {SUPERTAG_TLS_MODE: platform}\n",
+                "the tls section",
+            ),
+            (
+                "target: modal\ntls: {cert-file: a.pem}\n",
+                "remove tls.ca-file",
+            ),
+            (
+                "target: modal\ntls: {ca-file: ca.pem}\n",
+                "holds no certificate",
+            ),
+            (
+                "target: modal\ntls: {mode: generated}\n",
+                "tls.mode must be platform, not generated",
+            ),
+            (
+                "target: modal\ntls: {mode: provided, cert-file: a.pem, key-file: a.key}\n",
+                "tls.mode must be platform, not provided",
+            ),
+            (
+                "target: cloudflare\ntls: {mode: generated}\n",
+                "tls.mode must be platform",
+            ),
         ] {
             let error = format!("{:#}", Config::parse(text.as_bytes()).unwrap_err());
             assert!(error.contains(message), "{text}: {error}");
@@ -336,11 +410,32 @@ mod tests {
         assert!(!error.contains("hunter2"), "{error}");
     }
 
+    /// A self-hosted target keeps its own certificate: generated by default, or provided.
     #[test]
-    fn a_gateway_keeps_its_flags_while_off_and_a_provided_certificate_names_its_files() -> Result<()>
-    {
+    fn a_self_hosted_target_serves_its_own_certificate() -> Result<()> {
+        let config = Config::parse(b"target: server\n")?;
+        assert_eq!(config.tls_mode(), TlsMode::Generated);
+        assert_eq!(
+            config.ca_file(Path::new("/repo")),
+            Some(PathBuf::from("/repo/supertag-deploy-ca.pem"))
+        );
         let config = Config::parse(
-            b"target: modal\ngateway: {enabled: false, flags: [--slack-socket-mode]}\ntls: {mode: provided, cert-file: tls/server.pem, key-file: /secure/server.key}\n",
+            b"target: server\ntls: {mode: provided, cert-file: tls/server.pem, key-file: /secure/server.key}\n",
+        )?;
+        assert_eq!(config.tls_mode(), TlsMode::Provided);
+        assert_eq!(config.ca_file(Path::new("/repo")), None);
+        let error = format!(
+            "{:#}",
+            Config::parse(b"target: server\ntls: {mode: provided}\n").unwrap_err()
+        );
+        assert!(error.contains("cert-file"), "{error}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_gateway_keeps_its_flags_while_off() -> Result<()> {
+        let config = Config::parse(
+            b"target: modal\ngateway: {enabled: false, flags: [--slack-socket-mode]}\ntls: {mode: platform}\n",
         )?;
         assert!(config.gateway_flags().is_none());
         assert_eq!(config.ca_file(Path::new("/repo")), None);
@@ -357,6 +452,32 @@ mod tests {
                 .as_slice()
             )
         );
+        Ok(())
+    }
+
+    /// A Gateway with no connector serves clients at `/gateway`; the listeners and the Control
+    /// Plane are the deployment's to set, and setting them again stopped the Gateway.
+    #[test]
+    fn a_gateway_may_run_without_connectors_and_never_sets_its_own_listeners() -> Result<()> {
+        let config = Config::parse(
+            b"target: modal
+gateway: {}
+",
+        )?;
+        assert_eq!(config.gateway_flags(), Some([].as_slice()));
+        for flags in [
+            "[--websocket-listen, '127.0.0.1:3437']",
+            "['--websocket-listen=127.0.0.1:3437']",
+            "[--listen, '0.0.0.0:3436']",
+            "[--control-plane, 'https://x']",
+        ] {
+            let error = format!(
+                "{:#}",
+                Config::parse(format!("target: modal\ngateway: {{flags: {flags}}}\n").as_bytes())
+                    .unwrap_err()
+            );
+            assert!(error.contains("the deployment sets it"), "{flags}: {error}");
+        }
         Ok(())
     }
 }

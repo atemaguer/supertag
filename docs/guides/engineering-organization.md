@@ -82,7 +82,7 @@ branches. A Tag's `runsOn` names the label its host must carry; see
 
 ## 1. Give each function a Role and a Permission Set
 
-A **Role** describes how a Tag works and what it may do. The example has one Role per function:
+A **Role** describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do. The example has one Role per function:
 `engineering-lead`, `team-lead`, `builder`, `reviewer`, `security-reviewer`, `verifier`,
 `reliability-owner`, `support-triage`, and `release-manager`. Each holds the function's
 instructions and standards, its allowed models and efforts, and its Permission Sets. For example:
@@ -185,9 +185,10 @@ Team's **Workstream**, its record of posts. The example has three:
 | `product` | `product-lead`, `web-builder`, `api-builder`, and the three specialists |
 | `reliability` | `reliability`, `support` |
 
-A Tag may be in several Teams, but then it has no Workstream: it can't post to one or read one.
-The specialists accept that. They answer by message, and the team lead's request includes the
-agreement a change must meet.
+A Tag may be in several Teams. It then posts to and reads one Workstream, that of its home
+Team, once an operator names it with `supertag tag put TAG --home-team TEAM`. The specialists
+here name none, so they have no Workstream. They answer by message, and the team lead's request
+includes the agreement a change must meet.
 
 The leads need their team's Workstream to record plans, so each stays in one Team. They reach one
 another by grant instead of through a Team of leads. Each Tag's `acceptsMessagesFrom` names the
@@ -404,8 +405,8 @@ To build on SuperTag itself:
 
 - **An Objective's budget covers only its owner.** Work the teams do from their own inboxes draws
   on no Objective's budget. Watch it with `supertag spend`.
-- **A Tag in several Teams has no Workstream.** That is why the leads use grants, and why the
-  specialists answer only by message.
+- **A Tag in several Teams has no Workstream until it has a home Team.** The specialists name
+  none, so they answer only by message, and the leads use grants.
 - **A chain of messages passes through at most four inboxes.** A longer relay is refused, and the
   Tag must answer in its reply. Keep briefs flowing through work Sessions, as the Roles say.
 - **Approval-gated release steps need an MCP host.** Only Claude Code Tasks get MCP tools, and
@@ -425,8 +426,8 @@ To build on SuperTag itself:
   field on the Tag, or move it to one Role.
 - **A message is refused as not permitted.** The two Tags share no Team and the recipient has no
   grant for the sender. Add the sender to its `acceptsMessagesFrom`.
-- **A post fails with "several Teams".** The Tag is in more than one Team. Send a message instead,
-  or keep the Tag in one Team.
+- **A post fails with "several Teams".** The Tag is in more than one Team and none is its home
+  Team. Send a message instead, or name one with `supertag tag put TAG --home-team TEAM`.
 - **The Inbox says Tags hit a wake limit.** They woke each other more often than the Team allows.
   If they loop, give the work to one Tag. If the traffic is expected, raise the Team's
   `spec.wakeLimits`; see [Organize Tags into Teams](teams.md).

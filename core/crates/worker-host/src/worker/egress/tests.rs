@@ -225,6 +225,12 @@ fn public_addresses_exclude_local_private_and_reserved_ranges() {
         IpAddr::V6("fd00::1".parse().unwrap()),
         IpAddr::V6("fe80::1".parse().unwrap()),
         IpAddr::V6("::ffff:10.0.0.1".parse().unwrap()),
+        IpAddr::V6("::127.0.0.1".parse().unwrap()),
+        IpAddr::V6("2002:7f00:1::1".parse().unwrap()),
+        IpAddr::V6("2001:0:4136:e378:8000:63bf:3fff:fdd2".parse().unwrap()),
+        IpAddr::V6("2001:2::1".parse().unwrap()),
+        IpAddr::V6("fec0::1".parse().unwrap()),
+        IpAddr::V6("100::1".parse().unwrap()),
     ] {
         assert!(!public(address), "{address}");
     }
@@ -232,6 +238,7 @@ fn public_addresses_exclude_local_private_and_reserved_ranges() {
         IpAddr::V4(Ipv4Addr::new(140, 82, 112, 6)),
         IpAddr::V4(Ipv4Addr::new(151, 101, 0, 223)),
         IpAddr::V6("2606:4700::6810:84e5".parse().unwrap()),
+        IpAddr::V6("2001:4860:4860::8888".parse().unwrap()),
     ] {
         assert!(public(address), "{address}");
     }

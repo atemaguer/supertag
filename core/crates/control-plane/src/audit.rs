@@ -191,6 +191,18 @@ fn rule(path: &str) -> Option<Rule> {
                 caller: Caller::Principal,
             }
         }
+        ("Operator", "BindHostTags") => rule!(
+            "worker-host.bind-tags",
+            "WorkerHost",
+            BindHostTagsRequest,
+            |value| named("WorkerHost", &value.host_id)
+        ),
+        ("Operator", "UnbindHostTags") => rule!(
+            "worker-host.unbind-tags",
+            "WorkerHost",
+            UnbindHostTagsRequest,
+            |value| named("WorkerHost", &value.host_id)
+        ),
         ("Operator", "PutTag") => {
             rule!("tag.put", "Tag", PutTagRequest, |value| named(
                 "Tag",

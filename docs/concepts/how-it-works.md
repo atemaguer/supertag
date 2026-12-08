@@ -37,7 +37,7 @@ Slack / GitHub / Linear / Lark / Teams     CLI / desktop app / your application
                  └──────────────> Gateway <────────────────┘
                                      |  forwards calls as a client
                                      v
-                          Control Plane: one gRPC API (https:// or wss://)
+                          Control Plane: one gRPC API (https://)
                           - organizational resources and policy
                           - scheduling, leases, and recovery
                           - durable state and audit (SQLite or PostgreSQL)
@@ -116,7 +116,7 @@ other replicas see the reply when it is recorded.
 ## How identity and access are decided
 
 A Tag is a non-human identity in SuperTag's access model. Its configured locations determine where
-it can be invoked. Roles describe how a Tag works and what it may do. Context Sets declare reusable
+it can be invoked. Roles describe the jobs a Tag holds: purpose, responsibilities, how it works, and what it may do. Context Sets declare reusable
 knowledge that may enter a Task, and Permission Sets declare surface-backed or runtime actions
 the Tag may take.
 
@@ -142,6 +142,8 @@ Worklet verifies the commits and delivers them as a `supertag/session/...` branc
 branch into the repository a local Workspace maps, or pushes it to a remote Workspace's git
 server. Artifacts stay on the Worker Host that produced them or on a Volume. The Control Plane
 stores only their records and relays no files: other Tasks read artifacts from the host directly.
+The one thing it does store is each turn's [trace](../reference/control-plane.md#turn-traces),
+unless the organization keeps traces on a Volume or on its Worker Hosts.
 
 ## What survives a failure
 

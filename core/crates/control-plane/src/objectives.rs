@@ -40,6 +40,8 @@ impl Record {
     fn changed(&mut self, now_ms: i64) {
         self.value.revision += 1;
         self.updated_at_ms = now_ms;
+        self.value.updated_at_ms = now_ms;
+        self.value.closed_at_ms = self.closed().then_some(now_ms);
     }
 
     fn set_summary(&mut self, summary: &str) {
@@ -270,6 +272,9 @@ fn record_row(row: &AnyRow) -> Result<Record> {
             created_by: row.try_get("created_by")?,
             notification_task_id: row.try_get("notification_task_id")?,
             idle_since_ms: row.try_get("idle_since_ms")?,
+            created_at_ms,
+            updated_at_ms: 0,
+            closed_at_ms: None,
         },
         limits: limits::ObjectiveLimits {
             status: domain_status(status),
@@ -290,6 +295,9 @@ fn record_row(row: &AnyRow) -> Result<Record> {
         record.value.completion_summary = record.completion_summary.clone();
         record.value.cancelled_at_ms = record.cancelled_at_ms;
         record.value.cancellation_reason = record.cancellation_reason.clone();
+        record.value.updated_at_ms = record.updated_at_ms;
+        // A closed Objective changes no more, so its last change is when it closed.
+        record.value.closed_at_ms = record.closed().then_some(record.updated_at_ms);
         record
     })
 }
@@ -347,7 +355,7 @@ async fn receipt_in(
     Ok(())
 }
 
-async fn next_order(tx: &mut Transaction<'_, Any>) -> Result<i64> {
+pub(crate) async fn next_order(tx: &mut Transaction<'_, Any>) -> Result<i64> {
     Ok(sqlx::query_scalar("UPDATE supertag_v2_write_order SET revision=revision+1 WHERE singleton=1 RETURNING revision").fetch_one(&mut **tx).await?)
 }
 
@@ -723,7 +731,7 @@ impl Store {
         &self,
         principal: &str,
         input: &ListObjectivesRequest,
-    ) -> Result<Vec<Objective>> {
+    ) -> Result<ListObjectivesResponse> {
         actor(principal)?;
         let creator = if principal.starts_with("operator:") {
             ""
@@ -733,19 +741,38 @@ impl Store {
         if !input.after_id.is_empty() {
             name("Objective cursor", &input.after_id)?;
         }
-        // Outcomes may be 64 KiB; bound the complete gRPC response below one MiB.
-        let count = if input.limit == 0 {
-            12
-        } else {
-            input.limit.min(12)
-        } as i64;
-        // A completion summary may hold 256 KiB; Get and the overview carry it, a page does not.
-        sqlx::query("SELECT * FROM supertag_v2_objectives WHERE objective_id>$1 AND ($3='' OR created_by=$3) ORDER BY objective_id LIMIT $2")
-            .bind(&input.after_id).bind(count).bind(creator).fetch_all(&self.pool).await?.iter().map(|row| {
-                let mut value = record_row(row)?.value;
-                value.completion_summary = None;
-                Ok(value)
-            }).collect()
+        let count = match input.limit {
+            0 => 20,
+            limit => limit.min(100),
+        } as usize;
+        let rows = sqlx::query("SELECT * FROM supertag_v2_objectives WHERE objective_id>$1 AND ($3='' OR created_by=$3) ORDER BY objective_id LIMIT $2")
+            .bind(&input.after_id)
+            .bind(count as i64 + 1)
+            .bind(creator)
+            .fetch_all(&self.pool)
+            .await?;
+        // An outcome may hold 64 KiB and a completion summary 256 KiB, so a page stops before
+        // the response would outgrow one message, and its cursor says where the next one starts.
+        let mut page = ListObjectivesResponse::default();
+        let mut bytes = 0;
+        for row in rows.iter().take(count) {
+            let objective = record_row(row)?.value;
+            let entry =
+                1 + prost::length_delimiter_len(objective.encoded_len()) + objective.encoded_len();
+            if !page.objectives.is_empty() && bytes + entry > crate::store::PAGE_BYTES {
+                break;
+            }
+            bytes += entry;
+            page.objectives.push(objective);
+        }
+        if rows.len() > page.objectives.len() {
+            page.next_cursor = page
+                .objectives
+                .last()
+                .map(|objective| objective.objective_id.clone())
+                .unwrap_or_default();
+        }
+        Ok(page)
     }
 
     pub async fn set_objective_runtime_actions(
@@ -1084,6 +1111,60 @@ impl Store {
     }
 }
 
+/// Pauses or resumes an open Objective, and says whether that changed it. A closed or already
+/// matching Objective is left as it is. Resuming queues the Objective's next continuation.
+pub(crate) async fn set_paused_in(
+    tx: &mut Transaction<'_, Any>,
+    objective_id: &str,
+    paused: bool,
+    now_ms: i64,
+) -> Result<bool> {
+    let mut record = get_in(tx, objective_id).await?;
+    if record.closed() || record.value.paused_at_ms.is_some() == paused {
+        return Ok(false);
+    }
+    if paused {
+        record.value.paused_at_ms = Some(now_ms);
+        record.limits.paused_at = Some(timestamp(now_ms)?);
+        record.changed(now_ms);
+        save_in(tx, &record).await?;
+        return Ok(true);
+    }
+    let paused_at = record.value.paused_at_ms.take().unwrap_or(now_ms);
+    record.limits.paused_at = None;
+    record.changed(now_ms);
+    // Admission must observe the cleared pause. A valid approval wait owns the next
+    // continuation and must not be displaced by the generic resume turn.
+    save_in(tx, &record).await?;
+    if crate::approvals::resume_wait_in(tx, objective_id, now_ms).await? {
+        return Ok(true);
+    }
+    let counts = sqlx::query("SELECT t.state, COUNT(*) AS total FROM supertag_v2_tasks t JOIN supertag_v2_objective_tasks ot ON ot.task_id=t.task_id WHERE ot.objective_id=$1 GROUP BY t.state").bind(objective_id).fetch_all(&mut **tx).await?;
+    let mut summary = format!(
+        "An operator resumed the Objective after its pause at {}. Recorded Task states at resume:",
+        timestamp(paused_at)?
+    );
+    for count in counts {
+        let state = TaskState::try_from(count.try_get::<i64, _>("state")? as i32)
+            .map_err(|_| refused("stored Task state is invalid"))?;
+        summary.push_str(&format!(
+            " {:?}: {}.",
+            state,
+            count.try_get::<i64, _>("total")?
+        ));
+    }
+    internal_turn_in(
+        tx,
+        &record,
+        &format!("resumed:{paused_at}"),
+        &summary,
+        "resume",
+        now_ms,
+    )
+    .await?;
+    Ok(true)
+}
+
 /// Pause, resume, or cancel inside the caller's transaction. Callers authorize
 /// `principal` and check the operation receipt first.
 pub(crate) async fn objective_action_in(
@@ -1096,71 +1177,22 @@ pub(crate) async fn objective_action_in(
 ) -> Result<Objective> {
     let mut record = get_in(tx, &input.objective_id).await?;
     match action {
-        "pause" => {
+        "pause" | "resume" => {
             if record.closed() {
-                return Err(refused("a closed Objective cannot be paused"));
-            }
-            if record.value.paused_at_ms.is_none() {
-                record.value.paused_at_ms = Some(now_ms);
-                record.limits.paused_at = Some(timestamp(now_ms)?);
-                record.changed(now_ms);
-            }
-        }
-        "resume" => {
-            if record.closed() {
-                return Err(refused("a closed Objective cannot be resumed"));
-            }
-            if let Some(paused_at) = record.value.paused_at_ms.take() {
-                record.limits.paused_at = None;
-                record.changed(now_ms);
-                // Admission must observe the cleared pause. A valid approval
-                // wait owns the next continuation and must not be displaced
-                // by the generic resume turn.
-                save_in(tx, &record).await?;
-                if crate::approvals::resume_wait_in(tx, &input.objective_id, now_ms).await? {
-                    record = get_in(tx, &input.objective_id).await?;
+                return Err(refused(if action == "pause" {
+                    "a closed Objective cannot be paused"
                 } else {
-                    let counts = sqlx::query("SELECT t.state, COUNT(*) AS total FROM supertag_v2_tasks t JOIN supertag_v2_objective_tasks ot ON ot.task_id=t.task_id WHERE ot.objective_id=$1 GROUP BY t.state").bind(&input.objective_id).fetch_all(&mut **tx).await?;
-                    let mut summary = format!(
-                        "An operator resumed the Objective after its pause at {}. Recorded Task states at resume:",
-                        timestamp(paused_at)?
-                    );
-                    for count in counts {
-                        let state = TaskState::try_from(count.try_get::<i64, _>("state")? as i32)
-                            .map_err(|_| refused("stored Task state is invalid"))?;
-                        summary.push_str(&format!(
-                            " {:?}: {}.",
-                            state,
-                            count.try_get::<i64, _>("total")?
-                        ));
-                    }
-                    internal_turn_in(
-                        tx,
-                        &record,
-                        &format!("resumed:{paused_at}"),
-                        &summary,
-                        "resume",
-                        now_ms,
-                    )
-                    .await?;
-                }
+                    "a closed Objective cannot be resumed"
+                }));
             }
+            set_paused_in(tx, &input.objective_id, action == "pause", now_ms).await?;
+            record = get_in(tx, &input.objective_id).await?;
         }
         "cancel" => {
             if record.value.status == ObjectiveStatus::Completed as i32 {
                 return Err(refused("a completed Objective cannot be cancelled"));
             }
-            if record.value.status != ObjectiveStatus::Cancelled as i32 {
-                record.cancelled_at_ms = Some(now_ms);
-                record.cancellation_reason =
-                    (!input.reason.is_empty()).then(|| input.reason.clone());
-                record.value.cancelled_at_ms = record.cancelled_at_ms;
-                record.value.cancellation_reason = record.cancellation_reason.clone();
-                record.change_status(ObjectiveStatus::Cancelled, now_ms);
-            }
-            cancel_open_in(tx, &input.objective_id, None).await?;
-            crate::schedules::close_objective_in(tx, &input.objective_id, now_ms).await?;
-            crate::work_sessions::close_objective_in(tx, &input.objective_id, now_ms).await?;
+            cancel_record_in(tx, &mut record, &input.reason, now_ms).await?;
         }
         _ => return Err(invalid("unknown Objective action")),
     }
@@ -1174,6 +1206,43 @@ pub(crate) async fn objective_action_in(
     )
     .await?;
     Ok(record.value)
+}
+
+/// Cancels an open Objective with `reason`, and the work it has open.
+async fn cancel_record_in(
+    tx: &mut Transaction<'_, Any>,
+    record: &mut Record,
+    reason: &str,
+    now_ms: i64,
+) -> Result<()> {
+    let objective_id = record.value.objective_id.clone();
+    if record.value.status != ObjectiveStatus::Cancelled as i32 {
+        record.cancelled_at_ms = Some(now_ms);
+        record.cancellation_reason = (!reason.is_empty()).then(|| reason.into());
+        record.value.cancelled_at_ms = record.cancelled_at_ms;
+        record.value.cancellation_reason = record.cancellation_reason.clone();
+        record.change_status(ObjectiveStatus::Cancelled, now_ms);
+    }
+    cancel_open_in(tx, &objective_id, None).await?;
+    crate::schedules::close_objective_in(tx, &objective_id, now_ms).await?;
+    crate::work_sessions::close_objective_in(tx, &objective_id, now_ms).await?;
+    Ok(())
+}
+
+/// Closes an Objective the Control Plane opened, by cancelling it with `reason`; a closed one
+/// stays as it is.
+pub(crate) async fn close_in(
+    tx: &mut Transaction<'_, Any>,
+    objective_id: &str,
+    reason: &str,
+    now_ms: i64,
+) -> Result<()> {
+    let mut record = get_in(tx, objective_id).await?;
+    if record.closed() {
+        return Ok(());
+    }
+    cancel_record_in(tx, &mut record, reason, now_ms).await?;
+    save_in(tx, &record).await
 }
 
 /// Approve or request changes inside the caller's transaction. Callers authorize
@@ -1354,6 +1423,22 @@ pub(crate) async fn admission_refusal_in(
     }))
 }
 
+/// The open Objective whose owner Session `task` runs in. Every turn of that Session has the
+/// same coordination authority, whatever started it: a person, a report, a notice, a resume, a
+/// wake, or an answer.
+pub(crate) async fn owner_session_objective_in(
+    tx: &mut Transaction<'_, Any>,
+    task: &Task,
+) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT o.objective_id FROM supertag_v2_objective_sessions s JOIN supertag_v2_objectives o ON o.objective_id=s.objective_id WHERE s.tag_id=$1 AND s.session_id=$2 AND o.owner_tag_id=$1 AND o.status NOT IN ($3,$4)")
+        .bind(&task.tag_id)
+        .bind(&task.session_id)
+        .bind(ObjectiveStatus::Completed as i64)
+        .bind(ObjectiveStatus::Cancelled as i64)
+        .fetch_optional(&mut **tx)
+        .await?)
+}
+
 pub(crate) async fn objective_link_task_in(
     tx: &mut Transaction<'_, Any>,
     task: &Task,
@@ -1457,6 +1542,69 @@ pub(crate) async fn objective_lease_deadline_in(
     })
 }
 
+/// The owner's turn failed. With nothing else running for the Objective, the owner gets one more
+/// turn that says so, to retry the work or report the Objective blocked; after that the Objective
+/// waits, shown as idle, for a person. Before, a failed owner turn left a working Objective with
+/// nothing queued and nothing shown.
+pub(crate) async fn objective_failed_in(
+    tx: &mut Transaction<'_, Any>,
+    task: &Task,
+    now_ms: i64,
+) -> Result<()> {
+    let id: Option<String> =
+        sqlx::query_scalar("SELECT objective_id FROM supertag_v2_objective_tasks WHERE task_id=$1")
+            .bind(&task.task_id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    let Some(id) = id else {
+        return Ok(());
+    };
+    let mut record = get_in(tx, &id).await?;
+    // Only a turn SuperTag started (the start, a report, a notice) gets a retry: whoever submitted
+    // any other Task sees its failure themselves.
+    let notice: Option<String> =
+        sqlx::query_scalar("SELECT task_id FROM supertag_v2_objective_notices WHERE task_id=$1")
+            .bind(&task.task_id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    if notice.is_none() && record.value.starting_task_id != task.task_id {
+        return Ok(());
+    }
+    if record.value.owner_tag_id != task.tag_id
+        || record.value.session_id != task.session_id
+        || record.value.status != ObjectiveStatus::Working as i32
+    {
+        return Ok(());
+    }
+    let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_tasks t JOIN supertag_v2_objective_tasks ot ON ot.task_id=t.task_id WHERE ot.objective_id=$1 AND t.task_id<>$2 AND (t.state IN ($3,$4,$5,$6) OR t.cleanup_pending=1)")
+        .bind(&id).bind(&task.task_id).bind(TaskState::Queued as i64).bind(TaskState::Claimed as i64).bind(TaskState::Running as i64).bind(TaskState::Uncertain as i64).fetch_one(&mut **tx).await?;
+    if open > 0 {
+        return Ok(());
+    }
+    record.value.idle_since_ms.get_or_insert(now_ms);
+    if record.idle_wake_count == 0 {
+        record.idle_wake_count = 1;
+        let why: String = task
+            .result
+            .as_deref()
+            .unwrap_or("")
+            .chars()
+            .take(500)
+            .collect();
+        internal_turn_in(
+            tx,
+            &record,
+            &format!("failed:{}", task.task_id),
+            &format!("Your last turn failed: {why}. Nothing is running for the Objective. Try the work again, in a fresh Work Session if the failure came from one, or call report_objective to report it blocked."),
+            // The same wake as an idle turn's: one more opportunity, then a person.
+            "idle",
+            now_ms,
+        )
+        .await?;
+    }
+    save_in(tx, &record).await
+}
+
 pub(crate) async fn objective_finish_in(
     tx: &mut Transaction<'_, Any>,
     task: &Task,
@@ -1498,8 +1646,10 @@ pub(crate) async fn objective_finish_in(
         return Err(StoreError::PermissionDenied);
     }
     if signal == ObjectiveSignal::Progress {
-        if crate::inbox::task_waits_in(tx, &task.task_id).await?
-            || crate::approvals::task_waits_in(tx, &task.task_id).await?
+        if crate::inbox::open_question_in(tx, &task.tag_id, &task.session_id)
+            .await?
+            .is_some()
+            || crate::approvals::session_waits_in(tx, &task.tag_id, &task.session_id).await?
             || crate::work_sessions::reports::parent_has_pending_in(
                 tx,
                 &task.tag_id,
@@ -1572,6 +1722,8 @@ pub(crate) async fn objective_finish_in(
     record.set_summary(&reported_summary(task, result));
     record.change_status(status, now_ms);
     save_in(tx, &record).await?;
+    // A reported status supersedes the question the owner still waited on.
+    crate::inbox::close_questions_in(tx, &id, now_ms).await?;
     if record.closed() {
         cancel_open_in(tx, &id, Some(&task.task_id)).await?;
         crate::schedules::close_objective_in(tx, &id, now_ms).await?;
@@ -1650,6 +1802,34 @@ pub(crate) async fn overlap_notice_in(
     internal_turn_in(tx, &record, key, prompt, "notice", now_ms).await
 }
 
+/// Tells an Objective's owner Session what happened to one of its Work Sessions' landings, once
+/// per `key`. A blocked Objective is told too and works again: its owner often waits on exactly
+/// this. A paused, closed, or limit-blocked Objective is not told.
+pub(crate) async fn landing_notice_in(
+    tx: &mut Transaction<'_, Any>,
+    objective_id: &str,
+    key: &str,
+    prompt: &str,
+    now_ms: i64,
+) -> Result<()> {
+    reconcile_in(tx, objective_id, now_ms).await?;
+    let mut record = get_in(tx, objective_id).await?;
+    let status = record.value.status;
+    if !(status == ObjectiveStatus::Working as i32 || status == ObjectiveStatus::Blocked as i32)
+        || record.value.paused_at_ms.is_some()
+        || limits::admission_blocker(&record.limits, timestamp(now_ms)?).is_some()
+    {
+        return Ok(());
+    }
+    if status == ObjectiveStatus::Blocked as i32 {
+        record.idle_wake_count = 0;
+        record.value.idle_since_ms = None;
+        record.change_status(ObjectiveStatus::Working, now_ms);
+        save_in(tx, &record).await?;
+    }
+    internal_turn_in(tx, &record, key, prompt, "notice", now_ms).await
+}
+
 async fn reported_in(
     tx: &mut Transaction<'_, Any>,
     record: &Record,
@@ -1717,6 +1897,11 @@ pub(crate) async fn reconcile_in(
         None,
         None,
     );
+    let previous = (
+        record.limits.state.clone(),
+        record.value.status,
+        record.value.revision,
+    );
     record.limits.state = decision.state;
     if decision.stop_reason.is_some() {
         cancel_open_in(tx, objective_id, None).await?;
@@ -1731,7 +1916,14 @@ pub(crate) async fn reconcile_in(
         .reported_spend
         .as_ref()
         .map(|entry| entry.spend.amount_minor);
-    save_in(tx, &record).await?;
+    // Most reconciles observe nothing new: writing the row anyway took the write order and
+    // published a watch notice for every open Objective on every lease renewal.
+    if limits::limit_state_changed(&previous.0, &record.limits.state)
+        || record.value.status != previous.1
+        || record.value.revision != previous.2
+    {
+        save_in(tx, &record).await?;
+    }
     for notice in limits::notices_to_deliver(&record.limits) {
         internal_turn_in(tx, &record, &notice.key, &notice.message, "notice", now_ms).await?;
         // A person in the Objective's home thread learns of every limit event: the
@@ -1775,6 +1967,25 @@ pub(crate) async fn limit_notice_applies_in(
             .any(|event| event.key == limit_key))
 }
 
+/// Reconciles only the Objective `task_id` belongs to, if any: the one whose limits this Task's
+/// own execution can change. Hot paths (starting, renewing and finishing an Attempt) use it;
+/// every other Objective's due limits are swept after claims and by the periodic pass.
+pub(crate) async fn task_objective_sweep_in(
+    tx: &mut Transaction<'_, Any>,
+    task_id: &str,
+    now_ms: i64,
+) -> Result<()> {
+    let id: Option<String> =
+        sqlx::query_scalar("SELECT objective_id FROM supertag_v2_objective_tasks WHERE task_id=$1")
+            .bind(task_id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    if let Some(id) = id {
+        reconcile_in(tx, &id, now_ms).await?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn objective_sweep_in(tx: &mut Transaction<'_, Any>, now_ms: i64) -> Result<()> {
     let ids: Vec<String> = sqlx::query_scalar("SELECT objective_id FROM supertag_v2_objectives WHERE status NOT IN ($1,$2) ORDER BY objective_id")
         .bind(ObjectiveStatus::Completed as i64).bind(ObjectiveStatus::Cancelled as i64).fetch_all(&mut **tx).await?;
@@ -1813,12 +2024,11 @@ impl objectives_server::Objectives for ControlPlane {
         request: Request<ListObjectivesRequest>,
     ) -> std::result::Result<Response<ListObjectivesResponse>, Status> {
         let principal = self.actor(&request)?;
-        Ok(Response::new(ListObjectivesResponse {
-            objectives: self
-                .store
+        Ok(Response::new(
+            self.store
                 .list_objectives(&principal, &request.into_inner())
                 .await?,
-        }))
+        ))
     }
     async fn list_commit_reviews(
         &self,

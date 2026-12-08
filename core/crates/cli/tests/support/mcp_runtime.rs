@@ -142,7 +142,7 @@ async fn exercise_workspace_mcp(directory: &Path, database: &str) -> Result<()> 
             "files:read",
             "--allow",
             "files:write",
-            "--workspace-id",
+            "--workspace",
             "app",
             "--workspace-base",
             base.trim(),
@@ -379,7 +379,31 @@ async fn exercise_oauth_mcp(directory: &Path, database: &str) -> Result<()> {
     assert_eq!(stored["refreshToken"], "refresh-2");
     assert_eq!(stored["accessToken"], "access-1");
 
-    // The authorization server now refuses the grant, and the access token has expired.
+    // A host that keeps running establishes the server's session once, when it starts, and
+    // a first Task uses it.
+    let mut serving = services.serving_worker(
+        "claude-code",
+        &directory.join("serving-host"),
+        Path::new(&node),
+        &entry,
+    );
+    configure(&mut serving);
+    let mut serving = serving.stderr(Stdio::null()).spawn()?;
+    let sharing = services
+        .operator(&[
+            "task",
+            "submit",
+            "--tag",
+            "mcp-reader",
+            "--session",
+            "sharing",
+            "scoped-http-mcp",
+        ])
+        .await?;
+    let sharing_id = sharing["task_id"].as_str().context("Task ID")?;
+    super::wait_for_state(&services, sharing_id, "TASK_STATE_SUCCEEDED").await?;
+    // The authorization server now refuses the grant, and the access token has expired. The
+    // next Task Attempt reads the login again for the session the host already holds.
     std::fs::write(format!("{}.refuse", journal.display()), "")?;
     write_login(&logins, &login("refresh-2", "access-1", now - 1))?;
     let lapsing = services
@@ -394,14 +418,6 @@ async fn exercise_oauth_mcp(directory: &Path, database: &str) -> Result<()> {
         ])
         .await?;
     let lapsing_id = lapsing["task_id"].as_str().context("Task ID")?;
-    let mut serving = services.serving_worker(
-        "claude-code",
-        &directory.join("serving-host"),
-        Path::new(&node),
-        &entry,
-    );
-    configure(&mut serving);
-    let mut serving = serving.stderr(Stdio::null()).spawn()?;
     let failed = super::wait_for_state(&services, lapsing_id, "TASK_STATE_FAILED").await?;
     assert!(
         failed["result"]

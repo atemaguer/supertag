@@ -11,11 +11,11 @@ use supertag_control_plane::{
     validate_manifest_objective, validate_manifest_workspace,
 };
 use supertag_protocol::negotiation::ProtocolChannel;
-use supertag_protocol::{MAX_MESSAGE_BYTES, v2::*};
+use supertag_protocol::{MAX_MESSAGE_BYTES, TriggerSecret, v2::*};
 use tonic::{Code, Response, Status};
 use uuid::Uuid;
 
-use super::{Kind, MAX_REFERENCES, Manifest, Resource, valid_name};
+use super::{Kind, MAX_REFERENCES, Manifest, Resource, TriggerSecretSpec, valid_name};
 use crate::request;
 
 pub(super) struct Catalog<'a> {
@@ -30,6 +30,7 @@ pub(super) struct Catalog<'a> {
     relationships: manifest_relationships_client::ManifestRelationshipsClient<ProtocolChannel>,
     placement: placement_client::PlacementClient<ProtocolChannel>,
     schedules: schedules_client::SchedulesClient<ProtocolChannel>,
+    triggers: triggers_client::TriggersClient<ProtocolChannel>,
     manager: &'a str,
     create_only: bool,
     /// The revision the current resource was planned against, if it exists.
@@ -90,6 +91,7 @@ enum Write {
     Relationships(ReconcileTagRelationshipsRequest),
     RunsOn(SetTagRunsOnRequest),
     Schedule(PutScheduleRequest),
+    Trigger(PutTriggerRequest),
     AssignRole(AssignRoleRequest),
 }
 
@@ -219,6 +221,7 @@ impl<'a> Catalog<'a> {
             relationships: client!(manifest_relationships_client, ManifestRelationshipsClient),
             placement: client!(placement_client, PlacementClient),
             schedules: client!(schedules_client, SchedulesClient),
+            triggers: client!(triggers_client, TriggersClient),
             manager,
             create_only,
             observed: None,
@@ -756,9 +759,19 @@ impl<'a> Catalog<'a> {
                         value.purpose.as_bytes().to_vec(),
                     ),
                     field(
+                        "spec.responsibilities",
+                        old.map(|v| messages(&v.responsibilities)),
+                        messages(&value.responsibilities),
+                    ),
+                    field(
                         "spec.instructions",
                         old.map(|v| v.instructions.as_bytes().to_vec()),
                         value.instructions.as_bytes().to_vec(),
+                    ),
+                    field(
+                        "spec.success",
+                        old.map(|v| v.success.as_bytes().to_vec()),
+                        value.success.as_bytes().to_vec(),
                     ),
                     field(
                         "spec.permissionSets",
@@ -942,6 +955,95 @@ impl<'a> Catalog<'a> {
                         }),
                     )
                 })
+            }
+            Resource::Trigger(spec) => {
+                let prior = lookup(self.triggers.get(request(
+                    GetTriggerRequest {
+                        trigger_id: name.into(),
+                    },
+                    token,
+                )?))
+                .await?;
+                self.observed = prior.as_ref().map(|value| value.revision);
+                if self.create_only && prior.is_some() {
+                    return Ok(None);
+                }
+                self.require_tag(declarations, &spec.tag).await?;
+                let trimmed = |value: &Option<String>| {
+                    value
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .map(str::to_owned)
+                };
+                let secret = match &spec.secret {
+                    TriggerSecretSpec::File(file) => file
+                        .to_str()
+                        .context("the Trigger secret file path must be UTF-8")?
+                        .to_owned(),
+                    TriggerSecretSpec::Credential(name) => {
+                        TriggerSecret::Credential(name).reference()
+                    }
+                };
+                let desired = PutTriggerRequest {
+                    trigger_id: name.into(),
+                    tag_id: spec.tag,
+                    session_id: trimmed(&spec.session),
+                    secret,
+                    dedupe: trimmed(&spec.dedupe),
+                    prompt: spec.prompt.trim().to_owned(),
+                    filter: trimmed(&spec.filter),
+                    enabled: spec.enabled,
+                };
+                let old = prior.as_ref();
+                let text = |value: &Option<String>| value.clone().unwrap_or_default().into_bytes();
+                self.planned_fields = vec![
+                    field(
+                        "spec.tag",
+                        old.map(|v| v.tag_id.as_bytes().to_vec()),
+                        desired.tag_id.as_bytes().to_vec(),
+                    ),
+                    field(
+                        "spec.session",
+                        old.map(|v| text(&v.session_id)),
+                        text(&desired.session_id),
+                    ),
+                    field(
+                        "spec.secret",
+                        old.map(|v| v.secret.as_bytes().to_vec()),
+                        desired.secret.as_bytes().to_vec(),
+                    ),
+                    field(
+                        "spec.dedupe",
+                        old.map(|v| text(&v.dedupe)),
+                        text(&desired.dedupe),
+                    ),
+                    field(
+                        "spec.prompt",
+                        old.map(|v| v.prompt.as_bytes().to_vec()),
+                        desired.prompt.as_bytes().to_vec(),
+                    ),
+                    field(
+                        "spec.filter",
+                        old.map(|v| text(&v.filter)),
+                        text(&desired.filter),
+                    ),
+                    field(
+                        "spec.enabled",
+                        old.map(|v| v.enabled.to_string().into_bytes()),
+                        desired.enabled.to_string().into_bytes(),
+                    ),
+                ];
+                let unchanged = old.is_some_and(|value| {
+                    value.tag_id == desired.tag_id
+                        && value.session_id == desired.session_id
+                        && value.secret == desired.secret
+                        && value.dedupe == desired.dedupe
+                        && value.prompt == desired.prompt
+                        && value.filter == desired.filter
+                        && value.enabled == desired.enabled
+                });
+                (!unchanged).then(|| (prior.is_some(), Write::Trigger(desired)))
             }
         };
         Ok(changes)
@@ -1143,6 +1245,7 @@ impl<'a> Catalog<'a> {
             spec.memory.is_some(),
             spec.start_rate.is_some(),
             spec.volume.is_some(),
+            spec.sponsor.is_some(),
             spec.display_name.is_some(),
         ];
         let mut value = PutTagRequest {
@@ -1182,6 +1285,9 @@ impl<'a> Catalog<'a> {
                 })
                 .transpose()?,
             volume: spec.volume,
+            sponsor: spec.sponsor,
+            // A Tag is written before the Teams that list it, so a manifest names no home Team.
+            home_team: None,
         };
         ensure!(
             value.instructions.len() <= 65_536,
@@ -1467,6 +1573,17 @@ impl<'a> Catalog<'a> {
                     .as_bytes()
                     .to_vec(),
             ),
+            // No Sponsor is the unset value, which no manager owns.
+            field(
+                "spec.sponsor",
+                old.map(|v| v.sponsor.as_bytes().to_vec()),
+                value
+                    .sponsor
+                    .as_deref()
+                    .unwrap_or_default()
+                    .as_bytes()
+                    .to_vec(),
+            ),
             display_field(old.map(|v| &v.name), value.name.as_deref().unwrap_or(name)),
         ]
         .into_iter()
@@ -1495,6 +1612,10 @@ impl<'a> Catalog<'a> {
                     .volume
                     .as_ref()
                     .is_none_or(|volume| *volume == old.volume)
+                && value
+                    .sponsor
+                    .as_ref()
+                    .is_none_or(|sponsor| *sponsor == old.sponsor)
                 && value.name.as_ref().is_none_or(|name| *name == old.name)
         });
         if let Some(old) = &prior {
@@ -1549,6 +1670,9 @@ impl<'a> Catalog<'a> {
         let declared = [
             spec.name.is_some(),
             spec.members.is_some(),
+            spec.member_users.is_some(),
+            spec.lead.is_some(),
+            spec.parent.is_some(),
             wakes_declared,
             wakes_declared,
             wakes_declared,
@@ -1589,12 +1713,53 @@ impl<'a> Catalog<'a> {
                 .map_or_else(Vec::new, |prior| prior.member_tag_ids.clone())
         });
         references(&mut members, "a Team member")?;
-        ensure!(
-            (1..=100).contains(&members.len()),
-            "a Team needs 1–100 distinct members"
-        );
+        ensure!(members.len() <= 100, "a Team has at most 100 member Tags");
         for member in &members {
             self.require_tag(declarations, member).await?;
+        }
+        let mut users = spec.member_users.unwrap_or_else(|| {
+            prior
+                .as_ref()
+                .map_or_else(Vec::new, |prior| prior.member_users.clone())
+        });
+        users.sort_unstable();
+        users.dedup();
+        ensure!(
+            users.len() <= 100 && users.iter().all(|user| valid_name(user)),
+            "a Team has at most 100 member Users, each named"
+        );
+        let lead = spec
+            .lead
+            .unwrap_or_else(|| prior.as_ref().map_or_else(String::new, |v| v.lead.clone()));
+        match (lead.strip_prefix("user:"), lead.strip_prefix("tag:")) {
+            (Some(user), _) => ensure!(valid_name(user), "invalid Team lead"),
+            (None, Some(tag)) => ensure!(
+                members.iter().any(|member| member == tag),
+                "a Tag that leads a Team is one of its members"
+            ),
+            (None, None) => ensure!(lead.is_empty(), "a Team lead is user:NAME or tag:ID"),
+        }
+        let parent = spec.parent.unwrap_or_else(|| {
+            prior
+                .as_ref()
+                .map_or_else(String::new, |v| v.parent.clone())
+        });
+        if !parent.is_empty() {
+            ensure!(
+                supertag_protocol::valid_resource_id(&parent) && parent != name,
+                "spec.parent is the ID of another Team"
+            );
+            if declarations.resource_id(Kind::Team, &parent).is_none() {
+                lookup(self.teams.get_team(request(
+                    GetTeamRequest {
+                        team: parent.clone(),
+                    },
+                    self.token,
+                )?))
+                .await?
+                .filter(|team| team.team_id == parent)
+                .ok_or_else(|| missing(Kind::Team, &parent))?;
+            }
         }
         for reference in [name, &display] {
             let key = (Kind::Team, reference.into());
@@ -1632,6 +1797,21 @@ impl<'a> Catalog<'a> {
                 list(&members),
             ),
             field(
+                "spec.memberUsers",
+                old.map(|v| list(&v.member_users)),
+                list(&users),
+            ),
+            field(
+                "spec.lead",
+                old.map(|v| v.lead.as_bytes().to_vec()),
+                lead.as_bytes().to_vec(),
+            ),
+            field(
+                "spec.parent",
+                old.map(|v| v.parent.as_bytes().to_vec()),
+                parent.as_bytes().to_vec(),
+            ),
+            field(
                 "spec.wakeLimits.mutualPerTask",
                 old.map(|v| limit(v.wake_limits.and_then(|w| w.mutual_per_task))),
                 limit(wakes.mutual_per_task),
@@ -1655,6 +1835,9 @@ impl<'a> Catalog<'a> {
             Some(prior)
                 if prior.name != display
                     || prior.member_tag_ids != members
+                    || prior.member_users != users
+                    || prior.lead != lead
+                    || prior.parent != parent
                     || (wakes_declared && prior.wake_limits != desired_wakes) =>
             {
                 Some((
@@ -1666,6 +1849,11 @@ impl<'a> Catalog<'a> {
                         expected_revision: prior.revision,
                         name: Some(display),
                         members: Some(TeamMembers { tag_ids: members }),
+                        // A halt is operational state, not part of a Team's definition.
+                        halted: None,
+                        member_users: Some(TeamUsers { names: users }),
+                        lead: Some(lead),
+                        parent: Some(parent),
                     }),
                 ))
             }
@@ -1678,6 +1866,9 @@ impl<'a> Catalog<'a> {
                     team_id: name.into(),
                     name: display,
                     member_tag_ids: members,
+                    member_users: users,
+                    lead,
+                    parent,
                 }),
             )),
         };
@@ -1853,6 +2044,11 @@ impl<'a> Catalog<'a> {
                 .map(|_| None),
             Write::Schedule(input) => self
                 .schedules
+                .put(request(input, token)?)
+                .await
+                .map(|value| Some(value.into_inner().revision)),
+            Write::Trigger(input) => self
+                .triggers
                 .put(request(input, token)?)
                 .await
                 .map(|value| Some(value.into_inner().revision)),

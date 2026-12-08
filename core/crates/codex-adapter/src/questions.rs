@@ -29,10 +29,10 @@ pub(crate) const CHILD_QUESTIONS: &str = "work-session-ask-v1";
 pub(crate) const ARTIFACT_ACQUIRE_SUFFIX: &str = "+artifact-acquire-v1";
 pub(crate) const ARTIFACT_ATTACH_SUFFIX: &str = "+artifact-attach-v1";
 pub(crate) const ARTIFACT_CAPTURE_SUFFIX: &str = "+artifact-capture-v1";
-pub(crate) const TAG_SESSIONS_SUFFIX: &str = "+tag-sessions-v2";
-pub(crate) const OWN_SESSION_SUFFIX: &str = "+own-session-v1";
+pub(crate) const TAG_SESSIONS_SUFFIX: &str = "+tag-sessions-v4";
+pub(crate) const OWN_SESSION_SUFFIX: &str = "+own-session-v3";
 pub(crate) const SCHEDULE_SUFFIX: &str = "+schedule-v1";
-pub(crate) const CLOSE_SESSION_SUFFIX: &str = "+close-session-v1";
+pub(crate) const CLOSE_SESSION_SUFFIX: &str = "+close-session-v3";
 pub(crate) const QUIET_SUFFIX: &str = "+quiet-v1";
 pub(crate) const OBJECTIVE_REPORT_SUFFIX: &str = "+objective-report-v1";
 /// An Objective's Session: `ask_tag`, and none of the tools that reach other Tags.
@@ -53,9 +53,10 @@ pub(crate) struct Tools {
     pub(crate) capture_artifact: bool,
     pub(crate) acquire_artifacts: bool,
     pub(crate) attach_artifacts: bool,
-    /// `list_sessions`, `search_sessions`, `read_session`, `read_turn`, `list_objectives`, and
-    /// `read_objective` for a root turn; `read_session` and `read_turn` of its own Session for a
-    /// Work Session's own Task.
+    /// `list_sessions`, `search_sessions`, `read_session`, `read_turn`, `read_trace`,
+    /// `search_traces`, `list_objectives`, and `read_objective` for a root turn; `read_session`,
+    /// `read_turn`, `read_trace`, and `search_traces` of its own Session for a Work Session's
+    /// own Task.
     pub(crate) tag_sessions: crate::tag_sessions::Reads,
     /// `schedule` and `cancel_schedule`, for a root turn.
     pub(crate) schedule: bool,
@@ -194,9 +195,9 @@ impl Tools {
             return Ok(Arguments::Quiet(validate_quiet(params)?));
         }
         if self.close_sessions
-            && let Some(id) = coordination::close_arguments(params)?
+            && let Some((id, discard)) = coordination::close_arguments(params)?
         {
-            return Ok(Arguments::CloseSession(id));
+            return Ok(Arguments::CloseSession(id, discard));
         }
         if self.schedule
             && params["namespace"] == "supertag"
@@ -420,15 +421,7 @@ impl Bridge {
             self.calls.len() < 32,
             "Codex exceeded its coordination tool call limit"
         );
-        let operation_id = format!(
-            "codex-{:x}",
-            Sha256::digest(serde_json::to_vec(&(
-                params["threadId"].as_str(),
-                params["turnId"].as_str(),
-                params["tool"].as_str(),
-                call_id
-            ))?)
-        );
+        let operation_id = operation_id(params)?;
         let result = match &arguments {
             Arguments::Acquire(acquisition)
                 if self.current.acquire_artifacts
@@ -468,6 +461,7 @@ impl Bridge {
                         crate::auth::redact(text.clone(), &self.secrets),
                         (&self.task_id, &self.attempt_id, &self.session_id),
                         &self.token,
+                        &self.secrets,
                     )
                     .await?;
                 self.asked |= reply["success"] == true;
@@ -574,13 +568,14 @@ impl Bridge {
                     .call(call, &self.token, &self.secrets)
                     .await?
             }
-            Arguments::CloseSession(id)
+            Arguments::CloseSession(id, discard)
                 if self.current.close_sessions
-                    && self.capabilities.may_start_work_session
+                    && (self.capabilities.may_start_work_session
+                        || self.capabilities.may_close_work_session)
                     && !self.asked =>
             {
                 self.coordination
-                    .close_session(id, &self.tag_id, &self.token, &self.secrets)
+                    .close_session(id, *discard, &self.tag_id, &self.token, &self.secrets)
                     .await?
             }
             Arguments::Schedule(call)
@@ -692,7 +687,7 @@ pub(crate) fn tool_specs(inventory: Inventory, reach: Reach) -> Value {
         )
     } else {
         (
-            "Ask the Objective's creator or this personal Tag's owner one question. After this returns, end your turn with a short reply and make no further tool calls. The answer arrives in this Session's next Task.",
+            "Ask the Objective's creator, or this Tag's Sponsor (the person accountable for it), one question. After this returns, end your turn with a short reply and make no further tool calls. The answer arrives in this Session's next Task.",
             16000,
         )
     };
@@ -844,9 +839,42 @@ pub(crate) fn validate_report(params: &Value) -> Result<ObjectiveReport> {
     })
 }
 
+/// The operation ID of one coordination request in a turn: the tool and its arguments, not
+/// Codex's call identity, so calling a tool again with the same arguments after an unknown
+/// outcome is the same request, and the Control Plane returns its first result.
+fn operation_id(params: &Value) -> Result<String> {
+    Ok(format!(
+        "codex-{:x}",
+        Sha256::digest(serde_json::to_vec(&(
+            params["threadId"].as_str(),
+            params["turnId"].as_str(),
+            params["tool"].as_str(),
+            &params["arguments"],
+        ))?)
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repeated_request_is_the_same_operation() -> Result<()> {
+        let params = |call: &str, title: &str| {
+            json!({"threadId":"thread","turnId":"turn","namespace":"supertag","tool":"start_session",
+                "callId":call,"arguments":{"title":title,"instruction":"Build it"}})
+        };
+        // Codex calls again with a new call identity after an unknown outcome.
+        assert_eq!(
+            operation_id(&params("call-1", "Build"))?,
+            operation_id(&params("call-2", "Build"))?
+        );
+        assert_ne!(
+            operation_id(&params("call-1", "Build"))?,
+            operation_id(&params("call-1", "Other"))?
+        );
+        Ok(())
+    }
 
     fn names(inventory: Inventory, reach: Reach) -> Vec<String> {
         tool_specs(inventory, reach)[0]["tools"]

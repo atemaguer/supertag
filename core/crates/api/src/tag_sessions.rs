@@ -1,9 +1,9 @@
 use supertag_protocol::{MAX_MESSAGE_BYTES, v2::*};
 use tonic::{Request, Response, Status};
 
-use crate::Api;
+use crate::transfers::ApiTransfers;
 
-impl Api {
+impl ApiTransfers {
     pub fn attempt_tag_sessions_service(
         &self,
     ) -> attempt_tag_sessions_server::AttemptTagSessionsServer<Self> {
@@ -14,88 +14,132 @@ impl Api {
 }
 
 #[tonic::async_trait]
-impl attempt_tag_sessions_server::AttemptTagSessions for Api {
+impl attempt_tag_sessions_server::AttemptTagSessions for ApiTransfers {
     async fn list_sessions(
         &self,
         request: Request<ListTagSessionsRequest>,
     ) -> Result<Response<ListTagSessionsResponse>, Status> {
-        self.forward_attempt(request, |channel, request| async {
-            attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
-                .max_decoding_message_size(MAX_MESSAGE_BYTES)
-                .max_encoding_message_size(MAX_MESSAGE_BYTES)
-                .list_sessions(request)
-                .await
-        })
-        .await
+        self.api()
+            .forward_attempt(request, |channel, request| async {
+                attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
+                    .max_decoding_message_size(MAX_MESSAGE_BYTES)
+                    .max_encoding_message_size(MAX_MESSAGE_BYTES)
+                    .list_sessions(request)
+                    .await
+            })
+            .await
     }
 
     async fn search_sessions(
         &self,
         request: Request<SearchTagSessionsRequest>,
     ) -> Result<Response<SearchTagSessionsResponse>, Status> {
-        self.forward_attempt(request, |channel, request| async {
-            attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
-                .max_decoding_message_size(MAX_MESSAGE_BYTES)
-                .max_encoding_message_size(MAX_MESSAGE_BYTES)
-                .search_sessions(request)
-                .await
-        })
-        .await
+        self.api()
+            .forward_attempt(request, |channel, request| async {
+                attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
+                    .max_decoding_message_size(MAX_MESSAGE_BYTES)
+                    .max_encoding_message_size(MAX_MESSAGE_BYTES)
+                    .search_sessions(request)
+                    .await
+            })
+            .await
     }
 
     async fn read_session(
         &self,
         request: Request<ReadTagSessionRequest>,
     ) -> Result<Response<ReadTagSessionResponse>, Status> {
-        self.forward_attempt(request, |channel, request| async {
-            attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
-                .max_decoding_message_size(MAX_MESSAGE_BYTES)
-                .max_encoding_message_size(MAX_MESSAGE_BYTES)
-                .read_session(request)
-                .await
-        })
-        .await
+        self.api()
+            .forward_attempt(request, |channel, request| async {
+                attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
+                    .max_decoding_message_size(MAX_MESSAGE_BYTES)
+                    .max_encoding_message_size(MAX_MESSAGE_BYTES)
+                    .read_session(request)
+                    .await
+            })
+            .await
     }
 
     async fn read_turn(
         &self,
         request: Request<ReadTagTurnRequest>,
     ) -> Result<Response<ReadTagTurnResponse>, Status> {
-        self.forward_attempt(request, |channel, request| async {
-            attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
-                .max_decoding_message_size(MAX_MESSAGE_BYTES)
-                .max_encoding_message_size(MAX_MESSAGE_BYTES)
-                .read_turn(request)
-                .await
-        })
-        .await
+        self.api()
+            .forward_attempt(request, |channel, request| async {
+                attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
+                    .max_decoding_message_size(MAX_MESSAGE_BYTES)
+                    .max_encoding_message_size(MAX_MESSAGE_BYTES)
+                    .read_turn(request)
+                    .await
+            })
+            .await
+    }
+
+    async fn search_traces(
+        &self,
+        request: Request<SearchTracesRequest>,
+    ) -> Result<Response<SearchTracesResponse>, Status> {
+        self.api()
+            .forward_attempt(request, |channel, request| async {
+                attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
+                    .max_decoding_message_size(MAX_MESSAGE_BYTES)
+                    .max_encoding_message_size(MAX_MESSAGE_BYTES)
+                    .search_traces(request)
+                    .await
+            })
+            .await
     }
 
     async fn list_objectives(
         &self,
         request: Request<ListTagObjectivesRequest>,
     ) -> Result<Response<ListTagObjectivesResponse>, Status> {
-        self.forward_attempt(request, |channel, request| async {
-            attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
-                .max_decoding_message_size(MAX_MESSAGE_BYTES)
-                .max_encoding_message_size(MAX_MESSAGE_BYTES)
-                .list_objectives(request)
-                .await
-        })
-        .await
+        self.api()
+            .forward_attempt(request, |channel, request| async {
+                attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
+                    .max_decoding_message_size(MAX_MESSAGE_BYTES)
+                    .max_encoding_message_size(MAX_MESSAGE_BYTES)
+                    .list_objectives(request)
+                    .await
+            })
+            .await
     }
 
     async fn read_objective(
         &self,
         request: Request<ReadTagObjectiveRequest>,
     ) -> Result<Response<TagObjectiveView>, Status> {
-        self.forward_attempt(request, |channel, request| async {
-            attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
-                .max_decoding_message_size(MAX_MESSAGE_BYTES)
-                .max_encoding_message_size(MAX_MESSAGE_BYTES)
-                .read_objective(request)
-                .await
-        })
-        .await
+        self.api()
+            .forward_attempt(request, |channel, request| async {
+                attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
+                    .max_decoding_message_size(MAX_MESSAGE_BYTES)
+                    .max_encoding_message_size(MAX_MESSAGE_BYTES)
+                    .read_objective(request)
+                    .await
+            })
+            .await
+    }
+
+    /// The Control Plane decides whether the turn's trace may be read and where it is; an S3
+    /// Volume's object is then signed here, where Volume credentials are.
+    async fn find_trace(
+        &self,
+        request: Request<FindTagTraceRequest>,
+    ) -> Result<Response<FindTagTraceResponse>, Status> {
+        let mut found = self
+            .api()
+            .forward_attempt(request, |channel, request| async {
+                attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
+                    .max_decoding_message_size(MAX_MESSAGE_BYTES)
+                    .max_encoding_message_size(MAX_MESSAGE_BYTES)
+                    .find_trace(request)
+                    .await
+            })
+            .await?
+            .into_inner();
+        if let Some(normalized) = &mut found.normalized {
+            self.sign_trace_object(normalized).await?;
+        }
+        Ok(Response::new(found))
     }
 }

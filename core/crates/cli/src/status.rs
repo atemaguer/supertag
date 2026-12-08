@@ -6,7 +6,7 @@ use clap::Args;
 use serde::Serialize;
 use supertag_protocol::{
     MAX_MESSAGE_BYTES,
-    negotiation::Version,
+    negotiation::PROTOCOL,
     v2::{
         HostPhase, ListHostsRequest, ListInboxItemsRequest, ListObjectivesRequest, ListTagsRequest,
         ObjectiveStatus, inbox_client::InboxClient, objectives_client::ObjectivesClient,
@@ -45,7 +45,17 @@ struct StatusView {
     memory_endpoint_problems: Vec<String>,
     tags: Vec<TagView>,
     objectives: Vec<ObjectiveView>,
+    /// Reusable Auth Keys and Operator Tokens that expire within 7 days, soonest first.
+    expiring_credentials: Vec<CredentialView>,
     inbox: InboxView,
+}
+
+#[derive(Serialize)]
+struct CredentialView {
+    /// `auth_key` or `operator_token`.
+    credential: String,
+    name: String,
+    expires_at_ms: i64,
 }
 
 #[derive(Serialize)]
@@ -67,6 +77,11 @@ struct TagView {
     id: String,
     name: String,
     harness: String,
+    /// The Workspace the Tag works in, and its folder when a Worker Host on this machine maps it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace_path: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -177,23 +192,20 @@ pub async fn status(args: StatusArgs) -> Result<()> {
                 &token,
             )?)
             .await?
-            .into_inner()
-            .objectives;
-        let full = page.len() as u32 == PAGE;
-        if let Some(last) = page.last() {
-            after = last.objective_id.clone();
-        }
-        objectives.extend(page.into_iter().filter(|objective| {
+            .into_inner();
+        objectives.extend(page.objectives.into_iter().filter(|objective| {
             !matches!(
                 objective.status(),
                 ObjectiveStatus::Completed | ObjectiveStatus::Cancelled
             )
         }));
-        if !full {
+        if page.next_cursor.is_empty() {
             break;
         }
+        after = page.next_cursor;
     }
     let mut items = Vec::new();
+    let mut expiring = Vec::new();
     let mut truncated = false;
     let mut cursor = String::new();
     for _ in 0..MAX_PAGES {
@@ -209,17 +221,25 @@ pub async fn status(args: StatusArgs) -> Result<()> {
             .await?
             .into_inner();
         truncated |= !page.truncated_kinds.is_empty();
-        items.extend(
-            page.items
-                .into_iter()
-                .filter(|item| item.operator_eligible)
-                .map(|item| item.objective_id),
-        );
+        for item in page.items.into_iter().filter(|item| item.operator_eligible) {
+            if let Some(expiry) = &item.credential_expiry {
+                expiring.push(CredentialView {
+                    credential: expiry.credential.clone(),
+                    name: expiry.name.clone(),
+                    expires_at_ms: expiry.expires_at_ms,
+                });
+            }
+            items.push(item.objective_id);
+        }
         if page.next_cursor.is_empty() {
             break;
         }
         cursor = page.next_cursor;
     }
+    let paths = local
+        .as_deref()
+        .map(crate::local_workspaces::paths)
+        .unwrap_or_default();
     let view = StatusView {
         memory_endpoint_problems: crate::memories::endpoint_problems(local.as_deref()),
         worker_hosts: hosts
@@ -239,10 +259,22 @@ pub async fn status(args: StatusArgs) -> Result<()> {
             .collect(),
         tags: tags
             .iter()
-            .map(|tag| TagView {
-                id: tag.tag_id.clone(),
-                name: tag.name.clone(),
-                harness: harness(tag.harness_kind().as_str_name()),
+            .map(|tag| {
+                let workspace = tag
+                    .workspace
+                    .as_ref()
+                    .map(|spec| spec.workspace_id.clone())
+                    .filter(|id| !id.is_empty());
+                TagView {
+                    id: tag.tag_id.clone(),
+                    name: tag.name.clone(),
+                    harness: harness(tag.harness_kind().as_str_name()),
+                    workspace_path: workspace
+                        .as_ref()
+                        .and_then(|id| paths.get(id))
+                        .map(|path| path.display().to_string()),
+                    workspace,
+                }
             })
             .collect(),
         objectives: objectives
@@ -266,6 +298,10 @@ pub async fn status(args: StatusArgs) -> Result<()> {
                     .count(),
             })
             .collect(),
+        expiring_credentials: {
+            expiring.sort_by(|a, b| (a.expires_at_ms, &a.name).cmp(&(b.expires_at_ms, &b.name)));
+            expiring
+        },
         inbox: InboxView {
             items: items.len(),
             truncated,
@@ -345,7 +381,12 @@ fn format_status(view: &StatusView, now_ms: i64) -> String {
         } else {
             format!(" ({})", tag.name)
         };
-        lines.push(format!("  {}{name}  {}", tag.id, tag.harness));
+        let works_in = match (&tag.workspace, &tag.workspace_path) {
+            (Some(workspace), Some(path)) => format!("  works in Workspace {workspace} ({path})"),
+            (Some(workspace), None) => format!("  works in Workspace {workspace}"),
+            (None, _) => String::new(),
+        };
+        lines.push(format!("  {}{name}  {}{works_in}", tag.id, tag.harness));
     }
     lines.push(String::new());
     lines.push("Objectives not finished".into());
@@ -383,6 +424,25 @@ fn format_status(view: &StatusView, now_ms: i64) -> String {
             details.push(format!("{} need you", objective.needs_operator));
         }
         lines.push(format!("  {}  {}", objective.id, details.join("; ")));
+    }
+    if !view.expiring_credentials.is_empty() {
+        lines.push(String::new());
+        lines.push("Credentials expiring within 7 days".into());
+    }
+    for credential in &view.expiring_credentials {
+        let (label, renew) = if credential.credential == "operator_token" {
+            (
+                "Operator Token",
+                format!("supertag operator-token rotate {}", credential.name),
+            )
+        } else {
+            ("Auth Key", "supertag auth-key create".to_owned())
+        };
+        lines.push(format!(
+            "  {label} {}  expires in {}; renew with {renew}",
+            credential.name,
+            span(((credential.expires_at_ms - now_ms) / 60_000).max(0))
+        ));
     }
     lines.push(String::new());
     lines.push(if view.inbox.items == 0 && !view.inbox.truncated {
@@ -433,7 +493,7 @@ pub struct VersionArgs {
 #[derive(Serialize)]
 struct VersionReport {
     cli: String,
-    /// The protocol version this CLI speaks, such as `8.1`.
+    /// The protocol version this CLI speaks, such as `0.1.0`.
     protocol: String,
     local_services: LocalVersion,
 }
@@ -443,7 +503,7 @@ struct LocalVersion {
     running: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<String>,
-    /// Their release and protocol, such as `0.3.18 (protocol 8.1)`, for the text output.
+    /// Their release and protocol, such as `0.3.32 (protocol 0.1.0)`, for the text output.
     #[serde(skip)]
     release: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -474,7 +534,7 @@ pub fn version(args: VersionArgs) -> Result<()> {
     };
     let report = VersionReport {
         cli,
-        protocol: Version::current().to_string(),
+        protocol: PROTOCOL.to_string(),
         local_services,
     };
     match args.output {
@@ -534,6 +594,8 @@ mod tests {
                 id: "lead".into(),
                 name: "Lead\u{1b}[31m".into(),
                 harness: "codex".into(),
+                workspace: Some("app".into()),
+                workspace_path: Some("/work/app".into()),
             }],
             objectives: vec![ObjectiveView {
                 id: "ship".into(),
@@ -545,6 +607,18 @@ mod tests {
                 deadline_ms: Some(3 * 3_600_000 + 5 * 60_000),
                 needs_operator: 2,
             }],
+            expiring_credentials: vec![
+                CredentialView {
+                    credential: "operator_token".into(),
+                    name: "ci".into(),
+                    expires_at_ms: 3 * 86_400_000,
+                },
+                CredentialView {
+                    credential: "auth_key".into(),
+                    name: "fleet".into(),
+                    expires_at_ms: 90 * 60_000,
+                },
+            ],
             inbox: InboxView {
                 items: 2,
                 truncated: false,
@@ -564,10 +638,34 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains('\u{1b}'), "{text}");
+        assert!(
+            text.contains("  codex  works in Workspace app (/work/app)\n"),
+            "{text}"
+        );
         assert!(text.contains("  ship  working; owner lead; 120 of 1000 USD minor units; deadline in 3h 5m; 2 need you\n"), "{text}");
+        assert!(
+            text.contains("Credentials expiring within 7 days\n  Operator Token ci  expires in 3d; renew with supertag operator-token rotate ci\n  Auth Key fleet  expires in 1h 30m; renew with supertag auth-key create\n"),
+            "{text}"
+        );
         assert!(
             text.ends_with("Operator inbox: 2 items; see supertag get inbox-items\n"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn status_text_omits_the_credential_section_when_none_expire_soon() {
+        let view = StatusView {
+            worker_hosts: vec![],
+            memory_endpoint_problems: vec![],
+            tags: vec![],
+            objectives: vec![],
+            expiring_credentials: vec![],
+            inbox: InboxView {
+                items: 0,
+                truncated: false,
+            },
+        };
+        assert!(!format_status(&view, 0).contains("Credentials expiring"));
     }
 }

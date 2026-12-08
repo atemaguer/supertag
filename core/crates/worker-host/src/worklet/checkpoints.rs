@@ -74,6 +74,36 @@ fn private_directory(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Writes `bytes` as `name` in `directory`, both owner-only, replacing the file whole.
+fn write_private(directory: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    private_directory(directory)?;
+    let mut staged = tempfile::NamedTempFile::new_in(directory)?;
+    staged
+        .as_file()
+        .set_permissions(fs::Permissions::from_mode(0o600))?;
+    staged.write_all(bytes)?;
+    staged.as_file().sync_all()?;
+    staged.persist(directory.join(name))?;
+    fs::File::open(directory)?.sync_all()
+}
+
+/// Keeps one object under `key` (`tags/<sha256(tag)>/…`) in this host's artifact storage,
+/// owner-only: a segment of a Task Attempt's trace, when the organization keeps traces on
+/// Worker Hosts.
+pub(crate) fn save_held(
+    storage: &Path,
+    key: &str,
+    blob: &BlobReference,
+    bytes: &[u8],
+) -> anyhow::Result<()> {
+    let parts = supertag_workspaces::artifact_volumes::key_parts(key, blob)?;
+    let (name, directories) = parts.split_last().expect("a checked key has segments");
+    let directory = directories
+        .iter()
+        .fold(storage.to_owned(), |path, part| path.join(part));
+    Ok(write_private(&directory, name, bytes)?)
+}
+
 impl Held {
     pub(crate) fn new(storage: &Path, host_id: &str) -> Self {
         Self {
@@ -96,16 +126,11 @@ impl Held {
         session: &str,
         checkpoint: &SessionCheckpoint,
     ) -> std::io::Result<()> {
-        let directory = self.directory(tag, session);
-        private_directory(&directory)?;
-        let mut staged = tempfile::NamedTempFile::new_in(&directory)?;
-        staged
-            .as_file()
-            .set_permissions(fs::Permissions::from_mode(0o600))?;
-        staged.write_all(&checkpoint.payload)?;
-        staged.as_file().sync_all()?;
-        staged.persist(directory.join(format!("{}.bin", checkpoint.sha256)))?;
-        fs::File::open(&directory)?.sync_all()
+        write_private(
+            &self.directory(tag, session),
+            &format!("{}.bin", checkpoint.sha256),
+            &checkpoint.payload,
+        )
     }
 
     /// The held checkpoint `reference` names, when its file is here and its bytes match.
@@ -307,6 +332,67 @@ impl Transfers {
             .await?
             .into_inner(),
         )
+    }
+
+    /// Stores one segment of a running Attempt's trace in the Control Plane's database, or
+    /// records one this host keeps.
+    pub(crate) async fn put_trace_object(
+        &self,
+        request: PutTraceObjectRequest,
+    ) -> Result<PutTraceObjectResponse, Status> {
+        if let crate::worklet::HostSigner::Worklet(link) = &self.credential {
+            return link
+                .host_call(
+                    crate::local::HostCall::PutTraceObject(crate::local::Proto(request)),
+                    crate::local::Answer::of(),
+                )
+                .await;
+        }
+        Ok(self
+            .host()
+            .put_trace_object(authorized(request, self.secret()?)?)
+            .await?
+            .into_inner())
+    }
+
+    /// Records that this host finished shipping a running Attempt's trace.
+    pub(crate) async fn close_trace(
+        &self,
+        request: CloseTraceRequest,
+    ) -> Result<CloseTraceResponse, Status> {
+        if let crate::worklet::HostSigner::Worklet(link) = &self.credential {
+            return link
+                .host_call(
+                    crate::local::HostCall::CloseTrace(crate::local::Proto(request)),
+                    crate::local::Answer::of(),
+                )
+                .await;
+        }
+        Ok(self
+            .host()
+            .close_trace(authorized(request, self.secret()?)?)
+            .await?
+            .into_inner())
+    }
+
+    /// Records search index entries of a running Attempt's normalized trace.
+    pub(crate) async fn index_trace_steps(
+        &self,
+        request: IndexTraceStepsRequest,
+    ) -> Result<IndexTraceStepsResponse, Status> {
+        if let crate::worklet::HostSigner::Worklet(link) = &self.credential {
+            return link
+                .host_call(
+                    crate::local::HostCall::IndexTraceSteps(crate::local::Proto(request)),
+                    crate::local::Answer::of(),
+                )
+                .await;
+        }
+        Ok(self
+            .host()
+            .index_trace_steps(authorized(request, self.secret()?)?)
+            .await?
+            .into_inner())
     }
 
     /// A short-lived Git grant for a remote Workspace, for a live Attempt of this host.
@@ -629,6 +715,48 @@ mod tests {
             held.load("tag", "session", &second.reference()),
             Some(second.clone())
         );
+    }
+
+    #[test]
+    fn a_host_keeps_a_trace_segment_privately_beside_its_sessions_checkpoints_and_the_sweep_leaves_it()
+     {
+        let state = tempfile::tempdir().unwrap();
+        let held = Held::new(state.path(), "laptop");
+        let checkpoint = real("codex", b"transcript");
+        held.save("tag", "session", &checkpoint).unwrap();
+        let session = held.directory("tag", "session");
+        let session = session
+            .parent()
+            .unwrap()
+            .strip_prefix(state.path())
+            .unwrap();
+        let key = format!("{}/traces/attempt-1/raw/main.0.jsonl", session.display());
+        let bytes = b"{\"n\":1}\n";
+        let blob = BlobReference {
+            sha256: format!("{:x}", Sha256::digest(bytes)),
+            byte_length: bytes.len() as u64,
+        };
+        save_held(state.path(), &key, &blob, bytes).unwrap();
+        let file = state.path().join(&key);
+        assert_eq!(fs::read(&file).unwrap(), bytes);
+        assert_eq!(fs::metadata(&file).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(file.parent().unwrap()).unwrap().mode() & 0o777,
+            0o700
+        );
+        // A key that leaves the Tag's directory, or is not a trace's, is never written.
+        for bad in [
+            "tags/aa/../../escaped.0.jsonl",
+            "/tmp/escaped.0.jsonl",
+            "tags/aa/sessions/bb/traces/attempt-1/raw/main.0.txt",
+            "elsewhere/aa/sessions/bb/traces/attempt-1/raw/main.0.jsonl",
+        ] {
+            assert!(save_held(state.path(), bad, &blob, bytes).is_err(), "{bad}");
+        }
+        // Fifteen days on the checkpoint goes; the trace stays.
+        let idle = SystemTime::now() + Duration::from_secs(15 * 24 * 60 * 60);
+        assert_eq!(held.sweep(&HashSet::new(), idle), 1);
+        assert_eq!(fs::read(&file).unwrap(), bytes);
     }
 
     #[test]

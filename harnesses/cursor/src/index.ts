@@ -95,6 +95,11 @@ export interface CursorRunRequest {
   readonly allowNativeWebSearch?: true;
   /** Colocated command access is handled by the Worker, not Cursor's shell. */
   readonly localCommandTool?: CursorSplitToolDefinition;
+  /**
+   * The Task Attempt's trace directory: the runner writes each SDK event there whole, under
+   * `raw/`, as it arrives. Absent means the turn keeps no trace.
+   */
+  readonly traceDirectory?: string;
 }
 
 export type { CursorSplitToolDefinition } from "./mcp-custom-tools.js";
@@ -429,7 +434,8 @@ export async function* runCursor(
     cancellation.removeEventListener("abort", cancel);
     if (killTimer) clearTimeout(killTimer);
     if (hardKillTimer) clearTimeout(hardKillTimer);
-    const deadline = Date.now() + 5_000;
+    // A loaded machine, with builds the run started, needs more than a few seconds to stop.
+    const deadline = Date.now() + 30_000;
     let cleanupError: unknown;
     let executorFailure: unknown;
     // End, cancellation or runner death: nothing the runner started remotely may outlive the run.

@@ -23,6 +23,19 @@ supertag message lead "Read this repository and tell me what you would improve f
 The command prints the Tag's messages as they arrive and returns with its answer. To check a
 delivered branch, ask for a small edit and wait for the Tag's work Session to report.
 
+A Tag works in its **Workspace**, the git repository it was set up for, wherever you send the
+message from. The Workspace belongs to the Tag, not to your shell. `supertag status` lists each
+Tag with its Workspace and that Workspace's folder on this machine, and `supertag describe tag
+lead` shows the same for one Tag. When you message a Tag from
+a folder of another repository, the command says so on standard error first:
+
+```text
+Tag lead works in /Users/you/project-a (Workspace project-a), not in this folder's repository. For a Tag that works here, run supertag init.
+```
+
+Running `supertag init` in that other repository offers to add it as a Workspace with a Tag of
+its own.
+
 Before longer work, the Tag first writes one short sentence saying what it is about to do, which
 appears as its own message as soon as the Tag writes it. The conversation shows only messages;
 `supertag task events TASK_ID` prints the commands the Tag runs. The first message arrives once

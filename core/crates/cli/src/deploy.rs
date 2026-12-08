@@ -3,8 +3,8 @@
 //!
 //! This file is the part that is the same on every deployment target. It reads
 //! `supertag-deploy.yaml`, validates it with the rules `supertag check deployment` applies,
-//! creates the secrets that are missing (and never replaces one), issues the Control Plane's
-//! certificate, rolls the image out, waits for health, runs `supertag verify deployment`'s
+//! creates the secrets that are missing (and never replaces one), on a self-hosted target issues
+//! the Control Plane's certificate, rolls the image out, waits for health, runs `supertag verify deployment`'s
 //! checks, and prints what to run next. Where the services run and where their secrets are kept
 //! are behind the two interfaces in `deploy/target.rs`; `deploy/modal.rs` is the one
 //! implementation.
@@ -34,8 +34,7 @@ use self::{
 };
 use crate::{deployment, network, profiles};
 
-// Reserved for later, so nothing else takes the names: `supertag deploy logs` and
-// `supertag deploy down`.
+// Reserved for later, so nothing else takes the name: `supertag deploy logs`.
 
 /// The deployment's secrets, by the names the secret store is given. Each is written whole, so
 /// each holds only variables that change together.
@@ -63,11 +62,13 @@ const TLS_VARIABLES: [&str; 3] = [
 const STORED_DATABASE: &str = "postgresql://held-by-the-secret-store.invalid/supertag";
 const STORED: &str = "held-by-the-secret-store";
 const MAX_SECRET_BYTES: u64 = 1024 * 1024;
+/// Why `--renew-certificate` does nothing on a target whose edge ends TLS.
+const PLATFORM_RENEW: &str = "tls.mode is platform: the platform's edge holds the certificate and renews it, so there is nothing to renew; run `supertag deploy` without --renew-certificate";
 
 #[derive(Args)]
 #[command(
     args_conflicts_with_subcommands = true,
-    after_help = "Reads supertag-deploy.yaml from the current directory; `supertag deploy init TARGET` writes one. The file holds no secret. The first deploy generates the admin Operator Token and the Gateway's credential straight into the target's secret store, issues the Control Plane's certificate, and writes the public CA certificate beside the configuration. It asks for SUPERTAG_DATABASE_URL, or reads it from the environment, when the store does not hold it yet. Later deploys change no secret. In CI, give the target's own credentials (Modal: MODAL_TOKEN_ID and MODAL_TOKEN_SECRET) and optionally SUPERTAG_OPERATOR_TOKEN, without which only the checks that need no credential run."
+    after_help = "Reads supertag-deploy.yaml from the current directory; `supertag deploy init TARGET` writes one. The file holds no secret. The first deploy generates the admin Operator Token and the Gateway's credential straight into the target's secret store. Hosted targets (Modal) end TLS at the platform's edge with its public certificate, so clients use the printed https:// URL with no CA file. It asks for SUPERTAG_DATABASE_URL, or reads it from the environment, when the store does not hold it yet. Later deploys change no secret. In CI, give the target's own credentials (Modal: MODAL_TOKEN_ID and MODAL_TOKEN_SECRET) and optionally SUPERTAG_OPERATOR_TOKEN, without which only the checks that need no credential run."
 )]
 pub struct DeployArgs {
     #[command(subcommand)]
@@ -77,13 +78,14 @@ pub struct DeployArgs {
     /// Fail instead of prompting when a required secret is not stored yet.
     #[arg(long)]
     non_interactive: bool,
-    /// Issue a new certificate authority and certificate (or publish the provided files
-    /// again), replacing the stored ones. Every client and Worker Host then needs the new CA
-    /// file.
+    /// Self-hosted targets only: issue a new certificate authority and certificate (or publish
+    /// the provided files again), replacing the stored ones. Every client and Worker Host then
+    /// needs the new CA file.
     #[arg(long)]
     renew_certificate: bool,
     /// Print what a deploy would do and stop: the image by digest, the endpoint, each secret
-    /// and the certificate it would create or keep, and what would roll out. Creates nothing.
+    /// it would create or keep, what happens to the certificate, and what would roll out.
+    /// Creates nothing.
     #[arg(long)]
     dry_run: bool,
     /// How long to wait for the deployment to become healthy.
@@ -118,12 +120,29 @@ enum DeployCommand {
         non_interactive: bool,
     },
     /// Report what the target runs now: whether it is deployed, its endpoint and health, the
-    /// running SuperTag release, the names of its secrets, and whether the committed CA file
-    /// belongs to the deployed certificate.
+    /// running SuperTag release, the names of its secrets, and its TLS mode; with a CA file,
+    /// whether that file belongs to the deployed certificate.
     ///
     /// The target is asked each time; this machine's files are only compared with it. Prints
     /// JSON, and fails only when the target cannot be asked.
     Status,
+    /// Stop the deployment, and with --delete-data delete what it keeps.
+    ///
+    /// Stops the services deploy rolled out and removes the Gateway deploy saved for this CLI.
+    /// The secrets, the volume the services keep their state on, and this machine's private
+    /// files for the deployment stay, so `supertag deploy` starts it again as it was. The
+    /// database is yours: it is never touched.
+    Down {
+        /// Also delete the deployment's secrets (the admin Operator Token, the Gateway's
+        /// credential, SUPERTAG_DATABASE_URL, the pushed credentials, and every one set with
+        /// `supertag deploy secret set`), its volume, and this machine's private files for it.
+        /// A later deploy starts a new deployment.
+        #[arg(long)]
+        delete_data: bool,
+        /// Print what would be stopped, deleted, and kept, and stop. Changes nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Set, list, and remove the deployment's secrets in the target's secret store.
     Secret {
         #[command(subcommand)]
@@ -191,6 +210,10 @@ pub async fn run(args: DeployArgs) -> Result<()> {
             outln!("This machine can deploy. Nothing was changed.");
             Ok(())
         }
+        Some(DeployCommand::Down {
+            delete_data,
+            dry_run,
+        }) => down(&path, delete_data, dry_run),
         Some(DeployCommand::Status) => {
             let (config, directory, target) = load(&path)?;
             deployed::run(&config, &directory, target.as_ref()).await
@@ -294,13 +317,15 @@ fn secret_of(name: &str) -> Result<String> {
         DATABASE_URL => DATABASE.to_owned(),
         _ if GATEWAY_CREDENTIALS.contains(&name) => GATEWAY.to_owned(),
         _ if TLS_VARIABLES.contains(&name) || name.ends_with("_PEM") => bail!(
-            "{name} is the Control Plane's TLS material, which deploy publishes; renew it with `supertag deploy --renew-certificate`"
+            "{name} is the Control Plane's TLS material, which deploy manages from the tls section of supertag-deploy.yaml"
         ),
         _ if holders.iter().any(|(_, holder)| holder.is_variable(name)) => bail!(
             "{name} holds the credentials `supertag deploy secret push` uploads; store a credential on this machine and push"
         ),
-        _ if matches!(name, "SUPERTAG_STATE_DIR" | "SUPERTAG_CREDENTIAL_VAULT")
-            || name.starts_with("SUPERTAG_MODAL_")
+        _ if matches!(
+            name,
+            "SUPERTAG_STATE_DIR" | "SUPERTAG_CREDENTIAL_VAULT" | "SUPERTAG_TLS_MODE"
+        ) || name.starts_with("SUPERTAG_MODAL_")
             || deployment::TLS_KEYS.contains(&name) =>
         {
             bail!(
@@ -428,6 +453,104 @@ fn secret(path: &Path, command: SecretCommand) -> Result<()> {
     Ok(())
 }
 
+/// `supertag deploy down`: stops what deploy rolled out and removes the Gateway it saved for this
+/// CLI; with `delete_data`, also deletes the secrets, volumes, and private files deploy keeps.
+/// Each is found by the name deploy gives it, so nothing deploy did not create is touched.
+fn down(path: &Path, delete_data: bool, dry_run: bool) -> Result<()> {
+    let (_, _, target) = load(path)?;
+    let target = target.as_ref();
+    target.prepare()?;
+    let store = store(target)?;
+    let name = target.name();
+    let deployment = target.deployment()?;
+    // Only the secrets deploy and `secret set` create, by their variables' names.
+    let mut secrets: Vec<(String, String)> = store
+        .list()?
+        .into_iter()
+        .filter_map(|secret| variable_of(&secret).map(|(variable, _)| (secret, variable)))
+        .collect();
+    secrets.sort_by(|left, right| left.1.cmp(&right.1));
+    let volumes = target.volumes()?;
+    let urls: Vec<String> = deployment
+        .endpoints
+        .iter()
+        .map(|endpoint| endpoint.url.clone())
+        .collect();
+    let saved = profiles::remove_deployed(&name, &urls, false)?;
+    let private = Some(profiles::deployment_directory(&name)?).filter(|path| path.exists());
+
+    let mut text = format!(
+        "Take down the {} deployment {name}\n",
+        target.platform().name()
+    );
+    let mut line = |kind: &str, action: &str, what: &str| {
+        text.push_str(&format!("  {kind:<13} {action:<8} {what}\n"))
+    };
+    match &deployment.state {
+        Some(state) => line("services", "stop", state),
+        None => line("services", "none", "nothing is deployed"),
+    }
+    if saved {
+        line(
+            "connection",
+            "remove",
+            &format!("the Gateway \"{name}\" deploy saved for this CLI"),
+        );
+    }
+    let action = if delete_data { "delete" } else { "keep" };
+    for (_, variable) in &secrets {
+        line("secret", action, variable);
+    }
+    for volume in &volumes {
+        line("volume", action, volume);
+    }
+    if let Some(private) = &private {
+        line("private files", action, &private.display().to_string());
+    }
+    line("database", "keep", "never touched");
+    if dry_run {
+        out!("{text}");
+        outln!("Dry run: nothing was stopped or deleted.");
+        return Ok(());
+    }
+    crate::terminal::write_stderr(&text);
+
+    if deployment.state.is_some() {
+        target.stop()?;
+        errln!("Stopped {name}.");
+    }
+    if saved {
+        profiles::remove_deployed(&name, &urls, true)?;
+        errln!("Removed the saved Gateway \"{name}\".");
+    }
+    if !delete_data {
+        outln!(
+            "Stopped the deployment {name}. Its secrets, volume, and this machine's private files stay: `supertag deploy` starts it again as it was, and `supertag deploy down --delete-data` deletes them."
+        );
+        return Ok(());
+    }
+    for (secret, variable) in &secrets {
+        store.delete(secret)?;
+        errln!(
+            "Deleted the secret {secret} ({variable}) from {}.",
+            store.describe()
+        );
+    }
+    for volume in &volumes {
+        target.delete_volume(volume)?;
+        errln!("Deleted the volume {volume} and everything on it.");
+    }
+    if let Some(private) = &private {
+        std::fs::remove_dir_all(private)
+            .with_context(|| format!("delete {}", private.display()))?;
+        errln!("Deleted {}.", private.display());
+    }
+    outln!(
+        "Took down the deployment {name} and deleted its data. The database it used is untouched: delete it yourself if it served only this deployment."
+    );
+    Ok(())
+}
+
 /// One secret from standard input: a masked line in a terminal, otherwise everything up to the
 /// end of input, without its final line break.
 fn read_secret(name: &str) -> Result<String> {
@@ -456,6 +579,20 @@ fn operator_file(target: &dyn Target) -> Result<PathBuf> {
 
 fn credential_file_of(target: &dyn Target) -> Result<PathBuf> {
     Ok(private_directory(target)?.join("credentials.json"))
+}
+
+/// The private credential file of the deployment the configuration at `path` describes, which
+/// `supertag deploy secret push` uploads: for `supertag gateway credential store --config`.
+/// Refused when the deployment's services do not read credentials from their environment, as
+/// push refuses it.
+pub(crate) fn credential_file(path: &Path) -> Result<PathBuf> {
+    let (config, _, target) = load(path)?;
+    let backend = credential_vault(&config, target.as_ref());
+    ensure!(
+        backend == "env",
+        "this deployment sets credential-vault: {backend}, so its services do not read credentials pushed from this machine; store the credential in that vault instead"
+    );
+    credential_file_of(target.as_ref())
 }
 
 fn save_operator_token(target: &dyn Target, token: &str) -> Result<PathBuf> {
@@ -678,7 +815,30 @@ fn ensure_tls(
 ) -> Result<Certificate> {
     let ca_file = config.ca_file(directory);
     let publish = renew || !stored.contains(TLS);
-    match config.tls.mode {
+    match config.tls_mode() {
+        TlsMode::Platform => {
+            ensure!(!renew, "{}", PLATFORM_RENEW);
+            // An earlier `generated` or `provided` mode left a certificate and key, which
+            // nothing reads any more: no private key stays where no service needs it.
+            if stored.contains(TLS) {
+                store.delete(TLS)?;
+                errln!(
+                    "Deleted the secret {TLS}: the platform's edge ends TLS, so the services hold no certificate."
+                );
+            }
+            let leftover = Config::generated_ca_file(directory);
+            if leftover.exists() {
+                errln!(
+                    "{} belonged to an earlier generated certificate; clients and Worker Hosts no longer need it, so remove it and every control-plane-ca or --server-ca-file that names it.",
+                    leftover.display()
+                );
+            }
+            Ok(Certificate {
+                ca_file: None,
+                names: None,
+                issued_now: false,
+            })
+        }
         TlsMode::Generated => {
             let ca_file = ca_file.context("a generated certificate has a CA file")?;
             if !publish {
@@ -743,17 +903,12 @@ fn ensure_tls(
     }
 }
 
-/// The endpoint's host, once its URL is the kind the target's capabilities promise.
+/// The endpoint's host, once its URL is an `https://` URL as every client uses.
 fn host_of(target: &dyn Target, endpoint: &Endpoint) -> Result<String> {
     let url = &endpoint.url;
-    let scheme = if target.capabilities().native_grpc {
-        "https://"
-    } else {
-        "wss://"
-    };
     ensure!(
-        url.starts_with(scheme),
-        "the {} target reported the endpoint {url}, but its clients use a {scheme} URL",
+        url.starts_with("https://"),
+        "the {} target reported the endpoint {url}, but its clients use an https:// URL",
         target.platform().name()
     );
     url::Url::parse(url)
@@ -840,7 +995,11 @@ async fn deploy(
 
     // 3. The Control Plane's certificate.
     let mut certificate = ensure_tls(&config, &directory, target, store, &stored, renew)?;
-    stored.insert(TLS.to_owned());
+    if config.tls_mode() == TlsMode::Platform {
+        stored.remove(TLS);
+    } else {
+        stored.insert(TLS.to_owned());
+    }
 
     // 4. Roll out, with every secret the plan names and every one set with `secret set`.
     let mut secrets: Vec<String> = stored
@@ -928,6 +1087,7 @@ async fn deploy(
             &report,
             saved.as_deref(),
             token.is_some(),
+            config.gateway_flags().is_some(),
         )?
     );
     Ok(())
@@ -939,12 +1099,20 @@ fn health_client(ca: Option<&str>) -> Result<reqwest::Client> {
         .user_agent(concat!("supertag/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(20));
-    // A private edge may present a certificate from the deployment's own authority.
+    // A private edge may present a certificate from the deployment's own authority; a
+    // platform's edge presents a public one, which the system's roots (and SSL_CERT_FILE) trust,
+    // as they do for the tunnel.
     if let Some(ca) = ca {
         client = client.add_root_certificate(
             reqwest::Certificate::from_pem(tls::blocks(ca).as_bytes())
                 .context("the CA file is not a PEM certificate")?,
         );
+    } else {
+        for certificate in rustls_native_certs::load_native_certs().certs {
+            if let Ok(certificate) = reqwest::Certificate::from_der(&certificate) {
+                client = client.add_root_certificate(certificate);
+            }
+        }
     }
     client.build().context("set up the HTTPS client")
 }
@@ -1012,8 +1180,13 @@ async fn verify(
             Err(error) if Instant::now() >= deadline => {
                 return Err(error).with_context(|| {
                     format!(
-                        "the deployment answers its health check, but {} could not be reached over SuperTag's TLS; if the certificate is not the one the CA file belongs to, run `supertag deploy --renew-certificate`. {}",
+                        "the deployment answers its health check, but {} could not be reached{}. {}",
                         endpoint.url,
+                        if files.server_ca.is_some() {
+                            " over SuperTag's TLS; if the certificate is not the one the CA file belongs to, run `supertag deploy --renew-certificate`"
+                        } else {
+                            ""
+                        },
                         target.troubleshooting()
                     )
                 });
@@ -1036,8 +1209,10 @@ async fn verify(
     .with_context(|| format!("verifying {} with {source}", endpoint.url))
 }
 
-/// Saves the deployment as a Gateway for this CLI, as `supertag connect` does. Returns its
-/// name, or `None` when the name is taken by another URL.
+/// Saves the deployment as a Gateway for this CLI, as `supertag connect` does. A name saved
+/// with this deployment's Operator Token is deploy's own: when a redeploy moved the endpoint, it
+/// is repointed at the new URL, as `supertag connect --keep-credential` does. Returns the name,
+/// or `None` when it is saved for another URL with another credential.
 fn save_gateway(
     target: &dyn Target,
     endpoint: &Endpoint,
@@ -1045,6 +1220,10 @@ fn save_gateway(
     ca_file: Option<PathBuf>,
 ) -> Option<String> {
     let name = target.name();
+    let saving = match profiles::saved_credential(&name) {
+        Ok(saved) if saved == token => profiles::Saving::Repoint,
+        _ => profiles::Saving::Replace,
+    };
     let saved = profiles::save(
         &profiles::NewGateway {
             name: name.clone(),
@@ -1054,7 +1233,7 @@ fn save_gateway(
             client_cert_file: None,
             client_key_file: None,
         },
-        true,
+        saving,
     );
     match saved {
         Ok(_) => Some(name),
@@ -1072,10 +1251,16 @@ fn summary(
     report: &str,
     saved: Option<&str>,
     token: bool,
+    gateway: bool,
 ) -> Result<String> {
     let url = &endpoint.url;
     let name = target.name();
-    let mut text = format!("\nDeployed. The Control Plane is at {url}\n{report}");
+    let mut text = format!("\nDeployed. The Control Plane is at {url}\n");
+    if gateway {
+        // The Control Plane forwards /gateway, unopened, to the Gateway beside it.
+        text.push_str(&format!("The Gateway is at {url}/gateway\n"));
+    }
+    text.push_str(report);
     let ca = ca_file.map(|file| shell_word(&file.display().to_string()));
     if let Some(ca) = &ca {
         text.push_str(&format!(
@@ -1106,12 +1291,15 @@ fn summary(
             name.clone()
         }
     };
-    let trust = ca
-        .as_ref()
-        .map(|ca| format!("  export SUPERTAG_SERVER_CA_FILE={ca}\n"))
-        .unwrap_or_default();
+    let (copy, trust) = match &ca {
+        Some(ca) => (
+            format!(", with {ca} copied there as supertag-deploy-ca.pem"),
+            "      control-plane-ca: ./supertag-deploy-ca.pem\n",
+        ),
+        None => (String::new(), ""),
+    };
     text.push_str(&format!(
-        "  # Create a one-time Auth Key for a Worker Host that may run every Tag (or name them\n  # with --tag TAG), and save the printed key in a private file (mode 0600):\n  supertag auth-key create HOST --role host --all-tags --gateway {gateway}\n  # On the Worker Host, with the CA certificate copied there:\n{trust}  supertag host enroll HOST --control-plane {url} --state-directory ~/.supertag-HOST --auth-key file:HOST.key\n  supertag worklet --control-plane {url} --state-directory ~/.supertag-HOST --harness codex\n"
+        "  # Create a one-time Auth Key for a Worker Host that may run every Tag (or name them\n  # with --tag TAG), and save the printed key in a private file (mode 0600):\n  supertag auth-key create HOST --role host --all-tags --gateway {gateway}\n  # On the Worker Host, write this supertag.yaml beside HOST.key{copy}:\n  services:\n    HOST:\n      type: host\n      control-plane: {url}\n      auth-key: join\n{trust}      harnesses: [codex]\n  secrets:\n    join: {{file: ./HOST.key}}\n  # then start it there:\n  supertag up\n"
     ));
     text.push_str(&format!(
         "  # Store a collaboration surface, Workspace, or Volume credential, then upload it:\n  export SUPERTAG_CREDENTIAL_FILE={}\n  supertag deploy secret push && supertag deploy\n",
@@ -1148,7 +1336,7 @@ mod tests {
             "env-supertag-notify-secret-ops"
         );
         for (name, message) in [
-            ("SUPERTAG_TLS_KEY_PEM", "--renew-certificate"),
+            ("SUPERTAG_TLS_KEY_PEM", "tls section"),
             ("SUPERTAG_GATEWAY_CREDENTIALS", "secret push"),
             ("SUPERTAG_CONTROL_PLANE_CREDENTIALS_2", "secret push"),
             ("SUPERTAG_STATE_DIR", "not a secret"),

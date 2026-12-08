@@ -26,7 +26,7 @@ Commands:
 Usage: supertag tag put [OPTIONS] <TAG_ID>
 
 Options:
-      --workspace-id <WORKSPACE_ID>
+      --workspace <WORKSPACE|PATH>
       --expected-revision <EXPECTED_REVISION>
 \`\`\`
 
@@ -69,7 +69,7 @@ const check = (command) => checkCommand(reference, command);
 test("accepts documented commands, aliases, and placeholders", () => {
   for (const command of [
     "supertag",
-    "supertag tag put lead --workspace-id app",
+    "supertag tag put lead --workspace app",
     "supertag get tags",
     "supertag get KIND",
     "supertag watch objective ID --limit 3",
@@ -102,7 +102,7 @@ test("finds inline commands that wrap across lines, and flags in prose", () => {
   assert.deepEqual(commands, [{ line: 1, command: "supertag get tag lead" }]);
   assert.deepEqual(flags, [{ line: 4, flag: "[--revision N]" }]);
   assert.match(checkProseFlag(reference, flags[0].flag), /--revision/u);
-  assert.equal(checkProseFlag(reference, "--workspace-id"), null);
+  assert.equal(checkProseFlag(reference, "--workspace"), null);
 });
 
 test("joins continued shell lines in fenced blocks", () => {

@@ -4,6 +4,7 @@ import type {
   NetworkRequest,
   Tag,
   TagActivity,
+  TagAdmin,
   WatchUpdate,
 } from "@supertag/client/model";
 import { describe, harnessLabel } from "@supertag/client/model";
@@ -28,6 +29,8 @@ interface InspectorProps {
   gateway: Gateway;
   watch?: WatchFeed;
   tag: Tag;
+  /** Attaches or detaches the Tag's Workspace, when this connection may. */
+  admin?: TagAdmin;
   onClose(): void;
 }
 
@@ -35,7 +38,7 @@ export function TagDetails(props: InspectorProps) {
   return <Inspector key={JSON.stringify([props.gateway.scope, props.tag.tagId])} {...props} />;
 }
 
-function Inspector({ gateway, watch, tag, onClose }: InspectorProps) {
+function Inspector({ gateway, watch, tag, admin, onClose }: InspectorProps) {
   const id = useId();
   const [tab, select] = useState<InspectorTab>("overview");
   const tabs: InspectorTab[] = ["overview"];
@@ -151,7 +154,7 @@ function Inspector({ gateway, watch, tag, onClose }: InspectorProps) {
               tabIndex={0}
             >
               {selected === item && item === "overview" && (
-                <Overview gateway={gateway} watch={watch} tag={tag} />
+                <Overview gateway={gateway} watch={watch} tag={tag} admin={admin} />
               )}
               {selected === item && item === "network" && (
                 <NetworkSection gateway={gateway} watch={watch} tag={tag} />
@@ -161,19 +164,41 @@ function Inspector({ gateway, watch, tag, onClose }: InspectorProps) {
         </>
       ) : (
         <div className="inspector-content">
-          <Overview gateway={gateway} watch={watch} tag={tag} />
+          <Overview gateway={gateway} watch={watch} tag={tag} admin={admin} />
         </div>
       )}
     </aside>
   );
 }
 
-function Overview({ gateway, watch, tag }: Pick<InspectorProps, "gateway" | "watch" | "tag">) {
+function Overview({
+  gateway,
+  watch,
+  tag,
+  admin,
+}: Pick<InspectorProps, "gateway" | "watch" | "tag" | "admin">) {
   return (
     <>
       <dl className="inspector-facts">
         <dt>Harness</dt>
         <dd>{harnessLabel(tag.harnessKind) ?? tag.harnessKind}</dd>
+        {admin ? (
+          <>
+            <dt>
+              <label htmlFor={`${tag.tagId}-workspace`}>Workspace</label>
+            </dt>
+            <dd>
+              <WorkspaceField tag={tag} admin={admin} />
+            </dd>
+          </>
+        ) : (
+          tag.workspace && (
+            <>
+              <dt>Workspace</dt>
+              <dd>{workspaceLine(tag.workspace)}</dd>
+            </>
+          )
+        )}
         {(tag.openWorkSessions !== undefined || tag.maxWorkSessions !== undefined) && (
           <>
             <dt>{tag.openWorkSessions === undefined ? "Work Session limit" : "Work Sessions"}</dt>
@@ -210,6 +235,85 @@ function Overview({ gateway, watch, tag }: Pick<InspectorProps, "gateway" | "wat
       </DetailsDisclosure>
       <ScheduleList gateway={gateway} watch={watch} tagId={tag.tagId} />
       <ActivitySection gateway={gateway} watch={watch} tag={tag} />
+    </>
+  );
+}
+
+/** A Tag's Workspace binding: `site (main)`. */
+export function workspaceLine(workspace: NonNullable<Tag["workspace"]>): string {
+  return workspace.ref ? `${workspace.id} (${workspace.ref})` : workspace.id;
+}
+
+/** The entry that adds a folder of this machine as a Workspace; no Workspace ID has a space. */
+const CHOOSE_FOLDER = "choose folder";
+
+/**
+ * Attaches a Workspace the hosts offer, or a folder added on the spot, to the Tag, or detaches
+ * its Workspace with None. Detaching leaves the Workspace and its branches as they are.
+ */
+function WorkspaceField({ tag, admin }: { tag: Tag; admin: TagAdmin }) {
+  const current = tag.workspace?.id ?? "";
+  const [offered, setOffered] = useState<string[]>([]);
+  const [chosen, setChosen] = useState(current);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => setChosen(current), [current]);
+  useEffect(() => {
+    let live = true;
+    admin.options().then(
+      (options) => live && setOffered(options.workspaces),
+      () => live && setOffered([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [admin]);
+  const workspaces = [...new Set([...offered, ...(current ? [current] : [])])].sort();
+
+  async function change(value: string) {
+    setError("");
+    setBusy(true);
+    try {
+      let workspace = value;
+      if (value === CHOOSE_FOLDER) {
+        const folder = await admin.addFolder?.();
+        if (!folder) return;
+        workspace = folder.workspace;
+        setOffered((prior) => [...prior, workspace]);
+      }
+      setChosen(workspace);
+      await admin.setWorkspace(tag.tagId, workspace || undefined);
+    } catch (failure) {
+      setChosen(current);
+      setError(describe(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <select
+        id={`${tag.tagId}-workspace`}
+        className="field-select"
+        value={chosen}
+        disabled={busy}
+        aria-describedby={error ? `${tag.tagId}-workspace-error` : undefined}
+        onChange={(event) => void change(event.target.value)}
+      >
+        <option value="">None</option>
+        {workspaces.map((id) => (
+          <option key={id} value={id}>
+            {id === current && tag.workspace ? workspaceLine(tag.workspace) : id}
+          </option>
+        ))}
+        {admin.addFolder && <option value={CHOOSE_FOLDER}>Choose a folder…</option>}
+      </select>
+      {error && (
+        <small id={`${tag.tagId}-workspace-error`} className="field-hint" role="alert">
+          {error}
+        </small>
+      )}
     </>
   );
 }

@@ -37,12 +37,14 @@ pub enum UserCommand {
         expires_in_seconds: Option<u64>,
     },
     /// Remove a User: revoke every device, Worker Host, and invite key of theirs at once, and
-    /// move their personal Tags and unfinished Objectives to another User. Refused while they
-    /// own anything and --transfer-to names no one. Their name is never reused.
+    /// move their personal Tags, the Tags they sponsor, and unfinished Objectives to another
+    /// User. Refused while they own anything and --transfer-to names no one; a Tag they only
+    /// sponsor then has no Sponsor. Their name is never reused.
     Remove {
         /// The User to remove.
         name: String,
-        /// The User who takes over their personal Tags and unfinished Objectives.
+        /// The User who takes over their personal Tags, the Tags they sponsor, and unfinished
+        /// Objectives.
         #[arg(long)]
         transfer_to: Option<String>,
     },
@@ -111,7 +113,7 @@ pub async fn run(connection: Connection, command: UserCommand) -> Result<()> {
                 "personal_tag": user.name,
                 "next": [
                     "On each of the User's devices: supertag connect --name NAME GATEWAY_URL, then paste the invite key",
-                    format!("Then choose the personal Tag's harness and Workspace: supertag tag put {} --harness HARNESS --workspace-id WORKSPACE --gateway NAME", user.name),
+                    format!("Then choose the personal Tag's harness and Workspace: supertag tag put {} --harness HARNESS --workspace WORKSPACE --gateway NAME", user.name),
                     "On a machine that runs the User's Tag: supertag host enroll with the same key",
                 ],
             })
@@ -131,6 +133,8 @@ pub async fn run(connection: Connection, command: UserCommand) -> Result<()> {
                 "user": removed.user.as_ref().map(view),
                 "transferred_tag_ids": removed.transferred_tag_ids,
                 "transferred_objective_ids": removed.transferred_objective_ids,
+                "sponsored_tag_ids": removed.sponsored_tag_ids,
+                "led_team_ids": removed.led_team_ids,
                 "revoked_principals": removed.revoked_principals,
             })
         }

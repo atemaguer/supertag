@@ -397,6 +397,10 @@ its object is deleted: the Control Plane deletes it from an S3 Volume within sec
 Worklet of a Worker Host that maps a file Volume deletes it within 10 minutes. A native memory object no
 store names any more is deleted the same way. Captures are not deleted.
 
+A Volume can also be the organization's [trace store](control-plane.md#where-traces-are-kept).
+Traces go on the one Volume the Control Plane names, whatever Volume a Tag names, and their
+objects are deleted like a checkpoint's when an operator deletes the trace.
+
 The Volume must be registered before a Tag names it, and it cannot be retargeted or deleted while
 a Tag names it, or while it holds captures. Captures made before a Tag named the Volume keep only
 their Worker Host copy.

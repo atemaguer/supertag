@@ -538,8 +538,68 @@ impl Resource for Role {
         self.permission_set_ids = references(&self.permission_set_ids)?;
         self.context_set_ids = references(&self.context_set_ids)?;
         self.execution = normalize_execution(self.execution.take())?;
+        self.responsibilities = responsibilities(std::mem::take(&mut self.responsibilities))?;
+        self.success = self.success.trim().into();
+        if self.success.len() > 8192 || self.success.contains('\0') {
+            return Err(invalid("Role success exceeds 8 KiB or contains NUL"));
+        }
         Ok(())
     }
+}
+/// A Role's responsibilities, trimmed, in order. A standing one without an ID gets the first 12
+/// hex digits of its text's SHA-256, which is how its Objectives find it again.
+fn responsibilities(input: Vec<RoleResponsibility>) -> Result<Vec<RoleResponsibility>> {
+    if input.len() > 64 {
+        return Err(invalid("a Role may have at most 64 responsibilities"));
+    }
+    let mut ids = BTreeSet::new();
+    let mut texts = BTreeSet::new();
+    input
+        .into_iter()
+        .map(|mut item| {
+            item.text = bounded(&item.text, "Role responsibility", 1000, false)?;
+            item.id = item.id.trim().into();
+            if item.id.is_empty() && item.standing {
+                item.id = format!("{:x}", Sha256::digest(item.text.as_bytes()))[..12].into();
+            }
+            if !item.id.is_empty() {
+                resource_id("Role responsibility ID", &item.id)?;
+                if !ids.insert(item.id.clone()) {
+                    return Err(invalid(&format!(
+                        "Role responsibility ID {} is used twice",
+                        item.id
+                    )));
+                }
+            }
+            if !texts.insert(item.text.clone()) {
+                return Err(invalid("a Role lists the same responsibility twice"));
+            }
+            Ok(item)
+        })
+        .collect()
+}
+/// What a Tag reads about one of its Roles at the start of every Task.
+pub(crate) fn role_instructions(role: &Role) -> String {
+    let mut text = format!(
+        "\n\nYou are acting in the {} Role.\nPurpose: {}",
+        role.name, role.purpose
+    );
+    if !role.responsibilities.is_empty() {
+        text.push_str("\nResponsibilities:");
+        for item in &role.responsibilities {
+            text.push_str(&format!("\n- {}", item.text));
+            if item.standing {
+                text.push_str(" (standing: an ongoing Objective you own tracks it)");
+            }
+        }
+    }
+    if !role.instructions.is_empty() {
+        text.push_str(&format!("\nHow you work:\n{}", role.instructions));
+    }
+    if !role.success.is_empty() {
+        text.push_str(&format!("\nWhat success looks like:\n{}", role.success));
+    }
+    text
 }
 fn references(input: &[String]) -> Result<Vec<String>> {
     if input.len() > 64 {
@@ -785,6 +845,10 @@ pub(crate) async fn retire_role_in(
     crate::apply_sets::forget(tx, "Role", &value.role_id).await
 }
 
+/// The Role `reference` names, by ID or name.
+pub(crate) async fn role_in(tx: &mut Transaction<'_, Any>, reference: &str) -> Result<Role> {
+    resource(tx, reference).await
+}
 async fn resource<M: Resource>(tx: &mut Transaction<'_, Any>, reference: &str) -> Result<M> {
     optional_resource(tx, reference)
         .await?
@@ -1070,6 +1134,13 @@ impl Store {
             }
         }
         check_role_holders_in(&mut tx, &value.role_id).await?;
+        crate::standing_objectives::reconcile_role_in(
+            &mut tx,
+            principal,
+            &value.role_id,
+            self.execution_now_ms(),
+        )
+        .await?;
         receipt(&mut tx, principal, &input.operation_id, &hash, &value).await?;
         tx.commit().await?;
         Ok(value)
@@ -1237,7 +1308,7 @@ impl Store {
             )
             .await?;
         }
-        save_assignment(&mut tx, &assignment).await?;
+        save_assignment(&mut tx, &assignment, principal, self.execution_now_ms()).await?;
         check_tag_execution_in(&mut tx, &assignment.tag_id).await?;
         receipt(&mut tx, principal, &input.operation_id, &hash, &assignment).await?;
         tx.commit().await?;
@@ -1270,7 +1341,7 @@ impl Store {
         if assignment.status != RoleAssignmentStatus::Inactive as i32 {
             assignment.status = RoleAssignmentStatus::Inactive as i32;
             assignment.revision = increment(assignment.revision)?;
-            save_assignment(&mut tx, &assignment).await?;
+            save_assignment(&mut tx, &assignment, principal, self.execution_now_ms()).await?;
             crate::manifest_relationships::imperative_change(
                 &mut tx,
                 &assignment.tag_id,
@@ -1348,6 +1419,7 @@ pub(crate) fn assignment_row(row: &AnyRow) -> Result<RoleAssignment> {
 /// its User is invited. `Ok(false)` when the Role does not exist and `required` is false.
 pub(crate) async fn assign_new_tag_role_in(
     tx: &mut Transaction<'_, Any>,
+    (principal, now_ms): (&str, i64),
     role_id: &str,
     tag_id: &str,
     required: bool,
@@ -1374,18 +1446,24 @@ pub(crate) async fn assign_new_tag_role_in(
             status: RoleAssignmentStatus::Active as i32,
             revision: 1,
         },
+        principal,
+        now_ms,
     )
     .await?;
     check_tag_execution_in(tx, tag_id).await?;
     Ok(true)
 }
 
+/// Saves a Role assignment and opens or closes the Tag's standing Objectives to match, creating
+/// any new one as `principal`.
 pub(crate) async fn save_assignment(
     tx: &mut Transaction<'_, Any>,
     a: &RoleAssignment,
+    principal: &str,
+    now_ms: i64,
 ) -> Result<()> {
     sqlx::query("INSERT INTO supertag_v2_role_assignments (assignment_id,role_id,tag_id,status,revision) VALUES ($1,$2,$3,$4,$5) ON CONFLICT(assignment_id) DO UPDATE SET status=excluded.status,revision=excluded.revision").bind(&a.assignment_id).bind(&a.role_id).bind(&a.tag_id).bind(a.status as i64).bind(a.revision as i64).execute(&mut **tx).await?;
-    Ok(())
+    crate::standing_objectives::reconcile_tag_in(tx, principal, &a.tag_id, now_ms).await
 }
 
 pub(crate) struct AdmissionBase<'a> {
@@ -1567,10 +1645,7 @@ pub(crate) async fn admission_in(
         let role = resource::<Role>(tx, &assignment.role_id).await?;
         permission_ids.extend(role.permission_set_ids.clone());
         context_ids.extend(role.context_set_ids.clone());
-        instructions.push_str(&format!(
-            "\n\nYou are acting in the {} Role.\nPurpose: {}\n{}",
-            role.name, role.purpose, role.instructions
-        ));
+        instructions.push_str(&role_instructions(&role));
         snapshot.roles.push(PolicyRoleSnapshot {
             assignment: Some(assignment),
             role: Some(role),
@@ -1670,8 +1745,8 @@ pub(crate) async fn admission_in(
                 paths: &p.paths,
                 exclude: &p.exclude,
                 additional_directories: &p.additional_directories,
-                // A gated file grant is not admitted, so it adds no access of its own.
-                admitted: !p.approval_required,
+                // A gated file grant adds access only where each call is checked.
+                admitted: !p.approval_required || supported_runtime_gate(&p.action, harness_kind),
             }),
         base.allowed_actions
             .iter()
@@ -1694,8 +1769,8 @@ pub(crate) async fn admission_in(
                 } else {
                     &[]
                 },
-                // A gated grant is not admitted, so it adds no access of its own.
-                admitted: !p.approval_required,
+                // A gated grant adds access only where each call is checked.
+                admitted: !p.approval_required || supported_runtime_gate(&p.action, harness_kind),
             }),
         base.allowed_actions
             .iter()
@@ -1712,6 +1787,68 @@ pub(crate) async fn admission_in(
         },
     )?;
     Ok(policy)
+}
+
+/// The Task's accepted actions that the Tag's current grants no longer include: its own actions,
+/// the Permission Sets of its active Role assignments, and, as they read now, the sets its
+/// location selected at acceptance. Actions granted since acceptance are never returned.
+pub(crate) async fn revoked_actions_in(
+    tx: &mut Transaction<'_, Any>,
+    task: &Task,
+) -> Result<Vec<String>> {
+    if task.allowed_actions.is_empty() {
+        return Ok(vec![]);
+    }
+    let Some(tag) = sqlx::query("SELECT allowed_actions FROM supertag_v2_tags WHERE tag_id=$1")
+        .bind(&task.tag_id)
+        .fetch_optional(&mut **tx)
+        .await?
+    else {
+        return Ok(task.allowed_actions.clone());
+    };
+    let mut granted: BTreeSet<String> =
+        serde_json::from_str(&tag.try_get::<String, _>("allowed_actions")?)?;
+    let snapshot = task.policy_snapshot.clone().unwrap_or_default();
+    let admitted_role_sets: BTreeSet<&String> = snapshot
+        .roles
+        .iter()
+        .filter_map(|r| r.role.as_ref())
+        .flat_map(|role| &role.permission_set_ids)
+        .collect();
+    let mut set_ids: BTreeSet<String> = snapshot
+        .permission_sets
+        .iter()
+        .map(|set| &set.set_id)
+        .filter(|id| !admitted_role_sets.contains(id))
+        .cloned()
+        .collect();
+    let rows = sqlx::query("SELECT a.role_id FROM supertag_v2_role_assignments a JOIN supertag_v2_roles r ON a.role_id=r.role_id WHERE a.tag_id=$1 AND a.status=1 AND r.status=1")
+        .bind(&task.tag_id)
+        .fetch_all(&mut **tx)
+        .await?;
+    for row in rows {
+        let role_id: String = row.try_get("role_id")?;
+        if let Some(role) = optional_resource::<Role>(tx, &role_id).await? {
+            set_ids.extend(role.permission_set_ids);
+        }
+    }
+    for id in set_ids {
+        let Some(set) = optional_resource::<PermissionSet>(tx, &id).await? else {
+            continue;
+        };
+        granted.extend(
+            set.permissions
+                .into_iter()
+                .filter(|p| p.target == PolicyPermissionTarget::Runtime as i32)
+                .map(|p| p.action),
+        );
+    }
+    Ok(task
+        .allowed_actions
+        .iter()
+        .filter(|action| !granted.contains(*action))
+        .cloned()
+        .collect())
 }
 
 const FILES_WRITE: &str = "files:write";
@@ -1758,8 +1895,26 @@ fn merge_runtime_requirement(
     current.approvers.dedup();
 }
 
-fn supported_runtime_gate(action: &str) -> bool {
+/// Whether SuperTag checks `action` per call for a Task on `harness`, so its approval
+/// requirement admits the action instead of dropping it. Coordination tools ask the Control
+/// Plane themselves; a native tool action needs a harness that checks each call, which placement
+/// then requires (see `placement::unsupported_runtime_actions`).
+fn supported_runtime_gate(action: &str, harness: i32) -> bool {
     matches!(action, WORKSTREAM_POST_ACTION | MAILBOX_SEND_ACTION)
+        || (native_tool_approvals()
+            && supertag_protocol::native_tools::is_action(action)
+            && (harness == HarnessKind::Unspecified as i32
+                || supertag_protocol::native_tools::checks_calls(
+                    HarnessKind::try_from(harness).unwrap_or_default(),
+                )))
+}
+
+/// Whether a native action that requires approval is admitted and asked on each call
+/// (`SUPERTAG_NATIVE_TOOL_APPROVALS=on`). Off, such an action stays out of the Task, as before
+/// per-call checks: a Worker Host from before them would run it without asking, and the Control
+/// Plane does not yet know which hosts check each call. Turn it on once every host does.
+fn native_tool_approvals() -> bool {
+    std::env::var("SUPERTAG_NATIVE_TOOL_APPROVALS").is_ok_and(|value| value == "on")
 }
 
 fn project_runtime(
@@ -1778,7 +1933,7 @@ fn project_runtime(
         .iter()
         .filter(|action| {
             requirements.get(action.as_str()).is_none_or(|requirement| {
-                supported_runtime_gate(action)
+                supported_runtime_gate(action, policy.harness_kind)
                     && (requirement.approvers.is_empty()
                         || requirement
                             .approvers
@@ -1793,7 +1948,7 @@ fn project_runtime(
     policy.approval_rules = authority
         .approvals
         .iter()
-        .filter(|requirement| supported_runtime_gate(&requirement.action))
+        .filter(|requirement| supported_runtime_gate(&requirement.action, policy.harness_kind))
         .map(|requirement| ApprovalRule {
             action: requirement.action.clone(),
             // Operators by operator ID; clients by their full `client:NAME` principal.

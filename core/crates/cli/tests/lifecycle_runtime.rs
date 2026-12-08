@@ -270,12 +270,13 @@ fn background_up_runs_until_down_and_reports_through_ps_logs_status_and_version(
     assert_eq!(version["cli"], env!("CARGO_PKG_VERSION"));
     assert_eq!(version["local_services"]["running"], true);
     assert_eq!(version["local_services"]["matches_cli"], true);
-    assert_eq!(version["protocol"], "8.1");
+    let protocol = supertag_protocol::negotiation::PROTOCOL.to_string();
+    assert_eq!(version["protocol"], protocol.as_str());
     let text = machine.ok(&["version"])?;
     let cli = env!("CARGO_PKG_VERSION");
     assert!(
         text.starts_with(&format!(
-            "supertag {cli} (protocol 8.1)\nLocal services: {cli} (protocol 8.1), process "
+            "supertag {cli} (protocol {protocol})\nLocal services: {cli} (protocol {protocol}), process "
         )),
         "{text}"
     );
@@ -346,6 +347,52 @@ fn first_line(child: &mut Child) -> Result<String> {
     Ok(receive.recv_timeout(WAIT)?)
 }
 
+/// A Worklet that does not become ready fails `up`, which names it, while the other Worker Host
+/// keeps running and the supervisor retries the failing one.
+#[test]
+fn up_names_a_worklet_that_did_not_become_ready_and_keeps_the_others_running() -> Result<()> {
+    let machine = Machine::new()?;
+    // The Worklet refuses a Skill catalog that is a symlink when it starts.
+    let skills = machine.home.join("skills");
+    fs::create_dir_all(&skills)?;
+    let linked = machine.home.join("linked-skills");
+    std::os::unix::fs::symlink(&skills, &linked)?;
+    fs::create_dir_all(&machine.state)?;
+    fs::set_permissions(&machine.state, fs::Permissions::from_mode(0o700))?;
+    write_yaml(
+        &machine.state.join("supertag.yaml"),
+        &json!({
+            "services": {
+                "control-plane": {"type": "control-plane", "ports": ["127.0.0.1:0"]},
+                "builder": {"type": "host", "adapter": ADAPTER},
+                "broken": {"type": "host", "adapter": ADAPTER, "skills": linked},
+            },
+        }),
+    )?;
+    let output = machine.run(&["up"])?;
+    let (stdout, stderr) = (
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    ensure!(
+        !output.status.success(),
+        "up succeeded with a broken Worklet: {stdout}{stderr}"
+    );
+    assert!(
+        stderr.contains("Worklet broken did not become ready"),
+        "{stdout}{stderr}"
+    );
+    assert!(!stderr.contains("builder"), "{stderr}");
+    let ps = machine.ps()?;
+    let builder = service(&ps, "builder")?;
+    assert_eq!(builder["state"], "running", "{ps}");
+    assert!(alive(builder["pid"].as_u64().context("builder pid")? as u32));
+    assert_eq!(service(&ps, "broken")?["state"], "failing", "{ps}");
+    let running = pids(&ps);
+    machine.ok(&["down", "--force"])?;
+    wait_gone(&running)
+}
+
 #[test]
 fn configured_services_restart_on_change_render_config_and_refuse_unknown_names() -> Result<()> {
     let machine = Machine::new()?;
@@ -386,45 +433,58 @@ fn configured_services_restart_on_change_render_config_and_refuse_unknown_names(
     let first = pids(&ps);
     assert!(machine.ok(&["up"])?.contains("left alone"));
 
-    // A changed file restarts the supervisor with the new services.
+    // An added host starts beside the running services, which keep running.
     config["services"]["reviewer"] = json!({"type": "host", "adapter": ADAPTER});
     write_yaml(&file, &config)?;
     assert!(machine.ok(&["config", "--services"])?.contains("reviewer"));
-    assert!(machine.ok(&["up"])?.contains("settings changed"));
-    wait_gone(&first)?;
+    let added = machine.ok(&["up"])?;
+    assert!(added.contains("Started Worker Host reviewer."), "{added}");
+    assert!(!added.contains("Restarted"), "{added}");
     let ps = machine.ps()?;
+    assert!(first.iter().all(|pid| pids(&ps).contains(pid)), "{ps}");
     assert_eq!(service(&ps, "reviewer")?["state"], "running", "{ps}");
     assert!(machine.state.join("logs/hosts/reviewer.log").exists());
     machine.ok(&["logs", "reviewer"])?;
-
-    // --force restarts a changed file without waiting, and the new supervisor starts.
     let second = pids(&ps);
-    config["services"]["checker"] = json!({"type": "host", "adapter": ADAPTER});
+    assert!(machine.ok(&["up", "--force"])?.contains("left alone"));
+
+    // A Control Plane change restarts everything; --force does so without waiting.
+    config["services"]["control-plane"]["time-zone"] = json!("Europe/Berlin");
     write_yaml(&file, &config)?;
     let forced = machine.ok(&["up", "--force"])?;
-    assert!(forced.contains("settings changed"), "{forced}");
+    assert!(forced.contains("every service restarts"), "{forced}");
     assert!(forced.contains("Started SuperTag"), "{forced}");
     wait_gone(&second)?;
     let ps = machine.ps()?;
-    assert_eq!(service(&ps, "checker")?["state"], "running", "{ps}");
-    assert!(machine.ok(&["up", "--force"])?.contains("left alone"));
+    assert_eq!(service(&ps, "reviewer")?["state"], "running", "{ps}");
 
     // A host the file no longer names keeps the state the Worker Host enrolled with until it is
     // revoked; the next up then removes it.
     let reviewer_state = machine.state.join("hosts/reviewer");
     assert!(reviewer_state.join("enrollment.json").exists());
-    let third = pids(&ps);
+    let reviewer = service(&ps, "reviewer")?["pid"]
+        .as_u64()
+        .context("reviewer pid")? as u32;
+    let builder = service(&ps, "builder")?["pid"]
+        .as_u64()
+        .context("builder pid")? as u32;
     config["services"]
         .as_object_mut()
         .context("services")?
         .remove("reviewer");
     write_yaml(&file, &config)?;
-    let removed = machine.ok(&["up", "--force"])?;
-    wait_gone(&third)?;
+    // A removed host stops; the others keep running.
+    let removed = machine.ok(&["up"])?;
+    assert!(
+        removed.contains("Stopped Worker Host reviewer."),
+        "{removed}"
+    );
+    wait_gone(&[reviewer])?;
+    assert!(alive(builder));
     assert!(
         removed.contains(&format!(
             "Host service reviewer is no longer in supertag.yaml, but Worker Host reviewer is still enrolled. Retire it with supertag host revoke reviewer --state-directory {};",
-            machine.state.canonicalize()?.display()
+            machine.state.display()
         )),
         "{removed}"
     );
@@ -599,6 +659,8 @@ fn restart_unless_stopped_installs_a_launchd_unit_that_down_stops_and_removes() 
     // it through launchd and starts the unit again with this build.
     let object = status.as_object_mut().context("status")?;
     object.remove("protocols");
+    object.remove("protocol_minor");
+    object.remove("protocol");
     object.remove("executable");
     let template = machine.home.join("old-status.json");
     fs::write(&template, serde_json::to_vec(&status)?)?;
@@ -615,9 +677,10 @@ fn restart_unless_stopped_installs_a_launchd_unit_that_down_stops_and_removes() 
         "the old supervisor did not stop cleanly"
     );
     let version = env!("CARGO_PKG_VERSION");
+    let protocol = supertag_protocol::negotiation::PROTOCOL;
     assert!(
         upgraded.contains(&format!(
-            "Restarted SuperTag: {version} (protocol 2) → {version} (protocol 8.1)."
+            "Restarted SuperTag: {version} (legacy protocol 2) → {version} (protocol {protocol})."
         )) && upgraded.contains("under its service unit"),
         "{upgraded}"
     );
@@ -674,15 +737,23 @@ fn init_checks_for_a_harness_first_then_writes_configuration_and_starts_services
     )?;
     let output = init(&[])?;
     assert!(String::from_utf8_lossy(&output.stderr).contains("needs a terminal"));
+    // Outside git, or in a repository without commits, init goes on without a Workspace; with
+    // no harness signed in, it still writes nothing.
     let output = init(&["--yes"])?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        String::from_utf8_lossy(&output.stderr).contains("git repository"),
+        !output.status.success()
+            && stdout.contains("not a git repository, so supertag init sets up no Workspace")
+            && String::from_utf8_lossy(&output.stderr)
+                .contains("No harness on this machine is signed in"),
         "{output:?}"
     );
+    assert!(!machine.state.join("supertag.yaml").exists());
     git(&["init", "-q", "-b", "main"])?;
     let output = init(&["--yes"])?;
     assert!(
-        String::from_utf8_lossy(&output.stderr).contains("no commits"),
+        String::from_utf8_lossy(&output.stdout)
+            .contains("no commits yet, so supertag init sets up no Workspace"),
         "{output:?}"
     );
     fs::write(repository.join("README.md"), "fixture\n")?;
@@ -1368,6 +1439,132 @@ fn down_drains_running_work_and_leaves_services_running_until_forced() -> Result
     Ok(())
 }
 
+/// A changed host restarts only once its running Task Attempt finishes; the other host keeps
+/// running throughout, and `--force` restarts a changed host at once.
+#[test]
+fn up_restarts_a_changed_host_after_its_attempts_and_leaves_the_others() -> Result<()> {
+    let machine = Machine::new()?;
+    let state = machine.state.to_str().unwrap().to_owned();
+    fs::create_dir_all(&machine.state)?;
+    fs::set_permissions(&machine.state, fs::Permissions::from_mode(0o700))?;
+    let file = machine.state.join("supertag.yaml");
+    let mut config = json!({
+        "services": {
+            "control-plane": {"type": "control-plane", "ports": ["127.0.0.1:0"]},
+            "laptop": {"type": "host", "adapter": ADAPTER, "adapter-args": ["--wait-for-cancel"]},
+            "spare": {"type": "host", "adapter": ADAPTER, "adapter-args": ["--wait-for-cancel"], "labels": ["spare"]},
+        },
+    });
+    write_yaml(&file, &config)?;
+    machine.ok(&["up"])?;
+    machine.ok(&[
+        "tag",
+        "put",
+        "--state-directory",
+        &state,
+        "lead",
+        "--instructions",
+        "Lead.",
+    ])?;
+    let task: Value = serde_json::from_str(&machine.ok(&[
+        "task",
+        "submit",
+        "--state-directory",
+        &state,
+        "--tag",
+        "lead",
+        "--session",
+        "s1",
+        "Wait.",
+    ])?)?;
+    let task_id = task["task_id"].as_str().context("task_id")?.to_owned();
+    let deadline = Instant::now() + WAIT;
+    let busy = loop {
+        let ps = machine.ps()?;
+        if let Some(busy) = ["laptop", "spare"]
+            .into_iter()
+            .find(|name| service(&ps, name).is_ok_and(|host| host["attempts"] == 1))
+        {
+            break busy;
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "the Task Attempt never started: {task}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let other = if busy == "laptop" { "spare" } else { "laptop" };
+    let ps = machine.ps()?;
+    let busy_pid = service(&ps, busy)?["pid"].as_u64().context("pid")?;
+    let other_pid = service(&ps, other)?["pid"].as_u64().context("pid")?;
+
+    // Change the busy host: up drains it and waits for its Attempt.
+    config["services"][busy]["labels"] = json!(["changed"]);
+    write_yaml(&file, &config)?;
+    let mut up = machine
+        .command(&["up"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdout = up.stdout.take().context("stdout")?;
+    let (send, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let _ = send.send(line);
+        }
+    });
+    let waiting = lines.recv_timeout(WAIT)?;
+    assert!(
+        waiting.contains("Waiting for running Task Attempts before restarting")
+            && waiting.contains(&format!("{busy} (1 Task Attempts)")),
+        "{waiting}"
+    );
+    let ps = machine.ps()?;
+    assert_eq!(service(&ps, busy)?["pid"].as_u64(), Some(busy_pid), "{ps}");
+    assert_eq!(service(&ps, busy)?["attempts"], 1, "{ps}");
+    machine.ok(&["task", "cancel", "--state-directory", &state, &task_id])?;
+    let output = up.wait_with_output()?;
+    let text = lines.iter().collect::<Vec<_>>().join("\n");
+    ensure!(
+        output.status.success(),
+        "up failed: {text}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        text.contains(&format!("Restarted Worker Host {busy}.")),
+        "{text}"
+    );
+    let ps = machine.ps()?;
+    assert_ne!(service(&ps, busy)?["pid"].as_u64(), Some(busy_pid), "{ps}");
+    assert_eq!(service(&ps, busy)?["state"], "running", "{ps}");
+    assert_eq!(service(&ps, busy)?["draining"], false, "{ps}");
+    assert_eq!(
+        service(&ps, other)?["pid"].as_u64(),
+        Some(other_pid),
+        "{ps}"
+    );
+
+    // --force restarts a changed host at once.
+    let busy_pid = service(&ps, busy)?["pid"].as_u64().context("pid")?;
+    config["services"][busy]["labels"] = json!(["forced"]);
+    write_yaml(&file, &config)?;
+    let forced = machine.ok(&["up", "--force"])?;
+    assert!(
+        forced.contains(&format!("Restarted Worker Host {busy}.")),
+        "{forced}"
+    );
+    assert!(!forced.contains("Waiting"), "{forced}");
+    let ps = machine.ps()?;
+    assert_ne!(service(&ps, busy)?["pid"].as_u64(), Some(busy_pid), "{ps}");
+    assert_eq!(
+        service(&ps, other)?["pid"].as_u64(),
+        Some(other_pid),
+        "{ps}"
+    );
+    machine.ok(&["down", "--force"])?;
+    Ok(())
+}
+
 /// A unit name shared by two state directories, one a prefix of the other, belongs to one.
 #[cfg(target_os = "macos")]
 #[test]
@@ -1559,6 +1756,8 @@ fn down_and_up_replace_services_from_an_older_release() -> Result<()> {
     // What SuperTag 0.3.0 recorded: the same settings, without its protocols or executable.
     let object = status.as_object_mut().context("status")?;
     object.remove("protocols");
+    object.remove("protocol_minor");
+    object.remove("protocol");
     object.remove("executable");
     let template = machine.home.join("old-status.json");
     fs::write(&template, serde_json::to_vec(&status)?)?;
@@ -1574,8 +1773,9 @@ fn down_and_up_replace_services_from_an_older_release() -> Result<()> {
     assert_eq!(version["local_services"]["matches_cli"], false, "{version}");
     let down = machine.ok(&["down"])?;
     let version = env!("CARGO_PKG_VERSION");
+    let protocol = supertag_protocol::negotiation::PROTOCOL;
     assert!(
-        down.contains(&format!("Stopped SuperTag {version} services (protocol 2) without draining through the Control Plane, because this CLI speaks protocol 8.1.")),
+        down.contains(&format!("Stopped SuperTag {version} services (legacy protocol 2) without draining through the Control Plane, because this CLI speaks protocol {protocol}.")),
         "{down}"
     );
     ensure!(
@@ -1604,7 +1804,53 @@ fn down_and_up_replace_services_from_an_older_release() -> Result<()> {
     // Plane migrates the database the old one left.
     let mut old = old_supervisor(&machine, &template)?;
     let latest = previous_schema(&machine)?;
-    let upgraded = machine.ok(&up)?;
+    // While a Task Attempt runs, `up` waits for it, as `supertag update --wait` does, and the
+    // old build keeps running until it finishes.
+    let slot = machine.state.join("hosts/laptop/slots/0");
+    fs::create_dir_all(&slot)?;
+    fs::write(slot.join("attempt.json"), "{}")?;
+    let mut waiting = machine
+        .command(&up)
+        .env("SUPERTAG_TEST_ATTEMPT_POLL_SECONDS", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdout = waiting.stdout.take().context("stdout")?;
+    let (send, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let _ = send.send(line);
+        }
+    });
+    let deadline = Instant::now() + WAIT;
+    let mut seen = Vec::new();
+    while !seen
+        .iter()
+        .any(|line: &String| line.contains("Task Attempts are running"))
+    {
+        ensure!(Instant::now() < deadline, "up never waited: {seen:?}");
+        seen.push(lines.recv_timeout(WAIT)?);
+    }
+    assert!(
+        seen.last().unwrap().contains(&format!(
+            "Task Attempts are running (1); the local services restart on SuperTag {version} when they finish."
+        )),
+        "{seen:?}"
+    );
+    std::thread::sleep(Duration::from_secs(3));
+    ensure!(
+        old.try_wait()?.is_none(),
+        "up restarted under a running Task Attempt"
+    );
+    fs::remove_file(slot.join("attempt.json"))?;
+    let output = waiting.wait_with_output()?;
+    seen.extend(lines.iter());
+    let upgraded = seen.join("\n");
+    ensure!(
+        output.status.success(),
+        "up failed: {upgraded}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     ensure!(
         old.wait()?.success(),
         "the old supervisor did not stop cleanly"
@@ -1612,8 +1858,10 @@ fn down_and_up_replace_services_from_an_older_release() -> Result<()> {
     for expected in [
         format!("SuperTag {version} runs in"),
         "a different build than this CLI, so it restarts with this one.".to_owned(),
-        format!("Stopped SuperTag {version} services (protocol 2) without draining"),
-        format!("Restarted SuperTag: {version} (protocol 2) → {version} (protocol 8.1)."),
+        format!("Stopped SuperTag {version} services (legacy protocol 2) without draining"),
+        format!(
+            "Restarted SuperTag: {version} (legacy protocol 2) → {version} (protocol {protocol})."
+        ),
         "Started SuperTag in the background".to_owned(),
         format!(
             "Migrated the database schema from version {} to {latest}.",
@@ -1667,4 +1915,75 @@ fn down_and_up_replace_services_from_an_older_release() -> Result<()> {
     );
     assert!(machine.ok(&["ps"])?.contains("not running"));
     Ok(())
+}
+
+#[test]
+fn a_second_supervisor_refuses_to_run_beside_the_first() -> Result<()> {
+    let machine = Machine::new()?;
+    machine.configure(&[])?;
+    machine.ok(&["up"])?;
+    let before = machine.ps()?;
+    let host = service(&before, "laptop")?["pid"].clone();
+    // As a launchd agent starts it: the supervisor itself, not the `up` that checks first.
+    let refused = machine.fails(&["up", "--foreground"])?;
+    assert!(
+        refused.contains("SuperTag already runs in") && refused.contains("supertag down"),
+        "{refused}"
+    );
+    let after = machine.ps()?;
+    let laptop = service(&after, "laptop")?;
+    assert_eq!(laptop["pid"], host, "{after}");
+    assert_eq!(laptop["connected"], true, "{after}");
+    assert!(laptop["fenced"].is_null(), "{after}");
+    assert_eq!(pids(&after), pids(&before));
+    let running = pids(&after);
+    machine.ok(&["down", "--force"])?;
+    wait_gone(&running)
+}
+
+#[test]
+fn a_crashed_supervisor_frees_the_state_once_its_services_stop() -> Result<()> {
+    let machine = Machine::new()?;
+    machine.configure(&[])?;
+    machine.ok(&["up"])?;
+    let ps = machine.ps()?;
+    let supervisor = ps["supervisor"]["pid"].as_u64().context("supervisor pid")? as i32;
+    let old = pids(&ps);
+    // SAFETY: kill sends SIGKILL to the test's own supervisor process.
+    assert_eq!(unsafe { libc::kill(supervisor, libc::SIGKILL) }, 0);
+    // Only the supervisor is gone: its services still run and hold the state lock.
+    wait_gone(&[supervisor as u32])?;
+    // The next supervisor starts as soon as it may, and never while an old service runs.
+    let log = machine.home.join("foreground.log");
+    let mut next = machine
+        .command(&["up", "--foreground"])
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(&log)?)
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let ps = loop {
+        if let Ok(ps) = machine.ps()
+            && ps["supervisor"]["pid"].as_u64() == Some(u64::from(next.id()))
+            && service(&ps, "laptop").is_ok_and(|host| host["state"] == "running")
+        {
+            break ps;
+        }
+        ensure!(
+            next.try_wait()?.is_none(),
+            "the next supervisor exited: {}",
+            fs::read_to_string(&log)?
+        );
+        ensure!(
+            Instant::now() < deadline,
+            "the next supervisor never started: {}",
+            fs::read_to_string(&log)?
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(old.iter().all(|pid| !alive(*pid)), "{ps}");
+    let running = pids(&ps);
+    // SAFETY: kill sends SIGTERM to the test's own supervisor process.
+    unsafe { libc::kill(next.id() as i32, libc::SIGTERM) };
+    next.wait()?;
+    wait_gone(&running)
 }

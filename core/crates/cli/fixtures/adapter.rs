@@ -670,6 +670,12 @@ async fn main() -> Result<()> {
     }
     if checkpoints::enabled() {
         result = checkpoints::summary(&run)?;
+        if let Some(read) = checkpoints::read_trace(&bootstrap, &task).await? {
+            result = read;
+        }
+        if let Some(found) = checkpoints::search_traces(&bootstrap, &task).await? {
+            result = found;
+        }
     }
     if std::env::args().any(|arg| arg == "--artifact-acquisition-fixture") {
         result = artifact_acquisition::exercise(&bootstrap, &run).await?;
@@ -969,6 +975,9 @@ async fn main() -> Result<()> {
             .coordination
             .as_ref()
             .is_some_and(|scope| scope.may_stay_quiet);
+    if checkpoints::enabled() {
+        checkpoints::leave_trace(&task, &run.attempt_id, &bootstrap.token).await?;
+    }
     harness
         .complete(authenticated_request(
             HarnessCompleteRequest {

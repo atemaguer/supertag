@@ -137,6 +137,28 @@ class ReturnLandingCheckFailureRequest(_message.Message):
     failure: str
     def __init__(self, operation_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., target: _Optional[str] = ..., target_commit: _Optional[str] = ..., failure: _Optional[str] = ...) -> None: ...
 
+class RecordLocalLandingRequest(_message.Message):
+    __slots__ = ("operation_id", "tag_id", "session_id", "target", "landed_commit", "reason")
+    OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    TAG_ID_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    TARGET_FIELD_NUMBER: _ClassVar[int]
+    LANDED_COMMIT_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    operation_id: str
+    tag_id: str
+    session_id: str
+    target: str
+    landed_commit: str
+    reason: str
+    def __init__(self, operation_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., target: _Optional[str] = ..., landed_commit: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
+
+class RecordLocalLandingResponse(_message.Message):
+    __slots__ = ("notified",)
+    NOTIFIED_FIELD_NUMBER: _ClassVar[int]
+    notified: bool
+    def __init__(self, notified: _Optional[bool] = ...) -> None: ...
+
 class ListWorkspaceLandingsRequest(_message.Message):
     __slots__ = ("task_id", "limit", "before_order", "session_id")
     TASK_ID_FIELD_NUMBER: _ClassVar[int]

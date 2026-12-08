@@ -30,7 +30,10 @@ repositories.
 
 ### On your own
 
-`supertag init` writes a file like this for the repository you run it in. It provisions a
+`supertag init` writes a file like this for the repository you run it in; outside a Git
+repository, it writes the same file without the host's `workspaces` and the lead Tag, and on a
+machine that already has a file, it adds only what is missing (see
+[Add another repository](../operations/cli.md#add-another-repository)). It provisions a
 `local-tools` Permission Set, a `skills` Context Set that loads every
 [Skill](context-resolution.md#skills) the host has, a `lead` Role with both, and the Control
 Plane's lead Tag, which follows the current branch. It grants `commands:execute` only when the host may run the lead's commands: always
@@ -114,11 +117,18 @@ secrets:
 The first `supertag up` joins with the key and stores the host's own credential. Later runs use
 that credential and ignore the key, so the key file can be deleted.
 
+`~/.supertag` always runs a local Control Plane and Gateway, so when this file is
+`~/.supertag/supertag.yaml`, `supertag up` first adds the `control-plane` service `supertag init`
+writes, on the first free port from 3434, prints that it added it, and leaves the host as it is.
+A file with comments or `${...}` variables is not rewritten: `supertag up` stops and names the
+entry to add by hand. A file in another state directory, or one named with `-f`, runs only the
+services it lists.
+
 ## Commands
 
 | Command | Does |
 | --- | --- |
-| `supertag up` | Brings up every service. Restarts only changed services, after their running Task Attempts finish unless `--force` |
+| `supertag up` | Brings up every service: starts new ones, stops removed ones, leaves unchanged ones running, and restarts changed ones after their running Task Attempts finish unless `--force` |
 | `supertag up --foreground` | Runs the services in this terminal until interrupted |
 | `supertag down` | Drains hosts, waits for running Task Attempts, and stops every service; `--force` does not wait |
 | `supertag ps` | Lists services and their state |
@@ -135,7 +145,8 @@ that credential and ignore the key, so the key file can be deleted.
 | `name` | Instance name, default `supertag`. Labels service units. |
 | `services` | Service name to service: one to 33 services, at most 32 of them hosts. Names use lowercase letters, digits, `-`, and `_`, up to 63 characters. A host cannot be named `supervisor`, `control-plane`, or `gateway`. |
 | `secrets` | Secret name to source. Services refer to secrets by name. See [Secrets](#secrets). |
-| `surfaces` | Surface Accounts the local Gateway serves. `supertag setup surface` and `supertag tag update` write it; see [Connect a collaboration surface](../surfaces/README.md). |
+| `surfaces` | Surface Accounts the local Gateway serves, and at most one mailbox (`provider: email`) with its `tag`, `imap`, `smtp`, `authentication-results`, and `allowed-senders`; see [Give a Tag a mailbox](../surfaces/email.md). `supertag setup surface` and `supertag tag update` write it; see [Connect a collaboration surface](../surfaces/README.md). |
+| `updates` | Optional. `{ verify: COMMAND }` installs each new release on its own: every hour the supervisor looks for one, and runs `supertag update --wait --verify COMMAND` in a process of its own, logging to `logs/update.log`. The services switch only when COMMAND passes on the new release, and only once no Task Attempt is running; a release that fails is not tried again. See [Upgrade](../operations/install.md#upgrade). |
 | `env_file` | A file, or a list of files, of `KEY=value` lines for interpolation, `environment` secrets, and provider credentials. The process environment wins over it. Default: `.env` beside this file, when present. |
 | `x-*` | Ignored. Use these keys for YAML anchors. |
 
@@ -152,9 +163,11 @@ echoing secret values.
 | `database.url` | SQLite at `~/.supertag/runtime.sqlite3` | `postgresql://USER@HOST:PORT/DATABASE` without a password. `SUPERTAG_DATABASE_URL` also selects PostgreSQL |
 | `database.password` | none | A secret name. It becomes `PGPASSWORD` for the Control Plane |
 | `time-zone` | the machine's | An IANA name such as `Europe/Berlin`. Schedule times that name no time zone are read in it. `supertag init` writes the machine's |
+| `partition-grace-seconds` | `300` | How long, beyond the 30 second lease, a running Task Attempt's Worker Host may be out of touch with the Control Plane before the Task Attempt counts as lost. See [Losing contact with the Control Plane](scheduling-and-recovery.md#losing-contact-with-the-control-plane) |
 | `credentials` | `file` | The credential vault. The local supervisor supports `file` only |
 | `notify` | none | One destination or a list: `webhook:https://HOST/PATH[#SECRET_NAME]` or `slack:CHANNEL_OR_USER` (optionally `slack:WORKSPACE/CHANNEL_OR_USER`). A webhook's secret name must exist under `secrets:`. See [Set up operator notifications](../guides/notifications.md) |
 | `logging.audit` | off | Also write each audit entry as one JSON line to `stderr` or an absolute file path. The database keeps every entry either way. See [Audit log](../operations/control-plane.md#audit-log) |
+| `traces` | `database` | Where the organization keeps the trace of each turn: `database` (this Control Plane's database), `host` (the Worker Host that ran the turn), or `{ volume: NAME }` (a registered Volume). See [Where traces are kept](control-plane.md#where-traces-are-kept) |
 | `provision` | none | Manifests to create when missing, and Sets and Roles to add to existing Roles and Tags. See [Provision resources](#provision-resources) |
 | `restart` | `no` | `unless-stopped` installs a service unit. See [Service units](#service-units) |
 
@@ -163,8 +176,10 @@ echoing secret values.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `type` | required | `host` |
-| `control-plane` | the file's `control-plane` service | A shared Control Plane's `https://` or `wss://` URL |
+| `control-plane` | the file's `control-plane` service | A shared Control Plane's `https://` URL, with a path when it sits under one |
 | `auth-key` | none | A secret name holding a host [Auth Key](resource-model.md#auth-keys). Only with a URL `control-plane`. Without it, `SUPERTAG_AUTH_KEY` |
+| `operator-token` | none | A secret name holding an [Operator Token](resource-model.md#operator-tokens) for the URL `control-plane`. With it, `supertag up` merges, checks, and pushes the host's Sessions as its Workspaces' `land` says, as it does for a host of the file's own Control Plane. One `supertag up` lands for each Control Plane its hosts name, the file's own included, and keeps each one's landing state apart; hosts of one URL name the same `control-plane-ca` and `operator-token`. A remote host's `land` that merges or pushes needs it |
+| `control-plane-ca` | none | A PEM file of the certificate authority the host trusts for its Control Plane, for a certificate from your own CA. A hosted Control Plane on Modal or Cloudflare presents its platform's public certificate and needs none. The supervisor also uses it to land the host's Sessions on that Control Plane. Relative paths resolve from this file. Without it, `SUPERTAG_SERVER_CA_FILE` |
 | `harnesses` | required, unless `adapter` | Up to five of `codex`, `claude-code`, `cursor`, `opencode`, and `openai-agents` |
 | `adapter`, `adapter-args` | none | An executable that speaks the harness protocol, in place of `harnesses`. See [Write a harness adapter](../guides/harness-adapters.md) |
 | `models` | none | Models per harness: one model, or a list whose first is the default. See [Host models](#host-models) |
@@ -263,7 +278,8 @@ token is redacted.
 The Worklet reports these labels when it connects, in addition to its automatic ones. `supertag up`
 checks them before starting any service: each must be a valid label, outside the reserved
 `mcp:`, `mcp-login:`, `volume-credential:`, and `volume:` prefixes, and a host takes at
-most 64. Changing a host's labels restarts its Worklet on the next `supertag up`.
+most 64. Changing a host's labels restarts that host's Worklet on the next `supertag up`, once its running
+Task Attempts finish.
 
 ### Host concurrency
 

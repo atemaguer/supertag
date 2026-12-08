@@ -38,8 +38,10 @@ mod objective_overview;
 mod objectives;
 mod operator_access;
 pub mod operator_notifications;
+mod organization;
 mod placement;
 mod policy;
+pub mod portable;
 mod remote_workspaces;
 mod replies;
 pub mod reply_progress;
@@ -47,6 +49,7 @@ mod review_artifacts;
 mod schedules;
 mod session_inputs;
 mod spend;
+mod standing_objectives;
 mod start_rates;
 mod store;
 mod surface_objectives;
@@ -55,7 +58,11 @@ mod tag_sessions;
 mod tags;
 mod task_artifact_inputs;
 mod task_files;
+mod task_times;
 mod teams;
+mod trace_search;
+mod traces;
+mod triggers;
 mod usage;
 mod volume_garbage;
 mod watch;
@@ -74,7 +81,10 @@ pub use policy::{
     normalize_manifest_role, normalize_tag_execution,
 };
 pub use remote_workspaces::validate_manifest_workspace;
-pub use store::{AttemptAccess, AttemptCall, HostAuthority, Role, Store, StoreError};
+pub use store::{
+    AttemptAccess, AttemptCall, CAPABILITIES, HostAuthority, MIGRATING, Role, SCHEMA_VERSION,
+    Store, StoreError,
+};
 pub use surface_policy::{validate_manifest_account, validate_manifest_location};
 pub use watch::OperatorWatch;
 pub use workspace_landings::{GIT_DELIVERY_PRINCIPAL, LandingClaimer};
@@ -122,7 +132,11 @@ impl ControlPlane {
             "the admin operator principal must be operator:ID"
         );
         Ok(Self {
-            store: Store::open(database_url).await?,
+            store: Store::open(database_url).await?.with_partition_grace(
+                std::time::Duration::from_millis(
+                    store::authority::DEFAULT_PARTITION_GRACE_MS as u64,
+                ),
+            ),
             internal_token: Arc::new(internal_token),
             admin_operator: Arc::new(admin_operator),
             slow_sweep: Arc::default(),
@@ -155,6 +169,19 @@ impl ControlPlane {
     pub fn with_time_zone(mut self, zone: &str) -> anyhow::Result<Self> {
         self.store = self.store.with_time_zone(zone)?;
         Ok(self)
+    }
+
+    /// Keeps a running Task Attempt whose Worker Host is out of touch for `grace` past its 30
+    /// second lease; see [`Store::with_partition_grace`].
+    pub fn with_partition_grace(mut self, grace: std::time::Duration) -> Self {
+        self.store = self.store.with_partition_grace(grace);
+        self
+    }
+
+    /// Keeps the organization's traces in `store`; see [`Store::with_trace_store`].
+    pub fn with_trace_store(mut self, store: supertag_protocol::v2::TraceStore) -> Self {
+        self.store = self.store.with_trace_store(store);
+        self
     }
 
     /// Also writes every committed audit entry to `sink`.
@@ -234,6 +261,7 @@ impl ControlPlane {
             self.store.sweep_memory().await?;
             self.store.sweep_native_memory_objects().await?;
             self.store.sweep_event_receipts().await?;
+            self.store.sweep_task_progress().await?;
         }
         self.store.prune_watch().await?;
         Ok(())
@@ -334,9 +362,10 @@ impl From<StoreError> for Status {
             StoreError::PermissionDenied => {
                 Self::permission_denied("execution ownership does not match")
             }
-            StoreError::Storage(_) | StoreError::Data(_) => {
-                Self::internal("storage operation failed")
-            }
+            // The database may refuse or drop connections for a while (an outage, a quota):
+            // callers retry, and a Worker Host keeps its registration meanwhile.
+            StoreError::Storage(_) => Self::unavailable("storage operation failed"),
+            StoreError::Data(_) => Self::internal("stored data is invalid"),
         }
     }
 }
@@ -412,6 +441,30 @@ impl operator_server::Operator for ControlPlane {
         ))
     }
 
+    async fn bind_host_tags(
+        &self,
+        request: Request<BindHostTagsRequest>,
+    ) -> Result<Response<WorkerHostStatus>, Status> {
+        let principal = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .bind_host_tags(&principal, &request.into_inner())
+                .await?,
+        ))
+    }
+
+    async fn unbind_host_tags(
+        &self,
+        request: Request<UnbindHostTagsRequest>,
+    ) -> Result<Response<WorkerHostStatus>, Status> {
+        let principal = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .unbind_host_tags(&principal, &request.into_inner())
+                .await?,
+        ))
+    }
+
     async fn create_auth_key(
         &self,
         request: Request<CreateAuthKeyRequest>,
@@ -466,6 +519,22 @@ impl operator_server::Operator for ControlPlane {
         ))
     }
 
+    async fn get_organization(
+        &self,
+        request: Request<GetOrganizationRequest>,
+    ) -> Result<Response<Organization>, Status> {
+        let principal = self.actor(&request)?;
+        Ok(Response::new(self.store.organization(&principal).await?))
+    }
+
+    async fn get_server_info(
+        &self,
+        request: Request<GetServerInfoRequest>,
+    ) -> Result<Response<ServerInfo>, Status> {
+        self.actor(&request)?;
+        Ok(Response::new(self.store.server_info().await?))
+    }
+
     async fn submit_task(
         &self,
         request: Request<SubmitTaskRequest>,
@@ -492,10 +561,9 @@ impl operator_server::Operator for ControlPlane {
     async fn get_task(&self, request: Request<GetTaskRequest>) -> Result<Response<Task>, Status> {
         let principal = self.actor(&request)?;
         let task_id = request.into_inner().task_id;
-        self.store.ensure_task_access(&principal, &task_id).await?;
-        let mut task = self.store.get_task(&task_id).await?;
-        task.execution_report = Some(self.store.task_execution_report(&task, &principal).await?);
-        Ok(Response::new(task))
+        Ok(Response::new(
+            self.store.read_task(&principal, &task_id).await?,
+        ))
     }
 
     async fn get_session_delivery(
@@ -799,6 +867,40 @@ impl worker_host_server::WorkerHost for ControlPlane {
         Ok(Response::new(
             self.store
                 .reserve_checkpoint(&host, &request.into_inner())
+                .await?,
+        ))
+    }
+
+    async fn put_trace_object(
+        &self,
+        request: Request<PutTraceObjectRequest>,
+    ) -> Result<Response<PutTraceObjectResponse>, Status> {
+        let host = self.host_authority(&request)?;
+        Ok(Response::new(
+            self.store
+                .put_trace_object(&host, &request.into_inner())
+                .await?,
+        ))
+    }
+
+    async fn close_trace(
+        &self,
+        request: Request<CloseTraceRequest>,
+    ) -> Result<Response<CloseTraceResponse>, Status> {
+        let host = self.host_authority(&request)?;
+        Ok(Response::new(
+            self.store.close_trace(&host, &request.into_inner()).await?,
+        ))
+    }
+
+    async fn index_trace_steps(
+        &self,
+        request: Request<IndexTraceStepsRequest>,
+    ) -> Result<Response<IndexTraceStepsResponse>, Status> {
+        let host = self.host_authority(&request)?;
+        Ok(Response::new(
+            self.store
+                .index_trace_steps(&host, &request.into_inner())
                 .await?,
         ))
     }
@@ -1187,6 +1289,8 @@ mod tests {
             memory: None,
             start_rate: None,
             volume: None,
+            sponsor: None,
+            home_team: None,
         };
         assert_eq!(
             cp.put_tag(Request::new(tag.clone()))
@@ -1293,6 +1397,85 @@ mod tests {
         assert_eq!(
             cp.accept_event(missing).await.unwrap_err().code(),
             tonic::Code::InvalidArgument
+        );
+    }
+
+    /// A new startup credential for `gateway:local` replaces the recorded one, as on a database
+    /// imported from another deployment, and the replaced credential no longer authenticates.
+    /// A name an Auth Key enrolled is never replaced by startup configuration.
+    #[tokio::test]
+    async fn a_changed_startup_credential_replaces_the_seeded_one() {
+        use sha2::{Digest, Sha256};
+        let cp = ControlPlane::open(
+            "sqlite::memory:",
+            "private-key".into(),
+            "operator:local".into(),
+        )
+        .await
+        .unwrap();
+        let before = Sha256::digest(b"the other deployment's gateway");
+        let after = Sha256::digest(b"this deployment's gateway");
+        cp.seed_enrollment(Role::Gateway, "local", &before)
+            .await
+            .unwrap();
+        cp.seed_enrollment(Role::Gateway, "local", &before)
+            .await
+            .unwrap();
+        cp.seed_enrollment(Role::Gateway, "local", &after)
+            .await
+            .unwrap();
+        assert!(
+            cp.store
+                .resolve_credential(&before)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(cp.store.resolve_credential(&after).await.unwrap().is_some());
+
+        let key = Sha256::digest(b"edge gateway key").to_vec();
+        cp.store
+            .create_auth_key(
+                "operator:local",
+                &CreateAuthKeyRequest {
+                    name: "edge".into(),
+                    role: PrincipalRole::Gateway.into(),
+                    operation_id: "edge-key".into(),
+                    key_digest: key.clone(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let enrolled = Sha256::digest(b"edge credential");
+        cp.store
+            .enroll(
+                &key,
+                &EnrollRequest {
+                    role: PrincipalRole::Gateway.into(),
+                    name: "edge".into(),
+                    operation_id: "edge-enroll".into(),
+                    token_digest: enrolled.to_vec(),
+                },
+            )
+            .await
+            .unwrap();
+        let error = cp
+            .seed_enrollment(Role::Gateway, "edge", &Sha256::digest(b"a startup setting"))
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("enrolled with a different credential"),
+            "{error}"
+        );
+        assert!(
+            cp.store
+                .resolve_credential(&enrolled)
+                .await
+                .unwrap()
+                .is_some()
         );
     }
 

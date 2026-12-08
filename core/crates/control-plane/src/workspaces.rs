@@ -416,7 +416,17 @@ pub(crate) async fn continuation_in(
         .bind(task.try_get::<String,_>("tag_id")?)
         .bind(task.try_get::<String,_>("session_id")?)
         .fetch_optional(&mut **tx).await?;
-    bytes.map(decode_delivery).transpose()
+    let Some(delivery) = bytes.map(decode_delivery).transpose()? else {
+        return Ok(None);
+    };
+    // A delivery that changed nothing holds no work to continue. A Session that has delivered
+    // none follows its branch anew for each Task (see `bind_session_ref_in`), so such a delivery
+    // from an older commit of the branch is no starting point: the Task starts from its own.
+    let base: String = task.try_get("workspace_base_commit")?;
+    if delivery.head_commit == delivery.base_commit && delivery.base_commit != base {
+        return Ok(None);
+    }
+    Ok(Some(delivery))
 }
 
 /// The stored form of a Workspace's followed branch: absent when it pins a commit.
@@ -426,8 +436,8 @@ pub(crate) fn encode_base_ref(workspace: Option<&WorkspaceSpec>) -> Option<&str>
         .map(|spec| spec.base_ref.as_str())
 }
 
-/// A Task of a Tag that follows a branch keeps the commit an earlier Task of its Session resolved
-/// for the same Workspace and branch, so a Session never moves to a newer commit.
+/// A Task of a Tag that follows a branch, in a Session that delivered a commit, works on the base
+/// that delivery was made on, so the Session continues its own work and never moves under it.
 pub(crate) async fn bind_session_ref_in(
     tx: &mut Transaction<'_, Any>,
     (tag_id, session_id): (&str, &str),
@@ -439,21 +449,28 @@ pub(crate) async fn bind_session_ref_in(
     else {
         return Ok(());
     };
-    let resolved: Option<String> = sqlx::query_scalar(
-        "SELECT workspace_base_commit FROM supertag_v2_tasks
-         WHERE tag_id=$1 AND session_id=$2 AND workspace_id=$3 AND workspace_base_ref=$4
-           AND workspace_base_commit<>''
-         ORDER BY accepted_order LIMIT 1",
+    // A Session that delivered no commit of its own has nothing to continue from, so its next
+    // Task follows the branch where it is now instead of where the Session first found it: a
+    // long-lived conversation or Objective would otherwise work on its first day's code forever.
+    let head: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT d.reference FROM supertag_v2_workspace_heads h
+           JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id
+          WHERE h.tag_id=$1 AND h.session_id=$2 AND d.committed_at_ms IS NOT NULL",
     )
     .bind(tag_id)
     .bind(session_id)
-    .bind(&spec.workspace_id)
-    .bind(&spec.base_ref)
     .fetch_optional(&mut **tx)
     .await?;
-    if let Some(resolved) = resolved {
-        spec.base_commit = resolved;
+    // A Session that delivered a commit continues from that delivery, so its next Task works on
+    // the base that delivery was made on. That is not always the Session's first base: before its
+    // first commit the Session followed the branch, so the delivery may sit on a later commit.
+    let Some(head) = head.map(decode_delivery).transpose()? else {
+        return Ok(());
+    };
+    if head.head_commit == head.base_commit || head.workspace_id != spec.workspace_id {
+        return Ok(());
     }
+    spec.base_commit = head.base_commit;
     Ok(())
 }
 

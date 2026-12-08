@@ -6,7 +6,7 @@ use crate::delivery_journal::{
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{sync::atomic::Ordering, time::Duration};
 use supertag_protocol::v2::{ClaimReplyRequest, Reply, ReplyState, SettleReplyRequest};
 use tokio::time;
 use tokio_util::sync::CancellationToken;
@@ -18,6 +18,21 @@ const RATE_LIMIT_WAIT: Duration = Duration::from_secs(1);
 const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(3);
 /// How often progress is claimed while this Gateway owns the account's delivery.
 const PROGRESS_CHECK: Duration = Duration::from_secs(1);
+/// The scope that lets an app post under a name other than its own.
+const CUSTOMIZE_SCOPE: &str = "chat:write.customize";
+
+/// Whether Slack lets this app post a message under the Tag's name. Slack lists the bot token's
+/// scopes on every Web API response, so the answer follows a reinstall without a restart.
+#[derive(Clone, Copy, PartialEq)]
+#[repr(u8)]
+pub(super) enum Authorship {
+    /// Slack has not said yet. Posts carry the name: Slack ignores it or refuses the post
+    /// without writing anything, and either answer settles the question.
+    Untested,
+    Granted,
+    /// The app lacks the scope. Posts appear under the app's own name.
+    Absent,
+}
 impl Connector {
     pub(super) async fn deliver(&self, shutdown: &CancellationToken) -> Result<()> {
         crate::ownership::Owner {
@@ -256,11 +271,34 @@ impl Connector {
         self.send_paced(target, text, None).await.outcome()
     }
 
+    /// Posts or edits one message. A new message carries the Tag's name while Slack may allow
+    /// it; an edit keeps the name its message was posted under. An app without the scope posts
+    /// as itself: a post Slack refuses for a missing scope wrote nothing and is sent once more
+    /// without the name.
     pub(super) async fn send(
         &self,
         target: Target<'_>,
         text: &str,
         attachments: Option<&Value>,
+    ) -> Sent {
+        let named = matches!(target, Target::Thread(_))
+            && self.authorship.load(Ordering::Relaxed) != Authorship::Absent as u8;
+        match self.send_once(target, text, attachments, named).await {
+            Sent::Rejected(error) if named && error == "missing_scope" => {
+                self.authorship
+                    .store(Authorship::Absent as u8, Ordering::Relaxed);
+                self.send_once(target, text, attachments, false).await
+            }
+            sent => sent,
+        }
+    }
+
+    async fn send_once(
+        &self,
+        target: Target<'_>,
+        text: &str,
+        attachments: Option<&Value>,
+        named: bool,
     ) -> Sent {
         let config = &self.config;
         let mut body = json!({
@@ -270,6 +308,9 @@ impl Connector {
             "unfurl_links": false,
             "unfurl_media": false,
         });
+        if named {
+            body["username"] = json!(config.tag_id);
+        }
         let (url, expected) = match target {
             Target::Thread(thread) => {
                 body["thread_ts"] = json!(thread);
@@ -306,6 +347,21 @@ impl Connector {
         }
         if !response.status().is_success() {
             return Sent::Uncertain;
+        }
+        if let Some(scopes) = response
+            .headers()
+            .get("x-oauth-scopes")
+            .and_then(|value| value.to_str().ok())
+        {
+            let granted = scopes
+                .split(',')
+                .any(|scope| scope.trim() == CUSTOMIZE_SCOPE);
+            let authorship = if granted {
+                Authorship::Granted
+            } else {
+                Authorship::Absent
+            };
+            self.authorship.store(authorship as u8, Ordering::Relaxed);
         }
         let mut bytes = Vec::new();
         loop {
@@ -521,6 +577,15 @@ mod tests {
 
     /// A loopback Slack Web API answering each call from a script, recording path and body.
     async fn mock(responses: Vec<Value>) -> Result<(String, Recorded)> {
+        mock_granting(None, responses).await
+    }
+
+    /// The same, listing `scopes` as the bot token's granted scopes on every answer, as Slack
+    /// does.
+    async fn mock_granting(
+        scopes: Option<&'static str>,
+        responses: Vec<Value>,
+    ) -> Result<(String, Recorded)> {
         use axum::{Json, Router, extract::State, http::Uri, routing::post};
         let recorded: Recorded = Arc::default();
         let script = Arc::new(Mutex::new(responses.into_iter()));
@@ -528,19 +593,21 @@ mod tests {
             .route(
                 "/api/{method}",
                 post(
-                    |State((recorded, script)): State<(
+                    move |State((recorded, script)): State<(
                         Recorded,
                         Arc<Mutex<std::vec::IntoIter<Value>>>,
                     )>,
-                     uri: Uri,
-                     Json(body): Json<Value>| async move {
+                          uri: Uri,
+                          Json(body): Json<Value>| async move {
                         recorded.lock().unwrap().push((uri.path().into(), body));
-                        Json(
-                            script
-                                .lock()
-                                .unwrap()
-                                .next()
-                                .unwrap_or(json!({"ok": false, "error": "script_exhausted"})),
+                        let answer = script
+                            .lock()
+                            .unwrap()
+                            .next()
+                            .unwrap_or(json!({"ok": false, "error": "script_exhausted"}));
+                        (
+                            scopes.map(|scopes| [("x-oauth-scopes", scopes)]),
+                            Json(answer),
                         )
                     },
                 ),
@@ -582,6 +649,7 @@ mod tests {
             "channel": "CCHANNEL1", "thread_ts": THREAD,
             "text": "Work Session finished. See _results_ below.",
             "mrkdwn": true, "unfurl_links": false, "unfurl_media": false,
+            "username": "builder",
         });
         let card = ReplyResultCard {
             branch: Some("supertag/session/abc".into()),
@@ -719,6 +787,155 @@ mod tests {
         Ok(())
     }
 
+    fn progress(receipt: Option<&str>) -> supertag_protocol::v2::ReplyProgressUpdate {
+        supertag_protocol::v2::ReplyProgressUpdate {
+            task_id: "task".into(),
+            account_id: "slack-fixture".into(),
+            destination: Some(ReplyDestination {
+                conversation_id: "CCHANNEL1".into(),
+                thread_id: Some(THREAD.into()),
+            }),
+            text: "Working".into(),
+            revision: 1,
+            provider_receipt: receipt.map(str::to_owned),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_app_with_the_customize_scope_posts_under_the_tag_name() -> Result<()> {
+        let temporary = tempfile::tempdir()?;
+        let ack = "1785531751.000001";
+        let (endpoint, recorded) = mock_granting(
+            Some("app_mentions:read,channels:history,chat:write,chat:write.customize"),
+            vec![ok(ack), ok(ack), ok(ack), ok(TS)],
+        )
+        .await?;
+        let slack = connector(&temporary.path().join("slack"))?.with_test_reply_url(&endpoint)?;
+        // The acknowledgement, an edit of it, the final reply that replaces it, and a new reply.
+        assert!(matches!(
+            slack.0.write_progress(&progress(None)).await,
+            Some(Outcome::Delivered { provider_receipt }) if provider_receipt == ack
+        ));
+        assert!(matches!(
+            slack.0.write_progress(&progress(Some(ack))).await,
+            Some(Outcome::Delivered { provider_receipt }) if provider_receipt == ack
+        ));
+        assert!(matches!(
+            slack.0.post(&reply("Done", None, Some(ack))).await,
+            Outcome::Delivered { provider_receipt } if provider_receipt == ack
+        ));
+        assert!(matches!(
+            slack.0.post(&reply("Done", None, None)).await,
+            Outcome::Delivered { provider_receipt } if provider_receipt == TS
+        ));
+        let calls = recorded.lock().unwrap().clone();
+        assert_eq!(
+            calls
+                .iter()
+                .map(|(path, _)| path.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "/api/chat.postMessage",
+                "/api/chat.update",
+                "/api/chat.update",
+                "/api/chat.postMessage"
+            ]
+        );
+        // Every new message carries the name and stays in its thread.
+        for post in [&calls[0].1, &calls[3].1] {
+            assert_eq!(post["username"], "builder");
+            assert_eq!(post["thread_ts"], THREAD);
+        }
+        // An edit names its message and nothing else: it keeps the name it was posted under.
+        for update in [&calls[1].1, &calls[2].1] {
+            assert_eq!(update["ts"], ack);
+            assert!(update.get("username").is_none());
+            assert!(update.get("thread_ts").is_none());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_app_without_the_customize_scope_posts_as_itself() -> Result<()> {
+        let temporary = tempfile::tempdir()?;
+        let as_app = json!({
+            "channel": "CCHANNEL1", "thread_ts": THREAD, "text": "Done",
+            "mrkdwn": true, "unfurl_links": false, "unfurl_media": false,
+        });
+
+        // Slack ignores a name the app may not use and lists the scopes it does have. No later
+        // post carries the name.
+        let (endpoint, recorded) = mock_granting(
+            Some("app_mentions:read, channels:history, chat:write"),
+            vec![ok(TS), ok(TS), ok(TS)],
+        )
+        .await?;
+        let slack = connector(&temporary.path().join("listed"))?.with_test_reply_url(&endpoint)?;
+        for _ in 0..3 {
+            assert!(matches!(
+                slack.0.post(&reply("Done", None, None)).await,
+                Outcome::Delivered { provider_receipt } if provider_receipt == TS
+            ));
+        }
+        let calls = recorded.lock().unwrap().clone();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[0].1["username"], "builder");
+        assert_eq!(calls[1].1, as_app);
+        assert_eq!(calls[2].1, as_app);
+
+        // Slack refuses the named post for the missing scope, which wrote nothing. The reply is
+        // sent once more as the app and delivered, and later replies make one call each.
+        let refused = json!({"ok": false, "error": "missing_scope"});
+        let (endpoint, recorded) = mock(vec![refused.clone(), ok(TS), ok(TS)]).await?;
+        let slack = connector(&temporary.path().join("refused"))?.with_test_reply_url(&endpoint)?;
+        for _ in 0..2 {
+            assert!(matches!(
+                slack.0.post(&reply("Done", None, None)).await,
+                Outcome::Delivered { provider_receipt } if provider_receipt == TS
+            ));
+        }
+        let calls = recorded.lock().unwrap().clone();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[0].1["username"], "builder");
+        assert_eq!(calls[1].1, as_app);
+        assert_eq!(calls[2].1, as_app);
+
+        // An app that may not post at all fails each reply after one plain attempt, as before.
+        let (endpoint, recorded) =
+            mock(vec![refused.clone(), refused.clone(), refused.clone()]).await?;
+        let slack = connector(&temporary.path().join("no-post"))?.with_test_reply_url(&endpoint)?;
+        for _ in 0..2 {
+            assert!(matches!(
+                slack.0.post(&reply("Done", None, None)).await,
+                Outcome::Failed
+            ));
+        }
+        let calls = recorded.lock().unwrap().clone();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[1].1, as_app);
+        assert_eq!(calls[2].1, as_app);
+
+        // A reinstall that grants the scope takes effect on the next post, without a restart.
+        let (endpoint, recorded) = mock_granting(
+            Some("chat:write,chat:write.customize"),
+            vec![ok(TS), ok(TS)],
+        )
+        .await?;
+        let slack =
+            connector(&temporary.path().join("regranted"))?.with_test_reply_url(&endpoint)?;
+        slack
+            .0
+            .authorship
+            .store(Authorship::Absent as u8, Ordering::Relaxed);
+        for _ in 0..2 {
+            slack.0.post(&reply("Done", None, None)).await;
+        }
+        let calls = recorded.lock().unwrap().clone();
+        assert_eq!(calls[0].1, as_app);
+        assert_eq!(calls[1].1["username"], "builder");
+        Ok(())
+    }
+
     /// A Control Plane that refuses every progress call outright.
     struct RefusingProgress;
 
@@ -795,17 +1012,7 @@ mod tests {
     #[tokio::test]
     async fn rate_limited_first_progress_post_is_retried_and_an_update_is_skipped() -> Result<()> {
         let temporary = tempfile::tempdir()?;
-        let update = |receipt: Option<&str>| supertag_protocol::v2::ReplyProgressUpdate {
-            task_id: "task".into(),
-            account_id: "slack-fixture".into(),
-            destination: Some(ReplyDestination {
-                conversation_id: "CCHANNEL1".into(),
-                thread_id: Some(THREAD.into()),
-            }),
-            text: "Working".into(),
-            revision: 1,
-            provider_receipt: receipt.map(str::to_owned),
-        };
+        let update = progress;
         let (endpoint, recorded) = mock(vec![
             json!({"ok": false, "error": "ratelimited"}),
             json!({"ok": false, "error": "ratelimited"}),

@@ -7,8 +7,7 @@ commands. A Tag is a persistent, proactive, multiplayer AI actor with its own id
 [glossary](../reference/glossary.md) for other terms.
 
 On Modal, one command runs all of this for you: `supertag deploy` checks the configuration with
-the same rules, keeps the secrets in Modal instead of in files, issues the certificate, deploys,
-and verifies. Follow [Deploy on Modal](deploy-modal.md) there, and this page for the other
+the same rules, keeps the secrets in Modal instead of in files, deploys, and verifies. Follow [Deploy on Modal](deploy-modal.md) there, and this page for the other
 platforms or to deploy on Modal by hand.
 
 ## Before you start
@@ -135,9 +134,10 @@ supertag verify deployment https://supertag.example.com \
   --env-file supertag-deployment/operator.env
 ```
 
-Use the `wss://` URL on Cloudflare and Modal. Set `SUPERTAG_SERVER_CA_FILE` for a
-certificate from your own CA, and `SUPERTAG_CLIENT_CERT_FILE` and `SUPERTAG_CLIENT_KEY_FILE` when
-the Control Plane requires client certificates.
+Use the `https://` URL on Cloudflare and Modal too; their edge presents a public certificate, so
+set no CA file there. Under Compose, set `SUPERTAG_SERVER_CA_FILE` for a certificate from your
+own CA, and `SUPERTAG_CLIENT_CERT_FILE` and `SUPERTAG_CLIENT_KEY_FILE` when the Control Plane
+requires client certificates.
 
 Verification checks gRPC health, that anonymous calls and an invalid Worker Host credential are
 refused, and that the operator token works. It registers no Worker Host and runs no Task.
@@ -157,8 +157,9 @@ supertag verify deployment https://supertag.example.com \
 
 - **Setup refuses a value.** A value with a single quote or a line break cannot be written
   safely. Percent-encode a quote in a database URL as `%27`.
-- **Verification reports a TLS failure.** The certificate must name the host in the URL, and
-  `SUPERTAG_SERVER_CA_FILE` must name the authority that issued it.
+- **Verification reports a TLS failure.** The certificate must name the host in the URL. Under
+  Compose, `SUPERTAG_SERVER_CA_FILE` must name the authority that issued it; on Cloudflare and
+  Modal, unset it.
 - **Verification says the operator token was refused.** Use the `operator.env` from the same
   setup run as the deployed `control-plane.env`.
 - **A command says the env credential vault is read-only.** The command ran with the services'

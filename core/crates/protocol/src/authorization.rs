@@ -54,6 +54,8 @@ pub const TABLE: &[(&str, &str, u16)] = &[
     // A User writes their own personal Tag's instructions, harness, and Workspace.
     ("Operator", "PutTag", OC),
     ("Operator", "ListTags", OC),
+    // The directory, cut to what the caller may see.
+    ("Operator", "GetOrganization", OC),
     ("Operator", "GetTask", OC),
     ("Operator", "ListTasks", OC),
     ("Operator", "GetSessionDelivery", OC),
@@ -105,6 +107,10 @@ pub const TABLE: &[(&str, &str, u16)] = &[
     ("Schedules", "Resume", OC),
     ("Schedules", "Delete", OC),
     ("Schedules", "Backfill", OC),
+    // Gateways read a Trigger to check an event's signature, then deliver it.
+    ("Triggers", "*", O),
+    ("Triggers", "Get", O | GATEWAY),
+    ("Triggers", "Deliver", GATEWAY),
     // A client lists and deletes the shared notes and its own conversations' notes.
     ("Memories", "*", O),
     // A network log names the origins and paths of other people's Tasks.

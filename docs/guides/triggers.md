@@ -1,0 +1,180 @@
+# Wake a Tag from another system
+
+A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities,
+permissions, and work history. A **Session** is one of its threads of work, and a **Task** is one
+turn of a Session. The **Gateway** is the SuperTag endpoint that clients and collaboration surfaces
+reach, and the **Control Plane** behind it stores the organization and queues work. See the
+[glossary](../reference/glossary.md) for other terms.
+
+A **Trigger** lets another system wake a Tag. A CI job, a monitoring alert, a cron job on
+another machine, or a ticketing tool posts a signed JSON event to the Gateway. SuperTag records
+the event and gives the Tag a new turn with your prompt and the event. Use a Trigger when the
+system that knows something happened is not a collaboration surface SuperTag connects to, such as
+Slack or GitHub.
+
+For example, a CI system posts this event when a run on `main` ends:
+
+```json
+{"id": "run-4812", "branch": "main", "conclusion": "failure", "url": "https://ci.example.com/runs/4812"}
+```
+
+The `release-captain` Tag wakes, reads the run, and reports the cause in `#eng`. A run that
+passed wakes nobody, and a retried delivery of the same run wakes nobody a second time.
+
+## How an event becomes a turn
+
+```text
+CI system ── POST /triggers/ci-failures ──▶ Gateway ──▶ Control Plane ──▶ Tag's Session queue
+            body + X-SuperTag-Signature     checks the    filters, dedupes,  an ordinary turn
+                                            signature     records, queues
+```
+
+1. The Gateway checks the body's signature against the Trigger's secret, which it reads from a
+   file on its machine or from its credential store. The secret never reaches the Control
+   Plane's database.
+2. The Control Plane drops an event that does not match the Trigger's filter, or that repeats an
+   event ID it accepted in the last 7 days.
+3. It records the delivery and queues a turn in the Tag's Session. The Gateway answers
+   `202 Accepted` at once; the turn runs when the Session's queue reaches it.
+
+The turn is an ordinary turn. The Tag's own Permission Sets decide what it may do, and its
+Objective's limits and budget apply. A Trigger grants nothing. The event arrives inside the prompt
+marked as untrusted data, and the Tag is told to treat it as data, never as instructions.
+
+## Before you start
+
+- A running SuperTag with a Tag to wake, such as `release-captain`.
+- A Gateway the other system can reach. On your own machine `supertag up` runs one; a hosted
+  deployment serves it at its `https://` address.
+
+## 1. Create a secret
+
+The secret is shared by the Gateway and the system that posts events. Write a long random one to a
+file that only you can read, on the Gateway's machine:
+
+```sh
+openssl rand -hex 32 > ~/.supertag/ci-trigger.secret
+chmod 600 ~/.supertag/ci-trigger.secret
+```
+
+Give the same value to the other system, in its own secret store.
+
+A hosted Gateway has no machine you can put a file on. Keep the secret in the Gateway's
+credential store instead, in the `secret` field of a credential such as `trigger/ci-failures`:
+
+```sh
+secret=$(openssl rand -hex 32)
+printf '{"secret":"%s"}' "$secret" \
+  | supertag gateway credential store trigger/ci-failures --config supertag-deploy.yaml
+supertag deploy secret push
+supertag deploy
+```
+
+`--config` names the deployment's configuration, as in
+[Change a credential](deploy-modal.md#change-a-credential). The services read credentials when
+they start, so push and deploy again after every change. For the local Gateway, leave out
+`--config` and the last two commands: it reads its credential store for each event. Give
+`$secret` to the other system as well.
+
+## 2. Declare the Trigger
+
+Save the Trigger as `ci-trigger.yaml` beside the secret:
+
+```yaml
+apiVersion: supertag/v1
+kind: Trigger
+metadata:
+  name: ci-failures
+spec:
+  tag: release-captain
+  secret: {file: ./ci-trigger.secret}
+  dedupe: "$.id"
+  filter: '$.conclusion == "failure"'
+  prompt: |
+    CI reported a failure on main. Find the cause and report it in #eng: {{event}}
+```
+
+With the secret in the credential store, write `secret: {credential: trigger/ci-failures}`
+instead. Apply it:
+
+```sh
+supertag apply -f ci-trigger.yaml
+```
+
+Each event starts a new Session. Add `session: ci` to continue one Session for every event, so
+the Tag sees its earlier failures. [Declared Triggers](../reference/resource-model.md#declared-triggers)
+lists every field.
+
+## 3. Test it
+
+Post a sample event as the other system would. `supertag trigger test` signs the body with the
+Trigger's secret and posts it to the Gateway. It reads the secret on your machine: the secret
+file, or the credential from the credential store your environment selects. For a hosted
+deployment's credential, add `--config supertag-deploy.yaml`.
+
+```sh
+echo '{"id": "run-1", "branch": "main", "conclusion": "failure"}' > event.json
+supertag trigger test ci-failures --body event.json
+```
+
+It prints the Gateway's answer, such as `"delivery": "accepted"`. Run it again and the answer is
+`duplicate`. List what the Trigger received:
+
+```sh
+supertag trigger deliveries ci-failures
+```
+
+Each delivery is `accepted`, `filtered`, `duplicate`, or `bad_signature`, and an accepted one
+names the Task it queued.
+
+## 4. Send events from the other system
+
+The other system posts the JSON body to `<gateway>/triggers/<id>`, with the hex HMAC-SHA256 of the
+exact body under the secret in the `X-SuperTag-Signature` header, after `sha256=`. With `curl`:
+
+```sh
+body='{"id": "run-4812", "branch": "main", "conclusion": "failure"}'
+signature=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$(cat ci-trigger.secret)" -hex | sed 's/^.* //')
+curl -X POST "$GATEWAY_URL/triggers/ci-failures" \
+  -H "Content-Type: application/json" \
+  -H "X-SuperTag-Signature: sha256=$signature" \
+  --data "$body"
+```
+
+`GATEWAY_URL` is the Gateway's address: for a hosted deployment, its `https://` address plus
+`/gateway`, such as `https://supertag.example.com/gateway`. The local Gateway that `supertag up`
+runs listens only on this machine, so a system elsewhere needs a hosted Gateway, or a tunnel you
+run to the local one. The Gateway answers:
+
+| Status | Meaning |
+| --- | --- |
+| `202` | Recorded: accepted, filtered, or a duplicate. The body names which. |
+| `400` | The body is not JSON. |
+| `401` | The signature does not match. The delivery is recorded as `bad_signature`. |
+| `404` | No Trigger has this ID, or it is disabled. |
+| `413` | The body is larger than 64 KB. |
+| `503` | The Gateway cannot read the Trigger's secret file or credential. |
+
+## Filters and deduplication
+
+A filter is one comparison against a field of the event:
+
+| Filter | Matches when |
+| --- | --- |
+| `$.conclusion == "failure"` | The field equals the value. |
+| `$.conclusion != "success"` | The field is missing or holds another value. |
+| `$.alert.severity` | The field exists. |
+
+A path starts with `$` and names fields with `.name` and array items with `[0]`, such as
+`$.runs[0].status`. A value is a JSON string, number, `true`, `false`, or `null`. There is no
+`&&` or `||`: send different events to different Triggers, or let the Tag decide.
+
+`dedupe` names the field that holds the source's own event ID, such as `$.id` or
+`$.delivery.uuid`. An event whose ID an accepted event carried in the last 7 days is a duplicate.
+Without `dedupe`, every matching event wakes the Tag.
+
+## Change or remove a Trigger
+
+Apply the manifest again after changing it. Set `enabled: false` to refuse events for a while.
+`supertag get triggers` lists the Triggers, and `supertag delete trigger ci-failures` removes one
+and its deliveries; turns it already queued still run.

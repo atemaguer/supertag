@@ -152,11 +152,12 @@ a network scope is in [Network scopes](../reference/iam.md#network-scopes).
 | --- | --- |
 | `PermissionSet` | Allowed actions: `target` (`runtime`, `surface`, or `mcp`), `action`, and optionally `resource`, `reference`, `surfaceAccountId`, `scope`, and `approvalRequired`; `paths`, `exclude`, and `additionalDirectories` on `files:write` and `files:read`; `hosts`, `methods`, `paths`, and `credential` on `web:fetch`; and the set's `approvers` |
 | `ContextSet` | Knowledge items a Task may receive, each with an `itemKey`, `type`, `version`, and `config`, and optionally `required` |
-| `Role` | `purpose`, `instructions`, `permissionSets`, `contextSets`, and `execution` |
-| `Tag` | `roles`, `instructions`, `allowedActions`, `execution`, `workspace`, `runsOn`, `acceptsMessagesFrom`, `lead`, `maxWorkSessions`, `workSessionHarness`, `memory`, `startRate`, and `volume` |
-| `Team` | `members` and `wakeLimits` (`mutualPerTask`, `perTagPerHour`, `perObjectivePerHour`, each 0–1,000); see [Wake limits](../guides/tag-messaging.md#wake-limits) |
+| `Role` | `purpose`, `responsibilities` (plain text, or `text` with `standing` and `id`), `instructions`, `success`, `permissionSets`, `contextSets`, and `execution`; see [Role responsibilities](../reference/resource-model.md#role-responsibilities) |
+| `Tag` | `roles`, `instructions`, `allowedActions`, `execution`, `workspace`, `runsOn`, `acceptsMessagesFrom`, `lead`, `maxWorkSessions`, `workSessionHarness`, `memory`, `startRate`, `volume`, and `sponsor` |
+| `Team` | `members` (Tags), `memberUsers` (Users), `lead` (`user:NAME`, or `tag:ID` for a member Tag; `""` removes it), `parent` (the ID of the Team above; `""` moves it to the top), and `wakeLimits` (`mutualPerTask`, `perTagPerHour`, `perObjectivePerHour`, each 0–1,000); see [Teams](../reference/coordination.md#teams) and [Wake limits](../guides/tag-messaging.md#wake-limits). A Team is applied after the Team it names as its parent. A Tag's home Team is set with `supertag tag put --home-team`, not in a manifest |
 | `Objective` | An outcome; see [Declare Objectives](#declare-objectives) |
 | `Schedule` | A recurring wake-up of a Tag: `tag`, `every`, `note`, and optionally `timeZone`; see [Declared Schedules](../reference/resource-model.md#declared-schedules) |
+| `Trigger` | Another system wakes a Tag with a signed event: `tag`, `secret` (`{file: PATH}`), `prompt`, and optionally `session`, `dedupe`, `filter`, and `enabled`; see [Wake a Tag from another system](../guides/triggers.md) |
 | `Workspace` | A GitHub repository source: `github` with `accountId`, `repositoryId`, `repository`, and a `revision` or `commitSha`, and optionally `pullRequestBase`. A repository on a Worker Host is not a manifest; map it in the host's `workspaces` in `supertag.yaml` |
 | `Volume` | A storage `source`: `file:///absolute/path` or `s3://bucket/prefix` |
 | `SurfaceAccount`, `SurfaceLocation` | A connected account's identity and Gateway, and a location's Tag and policy; see [Declare Surface Accounts](#declare-surface-accounts) |

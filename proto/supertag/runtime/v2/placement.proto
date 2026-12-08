@@ -31,14 +31,17 @@ service Users {
   // By name, removed Users included.
   rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
   // Revokes every device, Worker Host, and invite key of the User at once, and moves their
-  // personal Tags and unfinished Objectives to `transfer_to`. Refused while the User owns
-  // anything and names no one to take it. Removing a removed User changes nothing.
+  // personal Tags, the Tags they sponsor, the Teams they lead, and unfinished Objectives to
+  // `transfer_to`. Refused
+  // while the User owns anything and names no one to take it; a Tag they only sponsor then has
+  // no Sponsor. Removing a removed User changes nothing.
   rpc RemoveUser(RemoveUserRequest) returns (RemoveUserResponse);
 }
 
 message RemoveUserRequest {
   string name = 1;
-  // The User who takes over the removed User's personal Tags and unfinished Objectives.
+  // The User who takes over the removed User's personal Tags, the Tags they sponsor, and
+  // unfinished Objectives.
   string transfer_to = 2;
 }
 
@@ -48,6 +51,10 @@ message RemoveUserResponse {
   repeated string transferred_objective_ids = 3;
   // The enrolled devices and Worker Hosts revoked, as `client:NAME` and `host:NAME`.
   repeated string revoked_principals = 4;
+  // The Tags the removed User sponsored: `transfer_to` sponsors them now, or no one does.
+  repeated string sponsored_tag_ids = 5;
+  // The Teams the removed User led: `transfer_to` leads them now, or no one does.
+  repeated string led_team_ids = 6;
 }
 
 message User {
@@ -283,7 +290,8 @@ message TaskPlacementDiagnosis {
   repeated string missing_labels = 5;
   // A scheduling requirement such as labels:macos,gpu. execution-limits,
   // runtime-actions, or context when the Task's harness cannot enforce its
-  // accepted limits or actions, or load its required Skills.
+  // accepted limits or actions, or load its required Skills. team-halted
+  // when a Team the Tag belongs to, or a Team above one, is halted.
   // Empty when nothing found keeps a bound host from taking the Task.
   string requirement = 6;
   // A readable explanation, or empty when requirement is empty.

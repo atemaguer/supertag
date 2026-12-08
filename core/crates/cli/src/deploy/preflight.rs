@@ -10,8 +10,8 @@ use std::{collections::BTreeSet, path::Path};
 use anyhow::{Result, bail};
 
 use super::{
-    CREDENTIALS, DATABASE, Missing, SET_PREFIX, TLS, ca_file_missing, ca_file_orphaned,
-    certificate_names,
+    CREDENTIALS, DATABASE, Missing, PLATFORM_RENEW, SET_PREFIX, TLS, ca_file_missing,
+    ca_file_orphaned, certificate_names,
     config::{Config, TlsMode},
     image, plan,
     target::Target,
@@ -191,11 +191,7 @@ pub(super) async fn run(
                 preflight.problem(format!("{error:#}"));
             }
         }
-        let scheme = if target.capabilities().native_grpc {
-            "https://"
-        } else {
-            "wss://"
-        };
+        let scheme = "https://";
         match target.hosts() {
             Ok(hosts) if !hosts.is_empty() => preflight.line(
                 "endpoint",
@@ -210,6 +206,7 @@ pub(super) async fn run(
         preflight.line(
             "rollout",
             match config.gateway_flags() {
+                Some([]) => "the Control Plane and the Gateway, for clients".to_owned(),
                 Some(flags) => format!("the Control Plane and the Gateway ({})", flags.join(" ")),
                 None => "the Control Plane".to_owned(),
             },
@@ -233,7 +230,12 @@ fn certificate(
 ) -> Result<String, String> {
     let ca_file = config.ca_file(directory);
     let publish = renew || !stored.contains(TLS);
-    match config.tls.mode {
+    match config.tls_mode() {
+        TlsMode::Platform if renew => Err(PLATFORM_RENEW.to_owned()),
+        TlsMode::Platform if stored.contains(TLS) => {
+            Ok("delete   the stored certificate and key; the platform's edge ends TLS".to_owned())
+        }
+        TlsMode::Platform => Ok("none     the platform's edge ends TLS".to_owned()),
         TlsMode::Generated => {
             let ca_file = ca_file.ok_or("a generated certificate has a CA file")?;
             if !publish {

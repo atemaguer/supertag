@@ -230,7 +230,7 @@ impl Api {
             self.work_sessions_service(),
             self.attempt_work_sessions_service(),
             self.attempt_mailbox_service(),
-            self.attempt_tag_sessions_service(),
+            transfers.attempt_tag_sessions_service(),
             self.schedules_service(),
             self.attempt_schedules_service(),
             self.memories_service(),
@@ -254,9 +254,11 @@ impl Api {
                 internal.clone()
             ),
             Passthrough::<operator_notifications_server::OperatorNotificationsServer<()>>::new(
-                state_owner,
-                internal
+                state_owner.clone(),
+                internal.clone()
             ),
+            // Operators configure Triggers; Gateways read them and deliver events.
+            Passthrough::<triggers_server::TriggersServer<()>>::new(state_owner, internal),
         );
         for name in names {
             health
@@ -677,6 +679,26 @@ impl Operator for Api {
         .await
     }
 
+    async fn bind_host_tags(
+        &self,
+        request: Request<BindHostTagsRequest>,
+    ) -> Result<Response<WorkerHostStatus>, Status> {
+        self.forward(request, |channel, request| async {
+            operator_client(channel).bind_host_tags(request).await
+        })
+        .await
+    }
+
+    async fn unbind_host_tags(
+        &self,
+        request: Request<UnbindHostTagsRequest>,
+    ) -> Result<Response<WorkerHostStatus>, Status> {
+        self.forward(request, |channel, request| async {
+            operator_client(channel).unbind_host_tags(request).await
+        })
+        .await
+    }
+
     async fn create_auth_key(
         &self,
         request: Request<CreateAuthKeyRequest>,
@@ -717,6 +739,26 @@ impl Operator for Api {
     ) -> Result<Response<ListTagsResponse>, Status> {
         self.forward(request, |channel, request| async {
             operator_client(channel).list_tags(request).await
+        })
+        .await
+    }
+
+    async fn get_organization(
+        &self,
+        request: Request<GetOrganizationRequest>,
+    ) -> Result<Response<Organization>, Status> {
+        self.forward(request, |channel, request| async {
+            operator_client(channel).get_organization(request).await
+        })
+        .await
+    }
+
+    async fn get_server_info(
+        &self,
+        request: Request<GetServerInfoRequest>,
+    ) -> Result<Response<ServerInfo>, Status> {
+        self.forward(request, |channel, request| async {
+            operator_client(channel).get_server_info(request).await
         })
         .await
     }
@@ -1023,6 +1065,36 @@ impl WorkerHost for Api {
             worker_host_client(channel)
                 .reserve_checkpoint(request)
                 .await
+        })
+        .await
+    }
+
+    async fn put_trace_object(
+        &self,
+        request: Request<PutTraceObjectRequest>,
+    ) -> Result<Response<PutTraceObjectResponse>, Status> {
+        self.forward_host(request, true, |channel, request| async {
+            worker_host_client(channel).put_trace_object(request).await
+        })
+        .await
+    }
+
+    async fn close_trace(
+        &self,
+        request: Request<CloseTraceRequest>,
+    ) -> Result<Response<CloseTraceResponse>, Status> {
+        self.forward_host(request, true, |channel, request| async {
+            worker_host_client(channel).close_trace(request).await
+        })
+        .await
+    }
+
+    async fn index_trace_steps(
+        &self,
+        request: Request<IndexTraceStepsRequest>,
+    ) -> Result<Response<IndexTraceStepsResponse>, Status> {
+        self.forward_host(request, true, |channel, request| async {
+            worker_host_client(channel).index_trace_steps(request).await
         })
         .await
     }

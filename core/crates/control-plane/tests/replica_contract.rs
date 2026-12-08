@@ -192,6 +192,7 @@ async fn claim_reads_the_inbox_under_its_lock(url: &str) {
             team_id: "engineering".into(),
             name: "Engineering".into(),
             member_tag_ids: vec!["owner".into()],
+            ..Default::default()
         },
     )
     .await

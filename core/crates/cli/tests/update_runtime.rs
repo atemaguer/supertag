@@ -26,11 +26,18 @@ const PLATFORMS: [&str; 4] = ["darwin-arm64", "darwin-amd64", "linux-arm64", "li
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 const WAIT: Duration = Duration::from_secs(30);
 
-/// The release's `supertag`: reports its version, and records any other command it is given.
-const FAKE_CLI: &str = r#"#!/bin/sh
-if [ "$1" = --version ]; then echo "supertag 9.9.9"; exit 0; fi
-echo "$*" >> "$UPDATE_TEST_LOG"
-"#;
+/// The release's `supertag`: reports its version, records any other command it is given, and
+/// runs it with this build. A broken release's `up` fails.
+fn fake_cli(broken: bool) -> String {
+    let fail = if broken {
+        "if [ \"$1\" = up ]; then exit 1; fi\n"
+    } else {
+        ""
+    };
+    format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo \"supertag 9.9.9\"; exit 0; fi\necho \"$*\" >> \"$UPDATE_TEST_LOG\"\n{fail}exec '{BIN}' \"$@\"\n"
+    )
+}
 const FAKE_TUI: &str = "#!/bin/sh\necho 9.9.9\n";
 
 fn sha256(bytes: &[u8]) -> String {
@@ -49,6 +56,11 @@ fn write_executable(path: &Path, text: &str) -> Result<()> {
 /// Write release `version`'s assets for every platform into `directory`, returning the digest
 /// of each platform's archive.
 fn release(directory: &Path, version: &str) -> Result<Vec<(String, String)>> {
+    release_of(directory, version, false)
+}
+
+/// As [`release`], with a `supertag` whose `up` fails when `broken`.
+fn release_of(directory: &Path, version: &str, broken: bool) -> Result<Vec<(String, String)>> {
     fs::create_dir_all(directory)?;
     let build = TempDir::new()?;
     let mut sums = String::new();
@@ -57,7 +69,7 @@ fn release(directory: &Path, version: &str) -> Result<Vec<(String, String)>> {
         let root = format!("supertag-{version}-{platform}-complete");
         let package = build.path().join(&root);
         fs::create_dir_all(package.join("node-bridges"))?;
-        write_executable(&package.join("supertag"), FAKE_CLI)?;
+        write_executable(&package.join("supertag"), &fake_cli(broken))?;
         write_executable(&package.join("supertag-tui"), FAKE_TUI)?;
         fs::write(
             package.join("manifest.json"),
@@ -79,6 +91,25 @@ fn release(directory: &Path, version: &str) -> Result<Vec<(String, String)>> {
     sums.push_str(&format!("{}  install.sh\n", sha256(b"")));
     fs::write(directory.join("SHA256SUMS"), sums)?;
     fs::write(directory.join("install.sh"), "")?;
+    Ok(digests)
+}
+
+/// Publish `version` under `download/vVERSION` and name it in `latest.json`, as GitHub's
+/// `releases/latest` API names the latest release.
+fn latest(releases: &Path, version: &str) -> Result<Vec<(String, String)>> {
+    latest_of(releases, version, false)
+}
+
+fn latest_of(releases: &Path, version: &str, broken: bool) -> Result<Vec<(String, String)>> {
+    let digests = release_of(
+        &releases.join(format!("download/v{version}")),
+        version,
+        broken,
+    )?;
+    fs::write(
+        releases.join("latest.json"),
+        serde_json::to_vec(&json!({"tag_name": format!("v{version}"), "draft": false}))?,
+    )?;
     Ok(digests)
 }
 
@@ -248,7 +279,10 @@ impl Drop for Machine {
 #[test]
 fn update_installs_the_latest_release_beside_the_running_one() -> Result<()> {
     let machine = Machine::new()?;
-    let digests = release(&machine.releases.join("latest/download"), NEXT)?;
+    let digests = latest(&machine.releases, NEXT)?;
+    // GitHub's `releases/latest/download` cache still serves the previous release minutes after
+    // a new one is marked Latest; update follows the latest release's tag, not that cache.
+    release(&machine.releases.join("latest/download"), CURRENT)?;
 
     let check = machine.ok(&["update", "--check"])?;
     assert!(
@@ -312,7 +346,7 @@ fn update_installs_the_latest_release_beside_the_running_one() -> Result<()> {
 #[test]
 fn update_reports_a_current_install_and_refuses_what_it_cannot_install() -> Result<()> {
     let machine = Machine::new()?;
-    release(&machine.releases.join("latest/download"), CURRENT)?;
+    latest(&machine.releases, CURRENT)?;
     let current = machine.ok(&["update"])?;
     assert!(
         current.contains(&format!("SuperTag {CURRENT} is the latest release.")),
@@ -391,7 +425,7 @@ fn attempts(machine: &Machine) -> Result<u64> {
 #[test]
 fn update_restarts_idle_local_services_and_leaves_busy_ones_running() -> Result<()> {
     let machine = Machine::new()?;
-    release(&machine.releases.join("latest/download"), NEXT)?;
+    latest(&machine.releases, NEXT)?;
     let state = machine.state();
     fs::create_dir_all(&state)?;
     fs::set_permissions(&state, fs::Permissions::from_mode(0o700))?;
@@ -454,10 +488,11 @@ fn update_restarts_idle_local_services_and_leaves_busy_ones_running() -> Result<
     assert!(
         idle.contains(&format!(
             "Restarting the local services on SuperTag {NEXT}."
-        )),
+        )) && idle.contains("Backed up the database to"),
         "{idle}"
     );
     assert_eq!(machine.recorded(), "up\n");
+    assert_eq!(fs::read_dir(state.join("backups"))?.count(), 1);
 
     // Services started from other settings are left for the operator to restart.
     machine.relink()?;
@@ -471,5 +506,79 @@ fn update_restarts_idle_local_services_and_leaves_busy_ones_running() -> Result<
         "{other}"
     );
     assert_eq!(machine.recorded(), "");
+    Ok(())
+}
+
+/// A local services setup on this build, idle, with one host.
+fn idle_services(machine: &Machine) -> Result<PathBuf> {
+    let state = machine.state();
+    fs::create_dir_all(&state)?;
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o700))?;
+    let file = state.join("supertag.yaml");
+    fs::write(
+        &file,
+        serde_json::to_vec_pretty(&json!({
+            "name": "update",
+            "services": {
+                "control-plane": {"type": "control-plane", "ports": ["127.0.0.1:0"]},
+                "builder": {"type": "host", "adapter": ADAPTER},
+            },
+        }))?,
+    )?;
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
+    machine.ok(&["up"])?;
+    Ok(state)
+}
+
+#[test]
+fn update_switches_only_to_a_release_that_passes_its_verification() -> Result<()> {
+    let machine = Machine::new()?;
+    latest(&machine.releases, NEXT)?;
+    let before = machine.linked()?;
+    let refused = machine.fails(
+        &machine.bin.join("supertag"),
+        &["update", "--verify", "exit 3"],
+    )?;
+    assert!(
+        refused.contains("failed its verification") && refused.contains("nothing changed"),
+        "{refused}"
+    );
+    assert_eq!(machine.linked()?, before);
+    // The command sees the new release's binary.
+    machine.ok(&[
+        "update",
+        "--verify",
+        "\"$SUPERTAG_UPDATE_BINARY\" --version | grep -q 9.9.9",
+    ])?;
+    assert_ne!(machine.linked()?, before);
+    Ok(())
+}
+
+#[test]
+fn update_goes_back_to_the_previous_release_and_database_when_the_new_one_does_not_start()
+-> Result<()> {
+    let machine = Machine::new()?;
+    latest_of(&machine.releases, NEXT, true)?;
+    let state = idle_services(&machine)?;
+    let before = machine.linked()?;
+    let database = fs::read(state.join("runtime.sqlite3"))?;
+    let failed = machine.fails(&machine.bin.join("supertag"), &["update"])?;
+    assert!(
+        failed.contains("did not start") && failed.contains("database from before the update"),
+        "{failed}"
+    );
+    // The command link names this build again, and the services run on it.
+    assert_eq!(machine.linked()?, before);
+    let services = ps(&machine)?;
+    assert!(
+        services["services"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|service| service["service"] == "control-plane" && service["state"] == "running"),
+        "{services}"
+    );
+    assert_eq!(fs::read_dir(state.join("backups"))?.count(), 1);
+    assert!(!database.is_empty());
     Ok(())
 }

@@ -2,8 +2,10 @@
 
 use std::{
     collections::VecDeque,
-    io,
+    fmt, io,
+    net::SocketAddr,
     pin::Pin,
+    str::FromStr,
     task::{Context, Poll, ready},
     time::Duration,
 };
@@ -28,7 +30,7 @@ use tokio_tungstenite::{
 };
 use tonic::transport::server::TcpConnectInfo;
 
-use crate::Connection;
+use crate::{Connection, Subprotocol};
 
 /// Largest WebSocket message either side sends or accepts. Writes are split to fit,
 /// and an unauthenticated peer cannot make the server buffer more than this.
@@ -46,6 +48,13 @@ const MAX_REQUEST_HEAD: usize = 16 * 1024;
 /// for exactly this path without an `Upgrade` or `Origin` header is answered `200 OK`
 /// with no detail; every other request must be a WebSocket upgrade.
 pub const HEALTH_PATH: &str = "/healthz";
+/// How long a forwarded connection waits to reach its target before it is answered
+/// `502 Bad Gateway`.
+const FORWARD_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const BAD_GATEWAY: &[u8] =
+    b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+const FORBIDDEN: &[u8] =
+    b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 const HEALTHY: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 3\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nok\n";
 
 pub(crate) fn config() -> WebSocketConfig {
@@ -211,11 +220,25 @@ pub(crate) struct Upgrades {
 }
 
 impl Upgrades {
-    pub(crate) fn spawn(listener: TcpListener, ping: Duration) -> Self {
+    pub(crate) fn spawn(
+        listener: TcpListener,
+        ping: Duration,
+        forwards: Vec<Forward>,
+        subprotocol: Subprotocol,
+        plain: Option<fn(&str) -> bool>,
+    ) -> Self {
         let (sender, receiver) = mpsc::channel(16);
         Self {
             receiver,
-            task: tokio::spawn(accept(listener, sender, ping, MAX_HANDSHAKES)),
+            task: tokio::spawn(accept(
+                listener,
+                sender,
+                ping,
+                MAX_HANDSHAKES,
+                forwards,
+                subprotocol,
+                plain,
+            )),
         }
     }
 
@@ -235,8 +258,15 @@ async fn accept(
     sender: mpsc::Sender<Connection>,
     ping: Duration,
     limit: usize,
+    forwards: Vec<Forward>,
+    subprotocol: Subprotocol,
+    plain: Option<fn(&str) -> bool>,
 ) {
+    let forwards = std::sync::Arc::new(forwards);
     let mut upgrades = JoinSet::new();
+    // Forwarded connections. They are not upgrades, so they never count against `limit`,
+    // and dropping this set when the listener stops closes every one.
+    let mut relays = JoinSet::new();
     // Upgrades in progress, oldest first.
     let mut in_progress: VecDeque<AbortHandle> = VecDeque::new();
     loop {
@@ -249,40 +279,209 @@ async fn accept(
                     {
                         oldest.abort();
                     }
-                    in_progress.push_back(upgrades.spawn(upgrade(stream, ping)));
+                    in_progress.push_back(upgrades.spawn(upgrade(stream, ping, forwards.clone(), subprotocol, plain)));
                 }
                 // Accept failures such as running out of file descriptors are transient.
                 Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
             },
-            Some(finished) = upgrades.join_next() => {
-                if let Ok(Some(connection)) = finished
-                    && sender.send(connection).await.is_err()
-                {
-                    return;
+            Some(finished) = upgrades.join_next() => match finished {
+                Ok(Some(Accepted::Tunnel(connection))) => {
+                    if sender.send(connection).await.is_err() {
+                        return;
+                    }
                 }
-            }
+                Ok(Some(Accepted::Forward(stream, head, target))) => {
+                    relays.spawn(relay(stream, head, target));
+                }
+                _ => {}
+            },
+            Some(_) = relays.join_next() => {}
         }
     }
 }
 
-/// Refuses an upgrade that carries an `Origin` header. Browsers always send one and
+/// Accepts an upgrade that offers this listener's subprotocol, and answers with it.
+///
+/// It refuses an upgrade that carries an `Origin` header: browsers always send one and
 /// SuperTag's clients never do, so this keeps any web page the operator has open from
-/// speaking gRPC to a listener through the tunnel.
-struct RefuseBrowsers;
+/// speaking gRPC to a listener through the tunnel. It also refuses an upgrade that does
+/// not offer the subprotocol, so a client never runs the tunnel without knowing whether
+/// SuperTag's TLS runs inside it.
+struct Negotiate(Subprotocol);
 
-impl Callback for RefuseBrowsers {
-    fn on_request(self, request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+impl Callback for Negotiate {
+    fn on_request(
+        self,
+        request: &Request,
+        mut response: Response,
+    ) -> Result<Response, ErrorResponse> {
         if request.headers().contains_key(http::header::ORIGIN) {
             let mut refusal =
                 ErrorResponse::new(Some("browsers may not open a SuperTag tunnel".to_owned()));
             *refusal.status_mut() = http::StatusCode::FORBIDDEN;
             return Err(refusal);
         }
+        let name = self.0.name();
+        let offered = request
+            .headers()
+            .get_all(http::header::SEC_WEBSOCKET_PROTOCOL)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(','))
+            .any(|offered| offered.trim() == name);
+        if !offered {
+            let mut refusal = ErrorResponse::new(Some(format!(
+                "a SuperTag tunnel must offer the {name} subprotocol"
+            )));
+            *refusal.status_mut() = http::StatusCode::BAD_REQUEST;
+            return Err(refusal);
+        }
+        response.headers_mut().insert(
+            http::header::SEC_WEBSOCKET_PROTOCOL,
+            http::HeaderValue::from_static(name),
+        );
         Ok(response)
     }
 }
 
-async fn upgrade(stream: TcpStream, ping: Duration) -> Option<Connection> {
+/// What a connection on the tunnel listener turned out to be.
+enum Accepted {
+    Tunnel(Connection),
+    /// A request for a forwarded path: the stream, the request head already read from it,
+    /// and the address to splice it to.
+    Forward(TcpStream, Vec<u8>, SocketAddr),
+}
+
+/// A path on a tunnel listener whose connections are spliced, byte for byte, to another
+/// address. TLS inside them ends at that address; the listener never terminates it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Forward {
+    path: String,
+    address: SocketAddr,
+}
+
+impl Forward {
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+}
+
+impl FromStr for Forward {
+    type Err = String;
+
+    /// Parses `PATH=ADDRESS`, such as `/gateway=127.0.0.1:3437`.
+    fn from_str(value: &str) -> Result<Self, String> {
+        let (path, address) = value
+            .split_once('=')
+            .ok_or_else(|| format!("{value:?} is not PATH=ADDRESS"))?;
+        if !path.starts_with('/') || path == "/" {
+            return Err(format!(
+                "forward path {path:?} must start with / and name a path"
+            ));
+        }
+        if path.contains(['?', '#']) || path.contains(char::is_whitespace) {
+            return Err(format!("forward path {path:?} may not carry a query"));
+        }
+        if path == HEALTH_PATH {
+            return Err(format!(
+                "{HEALTH_PATH} is the health check and cannot be forwarded"
+            ));
+        }
+        let address = address
+            .parse()
+            .map_err(|error| format!("forward address {address:?}: {error}"))?;
+        Ok(Self {
+            path: path.to_owned(),
+            address,
+        })
+    }
+}
+
+impl fmt::Display for Forward {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}={}", self.path, self.address)
+    }
+}
+
+/// The path in `head`'s request line.
+fn request_path(head: &[u8]) -> Option<&str> {
+    let line = head.split(|byte| *byte == b'\r').next()?;
+    std::str::from_utf8(line).ok()?.split(' ').nth(1)
+}
+
+/// Whether `head` carries an `Origin` header, as every browser request does.
+fn from_browser(head: &[u8]) -> bool {
+    std::str::from_utf8(head).map_or(true, |text| {
+        text.split("\r\n")
+            .skip(1)
+            .take_while(|line| !line.is_empty())
+            .any(|line| {
+                line.split(':')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .eq_ignore_ascii_case("origin")
+            })
+    })
+}
+
+/// Splices a forwarded connection to its target, replaying the head already read, or
+/// answers `502 Bad Gateway` when the target cannot be reached in time.
+async fn relay(mut stream: TcpStream, head: Vec<u8>, target: SocketAddr) {
+    let connected = tokio::time::timeout(FORWARD_CONNECT_TIMEOUT, TcpStream::connect(target)).await;
+    let Ok(Ok(mut upstream)) = connected else {
+        let _ = stream.write_all(BAD_GATEWAY).await;
+        let _ = stream.shutdown().await;
+        return;
+    };
+    let _ = upstream.set_nodelay(true);
+    if upstream.write_all(&head).await.is_err() {
+        return;
+    }
+    let _ = tokio::io::copy_bidirectional(&mut stream, &mut upstream).await;
+}
+
+/// What a request head on the tunnel listener asks for, once it is read.
+enum Head {
+    Socket(Box<WebSocketStream<Replayed<TcpStream>>>),
+    Forward(TcpStream, Vec<u8>, SocketAddr),
+    Plain(Replayed<TcpStream>),
+}
+
+/// Whether `forward` covers `path`: the forward's path itself, or a path below it.
+fn covers(forward: &Forward, path: &str) -> bool {
+    let path = path.split(['?', '#']).next().unwrap_or_default();
+    path.strip_prefix(forward.path())
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// Whether `head` asks to upgrade the connection.
+fn upgrading(head: &[u8]) -> bool {
+    std::str::from_utf8(head).map_or(true, |text| {
+        text.split("\r\n")
+            .skip(1)
+            .take_while(|line| !line.is_empty())
+            .any(|line| {
+                line.split(':')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .eq_ignore_ascii_case("upgrade")
+            })
+    })
+}
+
+async fn upgrade(
+    stream: TcpStream,
+    ping: Duration,
+    forwards: std::sync::Arc<Vec<Forward>>,
+    subprotocol: Subprotocol,
+    plain: Option<fn(&str) -> bool>,
+) -> Option<Accepted> {
     let info = TcpConnectInfo {
         local_addr: stream.local_addr().ok(),
         remote_addr: stream.peer_addr().ok(),
@@ -297,23 +496,47 @@ async fn upgrade(stream: TcpStream, ping: Duration) -> Option<Connection> {
             let _ = stream.shutdown().await;
             return None;
         }
+        let path = request_path(&head).map(str::to_owned);
+        let path = path.as_deref();
+        if let Some(forward) = forwards
+            .iter()
+            .find(|forward| path.is_some_and(|path| covers(forward, path)))
+        {
+            // The same rule as the tunnel's own upgrades: no browser reaches the target.
+            if from_browser(&head) {
+                let _ = stream.write_all(FORBIDDEN).await;
+                let _ = stream.shutdown().await;
+                return None;
+            }
+            return Some(Head::Forward(stream, head, forward.address()));
+        }
+        let replayed = Replayed {
+            head: Bytes::from(head),
+            inner: stream,
+        };
+        if plain.zip(path).is_some_and(|(serves, path)| serves(path)) && !upgrading(&replayed.head)
+        {
+            return Some(Head::Plain(replayed));
+        }
         tokio_tungstenite::accept_hdr_async_with_config(
-            Replayed {
-                head: Bytes::from(head),
-                inner: stream,
-            },
-            RefuseBrowsers,
+            replayed,
+            Negotiate(subprotocol),
             Some(config()),
         )
         .await
         .ok()
+        .map(|socket| Head::Socket(Box::new(socket)))
     })
     .await
     .ok()??;
-    Some(Connection::Tunnel(
-        Box::new(WebSocketIo::new(socket, ping)),
-        info,
-    ))
+    Some(match socket {
+        Head::Socket(socket) => Accepted::Tunnel(Connection::Tunnel(
+            Box::new(WebSocketIo::new(*socket, ping)),
+            info,
+        )),
+        Head::Plain(stream) => Accepted::Tunnel(Connection::Plain(Box::new(stream), info)),
+        Head::Forward(stream, head, address) => Accepted::Forward(stream, head, address),
+    })
 }
 
 /// Reads up to the end of the HTTP request head, or gives up on a head larger than
@@ -514,13 +737,144 @@ mod tests {
     }
 
     fn listen(limit: usize) -> (std::net::SocketAddr, Upgrades) {
+        listen_forwarding(limit, Vec::new())
+    }
+
+    fn listen_forwarding(limit: usize, forwards: Vec<Forward>) -> (std::net::SocketAddr, Upgrades) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
         let listener = TcpListener::from_std(listener).unwrap();
         let (sender, receiver) = mpsc::channel(16);
-        let task = tokio::spawn(accept(listener, sender, Duration::from_secs(60), limit));
+        let task = tokio::spawn(accept(
+            listener,
+            sender,
+            Duration::from_secs(60),
+            limit,
+            forwards,
+            Subprotocol::Plain,
+            Some(|path| path.starts_with("/plain/")),
+        ));
         (address, Upgrades { receiver, task })
+    }
+
+    #[tokio::test]
+    async fn a_plain_request_for_a_served_path_reaches_the_server_as_it_is() {
+        let (address, mut upgrades) = listen(4);
+        let sent: &[u8] = b"POST /plain/x HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}";
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        stream.write_all(sent).await.unwrap();
+        let Connection::Plain(mut served, _) = next_upgrade(&mut upgrades).await else {
+            panic!("not served plain");
+        };
+        let mut received = vec![0_u8; sent.len()];
+        served.read_exact(&mut received).await.unwrap();
+        assert_eq!(received, sent);
+        // Any other plain request is still refused.
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        stream
+            .write_all(b"POST /other HTTP/1.1\r\nHost: x\r\n\r\n")
+            .await
+            .unwrap();
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).await.unwrap();
+        assert!(!answer.starts_with(b"HTTP/1.1 2"), "{answer:?}");
+        assert!(
+            tokio::time::timeout(
+                Duration::from_millis(200),
+                std::future::poll_fn(|cx| upgrades.poll_next(cx))
+            )
+            .await
+            .is_err(),
+            "the server saw a refused request"
+        );
+    }
+
+    #[test]
+    fn a_forward_covers_its_path_and_the_paths_below_it() {
+        let forward: Forward = "/gateway=127.0.0.1:3437".parse().unwrap();
+        for covered in ["/gateway", "/gateway/triggers/ci", "/gateway?x=1"] {
+            assert!(covers(&forward, covered), "{covered}");
+        }
+        for other in ["/gatewayx", "/", "/other/gateway"] {
+            assert!(!covers(&forward, other), "{other}");
+        }
+    }
+
+    #[test]
+    fn parses_a_forward_and_refuses_what_cannot_be_one() {
+        let forward: Forward = "/gateway=127.0.0.1:3437".parse().unwrap();
+        assert_eq!(forward.path(), "/gateway");
+        assert_eq!(forward.address(), "127.0.0.1:3437".parse().unwrap());
+        assert_eq!(forward.to_string(), "/gateway=127.0.0.1:3437");
+        for refused in [
+            "gateway=127.0.0.1:1",
+            "/=127.0.0.1:1",
+            "/gateway?x=1=127.0.0.1:1",
+            "/healthz=127.0.0.1:1",
+            "/gateway=localhost:1",
+            "/gateway=127.0.0.1",
+            "/gateway",
+        ] {
+            assert!(refused.parse::<Forward>().is_err(), "{refused}");
+        }
+    }
+
+    #[tokio::test]
+    async fn forwarded_connections_do_not_count_against_the_upgrade_limit() {
+        let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let forward = Forward {
+            path: "/gateway".into(),
+            address: target.local_addr().unwrap(),
+        };
+        let (address, mut upgrades) = listen_forwarding(1, vec![forward]);
+        let mut held = Vec::new();
+        for _ in 0..3 {
+            let mut stream = TcpStream::connect(address).await.unwrap();
+            stream
+                .write_all(b"GET /gateway HTTP/1.1\r\nHost: x\r\n\r\nafter")
+                .await
+                .unwrap();
+            let (mut spliced, _) = target.accept().await.unwrap();
+            let sent: &[u8] = b"GET /gateway HTTP/1.1\r\nHost: x\r\n\r\nafter";
+            let mut received = vec![0_u8; sent.len()];
+            spliced.read_exact(&mut received).await.unwrap();
+            assert_eq!(received, sent);
+            spliced.write_all(b"back").await.unwrap();
+            let mut back = [0_u8; 4];
+            stream.read_exact(&mut back).await.unwrap();
+            assert_eq!(&back, b"back");
+            held.push((stream, spliced));
+        }
+        // With three forwarded connections open, the one upgrade slot is still free.
+        let stream = TcpStream::connect(address).await.unwrap();
+        let client = tokio::spawn(tokio_tungstenite::client_async_with_config(
+            offer(address, "/tunnel"),
+            stream,
+            Some(config()),
+        ));
+        next_upgrade(&mut upgrades).await;
+        client.await.unwrap().unwrap();
+        // Stopping the listener closes every forwarded connection.
+        drop(upgrades);
+        for (mut stream, _) in held {
+            let mut rest = Vec::new();
+            let _ = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut rest))
+                .await
+                .expect("the forwarded connection closes");
+        }
+    }
+
+    /// An upgrade request for `path` that offers both subprotocols, as SuperTag's clients do.
+    fn offer(address: std::net::SocketAddr, path: &str) -> Request {
+        let mut request = format!("ws://{address}{path}")
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            http::header::SEC_WEBSOCKET_PROTOCOL,
+            http::HeaderValue::from_static("supertag.tls, supertag.plain"),
+        );
+        request
     }
 
     async fn next_upgrade(upgrades: &mut Upgrades) -> Connection {
@@ -545,7 +899,7 @@ mod tests {
         }
         let stream = TcpStream::connect(address).await.unwrap();
         let client = tokio::spawn(tokio_tungstenite::client_async_with_config(
-            format!("ws://{address}/tunnel"),
+            offer(address, "/tunnel"),
             stream,
             Some(config()),
         ));
@@ -599,9 +953,7 @@ mod tests {
         assert!(plain_request(address, &huge).await.is_empty());
         // A browser's upgrade on the health path is still refused, and a client's upgrade
         // on it is an ordinary tunnel.
-        let mut request = format!("ws://{address}/healthz")
-            .into_client_request()
-            .unwrap();
+        let mut request = offer(address, "/healthz");
         request.headers_mut().insert(
             http::header::ORIGIN,
             http::HeaderValue::from_static("https://evil.example"),
@@ -615,7 +967,7 @@ mod tests {
         }
         let stream = TcpStream::connect(address).await.unwrap();
         let (mut client, _) = tokio_tungstenite::client_async_with_config(
-            format!("ws://{address}/healthz"),
+            offer(address, "/healthz"),
             stream,
             Some(config()),
         )
@@ -636,9 +988,7 @@ mod tests {
     #[tokio::test]
     async fn refuses_an_upgrade_from_a_browser() {
         let (address, mut upgrades) = listen(MAX_HANDSHAKES);
-        let mut request = format!("ws://{address}/tunnel")
-            .into_client_request()
-            .unwrap();
+        let mut request = offer(address, "/tunnel");
         request.headers_mut().insert(
             http::header::ORIGIN,
             http::HeaderValue::from_static("https://evil.example"),
@@ -656,12 +1006,62 @@ mod tests {
         // The same client without an Origin header is accepted.
         let stream = TcpStream::connect(address).await.unwrap();
         tokio_tungstenite::client_async_with_config(
-            format!("ws://{address}/tunnel"),
+            offer(address, "/tunnel"),
             stream,
             Some(config()),
         )
         .await
         .unwrap();
         next_upgrade(&mut upgrades).await;
+    }
+
+    #[tokio::test]
+    async fn picks_its_subprotocol_and_refuses_an_upgrade_without_it() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut upgrades = Upgrades::spawn(
+            TcpListener::from_std(listener).unwrap(),
+            Duration::from_secs(60),
+            Vec::new(),
+            Subprotocol::Tls,
+            None,
+        );
+        // An upgrade offering both gets the listener's own subprotocol.
+        let stream = TcpStream::connect(address).await.unwrap();
+        let (_client, response) = tokio_tungstenite::client_async_with_config(
+            offer(address, "/"),
+            stream,
+            Some(config()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            response.headers()[http::header::SEC_WEBSOCKET_PROTOCOL],
+            "supertag.tls"
+        );
+        next_upgrade(&mut upgrades).await;
+        // No subprotocol, or only one this listener does not speak, is refused.
+        for offered in [None, Some("supertag.plain"), Some("chat")] {
+            let mut request = format!("ws://{address}/").into_client_request().unwrap();
+            if let Some(offered) = offered {
+                request.headers_mut().insert(
+                    http::header::SEC_WEBSOCKET_PROTOCOL,
+                    http::HeaderValue::from_static(offered),
+                );
+            }
+            let stream = TcpStream::connect(address).await.unwrap();
+            match tokio_tungstenite::client_async_with_config(request, stream, Some(config())).await
+            {
+                Err(tungstenite::Error::Http(response)) => {
+                    assert_eq!(
+                        response.status(),
+                        http::StatusCode::BAD_REQUEST,
+                        "{offered:?}"
+                    );
+                }
+                other => panic!("{offered:?}: unexpected {:?}", other.map(|_| ())),
+            }
+        }
     }
 }

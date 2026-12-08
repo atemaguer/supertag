@@ -14,6 +14,12 @@ service Operator {
   rpc ListHosts(ListHostsRequest) returns (ListHostsResponse);
   rpc GetHost(GetHostRequest) returns (WorkerHostStatus);
   rpc SetHostDraining(SetHostDrainingRequest) returns (WorkerHostStatus);
+  // Binds an enrolled Worker Host to more Tags without enrolling it again, and returns its
+  // bindings. A personal Tag runs only on hosts bound to it, even a host for every Tag.
+  rpc BindHostTags(BindHostTagsRequest) returns (WorkerHostStatus);
+  // Removes Tags from a Worker Host's bindings. It claims no new Task of them; Task Attempts it
+  // already holds run to the end.
+  rpc UnbindHostTags(UnbindHostTagsRequest) returns (WorkerHostStatus);
   rpc PutTag(PutTagRequest) returns (Tag);
   rpc ListTags(ListTagsRequest) returns (ListTagsResponse);
   rpc SubmitTask(SubmitTaskRequest) returns (Task);
@@ -32,6 +38,15 @@ service Operator {
   rpc GetReplyDelivery(GetReplyDeliveryRequest) returns (ReplyDelivery);
   rpc ListReplyDeliveries(ListReplyDeliveriesRequest) returns (ListReplyDeliveriesResponse);
   rpc ResolveReply(ResolveReplyRequest) returns (ReplyDelivery);
+  // The organization's directory: its people, its active Tags with the person accountable for
+  // each, and its Teams with their place in the tree. An operator reads all of it. A User reads
+  // themself, the Tags they may talk to or sponsor, the Teams made only of Tags they may talk
+  // to, and the Teams with no member Tags that name them as lead or member.
+  rpc GetOrganization(GetOrganizationRequest) returns (Organization);
+  // What this Control Plane is: its release, protocol, database schema and kind, and the named
+  // capabilities it serves, so a client adapts to what a deployment offers rather than to its
+  // address. Any caller may read it.
+  rpc GetServerInfo(GetServerInfoRequest) returns (ServerInfo);
 }
 
 // An operator or client has one conversation with each Tag it may talk to, and reads and sends
@@ -294,6 +309,12 @@ enum InboxItemKind {
   INBOX_ITEM_KIND_APPROVAL = 5;
   // Tags hit a wake limit: their messages waited for a later turn instead of waking the recipient.
   INBOX_ITEM_KIND_WAKE_LIMIT = 6;
+  // An operator halted a Team: its Tags, and those of every Team under it, start no Task Attempt
+  // until it is resumed. The key is `team_halt:TEAM_ID`.
+  INBOX_ITEM_KIND_TEAM_HALT = 7;
+  // A reusable Auth Key or an Operator Token expires within 7 days. The key is
+  // `credential_expiry:auth_key:NAME` or `credential_expiry:operator_token:NAME`.
+  INBOX_ITEM_KIND_CREDENTIAL_EXPIRY = 8;
   // A queued Task needs an OAuth MCP server whose login lapsed on every Worker Host serving it.
   INBOX_ITEM_KIND_MCP_LOGIN = 1800;
 }
@@ -330,6 +351,26 @@ message InboxItem {
   // For a TASK_ATTENTION item about an uncertain Task Attempt: what it blocks, what its Worker
   // Host confirmed, and whether SuperTag settles it on its own.
   InboxUncertainAttempt uncertain_attempt = 5400;
+  // For a TEAM_HALT item: the halted Team. Resume it with UpdateTeam, halted=false.
+  InboxTeamHalt team_halt = 5500;
+  // For a CREDENTIAL_EXPIRY item: the credential that expires soon.
+  InboxCredentialExpiry credential_expiry = 5600;
+}
+
+// A reusable Auth Key or an Operator Token that expires within 7 days. The item goes away once
+// it is revoked, rotated to a later expiry, or expired.
+message InboxCredentialExpiry {
+  // `auth_key` or `operator_token`.
+  string credential = 1;
+  string name = 2;
+  int64 expires_at_ms = 3;
+}
+
+// A halted Team. The item goes away once the Team is resumed or deleted.
+message InboxTeamHalt {
+  string team_id = 1;
+  string name = 2;
+  int64 halted_at_ms = 3;
 }
 
 // An uncertain Task Attempt waiting for a decision. Its Session runs no later turn until then.
@@ -340,8 +381,9 @@ message InboxUncertainAttempt {
   uint32 blocked_tasks = 3;
   // The Task execution report of the Attempt, as the caller may read it.
   TaskExecutionReport execution_report = 4;
-  // When SuperTag will record it as failed on its own: its host confirmed it stopped and it
-  // recorded no effect a person must judge. Zero when a person must decide.
+  // When SuperTag will settle it on its own, running it again when that cannot repeat anything:
+  // its host confirmed it stopped and it recorded no effect a person must judge. Zero when a
+  // person must decide.
   int64 auto_resolve_at_ms = 5;
   // Why a person must decide, such as an effect the Attempt recorded. Empty when it is settled
   // automatically.
@@ -492,7 +534,7 @@ message AskQuestionRequest {
 }
 
 message AttemptCapabilities {
-  // Existing ask tool: an Objective question or a personal Tag question to its owner.
+  // Existing ask tool: an Objective question, or a Tag's question to its Sponsor.
   bool may_ask_objective_question = 1;
   bool may_use_workstream = 2;
   bool may_read_mailbox = 3;
@@ -547,6 +589,10 @@ message AttemptCapabilities {
   // so the turn reports the branch rather than a commit ID from its checkout. Every turn with a
   // Workspace gets it, a Work Session's included. Empty for a turn with no Workspace.
   string delivery_note = 21;
+  // The `close_session` tool: every turn that may start Work Sessions, and a report turn, which may
+  // close the Work Session it reports. Closing lands a finished Work Session's changes where its
+  // Workspace merges them.
+  bool may_close_work_session = 22;
 }
 
 // Operators see the work started in Sessions they can access.
@@ -584,6 +630,8 @@ enum WorkSessionCloseReason {
   WORK_SESSION_CLOSE_REASON_IDLE = 6;
   // The pull request its review landing opened was merged.
   WORK_SESSION_CLOSE_REASON_MERGED = 7;
+  // Closed without landing: its Tag or an operator discarded its changes.
+  WORK_SESSION_CLOSE_REASON_DISCARDED = 8;
 }
 
 // An operator or client closes a Work Session it may see. `delivery_pulled` records that its
@@ -591,12 +639,16 @@ enum WorkSessionCloseReason {
 message CloseWorkSessionRequest {
   string work_session_id = 1;
   bool delivery_pulled = 2;
+  // Close without landing its changes, where its Workspace would merge them.
+  bool discard = 3;
 }
 
 message CloseAttemptWorkSessionRequest {
   reserved 1;
   reserved "attempt";
   string work_session_id = 2;
+  // Close without landing its changes, where its Workspace would merge them.
+  bool discard = 3;
 }
 
 message WorkSession {
@@ -680,6 +732,11 @@ message ListWorkSessionsRequest {
   optional string starter_task_id = 3;
   uint32 limit = 4;
   string cursor = 5;
+  // Operators only, with no parent: closed Work Sessions whose Session's committed delivery a
+  // local Workspace's `merge` has neither merged nor stopped on (RecordLocal), so `supertag up`
+  // can land those whose Task change it missed. Each one's `latest_task_id` and
+  // `workspace_delivery` are its delivering Task's.
+  bool unlanded = 6;
 }
 
 message ListWorkSessionsResponse {
@@ -907,6 +964,20 @@ service WorkerHost {
   rpc PublishText(PublishTaskTextRequest) returns (PublishTaskTextResponse);
   rpc AskQuestion(AskQuestionRequest) returns (ObjectiveQuestion);
   rpc FinishTask(FinishTaskRequest) returns (Task);
+  // Stores one segment of a running Attempt's trace, or for TRACE_BACKEND_HOST records one the
+  // host wrote. Idempotent by Attempt, name, and segment: the same bytes again succeed, other
+  // bytes are refused with AlreadyExists. A TRACE_BACKEND_VOLUME segment is written under
+  // VolumeObjects.Grant instead. Since protocol 8.7.
+  rpc PutTraceObject(PutTraceObjectRequest) returns (PutTraceObjectResponse);
+  // Records that the Attempt's Worker finished shipping its trace, and what the normalized form
+  // holds. Since protocol 8.7.
+  rpc CloseTrace(CloseTraceRequest) returns (CloseTraceResponse);
+  // Records the search index entries of steps of a running Attempt's normalized trace, which its
+  // Worker derives after redaction, whichever store holds the trace. Sent in the last pass
+  // before CloseTrace, at most 128 steps a call, and only when the assignment's
+  // `trace_store.search_index` is set. Idempotent by Attempt, trajectory, and step: a step
+  // already indexed is left as it is. Since protocol 0.1.2.
+  rpc IndexTraceSteps(IndexTraceStepsRequest) returns (IndexTraceStepsResponse);
   // The restarted host of an interrupted Attempt proves every process it recorded for the
   // Attempt has stopped. Records a failed Attempt whose outcome stays unknown; never a retry.
   rpc ReclaimAttempt(ReclaimAttemptRequest) returns (AttemptResolution);
@@ -1079,6 +1150,12 @@ message WorkerHostStatus {
   // What this host's Task Attempts delivered, for crediting the people whose machines did the
   // work. Set by GetHost only; ListHosts leaves it empty.
   HostContribution contribution = 5500;
+  // Whether the host runs every shared Tag. Personal Tags still run only where they are bound.
+  bool all_tags = 7700;
+  // The Tags the host is bound to run in full, in ID order.
+  repeated string tag_ids = 7701;
+  // The Tags whose Work Sessions alone the host is bound to run, in ID order.
+  repeated string work_session_tag_ids = 7702;
 }
 
 message HostContribution {
@@ -1121,6 +1198,27 @@ message GetHostRequest { string host_id = 1; }
 message SetHostDrainingRequest {
   string host_id = 1;
   bool draining = 2;
+}
+
+// Operators only. Names 1 to 256 Tags in all, each in one list. A Tag already bound takes the
+// list it is named in now. Refused for an unknown or revoked host, a Tag that does not exist or
+// is retired, and, on a User's own Worker Host, a Tag that User does not own.
+message BindHostTagsRequest {
+  string operation_id = 1;
+  string host_id = 2;
+  // Tags the host runs in full.
+  repeated string tag_ids = 3;
+  // Tags whose Work Sessions the host runs, and nothing else of them: never their
+  // conversations, inbox, Objective Sessions, reports, or Schedule fires.
+  repeated string work_session_tag_ids = 4;
+}
+
+// Operators only. Names 1 to 256 Tags; a Tag the host is not bound to is left as it is. Refused
+// for an unknown or revoked host.
+message UnbindHostTagsRequest {
+  string operation_id = 1;
+  string host_id = 2;
+  repeated string tag_ids = 3;
 }
 
 // Operator commands and durable history for input directed into a running Task.
@@ -1584,6 +1682,8 @@ service HarnessWorkSessions {
 
 message HarnessCloseWorkSessionRequest {
   string work_session_id = 1;
+  // Close without landing its changes, where its Workspace would merge them.
+  bool discard = 2;
 }
 
 message HarnessContinueWorkSessionRequest {
@@ -1854,6 +1954,15 @@ message PutTagRequest {
   // its Tasks, written by the capturing host directly. A capture fails when its copy cannot be
   // written. Omitted keeps the current value; empty removes it. A new Tag has none.
   optional string volume = 7100;
+  // The Tag's Sponsor: the User accountable for it, who may decide its approval requests and
+  // receives its questions. Only an operator sets it. Omitted keeps the current value; empty
+  // removes it. Refused for a personal Tag, whose owner is its Sponsor. A new Tag has none.
+  optional string sponsor = 7500;
+  // The Tag's home Team, by ID or name: one of the Teams it is a member of. A Tag in one Team
+  // has that Team as its home whether or not it is named. Only an operator sets it. Omitted
+  // keeps the current value; empty removes the name, which leaves a Tag in several Teams with
+  // no home Team.
+  optional string home_team = 7600;
 }
 
 // A cap on how often a Tag's Task Attempts start: at most `starts` in any `per_ms` window. A
@@ -1905,6 +2014,101 @@ message Tag {
   repeated IdleObjective idle_objectives = 7300;
   // A personal Tag: the User who owns it. Empty for a shared Tag, which operators direct.
   string owner = 7400;
+  // A shared Tag's Sponsor: the User accountable for it (see PutTagRequest.sponsor). Empty for
+  // a personal Tag, whose owner is its Sponsor, and for a Tag only operators answer for.
+  string sponsor = 7500;
+  // The ID of the Tag's home Team: its only Team, or the one named among several (see
+  // PutTagRequest.home_team). Empty for a Tag in no Team, and for one in several with none
+  // named. The Tag posts to this Team's Workstream.
+  string home_team = 7600;
+}
+
+message GetOrganizationRequest {}
+
+message GetServerInfoRequest {}
+
+message ServerInfo {
+  // The SuperTag release, such as `0.3.22`.
+  string release = 1;
+  // The protocol version it speaks, `MAJOR.MINOR.PATCH`, such as `0.1.0`.
+  string protocol = 2;
+  // The database schema version its store runs.
+  uint32 schema_version = 3;
+  // `sqlite` or `postgresql`.
+  string database = 4;
+  // Named capabilities, in name order. A client checks for a name before it offers what needs it.
+  repeated string capabilities = 5;
+  reserved 6, 7;
+  reserved "busy", "next_wake_at_ms";
+}
+
+// The organization as one directory. Every list is in ID or name order.
+message Organization {
+  // The Users who were not removed. A User's own read holds only that User.
+  repeated OrganizationUser users = 1;
+  // The Tags that were not retired, which the caller may see.
+  repeated OrganizationTag tags = 2;
+  // The Teams the caller may see.
+  repeated OrganizationTeam teams = 3;
+  // True when the organization has more Users, Tags or Teams than one read returns (5,000 of
+  // each).
+  bool truncated = 4;
+}
+
+message OrganizationUser {
+  string name = 1;
+  string display_name = 2;
+}
+
+message OrganizationTag {
+  string tag_id = 1;
+  string name = 2;
+  // The Tag's active Roles, by ID.
+  repeated string role_ids = 3;
+  // A personal Tag: the User who owns it, who is its Sponsor.
+  string owner = 4;
+  // The User accountable for the Tag: its owner if it is personal, else the Sponsor an
+  // operator named, else the nearest User who leads its home Team or a Team above it. Empty
+  // when only operators answer for it.
+  string sponsor = 5;
+  bool lead = 6;
+  // The ID of the Tag's home Team (see Tag.home_team); empty for none.
+  string home_team = 7;
+  // How `sponsor` was found.
+  SponsorSource sponsor_source = 8;
+  // With SPONSOR_SOURCE_TEAM_LEAD, the ID of the Team whose lead the Sponsor is: the Tag's
+  // home Team or a Team above it.
+  string sponsor_team = 9;
+}
+
+// How a Tag's Sponsor was found, in the order the rules apply.
+enum SponsorSource {
+  // No person answers for the Tag: the operators do.
+  SPONSOR_SOURCE_UNSPECIFIED = 0;
+  // The owner of a personal Tag.
+  SPONSOR_SOURCE_OWNER = 1;
+  // The Sponsor an operator named on the Tag.
+  SPONSOR_SOURCE_NAMED = 2;
+  // The User who leads the Tag's home Team, or the nearest Team above it that a User leads.
+  SPONSOR_SOURCE_TEAM_LEAD = 3;
+}
+
+message OrganizationTeam {
+  string team_id = 1;
+  string name = 2;
+  repeated string member_tag_ids = 3;
+  // The ID of the Team above this one; empty for a Team at the top. It may name a Team the
+  // caller does not see.
+  string parent = 4;
+  // The Team's lead, `user:NAME` or `tag:ID`; empty for none.
+  string lead = 5;
+  // The Users who are members, by name.
+  repeated string member_users = 6;
+  // When an operator halted the Team (see Team.halted_at_ms); unset while it runs.
+  optional int64 halted_at_ms = 7;
+  // The ID of the nearest halted Team above this one, whose halt stops this Team's Tags too;
+  // empty when no Team above is halted. It may name a Team the caller does not see.
+  string stopped_by = 8;
 }
 
 // A working Objective whose owner's last turn left nothing running and asked nothing.
@@ -1936,6 +2140,8 @@ message ListTasksRequest {
 }
 
 message ListTasksResponse {
+  // A page holds fewer than `limit` Tasks when more would not fit in one response; `next_cursor`
+  // then continues after the last one.
   repeated Task tasks = 1;
   // Empty on the last page.
   string next_cursor = 2;
@@ -2181,6 +2387,38 @@ message Task {
   // before its harness starts: that host is not connected. Cleared when the Attempt goes on or
   // a new Attempt claims the Task.
   optional string waiting_for_holder = 5400;
+  // The accepted allowed_actions that the Tag's current Permission Sets no longer grant. Set
+  // only by RenewAttempt: the Worker refuses these actions' native tool calls for the rest of
+  // the Attempt. Actions granted since acceptance never appear and never widen the Task.
+  repeated string revoked_actions = 5500;
+  // The trace of each Task Attempt that stored one, oldest first. Set only by GetTask.
+  repeated TaskTrace traces = 5600;
+  // When the Task was accepted. Unset for a Task accepted before the Control Plane kept the time.
+  optional int64 accepted_at_ms = 5700;
+  // When a Worker Host first claimed it, and when its harness first started. Unset until then.
+  optional int64 claimed_at_ms = 5701;
+  optional int64 started_at_ms = 5702;
+  // When it ended: when it succeeded, or when the host reported the end of its last Attempt.
+  // Unset while it runs, and for a Task cancelled before any Attempt.
+  optional int64 finished_at_ms = 5703;
+  // Each Attempt, oldest first: when it ran and what it reported it cost. Set only by GetTask.
+  repeated TaskAttempt attempts = 5704;
+}
+
+// One Task Attempt: when it was claimed, started and ended, and the cost its harness reported.
+message TaskAttempt {
+  string attempt_id = 1;
+  // Unset for an Attempt claimed before the Control Plane kept the time.
+  optional int64 claimed_at_ms = 2;
+  // Unset until its harness starts.
+  optional int64 started_at_ms = 3;
+  // When its host reported its end; unset while it runs and for an Attempt whose host was lost.
+  optional int64 finished_at_ms = 4;
+  // The cost its harness reported, in minor units of `cost_currency`. Unset when unknown.
+  optional uint64 cost_amount_minor = 5;
+  optional string cost_currency = 6;
+  // The reported cost is an estimate rather than a provider's measurement.
+  bool cost_estimated = 7;
 }
 
 message ReportWaitingForHolderRequest {
@@ -2503,6 +2741,18 @@ service AttemptMcpEffects {
   // Records the Workspace MCP servers an Attempt resolved, before any of them starts. The first
   // recorded digest of a Task binds every later Attempt of that Task.
   rpc RecordWorkspaceMcp(RecordWorkspaceMcpRequest) returns (RecordWorkspaceMcpResponse);
+  // Asks approval for one native tool call whose runtime action its Permission Set marks
+  // `approvalRequired`, through the same approval path as an MCP tool call.
+  rpc GateTool(GateAttemptToolRequest) returns (RequestApprovalResponse);
+}
+
+message GateAttemptToolRequest {
+  string operation_id = 1;
+  string action = 2;
+  string tool = 3;
+  string arguments_sha256 = 4;
+  // The redacted command line, path, or URL, shown to approvers.
+  string subject = 5;
 }
 
 // The selected `.mcp.json` entries of a Task's Workspace as one Attempt resolved them.
@@ -2612,6 +2862,9 @@ message Assignment {
   // Set when an earlier Attempt of this Task was interrupted after its harness started and the
   // Task was queued again. The Worker Host tells the harness in its prompt.
   Redelivery redelivery = 7;
+  // Where the organization keeps traces. The Worker ships the Attempt's trace directory there.
+  // Unset by a Control Plane older than protocol 8.7, which keeps none.
+  TraceStore trace_store = 8;
 }
 
 // What a redelivered Attempt is told about the Attempts of its Task that were interrupted.
@@ -2844,12 +3097,18 @@ enum TaskEventKind {
   TASK_EVENT_KIND_ACTIVITY = 2;
   // A plan or background progress, as `progress.updated` JSON with a summary and items.
   TASK_EVENT_KIND_PROGRESS = 3;
+  // One native tool call's policy decision, as JSON with `decision` (`allow`, `deny`, or
+  // `pending`), `tool`, `action`, `reason`, the redacted `subject`, and any `approval_id`.
+  // Clients don't show it as a message or status.
+  TASK_EVENT_KIND_TOOL_DECISION = 4;
 }
 
 message TaskEvent {
   uint64 sequence = 1;
   string text = 2;
   TaskEventKind kind = 3;
+  // When the Control Plane recorded it. Unset for an event recorded before it kept the time.
+  optional int64 recorded_at_ms = 4;
 }
 
 message FinishTaskRequest {
@@ -3021,8 +3280,8 @@ message WorkspaceSpec {
   // from a Worker-owned snapshot of `base_commit`, never from the Task worktree.
   repeated string mcp_servers = 1800;
   // A local Workspace branch the Tag follows instead of a pinned commit. A Session's first
-  // Attempt resolves it on its Worker Host through `ResolveWorkspaceRef`, and every Task of the
-  // Session keeps that commit.
+  // Attempt resolves it on its Worker Host through `ResolveWorkspaceRef`. Once the Session has
+  // delivered a commit, every later Task keeps that commit; until then each Task resolves it anew.
   string base_ref = 5;
   // Set only on a merge follow-up Task: the target commit its Session must merge. The Worker
   // Host starts the merge in the checkout, leaving conflict markers, and records the Task's
@@ -3266,6 +3525,123 @@ message HarnessCompleteRequest {
 
 message HarnessCompleteResponse {}
 
+// The trace of one Task Attempt: the harness's own session records (`raw/<file>.jsonl`) and
+// their normalized form (`trace.atif.json`, ATIF v1.8), each stored as ordered segments in the
+// organization's trace store. The Control Plane keeps this record for every store, and the
+// segments themselves only for the database store.
+message TaskTrace {
+  string attempt_id = 1;
+  TraceBackend backend = 2;
+  // TRACE_BACKEND_VOLUME: the Volume holding the objects.
+  string volume_id = 3;
+  // TRACE_BACKEND_HOST: the Worker Host holding the objects in its artifact storage.
+  string holder_host_id = 4;
+  // `tags/<sha256(tag)>/sessions/<sha256(session)>/traces/<attempt id>`: where a Volume or a
+  // host keeps the objects, as `<prefix>/raw/<file>.<segment>.jsonl` and
+  // `<prefix>/trace.atif.json`.
+  string key_prefix = 5;
+  // The harness whose records `raw/` holds, such as `claude-code`; empty for a custom adapter.
+  string harness = 6;
+  // Whether the adapter left a valid normalized trace. Without one, only raw records are kept.
+  bool normalized = 7;
+  // The normalized trace's `schema_version`, such as `ATIF-v1.8`, and how many steps it holds.
+  string schema_version = 8;
+  uint32 step_count = 9;
+  int64 created_at_ms = 10;
+  // When the Worker finished shipping, after its harness stopped. Unset while the Attempt runs,
+  // and for an Attempt whose Worker was lost.
+  optional int64 closed_at_ms = 11;
+  // Every stored object, by name and then segment number.
+  repeated TraceObject objects = 12;
+  // How many steps of the normalized trace the search index holds, and whether it holds only
+  // the first of them: a trace over 2,000 steps or 1 MiB of index text is indexed in part.
+  // Zero for a trace stored before the index, or by a Worker Host that sends none.
+  uint32 indexed_steps = 13;
+  bool index_partial = 14;
+}
+
+enum TraceBackend {
+  TRACE_BACKEND_UNSPECIFIED = 0;
+  // Rows in the Control Plane's own database.
+  TRACE_BACKEND_DATABASE = 1;
+  // Objects on a Volume: presigned requests for S3, a Worker Host's own mapping for files.
+  TRACE_BACKEND_VOLUME = 2;
+  // Files in the artifact storage of the Worker Host that ran the Attempt.
+  TRACE_BACKEND_HOST = 3;
+}
+
+// Where the organization keeps traces, as its Control Plane is configured.
+message TraceStore {
+  TraceBackend backend = 1;
+  string volume_id = 2;
+  // Whether this Control Plane keeps a search index of traces. A Worker sends
+  // WorkerHost.IndexTraceSteps only when it is set. Since protocol 0.1.2.
+  bool search_index = 3;
+}
+
+// One object of a trace. A raw record file is shipped as it grows, so it is a run of segments,
+// and joining a name's segments in order gives the file. The normalized trace is written once,
+// whole, as segment 0.
+message TraceObject {
+  // `raw/<file>.jsonl`, or `trace.atif.json`.
+  string name = 1;
+  uint32 segment = 2;
+  // At most 768 KiB for a raw segment, and 32 MiB for the normalized trace.
+  uint64 byte_length = 3;
+  string sha256 = 4;
+}
+
+message PutTraceObjectRequest {
+  InspectAttemptRequest attempt = 1;
+  TraceObject object = 2;
+  // TRACE_BACKEND_DATABASE: the object's bytes, or one part of them. Empty for
+  // TRACE_BACKEND_HOST, whose host already wrote them under the trace's key prefix.
+  bytes content = 3;
+  // TRACE_BACKEND_DATABASE: an object over 768 KiB is sent as `parts` calls of at most 768 KiB
+  // each, numbered from 0, and is stored once every part has arrived. Unset `parts` means one.
+  uint32 part = 4;
+  uint32 parts = 5;
+}
+
+message PutTraceObjectResponse {
+  string key_prefix = 1;
+}
+
+message CloseTraceRequest {
+  InspectAttemptRequest attempt = 1;
+  bool normalized = 2;
+  string schema_version = 3;
+  uint32 step_count = 4;
+}
+
+message CloseTraceResponse {}
+
+// What the search index keeps of one step of a normalized trace. A hit names the step; its
+// reader fetches the step itself from the trace.
+message TraceIndexStep {
+  // Empty for the trace's own trajectory; otherwise the `trajectory_id` of the embedded
+  // subagent trajectory the step belongs to, at most 128 bytes.
+  string trajectory_id = 1;
+  // The step's `step_id`, from 1.
+  uint32 step = 2;
+  // `system`, `user`, or `agent`.
+  string source = 3;
+  // The step's message, reasoning, and tool call names and arguments: at most 4 KiB.
+  string text = 4;
+  // The start of the step's tool output: at most 512 bytes.
+  string output = 5;
+}
+
+message IndexTraceStepsRequest {
+  InspectAttemptRequest attempt = 1;
+  // At most 128. A trace holds at most 2,000 indexed steps and 1 MiB of index text.
+  repeated TraceIndexStep steps = 2;
+  // The trace holds more steps than its index: only the first are indexed.
+  bool partial = 3;
+}
+
+message IndexTraceStepsResponse {}
+
 enum ObjectiveStatus {
   OBJECTIVE_STATUS_UNSPECIFIED = 0;
   OBJECTIVE_STATUS_WORKING = 1;
@@ -3337,6 +3713,11 @@ message Objective {
   // running and nothing asked. It stays working; only report_objective changes its status from a
   // turn, and new work clears this.
   optional int64 idle_since_ms = 7100;
+  int64 created_at_ms = 7300;
+  // When it last changed, and when it completed or was cancelled; `closed_at_ms` is unset while
+  // it is open.
+  int64 updated_at_ms = 7301;
+  optional int64 closed_at_ms = 7302;
 }
 
 // How often Tags may wake each other through messages; an unset value keeps the default. People's
@@ -3362,16 +3743,41 @@ message Team {
   int64 created_at_ms = 6;
   int64 updated_at_ms = 7;
   TeamWakeLimits wake_limits = 8;
+  // When an operator halted the Team; unset while it runs. A halt reaches down the tree: the
+  // member Tags of a halted Team and of every Team under it start no Task Attempt, and their
+  // open Objectives stay paused until it resumes. A Team under a halted Team is stopped by it
+  // and keeps its own `halted_at_ms` unset.
+  optional int64 halted_at_ms = 9;
+  // The ID of the Team above this one; empty for a Team at the top. Teams form a tree at most
+  // three levels deep.
+  string parent = 10;
+  // The Team's lead, `user:NAME` or `tag:ID`; empty for none. The lead is a point of
+  // coordination and holds no authority over the other members. A User who leads is the
+  // Sponsor of the member Tags that name no other (see OrganizationTag.sponsor); a Tag that
+  // leads is a member, and never decides an approval.
+  string lead = 11;
+  // The Users who are members, by name. Membership lists a User in the directory and grants
+  // nothing else.
+  repeated string member_users = 12;
 }
 
 message CreateTeamRequest {
   string operation_id = 1;
   string team_id = 2;
   string name = 3;
+  // At most 100 Tags. A Team may have none.
   repeated string member_tag_ids = 4;
   reserved 5;
   reserved "max_concurrency";
   TeamWakeLimits wake_limits = 6;
+  // The Team above this one, by ID or name; empty for a Team at the top. Refused when it would
+  // make the tree deeper than three levels.
+  string parent = 7;
+  // The Team's lead: `user:NAME`, a User who was not removed, or `tag:ID`, one of
+  // `member_tag_ids`. Empty for none.
+  string lead = 8;
+  // At most 100 Users who were not removed, by name.
+  repeated string member_users = 9;
 }
 
 message GetTeamRequest {
@@ -3393,6 +3799,10 @@ message TeamMembers {
   repeated string tag_ids = 1;
 }
 
+message TeamUsers {
+  repeated string names = 1;
+}
+
 message UpdateTeamRequest {
   string operation_id = 1;
   string team = 2;
@@ -3403,6 +3813,17 @@ message UpdateTeamRequest {
   reserved "max_concurrency";
   // When present, replaces all three limits.
   TeamWakeLimits wake_limits = 7;
+  // True halts the Team: its Tags start no Task Attempt, their running Attempts are cancelled
+  // and their Tasks queued again, and its open Objectives are paused. False resumes it, and
+  // unpauses only the Objectives the halt paused.
+  optional bool halted = 8;
+  // When present, moves the Team under this one, by ID or name; empty moves it to the top.
+  // Refused when it would make a cycle or a tree deeper than three levels.
+  optional string parent = 9;
+  // When present, names the lead as CreateTeamRequest.lead does; empty removes it.
+  optional string lead = 10;
+  // When present, replaces the member Users.
+  TeamUsers member_users = 11;
 }
 
 message DeleteTeamRequest {
@@ -3468,12 +3889,17 @@ message GetObjectiveRequest {
 }
 
 message ListObjectivesRequest {
+  // Most Objectives on one page, by ID: 20 when 0, at most 100.
   uint32 limit = 1;
+  // The `next_cursor` of the previous page; empty for the first page.
   string after_id = 2;
 }
 
 message ListObjectivesResponse {
+  // A page holds fewer than `limit` Objectives when more would not fit in one response.
   repeated Objective objectives = 1;
+  // Pass as `after_id` for the next page; empty on the last page.
+  string next_cursor = 2;
 }
 
 message ListObjectiveCommitReviewsRequest {

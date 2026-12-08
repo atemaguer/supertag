@@ -6,6 +6,7 @@
 pub(crate) mod artifact_direct;
 pub(crate) mod authority;
 pub(crate) mod background;
+pub(crate) mod catalogs;
 pub(crate) mod checkpoints;
 pub(crate) mod claim;
 pub(crate) mod cleanup_failure;
@@ -30,8 +31,8 @@ use std::{collections::BTreeMap, path::PathBuf};
 use supertag_workspaces::artifact_volumes::FileVolume;
 
 use crate::{
-    ArtifactPeers, ArtifactSourceConfig, McpCatalog, WorkerOptions, WorkspaceMapping,
-    WorkspaceMounts, environment, worker::egress,
+    ArtifactPeers, ArtifactSourceConfig, WorkerOptions, WorkspaceMapping, WorkspaceMounts,
+    environment, worker::egress,
 };
 
 /// This Worker Host's enrolled credential, which authenticates its lease operations. Only the
@@ -144,8 +145,9 @@ pub struct WorkletOptions {
     /// The Volume mounts this host copies into Workspaces and writes back after a successful
     /// Attempt.
     pub workspace_mounts: WorkspaceMounts,
-    /// The MCP servers this host offers, with the logins it keeps for them.
-    pub mcp_catalog: McpCatalog,
+    /// The host's MCP and Skill catalogs. The Worklet runs the MCP catalog's servers, and a
+    /// change takes effect without a restart: for Task Attempts that start after it.
+    pub catalogs: tokio::sync::watch::Receiver<catalogs::HostCatalogs>,
     /// Where reports sample free disk space, normally the state directory's filesystem.
     pub disk_space: environment::DiskSpaceSource,
     /// The OS command that keeps the machine awake while an Attempt runs, if any.

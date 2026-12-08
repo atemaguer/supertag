@@ -17,10 +17,13 @@ whole system rather than another first-class resource.
   Objectives, and performs work under delegated authority. Its identity, work history, and memory
   outlive the models and machines that run its work. See [Tags](../concepts/tags.md).
 - <a id="lead-tag"></a>**lead Tag** — the Control Plane's default Tag, the one `supertag init` creates,
-  which the desktop app shows first. At most one Tag is the lead. See
+  which the desktop app shows first. At most one Tag is the lead. It is the default Tag that
+  clients open first, and has nothing to do with a Team's [lead](#lead). See
   [the Tag fields](resource-model.md).
-- <a id="role"></a>**Role** — a reusable description of how a Tag works and what it may do. It can include a purpose, instructions,
-  reusable knowledge, and allowed actions. See [Roles](../concepts/roles.md).
+- <a id="role"></a>**Role** — a reusable job description a Tag holds. It can include a purpose,
+  responsibilities, instructions (how the Tag works), what success looks like, reusable knowledge,
+  and allowed actions. Each Tag that holds it owns an ongoing Objective for each of its standing
+  responsibilities. A Tag can hold several Roles. See [Roles](../concepts/roles.md).
 - <a id="objective"></a>**Objective** — an outcome a Tag owns, with a budget, a deadline and a
   status. It talks in the thread it was created in, and the work happens in Sessions started
   beneath it. Ongoing responsibilities can be declared in a [manifest](#manifest). See
@@ -34,6 +37,10 @@ whole system rather than another first-class resource.
 - <a id="schedule"></a>**Schedule** — a durable wake-up for one Tag in one Session, once or on a
   recurrence. When it is due, the Tag gets a new turn and its reply appears as an ordinary
   message. See [Schedules](coordination.md#schedules).
+- <a id="trigger"></a>**Trigger** — lets another system, such as CI or monitoring, wake a Tag by
+  posting a signed JSON event to the Gateway. The Tag gets an ordinary turn with the Trigger's
+  prompt and the event, marked as untrusted data. See
+  [Wake a Tag from another system](../guides/triggers.md).
 - <a id="session"></a>**Session** — a group of Tasks from the same conversation, with its own harness
   session. A Session is shared, such as a channel thread, or private to one person, such as a
   conversation in the desktop app. A work Session is a Session a
@@ -41,9 +48,17 @@ whole system rather than another first-class resource.
   work, and its result returns there through the Tag. See
   [across Sessions](../concepts/multiplayer.md#across-sessions-one-tag-many-conversations) and
   [Session](../concepts/tasks.md#session).
-- <a id="team"></a>**Team** — a flat list of member Tags. Members message each other and share the
-  Team's Workstream from their inbox and their conversations with people. See
+- <a id="team"></a>**Team** — a unit of the organization: member Tags, member Users, an optional
+  lead, and an optional parent Team. Member Tags message each other and share the Team's
+  Workstream from their inbox and their conversations with people. See
   [Teams](coordination.md#teams).
+- <a id="lead"></a>**lead** — the User or member Tag a Team names as its point of coordination.
+  A User who leads is the Sponsor of the Team's Tags that name no other; a Tag that leads holds
+  no authority and never decides an approval. Not the same as the Control Plane's one **lead
+  Tag**. See [The lead](coordination.md#the-lead).
+- <a id="home-team"></a>**home Team** — the one Team a Tag belongs to first: its only Team, or
+  the one an operator names among several. The Tag posts to that Team's Workstream, and that
+  Team's lead answers for it. See [The home Team](coordination.md#the-home-team).
 - <a id="workstream"></a>**Workstream** — a Team's shared record of posts. Every member reads it. See
   [Workstream](coordination.md#workstream).
 - <a id="post"></a>**post** — one append-only entry in a Team's Workstream. It is plain text with
@@ -140,6 +155,10 @@ whole system rather than another first-class resource.
 - <a id="user"></a>**User** — a person admitted to the Control Plane, never a machine. One invite key
   joins all their devices and the Worker Hosts that belong to them, and every device acts for them
   as `user:NAME`. See [Users](resource-model.md#users).
+- <a id="sponsor"></a>**Sponsor** — the person accountable for a Tag: a User who may decide the
+  Tag's approval requests and who receives the questions it asks. A personal Tag's owner is its
+  Sponsor, an operator may name one for any other Tag, and otherwise it is the nearest User who
+  leads the Tag's home Team or a Team above it. See [Sponsors](resource-model.md#sponsors).
 - <a id="client"></a>**client** — a device running the CLI or the desktop app, enrolled with its
   User's invite key as `client:NAME`.
 - <a id="admin-token"></a>**admin token** — the admin Operator Token: the Control Plane's full operator credential, which
@@ -182,6 +201,12 @@ whole system rather than another first-class resource.
 - <a id="redelivery"></a>**redelivery** — running a Task again as a new Task Attempt after its host reclaimed a lost one,
   when repeating it is safe; at most three Task Attempts per Task. See
   [Redelivery](scheduling-and-recovery.md#redelivery).
+- <a id="trace"></a>**trace** — the detailed account of one Task Attempt: the harness's reasoning and each tool call with
+  its input and output, stored outside the harness as its own records and as one ATIF document.
+  The organization keeps traces in the Control Plane's database, on a Volume, or on Worker Hosts.
+  Operators print one with `supertag task trace`, and a Tag reads one with `read_trace`. The
+  Control Plane indexes each trace's steps, so `supertag task search` and a Tag's `search_traces`
+  find a step by its words. See [Turn traces](control-plane.md#turn-traces).
 - <a id="git-delivery"></a>**git delivery** — the part of the Control Plane that talks to remote Workspaces' git servers: it
   reads each Session's source and opens review pull requests. Worklets push the changes. See
   [Landing](resource-model.md#landing).

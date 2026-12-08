@@ -34,6 +34,18 @@ To have SuperTag started again after a failure without you, set `restart: unless
 [Run as a service](../operations/cli.md#run-as-a-service). With it, a host whose Worklet exits
 starts again after 1 second, then after waits that double up to a minute while it keeps exiting.
 
+One state directory runs one supervisor. A second one, such as an older desktop app's service
+unit, exits with `SuperTag already runs in DIR (process PID)`; leave the running one, or stop it
+with `supertag down` and start the one you want. A supervisor that crashed leaves its services
+stopping on their own; the next one logs that it waits for them and starts when they have exited.
+
+A host that `ps` shows as `failing` has a Worklet that did not become ready within 90 seconds,
+such as one that can't reach its Control Plane. The other hosts keep running their Task Attempts,
+and the supervisor starts the failing one again after 1 second, then after waits that double up
+to a minute. When `supertag up` started the services, it prints `Not ready` with the reason under
+that host and exits with an error naming its Worklet; the other services keep running.
+`supertag ps` repeats the reason under the host's row, and `supertag logs NAME` has each retry.
+
 A host that `ps` shows as `fenced` stopped because another process registered it with the same
 credential, or it was revoked. The other services keep running. Stop that process, then run
 `supertag up`. When SuperTag stops, a service that has not stopped 12 seconds after it was asked
@@ -141,6 +153,13 @@ A Tag that says it has no web access lacks `web:fetch`. Add
 `{ target: runtime, action: web:fetch }` to one of its Permission Sets to let it read web pages
 and its commands reach the network; see [Current action vocabulary](../reference/iam.md#current-action-vocabulary).
 
+A Task that fails with `Task MCP tools could not be resolved safely` needed an MCP server that
+was not running. The Worklet's log says `MCP server NAME did not start` when a catalog server
+fails. Run `supertag mcp list --mcp-catalog PATH` to see a missing variable or credential file,
+and run the server's command yourself to see its own error. The Worklet keeps trying, so the next
+Task works once the server starts; see
+[Servers run for the whole host](../surfaces/worker-tools.md#servers-run-for-the-whole-host).
+
 ## 7. Check the run and the reply
 
 ```sh
@@ -149,7 +168,10 @@ supertag get reply
 ```
 
 `task events` shows the run's progress and result: each line has a `kind`, `message` for what
-the Tag wrote, `activity` for what it did, or `progress` for its plan. `get reply` shows whether
+the Tag wrote, `activity` for what it did, or `progress` for its plan, and `recorded_at_ms`, when
+the Control Plane recorded it. `supertag describe task TASK_ID` shows when the Task was accepted,
+claimed, started, and finished, and each Task Attempt's times and reported cost (`unknown` when
+its harness reported none). `get reply` shows whether
 the Gateway delivered the reply. When a Task failed, `supertag logs HOST_NAME` shows why: the
 Worklet logs the failure with the last lines its harness adapter wrote to standard error,
 secrets hidden. When the Worklet itself failed the Task, for example because it could not
@@ -188,7 +210,9 @@ names it, and one of the host's slots stays taken until you decide. The Task's S
 later turn until then, so a person's next messages to that Tag wait. In the desktop app and the
 terminal UI the turn says **Interrupted: needs attention** with **Retry** and **Mark failed**,
 which work once the host confirmed the turn stopped. When it also recorded no reply, message, or
-other effect, SuperTag marks it failed on its own a minute after its lease lapsed. Otherwise check
+other effect, SuperTag runs it again on its own a minute after its lease lapsed, so a Control
+Plane restart loses no work; it marks it failed instead when running it again could repeat
+something, such as a command that could reach the network. Otherwise check
 what the Task Attempt did, then record a decision:
 
 ```sh
@@ -219,7 +243,7 @@ hosts trust, or correct `SUPERTAG_DATA_ENDPOINT` and restart the Control Plane. 
 read the new URL when they register their hosts again; restart them so later Workers use it.
 
 `the data endpoint URL is not usable: REASON` means the Worker could not even dial the URL, for
-example a cleartext `http://` URL outside loopback. Use `https://` or `wss://`. See
+example a cleartext `http://` URL outside loopback. Use `https://`. See
 [Data endpoint](../reference/worker.md#data-endpoint).
 
 ## Replies show up late or all at once

@@ -20,8 +20,8 @@ policy recorded when SuperTag accepted it.
 
 The runtime is the Rust workspace in `core/`, one `supertag` binary. The **Control Plane** stores
 the organization, accepts and schedules work, recovers interrupted work, and preserves audit
-history. It serves one gRPC API (`supertag.runtime.v2`), over native gRPC or a `wss://` WebSocket
-tunnel. The **Gateway** is the endpoint clients connect to (the CLI, the Electron desktop app in
+history. It serves one gRPC API (`supertag.runtime.v2`), over native gRPC or a WebSocket
+tunnel, both at an `https://` URL. The **Gateway** is the endpoint clients connect to (the CLI, the Electron desktop app in
 `apps/desktop`, and SDK bindings): it forwards their calls to the Control Plane, and carries
 collaboration surface traffic as a client of the Control Plane. A **Worker Host** is a machine
 or sandbox that provides execution capacity. Its **Worklet** (`supertag worklet`) connects it to
@@ -69,26 +69,39 @@ users to depend on them. The `supertag` PyPI package is the Python SDK in `sdks/
 and its tests run on both databases (`::sqlite` and `::postgres` cases).
 
 **Changing `proto/` means deciding the protocol version.** The protocol version is
-`MAJOR.MINOR`. `proto/protocol.lock` pairs it with a digest of `proto/`, and `cargo test -p
-supertag-protocol --test protocol_lock` fails until you update it. The constants live in
-`core/crates/protocol/src/negotiation.rs` (`PROTOCOL_VERSIONS` lists majors, `PROTOCOL_MINOR`)
-and in copies in `sdks/typescript/src/gateway-client.ts` and
+`MAJOR.MINOR.PATCH`. Compatibility follows the protocol version, never the release.
+`proto/protocol.lock` pairs it with its legacy major and a digest of `proto/`,
+and `cargo test -p supertag-protocol --test protocol_lock` fails until you update it. The
+constants live in `core/crates/protocol/src/negotiation.rs` (`PROTOCOL`, `LEGACY_PROTOCOL_MAJOR`,
+`LEGACY_PROTOCOL_MINOR`) and in copies in `sdks/typescript/src/gateway-client.ts` and
 `sdks/python/src/supertag/gateway_client.py`. Change all three and the lock together.
 
-- **Minor** (`8.1` to `8.2`): an addition that a peer which ignores it handles correctly, and is
-  no less restricted by. A new optional field or a new method usually qualifies. Peers on one
-  major connect whatever their minors, and both use the lower minor.
-- **Major** (`8.2` to `9.0`): anything a peer from the last release would misread or refuse. That
-  covers a removed, renamed or renumbered field, method or message, a changed type, and a new
-  meaning for an old value. It also covers any addition that limits what a Task may do, such as
-  a path scope, a network scope, or an approval requirement. An older Worker Host ignores the
-  new field and runs the Task without the limit, so it must not connect at all. A build accepts
-  only its current major, and refuses other majors at connect with an error naming both
-  releases.
+Before 1.0.0, `0.MINOR` is the unit of compatibility, as in Cargo:
+
+- **Patch** (`0.1.0` to `0.1.1`): an addition that a peer which ignores it handles correctly,
+  and is no less restricted by, or a behavior fix a peer may rely on. A new optional field or a
+  new method usually qualifies. Peers in one unit connect, and both use the lower version.
+- **Minor** (`0.1.4` to `0.2.0`): a breaking change, anything a peer from the last release would
+  misread or refuse. That covers a removed, renamed or renumbered field, method or message, a
+  changed type, and a new meaning for an old value. It also covers any addition that limits what
+  a Task may do, such as a path scope, a network scope, or an approval requirement. An older
+  Worker Host ignores the new field and runs the Task without the limit, so it must not connect
+  at all. A build accepts only its own unit, and refuses others at connect with an error naming
+  both releases.
+
+From 1.0.0, MAJOR is the unit: a breaking change bumps MAJOR, an addition bumps MINOR, and a fix
+bumps PATCH.
+
+A breaking change also bumps `LEGACY_PROTOCOL_MAJOR` by one (`0.1` is 8, `0.2` will be 9) and
+writes it to the lock's `legacy` line. Releases before protocol versions (0.3.32 and earlier)
+read only that legacy major and `LEGACY_PROTOCOL_MINOR`, which stays frozen, so they keep
+connecting within the unit and are refused outside it.
 
 Bump a version once per release: if no release speaks the locked version yet, it already
 covers your change, and you update only the digest. The per-call `x-supertag-protocol` header
-carries the major only. A call that needs a newer minor checks the negotiated version first
+carries the legacy major only. Negotiation also returns a status for the connecting peer's
+version (current, deprecated with a sunset, or unsupported below a minimum), which clients
+show. A call that needs a legacy minor checks the negotiated version first
 (`Negotiated::require_minor` in Rust, `requireProtocolMinor` in TypeScript, and
 `Negotiation.require_minor` in Python).
 

@@ -244,7 +244,15 @@ export function objectiveHomeLine(objective: Objective): string | undefined {
   }
 }
 
-export type InboxKind = "question" | "approval" | "budget" | "limit" | "attention" | "mcp_login";
+export type InboxKind =
+  | "question"
+  | "approval"
+  | "budget"
+  | "limit"
+  | "attention"
+  | "mcp_login"
+  | "team_halt"
+  | "credential_expiry";
 
 /** One item waiting on an operator: a question to answer, an approval to decide, or a held Objective. */
 export interface InboxItem {
@@ -272,7 +280,7 @@ export interface UncertainAttempt {
   cleanup: string;
   /** The execution report classifies every limited dimension of the Attempt. */
   complete: boolean;
-  /** When SuperTag records it as failed on its own; absent when a person must decide. */
+  /** When SuperTag settles it on its own, running it again when it can; absent when a person must decide. */
   autoResolveAtMs?: number;
   /** Why a person must decide, such as a message it already sent. */
   heldReason?: string;

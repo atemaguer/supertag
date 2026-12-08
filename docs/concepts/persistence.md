@@ -31,6 +31,7 @@ dies.
 | Delivered git branches and pull requests | Yes, in the git remote |
 | The Control Plane's catalog, Tasks, and results | Yes, in its database: PostgreSQL, or a local SQLite file that commits durably through a write-ahead log (`-wal` and `-shm` files beside it, owner-only like the database) |
 | Session checkpoints, which let a later Task resume the harness session | Yes, on the Worker Host that wrote them, until dropped; see [Session checkpoints](../reference/control-plane.md#session-checkpoints) |
+| Traces of turns: the reasoning and tool calls behind each result | Yes: in the Control Plane's database by default, or on the Volume or Worker Hosts the organization chose, per that store's durability; see [Turn traces](../reference/control-plane.md#turn-traces) |
 | A harness's own memory, such as Claude Code's auto-memory | Only on a Tag's Volume, per the Volume's durability; otherwise on the Worker Host that ran the turn, while its disk lasts; see [Memory](../reference/coordination.md#memory) |
 
 ## Compared with Docker
@@ -71,7 +72,8 @@ The Control Plane keeps the artifact catalog: what each artifact is, who made it
 and where each copy lives. It never stores the files. The Worker Host whose Task captured them
 keeps them in its own artifact storage. When another Task reads a file, the Control Plane checks
 the read and grants it, and the reading host's Worklet fetches the bytes from its own storage or
-straight from the producing host's Worklet. The Control Plane relays no files. A GitHub
+straight from the producing host's Worklet. The Control Plane relays no files; traces, which it
+stores by default, are the one thing it keeps. A GitHub
 publication is the exception: it keeps the delivery in private scratch until it has pushed it.
 
 So an artifact is readable only while its Worker Host is running and connected, unless it also has

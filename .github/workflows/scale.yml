@@ -1,0 +1,72 @@
+name: Scale
+
+# The scale benchmark (core/crates/control-plane/tests/scale_benchmark.rs) on a runner nothing
+# else shares, on SQLite and PostgreSQL, for each shape in `shapes`: TAGS:HOSTS pairs, each Tag
+# starting eight Work Sessions. Results go to the job summary.
+on:
+  workflow_dispatch:
+    inputs:
+      shapes:
+        description: Space-separated TAGS:HOSTS pairs
+        default: "40:16 128:16 128:64 256:128"
+
+permissions:
+  contents: read
+
+jobs:
+  scale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: supertag_test
+          POSTGRES_USER: supertag
+          POSTGRES_PASSWORD: scale-ci-database
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U supertag -d supertag_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    defaults:
+      run:
+        working-directory: core
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      SUPERTAG_SCALE_BENCHMARK: "1"
+      SHAPES: ${{ inputs.shapes }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: core-scale
+          workspaces: core -> target
+      - name: Build the benchmark
+        run: cargo test --locked --release -p supertag-control-plane --test scale_benchmark --no-run
+      - name: Run each shape
+        run: |
+          export SUPERTAG_RUST_TEST_POSTGRES_URL_FILE="$RUNNER_TEMP/postgres-url"
+          printf '%s' 'postgresql://supertag:scale-ci-database@localhost:5432/supertag_test' \
+            > "$SUPERTAG_RUST_TEST_POSTGRES_URL_FILE"
+          {
+            echo '## Scale benchmark'
+            echo
+            echo "$(nproc) CPUs, $(free -g | awk '/Mem:/ {print $2}') GB"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for shape in $SHAPES; do
+            export SUPERTAG_SCALE_TAGS="${shape%%:*}" SUPERTAG_SCALE_HOSTS="${shape##*:}"
+            status=0
+            output=$(cargo test --locked --release -p supertag-control-plane --test scale_benchmark \
+              -- --ignored --nocapture --test-threads=1 2>&1) || status=$?
+            echo "$output"
+            {
+              echo
+              echo '```text'
+              echo "$output" | grep -vE '^\s+(Compiling|Finished|Running)|^running|^$'
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            [ "$status" -eq 0 ] || exit "$status"
+          done

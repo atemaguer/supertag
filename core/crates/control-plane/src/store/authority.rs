@@ -18,6 +18,10 @@ use super::{
 };
 
 const LEASE_MS: i64 = 30_000;
+/// How long past [`LEASE_MS`] a running Attempt's lease lasts by default: a Worker Host cut off
+/// from the Control Plane keeps its harness running this long, and nothing reclaims or
+/// redelivers the Attempt meanwhile.
+pub(crate) const DEFAULT_PARTITION_GRACE_MS: i64 = 5 * 60 * 1000;
 /// The most Task Attempts a Task gets when its Attempts are interrupted: two redeliveries.
 pub(crate) const MAX_TASK_ATTEMPTS: i64 = 3;
 /// How long a redelivered Task waits before it can be claimed: after its first interrupted
@@ -29,13 +33,18 @@ const ALREADY_SAID_MESSAGES: i64 = 20;
 const ALREADY_SAID_BYTES: usize = 32 * 1024;
 /// How long the operator Inbox shows a Task that was not redelivered.
 pub(crate) const NOT_REDELIVERED_SHOWN_MS: i64 = 7 * 24 * 60 * 60 * 1000;
-/// How long after an uncertain Task Attempt's lease lapsed SuperTag waits before it records one
-/// as failed on its own (see [`settle_stopped_uncertain_in`]).
+/// How long after an uncertain Task Attempt's lease lapsed SuperTag waits before it settles one
+/// on its own (see [`settle_stopped_uncertain_in`]).
 pub(crate) const AUTO_RESOLVE_GRACE_MS: i64 = 60_000;
 /// Who an automatic decision is recorded as, in the decision and in the audit log.
 pub(crate) const AUTOMATIC_PRINCIPAL: &str = "control-plane";
-/// The result of a Task whose uncertain Attempt SuperTag recorded as failed on its own.
-const AUTO_FAILED_RESULT: &str = "Execution was interrupted before SuperTag heard how it ended, so the outcome is unknown. Its Worker Host confirmed it stopped, and it had sent no reply or message, delivered no changes, and published nothing, so SuperTag recorded it as failed and let the Session's next turn run. Anything it changed outside SuperTag, such as files or commands, is not undone. Send the request again to run it.";
+/// The result of a Task whose uncertain Attempt SuperTag recorded as failed on its own, given why
+/// it did not run it again.
+fn auto_failed_result(reason: &str) -> String {
+    format!(
+        "Execution was interrupted before SuperTag heard how it ended, so the outcome is unknown. Its Worker Host confirmed it stopped, and it had sent no reply or message, delivered no changes, and published nothing, but SuperTag did not run it again because {reason}, so it recorded it as failed and let the Session's next turn run. Anything it changed outside SuperTag, such as files or commands, is not undone. Send the request again to run it."
+    )
+}
 
 /// The result a reclaimed Attempt's Task records when it is not redelivered and has none, as
 /// TypeScript's `InterruptedExecutionOutcomeUnknown` failure says, with why it was not retried.
@@ -50,6 +59,20 @@ impl Store {
     pub fn with_execution_clock(mut self, clock: impl Fn() -> i64 + Send + Sync + 'static) -> Self {
         self.execution_clock = Some(Arc::new(clock));
         self
+    }
+
+    /// Lets a running Task Attempt's Worker Host stay out of touch for `grace` beyond the 30
+    /// second lease before the Attempt counts as lost. A Store has none until this sets it; the
+    /// Control Plane service starts from [`DEFAULT_PARTITION_GRACE_MS`].
+    pub fn with_partition_grace(mut self, grace: std::time::Duration) -> Self {
+        self.partition_grace_ms = i64::try_from(grace.as_millis()).unwrap_or(i64::MAX);
+        self
+    }
+
+    /// When a running Attempt's lease renewed at `now` ends: [`LEASE_MS`] plus the partition
+    /// grace.
+    pub(crate) fn running_lease_deadline(&self, now: i64) -> i64 {
+        lease_deadline(now).saturating_add(self.partition_grace_ms)
     }
 
     pub(crate) fn execution_now_ms(&self) -> i64 {
@@ -81,7 +104,7 @@ impl Store {
         let now = self.execution_now_ms();
         // A due Objective stop is a cancellation, even when its capped lease
         // expires at the same instant. Preserve its normal cleanup receipt path.
-        crate::objectives::objective_sweep_in(&mut transaction, now).await?;
+        crate::objectives::task_objective_sweep_in(&mut transaction, &input.task_id, now).await?;
         let row = owned(
             &mut transaction,
             host,
@@ -97,7 +120,7 @@ impl Store {
                 let deadline = crate::objectives::objective_lease_deadline_in(
                     &mut transaction,
                     &task,
-                    lease_deadline(now),
+                    self.running_lease_deadline(now),
                 )
                 .await?;
                 sqlx::query(
@@ -115,6 +138,11 @@ impl Store {
         let mut task = task_in(&mut transaction, &input.task_id).await?;
         // The Worker Host commits the Task's work as the Tag, with the requester as co-author.
         crate::workspace_landings::with_author_in(&mut transaction, &mut task).await?;
+        if task.state() == TaskState::Running {
+            // A Permission Set change mid-Task: the Worker refuses the actions it removed.
+            task.revoked_actions =
+                crate::policy::revoked_actions_in(&mut transaction, &task).await?;
+        }
         transaction.commit().await?;
         Ok(AttemptAuthority {
             task: Some(task),
@@ -186,7 +214,7 @@ impl Store {
                     Some(host) => format!(
                         "Worker Host {host} reclaimed this Task Attempt after it proved the Attempt's processes stopped"
                     ),
-                    None if principal == AUTOMATIC_PRINCIPAL => "SuperTag already recorded this Task Attempt as failed: its host confirmed it stopped and it recorded no effect".into(),
+                    None if principal == AUTOMATIC_PRINCIPAL => "SuperTag already decided this Task Attempt on its own: its host confirmed it stopped and it recorded no effect, or its ephemeral host was removed".into(),
                     None => "Task Attempt already has a recovery decision".into(),
                 },
             ));
@@ -194,7 +222,7 @@ impl Store {
 
         // Persist Objective observations while the old Attempt identity is still
         // current, and apply any cancellation that was already due.
-        crate::objectives::objective_sweep_in(&mut transaction, now).await?;
+        crate::objectives::task_objective_sweep_in(&mut transaction, &input.task_id, now).await?;
         let row = sqlx::query("SELECT * FROM supertag_v2_tasks WHERE task_id = $1")
             .bind(&input.task_id)
             .fetch_optional(&mut *transaction)
@@ -264,6 +292,7 @@ impl Store {
             };
             sqlx::query("UPDATE supertag_v2_tasks SET state = $1, cleanup_pending = 0, cleanup_observed = 1 WHERE task_id = $2")
                 .bind(state as i64).bind(&input.task_id).execute(&mut *transaction).await?;
+            crate::teams::requeue_halted_in(&mut transaction, now).await?;
         }
         crate::objectives::objective_sweep_in(&mut transaction, now).await?;
         transaction.commit().await?;
@@ -365,44 +394,18 @@ impl Store {
                 ));
             }
         };
-        // A cancelled Task stays cancelled; a failed one may run again.
-        let not_redelivered = match state {
-            TaskState::Failed => {
-                not_redelivered_in(&mut transaction, &task, &attempt.attempt_id).await?
-            }
-            _ => None,
-        };
-        let decision = if state == TaskState::Failed && not_redelivered.is_none() {
-            AttemptDecision::Retry
-        } else {
-            AttemptDecision::Failed
-        };
-        sqlx::query("INSERT INTO supertag_v2_attempt_resolutions (attempt_id, task_id, operator_principal, operation_id, decision, evidence, confirmed_stopped, resolved_at_ms, not_redelivered_reason) VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8)")
-            .bind(&attempt.attempt_id).bind(&attempt.task_id).bind(&host.principal).bind(&attempt.attempt_id)
-            .bind(decision as i64).bind(&input.evidence).bind(now).bind(&not_redelivered)
-            .execute(&mut *transaction).await?;
-        if decision == AttemptDecision::Retry {
-            let started = started_attempts_in(&mut transaction, &attempt.task_id).await?;
-            let backoff = REDELIVERY_BACKOFF_MS[usize::try_from(started - 1)
-                .unwrap_or(0)
-                .min(REDELIVERY_BACKOFF_MS.len() - 1)];
-            sqlx::query("UPDATE supertag_v2_tasks SET state = $1, result = NULL, attempt_id = NULL, host_principal = NULL, host_generation = NULL, lease_token = NULL, lease_expires_at_ms = NULL, cleanup_pending = 0, cleanup_observed = 0, cleanup_failure = NULL, event_sequence_base = 0, finish_objective_signal = 0, redeliver_after_ms = $2 WHERE task_id = $3")
-                .bind(TaskState::Queued as i64).bind(now.saturating_add(backoff)).bind(&attempt.task_id)
-                .execute(&mut *transaction).await?;
-            // Messages the lost Attempt was given or may have read are covered by the redelivery.
-            crate::session_inputs::redeliver_in(
-                &mut transaction,
-                &attempt.task_id,
-                &attempt.attempt_id,
-                now,
-            )
-            .await?;
-        } else {
-            sqlx::query("UPDATE supertag_v2_tasks SET state = $1, result = COALESCE(result, $2), cleanup_pending = 0, cleanup_observed = 1, cleanup_failure = NULL WHERE task_id = $3")
-                // A cancelled Task keeps its cancellation as its result.
-                .bind(state as i64).bind(not_redelivered.as_deref().map(reclaimed_result)).bind(&attempt.task_id)
-                .execute(&mut *transaction).await?;
-        }
+        let decision = settle_lost_attempt_in(
+            &mut transaction,
+            &task,
+            &attempt.attempt_id,
+            state,
+            &host.principal,
+            &input.evidence,
+            true,
+            reclaimed_result,
+            now,
+        )
+        .await?;
         crate::objectives::objective_sweep_in(&mut transaction, now).await?;
         transaction.commit().await?;
         Ok(AttemptResolution {
@@ -523,7 +526,12 @@ fn supports_execution_limits(harness: HarnessKind, task: &Task) -> bool {
 }
 
 fn supports_runtime_actions(harness: HarnessKind, task: &Task) -> bool {
-    crate::placement::unsupported_runtime_actions(harness, &task.allowed_actions).is_none()
+    crate::placement::unsupported_runtime_actions(
+        harness,
+        &task.allowed_actions,
+        &task.approval_rules,
+    )
+    .is_none()
 }
 
 /// What a Worker Host's claim can run: its identity and Tag scope, and the capabilities its claim
@@ -663,9 +671,13 @@ impl ClaimScope {
             })
             && supports_execution_limits(self.harness, task)
             && supports_runtime_actions(self.harness, task)
+            && crate::placement::unsupported_by_lane(task, self.harness).is_none()
             && crate::context::task_supported(task, self.contracts())
             && crate::inputs::can_claim_in(transaction, task, accepted_order).await?
             && crate::objectives::objective_task_can_start_in(transaction, task, now).await?
+            && crate::teams::halted_team_in(transaction, &task.tag_id)
+                .await?
+                .is_none()
             && crate::start_rates::can_start_in(transaction, task, now).await?;
         Ok(admitted.then_some(attempt_execution))
     }
@@ -846,6 +858,57 @@ async fn started_attempts_in(transaction: &mut Transaction<'_, Any>, task_id: &s
     .bind(task_id)
     .fetch_one(&mut **transaction)
     .await?)
+}
+
+/// Records the decision for `task`'s lost Attempt `attempt_id`, whose execution counts as
+/// stopped, and applies it. A Task that would fail is redelivered instead, keeping its ID, after
+/// a short backoff, when the lost Attempt did nothing that cannot be repeated (see
+/// [`not_redelivered_in`]). Otherwise it ends in `state`: a cancelled Task stays cancelled, and a
+/// failed one records `result`, given why it was not run again.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn settle_lost_attempt_in(
+    transaction: &mut Transaction<'_, Any>,
+    task: &Task,
+    attempt_id: &str,
+    state: TaskState,
+    principal: &str,
+    evidence: &str,
+    confirmed_stopped: bool,
+    result: fn(&str) -> String,
+    now: i64,
+) -> Result<AttemptDecision> {
+    // A cancelled Task stays cancelled; a failed one may run again.
+    let not_redelivered = match state {
+        TaskState::Failed => not_redelivered_in(transaction, task, attempt_id).await?,
+        _ => None,
+    };
+    let decision = if state == TaskState::Failed && not_redelivered.is_none() {
+        AttemptDecision::Retry
+    } else {
+        AttemptDecision::Failed
+    };
+    sqlx::query("INSERT INTO supertag_v2_attempt_resolutions (attempt_id, task_id, operator_principal, operation_id, decision, evidence, confirmed_stopped, resolved_at_ms, not_redelivered_reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+        .bind(attempt_id).bind(&task.task_id).bind(principal).bind(attempt_id)
+        .bind(decision as i64).bind(evidence).bind(i64::from(confirmed_stopped)).bind(now).bind(&not_redelivered)
+        .execute(&mut **transaction).await?;
+    if decision == AttemptDecision::Retry {
+        let started = started_attempts_in(transaction, &task.task_id).await?;
+        let backoff = REDELIVERY_BACKOFF_MS[usize::try_from(started - 1)
+            .unwrap_or(0)
+            .min(REDELIVERY_BACKOFF_MS.len() - 1)];
+        sqlx::query("UPDATE supertag_v2_tasks SET state = $1, result = NULL, attempt_id = NULL, host_principal = NULL, host_generation = NULL, lease_token = NULL, lease_expires_at_ms = NULL, cleanup_pending = 0, cleanup_observed = 0, cleanup_failure = NULL, event_sequence_base = 0, finish_objective_signal = 0, redeliver_after_ms = $2 WHERE task_id = $3")
+            .bind(TaskState::Queued as i64).bind(now.saturating_add(backoff)).bind(&task.task_id)
+            .execute(&mut **transaction).await?;
+        // Messages the lost Attempt was given or may have read are covered by the redelivery.
+        crate::session_inputs::redeliver_in(transaction, &task.task_id, attempt_id, now).await?;
+    } else {
+        sqlx::query("UPDATE supertag_v2_tasks SET state = $1, result = COALESCE(result, $2), cleanup_pending = 0, cleanup_observed = 1, cleanup_failure = NULL WHERE task_id = $3")
+            // A cancelled Task keeps its cancellation as its result.
+            .bind(state as i64).bind(not_redelivered.as_deref().map(result)).bind(&task.task_id)
+            .execute(&mut **transaction).await?;
+        crate::teams::requeue_halted_in(transaction, now).await?;
+    }
+    Ok(decision)
 }
 
 /// Why the interrupted `attempt_id` of `task` may not run again, or `None` when the Task is
@@ -1114,7 +1177,7 @@ pub(crate) fn host_confirmed_stop(row: &AnyRow) -> Result<bool> {
     )
 }
 
-/// When SuperTag records the uncertain Attempt in `row` as failed on its own, or `None` when a
+/// When SuperTag settles the uncertain Attempt in `row` on its own, or `None` when a
 /// person must decide: its host confirmed it stopped, and `held`, whether the Task recorded an
 /// effect (see [`held_for_person_in`]), is false.
 pub(crate) fn auto_resolve_at(row: &AnyRow, held: bool) -> Result<Option<i64>> {
@@ -1128,12 +1191,14 @@ pub(crate) fn auto_resolve_at(row: &AnyRow, held: bool) -> Result<Option<i64>> {
     ))
 }
 
-/// Records as failed each uncertain Task Attempt whose host confirmed it stopped, once
+/// Settles each uncertain Task Attempt whose host confirmed it stopped, once
 /// [`AUTO_RESOLVE_GRACE_MS`] passed since its lease lapsed, when the Task recorded nothing a
-/// person must judge (see [`held_for_person_in`]). The decision is recorded and audited as
-/// [`AUTOMATIC_PRINCIPAL`], the Task's result says why, and the Session's next turn may run.
-/// Every other uncertain Attempt waits for a person. Failing runs nothing again, so it cannot
-/// repeat an effect.
+/// person must judge (see [`held_for_person_in`]), such as one a Control Plane restart
+/// interrupted. The Task runs again as a new Attempt, as a reclaimed one does (see
+/// [`settle_lost_attempt_in`]); when repeating it could do something twice (see
+/// [`not_redelivered_in`]) it fails instead, its result saying why, and the Session's next turn
+/// may run. The decision is recorded and audited as [`AUTOMATIC_PRINCIPAL`]. Every other
+/// uncertain Attempt waits for a person.
 pub(super) async fn settle_stopped_uncertain_in(
     transaction: &mut Transaction<'_, Any>,
     now: i64,
@@ -1163,16 +1228,23 @@ pub(super) async fn settle_stopped_uncertain_in(
             continue;
         }
         let evidence = format!(
-            "Recorded as failed by SuperTag {} s after the lease lapsed: the Worker Host confirmed execution stopped, and the Task recorded no reply, message, delivery, artifact, or other effect.",
+            "Decided by SuperTag {} s after the lease lapsed: the Worker Host confirmed execution stopped, and the Task recorded no reply, message, delivery, artifact, or other effect.",
             AUTO_RESOLVE_GRACE_MS / 1000
         );
-        sqlx::query("INSERT INTO supertag_v2_attempt_resolutions (attempt_id, task_id, operator_principal, operation_id, decision, evidence, confirmed_stopped, resolved_at_ms) VALUES ($1,$2,$3,$4,$5,$6,1,$7)")
-            .bind(&attempt_id).bind(&task.task_id).bind(AUTOMATIC_PRINCIPAL).bind(&attempt_id)
-            .bind(AttemptDecision::Failed as i64).bind(&evidence).bind(now)
-            .execute(&mut **transaction).await?;
-        sqlx::query("UPDATE supertag_v2_tasks SET state=$1, result=COALESCE(result,$2), cleanup_pending=0, cleanup_observed=1 WHERE task_id=$3 AND state=$4")
-            .bind(TaskState::Failed as i64).bind(AUTO_FAILED_RESULT).bind(&task.task_id).bind(TaskState::Uncertain as i64)
-            .execute(&mut **transaction).await?;
+        // Run it again as a new Attempt, as a reclaimed one, unless repeating it could do
+        // something twice; then it fails saying why.
+        settle_lost_attempt_in(
+            transaction,
+            &task,
+            &attempt_id,
+            TaskState::Failed,
+            AUTOMATIC_PRINCIPAL,
+            &evidence,
+            true,
+            auto_failed_result,
+            now,
+        )
+        .await?;
         crate::audit::insert_in(
             transaction,
             None,

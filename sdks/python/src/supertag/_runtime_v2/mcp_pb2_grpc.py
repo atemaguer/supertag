@@ -45,6 +45,11 @@ class HarnessMcpStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_mcp__pb2.CallHarnessMcpToolRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_mcp__pb2.CallHarnessMcpToolResponse.FromString,
                 _registered_method=True)
+        self.CheckTool = channel.unary_unary(
+                '/supertag.runtime.v2.HarnessMcp/CheckTool',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_mcp__pb2.CheckHarnessToolRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_mcp__pb2.CheckHarnessToolResponse.FromString,
+                _registered_method=True)
 
 
 class HarnessMcpServicer:
@@ -63,6 +68,14 @@ class HarnessMcpServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def CheckTool(self, request, context):
+        """Decides one native tool call, such as a shell command or a file write, before the harness
+        runs it, and records the decision as the Task's `TOOL_DECISION` event.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_HarnessMcpServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -75,6 +88,11 @@ def add_HarnessMcpServicer_to_server(servicer, server):
                     servicer.Call,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_mcp__pb2.CallHarnessMcpToolRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_mcp__pb2.CallHarnessMcpToolResponse.SerializeToString,
+            ),
+            'CheckTool': grpc.unary_unary_rpc_method_handler(
+                    servicer.CheckTool,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_mcp__pb2.CheckHarnessToolRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_mcp__pb2.CheckHarnessToolResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -132,6 +150,33 @@ class HarnessMcp:
             '/supertag.runtime.v2.HarnessMcp/Call',
             supertag_dot_runtime_dot_v2_dot_mcp__pb2.CallHarnessMcpToolRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_mcp__pb2.CallHarnessMcpToolResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CheckTool(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.HarnessMcp/CheckTool',
+            supertag_dot_runtime_dot_v2_dot_mcp__pb2.CheckHarnessToolRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_mcp__pb2.CheckHarnessToolResponse.FromString,
             options,
             channel_credentials,
             insecure,

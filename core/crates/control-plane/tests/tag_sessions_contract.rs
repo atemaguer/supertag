@@ -81,15 +81,83 @@ async fn run(store: &Store, host: &HostAuthority, task: &Task, result: &str) {
     finish(store, host, &attempt, result).await;
 }
 
-/// Runs the Task, writing `events` (kind, text) during its turn.
+/// The normalized trace `run_with` stores of each turn it runs, and the object that holds it.
+const TRACE: &[u8] = br#"{"schema_version":"ATIF-v1.8","agent":{"name":"fixture","version":"1"},"steps":[{"step_id":1,"source":"user","message":"Check"},{"step_id":2,"source":"agent","message":"Checked"}]}"#;
+
+fn trace_object(name: &str, bytes: &[u8]) -> TraceObject {
+    use sha2::Digest as _;
+    TraceObject {
+        name: name.into(),
+        segment: 0,
+        byte_length: bytes.len() as u64,
+        sha256: format!("{:x}", sha2::Sha256::digest(bytes)),
+    }
+}
+
+/// Stores the running Attempt's trace: one of the harness's own records, the normalized form,
+/// and its two steps' search index entries.
+async fn store_trace(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
+    for (name, bytes) in [
+        ("raw/main.jsonl", &b"{\"native\":\"record\"}\n"[..]),
+        ("trace.atif.json", TRACE),
+    ] {
+        store
+            .put_trace_object(
+                host,
+                &PutTraceObjectRequest {
+                    attempt: Some(attempt.clone()),
+                    object: Some(trace_object(name, bytes)),
+                    content: bytes.to_vec(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let step = |step, source: &str, text: &str| TraceIndexStep {
+        step,
+        source: source.into(),
+        text: text.into(),
+        ..Default::default()
+    };
+    store
+        .index_trace_steps(
+            host,
+            &IndexTraceStepsRequest {
+                attempt: Some(attempt.clone()),
+                steps: vec![
+                    step(1, "user", "Check"),
+                    step(2, "agent", "Checked sweepmark"),
+                ],
+                partial: false,
+            },
+        )
+        .await
+        .unwrap();
+    store
+        .close_trace(
+            host,
+            &CloseTraceRequest {
+                attempt: Some(attempt.clone()),
+                normalized: true,
+                schema_version: "ATIF-v1.8".into(),
+                step_count: 2,
+            },
+        )
+        .await
+        .unwrap();
+}
+
+/// Runs the Task, writing `events` (kind, text) during its turn, and storing its trace.
 async fn run_with(
     store: &Store,
     host: &HostAuthority,
     task: &Task,
     events: &[(TaskEventKind, &str)],
     result: &str,
-) {
+) -> InspectAttemptRequest {
     let attempt = claim(store, host, &task.task_id).await;
+    store_trace(store, host, &attempt).await;
     for (index, (kind, text)) in events.iter().enumerate() {
         store
             .append_event(
@@ -111,6 +179,60 @@ async fn run_with(
             .unwrap();
     }
     finish(store, host, &attempt, result).await;
+    attempt
+}
+
+async fn find_trace(
+    store: &Store,
+    host: &HostAuthority,
+    attempt: &InspectAttemptRequest,
+    task: &str,
+    named: &str,
+    part: u32,
+) -> Result<FindTagTraceResponse, StoreError> {
+    store
+        .find_tag_trace(
+            &supertag_control_plane::AttemptAccess::new(host, attempt),
+            &FindTagTraceRequest {
+                task_id: task.into(),
+                attempt_id: named.into(),
+                part,
+            },
+        )
+        .await
+}
+
+/// What `search_traces` returns the turn for `sweepmark`, which every stored trace holds.
+async fn search_traces(
+    store: &Store,
+    host: &HostAuthority,
+    attempt: &InspectAttemptRequest,
+    request: SearchTracesRequest,
+) -> Result<SearchTracesResponse, StoreError> {
+    store
+        .search_tag_traces(
+            &supertag_control_plane::AttemptAccess::new(host, attempt),
+            &SearchTracesRequest {
+                query: "sweepmark".into(),
+                ..request
+            },
+        )
+        .await
+}
+
+/// The Tasks whose traces `search_traces` finds for the turn, newest first.
+async fn found_traces(
+    store: &Store,
+    host: &HostAuthority,
+    attempt: &InspectAttemptRequest,
+) -> Vec<String> {
+    search_traces(store, host, attempt, SearchTracesRequest::default())
+        .await
+        .unwrap()
+        .hits
+        .into_iter()
+        .map(|hit| hit.task_id)
+        .collect()
 }
 
 async fn turn(
@@ -294,7 +416,7 @@ async fn contract(url: &str) {
     let bob_session = b1.session_id.clone();
     let s1 = submit(&store, "owner", "alice-adhoc", "Check the search index").await;
     let long = "x".repeat(5_000);
-    run_with(
+    let s1_attempt = run_with(
         &store,
         &host,
         &s1,
@@ -323,6 +445,7 @@ async fn contract(url: &str) {
         .unwrap();
     let docs_start = docs.starting_task_id.clone();
     let attempt = claim(&store, &host, &docs_start).await;
+    store_trace(&store, &host, &attempt).await;
     finish(
         &store,
         &host,
@@ -332,7 +455,14 @@ async fn contract(url: &str) {
     .await;
     pause(&store, "docs").await;
     let other = submit(&store, "other", "other-1", "search the other Tag's notes").await;
-    run(&store, &host, &other, "Other search result").await;
+    run_with(
+        &store,
+        &host,
+        &other,
+        &[(TaskEventKind::Message, "The other Tag's work")],
+        "Other search result",
+    )
+    .await;
 
     // Alice's next turn.
     let a2 = say(&store, ALICE, "What did we decide earlier?").await;
@@ -421,6 +551,15 @@ async fn contract(url: &str) {
         ]
     );
     assert_eq!(events.next_after, Some(2));
+    // It says the turn has a trace, which read_trace reads.
+    assert_eq!(
+        events.trace,
+        Some(TagTurnTrace {
+            attempt_id: s1_attempt.attempt_id.clone(),
+            normalized: true,
+            step_count: 2,
+        })
+    );
     let rest = turn(&store, &host, &a2, &s1.task_id, 0, events.next_after)
         .await
         .unwrap();
@@ -453,6 +592,237 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     assert!(own_turn.events.is_empty() && own_turn.next_after.is_none());
+
+    // read_trace finds a turn's trace under read_turn's rule and no other: the normalized form
+    // of a visible finished turn, and never the harness's own records.
+    let found = find_trace(&store, &host, &a2, &s1.task_id, "", 0)
+        .await
+        .unwrap();
+    assert_eq!(found.session_id, "alice-adhoc");
+    let record = found.trace.unwrap();
+    assert_eq!(
+        (
+            record.attempt_id.as_str(),
+            record.backend(),
+            record.normalized,
+            record.step_count,
+        ),
+        (
+            s1_attempt.attempt_id.as_str(),
+            TraceBackend::Database,
+            true,
+            2
+        )
+    );
+    let normalized = trace_object("trace.atif.json", TRACE);
+    assert_eq!(record.objects, vec![normalized.clone()]);
+    let stored = found.normalized.unwrap();
+    assert_eq!(stored.object, Some(normalized));
+    assert_eq!((stored.content.as_slice(), stored.parts), (TRACE, 1));
+    // The Attempt may be named; one that is not this turn's, or a part past the last, is not
+    // found.
+    assert_eq!(
+        find_trace(&store, &host, &a2, &s1.task_id, &s1_attempt.attempt_id, 0)
+            .await
+            .unwrap()
+            .normalized
+            .unwrap()
+            .content,
+        TRACE
+    );
+    for (named, part) in [("another-attempt", 0), ("", 1)] {
+        assert!(matches!(
+            find_trace(&store, &host, &a2, &s1.task_id, named, part).await,
+            Err(StoreError::NotFound(_))
+        ));
+    }
+    // Another requester's private turn, another Tag's turn, and a running turn are as hidden
+    // as they are from read_turn, though each stored a trace or may store one.
+    for hidden in [&b1.task_id, &other.task_id, &a2.task_id] {
+        assert!(matches!(
+            find_trace(&store, &host, &a2, hidden, "", 0).await,
+            Err(StoreError::NotFound(_))
+        ));
+    }
+    // A visible turn that stored no trace has none to find, and read_turn says none.
+    assert!(own_turn.trace.is_none());
+    assert!(matches!(
+        find_trace(&store, &host, &a2, &a1.task_id, "", 0).await,
+        Err(StoreError::NotFound(reason)) if reason == "This turn stored no trace"
+    ));
+    // Only the host that holds the reading Attempt's lease finds anything.
+    let stale = InspectAttemptRequest {
+        lease_token: "another-lease".into(),
+        ..a2.clone()
+    };
+    assert!(
+        find_trace(&store, &host, &stale, &s1.task_id, "", 0)
+            .await
+            .is_err()
+    );
+
+    // search_traces finds steps under read_trace's rule and no other: Alice's turn finds the
+    // shared Objective's turn and her own ad hoc Session's, newest first, and never Bob's
+    // private turn or the other Tag's, though each holds the word.
+    store_trace(&store, &host, &a2).await;
+    let page = search_traces(&store, &host, &a2, SearchTracesRequest::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        page.hits
+            .iter()
+            .map(|hit| (hit.task_id.as_str(), hit.session_id.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (docs_start.as_str(), docs.session_id.as_str()),
+            (s1.task_id.as_str(), "alice-adhoc"),
+        ],
+        "a running turn's own trace is not found, as read_trace does not read it"
+    );
+    assert!(page.next_before.is_none());
+    let hit = &page.hits[1];
+    assert_eq!(
+        (
+            hit.tag_id.as_str(),
+            hit.attempt_id.as_str(),
+            hit.trajectory_id.as_str(),
+            hit.step,
+            hit.source.as_str(),
+            hit.snippet.as_str(),
+        ),
+        (
+            "owner",
+            s1_attempt.attempt_id.as_str(),
+            "",
+            2,
+            "agent",
+            "Checked sweepmark"
+        )
+    );
+    // The step a hit names is one read_trace finds.
+    assert!(
+        find_trace(&store, &host, &a2, &hit.task_id, &hit.attempt_id, 0)
+            .await
+            .is_ok()
+    );
+    // A page is full while visible hits remain, and its cursor ends with them: the hidden
+    // hits, one newer than these and one older, are neither returned nor counted.
+    let first = search_traces(
+        &store,
+        &host,
+        &a2,
+        SearchTracesRequest {
+            limit: 1,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(first.hits.len(), 1);
+    assert_eq!(first.hits[0].task_id, docs_start);
+    let second = search_traces(
+        &store,
+        &host,
+        &a2,
+        SearchTracesRequest {
+            limit: 1,
+            before: first.next_before,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(first.next_before.is_some());
+    assert_eq!(second.hits.len(), 1);
+    assert_eq!(second.hits[0].task_id, s1.task_id);
+    assert!(second.next_before.is_none());
+    // Naming a hidden Session finds nothing, as naming one that does not exist; another Tag is
+    // refused.
+    for session in [bob_session.as_str(), "other-1", "no-such-session"] {
+        let none = search_traces(
+            &store,
+            &host,
+            &a2,
+            SearchTracesRequest {
+                session_id: session.into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            none.hits.is_empty() && none.next_before.is_none(),
+            "{session}"
+        );
+    }
+    assert!(matches!(
+        search_traces(
+            &store,
+            &host,
+            &a2,
+            SearchTracesRequest {
+                tag_id: "other".into(),
+                ..Default::default()
+            },
+        )
+        .await,
+        Err(StoreError::InvalidArgument(_))
+    ));
+    let narrowed = search_traces(
+        &store,
+        &host,
+        &a2,
+        SearchTracesRequest {
+            tag_id: "owner".into(),
+            session_id: "alice-adhoc".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(narrowed.hits.len(), 1);
+    assert!(
+        search_traces(&store, &host, &stale, SearchTracesRequest::default())
+            .await
+            .is_err()
+    );
+    // An operator finds them all, the running turn's included.
+    let all = store
+        .search_traces(
+            ALICE,
+            &SearchTracesRequest {
+                query: "sweepmark".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        all.hits
+            .iter()
+            .map(|hit| hit.task_id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            a2.task_id.as_str(),
+            other.task_id.as_str(),
+            docs_start.as_str(),
+            s1.task_id.as_str(),
+            b1.task_id.as_str(),
+        ]
+    );
+    assert!(matches!(
+        store
+            .search_traces(
+                "client:alice",
+                &SearchTracesRequest {
+                    query: "sweepmark".into(),
+                    ..Default::default()
+                },
+            )
+            .await,
+        Err(StoreError::PermissionDenied)
+    ));
+
     assert_eq!(objectives(&store, &host, &a2).await, ["docs"]);
     let view = read_objective(&store, &host, &a2, Some("docs"))
         .await
@@ -538,6 +908,9 @@ async fn contract(url: &str) {
     ] {
         assert!(matches!(refused, Err(StoreError::FailedPrecondition(_))));
     }
+    // It searches its own Session's traces, which hold no finished turn yet.
+    store_trace(&store, &host, &child).await;
+    assert!(found_traces(&store, &host, &child).await.is_empty());
     let first_child = child.task_id.clone();
     finish(&store, &host, &child, "Notes compared").await;
     let report = store
@@ -558,6 +931,16 @@ async fn contract(url: &str) {
         sessions(&store, &host, &report)
             .await
             .contains(&work.work_session_id)
+    );
+    // The report finds the Work Session's trace with its conversation's.
+    assert_eq!(
+        found_traces(&store, &host, &report).await,
+        [
+            first_child.as_str(),
+            a2.task_id.as_str(),
+            docs_start.as_str(),
+            s1.task_id.as_str(),
+        ]
     );
     finish(&store, &host, &report, "Reported").await;
 
@@ -607,6 +990,23 @@ async fn contract(url: &str) {
         turn(&store, &host, &next, &again.task_id, 0, None).await,
         Err(StoreError::NotFound(_))
     ));
+    // Its search finds its own earlier turn, and nothing of the conversation that started it.
+    assert_eq!(
+        found_traces(&store, &host, &next).await,
+        [first_child.as_str()]
+    );
+    let elsewhere = search_traces(
+        &store,
+        &host,
+        &next,
+        SearchTracesRequest {
+            session_id: "alice-adhoc".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(elsewhere.hits.is_empty());
     finish(&store, &host, &next, "Compared again").await;
     let report = store
         .get_work_session(ALICE, &work.work_session_id)
@@ -636,6 +1036,11 @@ async fn contract(url: &str) {
         read(&store, &host, &b2, &work.work_session_id, 0, None).await,
         Err(StoreError::NotFound(_))
     ));
+    // His search finds the Objective's trace and his own conversation's, and none of Alice's.
+    assert_eq!(
+        found_traces(&store, &host, &b2).await,
+        [docs_start.as_str(), b1.task_id.as_str()]
+    );
     finish(&store, &host, &b2, "Only the docs audit").await;
 
     // `/goal` creates the Objective in the Control Plane, as Alice, and answers without a turn.

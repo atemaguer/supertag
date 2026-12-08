@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { lstat, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
@@ -19,6 +20,7 @@ import {
   FileScopeRules,
   fileScopeOf,
   fileScopeRefusal,
+  HarnessToolDecision,
   harnessClient,
   LiveInputReceipt,
   memoryContext,
@@ -49,6 +51,7 @@ import {
 } from "../progress.js";
 import { ClaudeLiveInput, claudeQuery, isClaudeFinalResult } from "../query.js";
 import { ClaudeSessionStore, readClaudeTranscripts } from "../session-store.js";
+import { claudeTrace, TRACE_DIRECTORY, writeTrace } from "../trace.js";
 import { claudeUsageTracker } from "../usage.js";
 import {
   captureCheckpoint,
@@ -79,6 +82,81 @@ const ACTIONS: Readonly<Record<string, readonly string[]>> = {
   // Offers the `schedule` coordination tools, not a native tool.
   "schedule:create": [],
 };
+
+/** The runtime action each native tool uses. SuperTag checks every call of these tools. */
+const NATIVE_TOOL_ACTIONS: Readonly<Record<string, string>> = {
+  Bash: "commands:execute",
+  Read: "files:read",
+  Glob: "files:read",
+  Grep: "files:read",
+  Write: "files:write",
+  Edit: "files:write",
+  WebFetch: "web:fetch",
+  WebSearch: "web:search",
+};
+
+/** One native tool call, as the PreToolUse hook saw it. */
+export interface NativeToolCall {
+  readonly tool: string;
+  readonly action: string;
+  readonly input: unknown;
+  /** Why the hook already refused the call, which the Worker records as its decision. */
+  readonly refusal?: string;
+}
+
+/** Asks the Worker about one native tool call: `undefined` allows it, a string is the refusal. */
+export type ToolCheck = (call: NativeToolCall) => Promise<string | undefined>;
+
+/** The command line, path, or URL a native call names, for its audit record. */
+function toolSubject(tool: string, input: unknown): string {
+  const record =
+    input !== null && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  const value =
+    tool === "Bash"
+      ? record["command"]
+      : tool === "WebFetch"
+        ? record["url"]
+        : tool === "WebSearch"
+          ? record["query"]
+          : (record["file_path"] ?? record["path"] ?? record["pattern"]);
+  return typeof value === "string" ? value : "";
+}
+
+/**
+ * The Worker's per-call check (`HarnessMcp.CheckTool`). `sequenced` reserves the next event
+ * sequence in publishing order, since the Worker records each decision as the Task's event at
+ * it. A check that can't complete leaves that sequence unknown, so `failed` stops the Attempt.
+ */
+export function nativeToolCheck(
+  mcp: Pick<ReturnType<typeof harnessClient>["mcp"], "checkTool">,
+  sequenced: <T>(work: (sequence: bigint) => Promise<T>) => Promise<T>,
+  secrets: readonly string[],
+  failed: (error: unknown) => void = () => {},
+): ToolCheck {
+  return async ({ tool, action, input, refusal }) => {
+    const subject = redact(toolSubject(tool, input), secrets).replaceAll("\0", "");
+    const argumentsSha256 = createHash("sha256")
+      .update(JSON.stringify(input ?? {}))
+      .digest("hex");
+    try {
+      const response = await sequenced((eventSequence) =>
+        receipt(() =>
+          mcp.checkTool(
+            { tool, action, argumentsSha256, subject, eventSequence, refusal: refusal ?? "" },
+            { timeoutMs: 10_000 },
+          ),
+        ),
+      );
+      if (response.decision === HarnessToolDecision.ALLOW) return undefined;
+      if (response.decision === HarnessToolDecision.PENDING)
+        return `denied by SuperTag policy: ${response.reason}. The call was not made. Finish this turn with a brief reply and wait for the decision.`;
+      return `denied by SuperTag policy: ${response.reason || "the call is not allowed"}`;
+    } catch (error) {
+      failed(error);
+      return "denied by SuperTag policy: the Worker could not check the call";
+    }
+  };
+}
 
 export class UnsupportedPermissionError extends Error {}
 class SafeAdapterFailure extends Error {}
@@ -490,6 +568,7 @@ export function permissionHook(
   mcpToolServers: ReadonlyMap<string, string> = new Map(),
   mounts: MountRoots = { read: [], write: [] },
   scope: HookScope = NO_SCOPE,
+  check?: ToolCheck,
 ): HookCallback {
   return async (hook) => {
     if (hook.hook_event_name !== "PreToolUse") return {};
@@ -527,6 +606,8 @@ export function permissionHook(
       allowed = parsed !== undefined && scope.network.allows("GET", parsed);
       if (!allowed) reason = "outside the Task's network scope";
     }
+    // A call inside the Tag's memory directory is allowed whatever the Task's permissions.
+    let memoryCall = false;
     if (allowed && ["Read", "Write", "Edit", "Glob", "Grep"].includes(hook.tool_name)) {
       const input = hook.tool_input as Record<string, unknown>;
       const path = ["Read", "Write", "Edit"].includes(hook.tool_name)
@@ -535,6 +616,7 @@ export function permissionHook(
       const writes = hook.tool_name === "Write" || hook.tool_name === "Edit";
       const inMemory =
         scope.memory !== undefined && (await withinRoots(cwd, path, [scope.memory.root]));
+      memoryCall = inMemory;
       if (scope.memory?.only.has(hook.tool_name) && !inMemory) allowed = false;
       else if (inMemory) allowed = true;
       else
@@ -571,17 +653,30 @@ export function permissionHook(
           allowed = false;
       }
     }
+    let refusal = allowed
+      ? undefined
+      : reason
+        ? hook.tool_name === "WebFetch"
+          ? `The URL is ${reason}`
+          : `The path is ${reason}`
+        : "Outside the accepted Task permissions or allowed paths";
+    // Every native call, root or subagent, goes to the Worker's check, which records its
+    // decision; one the hook refused is recorded with the hook's reason.
+    const action = memoryCall ? "memory" : NATIVE_TOOL_ACTIONS[hook.tool_name];
+    if (check && action) {
+      const denied = await check({
+        tool: hook.tool_name,
+        action,
+        input: hook.tool_input,
+        ...(refusal ? { refusal } : {}),
+      });
+      if (allowed && denied) refusal = denied;
+    }
     return {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
-        permissionDecision: allowed ? "allow" : "deny",
-        permissionDecisionReason: allowed
-          ? "Accepted Task permission"
-          : reason
-            ? hook.tool_name === "WebFetch"
-              ? `The URL is ${reason}`
-              : `The path is ${reason}`
-            : "Outside the accepted Task permissions or allowed paths",
+        permissionDecision: refusal ? "deny" : "allow",
+        permissionDecisionReason: refusal ?? "Accepted Task permission",
       },
     };
   };
@@ -652,6 +747,8 @@ export async function runAdapter(
   )
     throw new Error("Harness did not return the active owned Attempt");
   const environment = configuration.environment ?? process.env;
+  // Where the Worker asked for this Task Attempt's trace, if it keeps one.
+  const traceDirectory = environment[TRACE_DIRECTORY] || undefined;
   const secrets = [
     bootstrap.token,
     ...CREDENTIAL_KEYS.flatMap((key) => (environment[key] ? [environment[key]] : [])),
@@ -668,6 +765,14 @@ export async function runAdapter(
   let nativeSessionId: string | undefined;
   let mirrorFailed = false;
   let eventSequence = 0n;
+  // Events, and the tool checks whose decisions the Worker records as events, take their
+  // sequences in this one order: the Control Plane refuses a gap.
+  let eventOrder: Promise<unknown> = Promise.resolve();
+  const sequenced = <T>(work: (sequence: bigint) => Promise<T>): Promise<T> => {
+    const next = eventOrder.then(() => work(++eventSequence));
+    eventOrder = next.catch(() => {});
+    return next;
+  };
   // How many text blocks of the message Claude is writing have streamed.
   const streamed = { blocks: 0 };
   const progressItems = new Map<string, ClaudeProgressItem>();
@@ -679,6 +784,13 @@ export async function runAdapter(
   let polling: Promise<void> | undefined;
   let stopPolling = false;
   let completionProposed = false;
+  // Writes the turn's normalized trace, once: set when the transcript store exists.
+  let keepTrace: (() => void) | undefined;
+  const takeTrace = () => {
+    const keep = keepTrace;
+    keepTrace = undefined;
+    return keep;
+  };
   let backgroundError: unknown;
   let phase = "configuration";
   // A command sandbox's temporary directory, private to this Task Attempt.
@@ -861,7 +973,31 @@ export async function runAdapter(
       },
       restored?.transcripts,
       [],
+      // Each entry this turn appends is written through to the Attempt's trace directory, which
+      // the Worker ships while the turn runs.
+      traceDirectory && join(traceDirectory, "raw"),
     );
+    keepTrace = () => {
+      if (!traceDirectory) return;
+      try {
+        const trace = claudeTrace(store.turn(), nativeSessionId);
+        if (trace)
+          writeTrace(
+            traceDirectory,
+            trace,
+            {
+              tagId: task.tagId,
+              sessionId: task.sessionId,
+              taskId: task.taskId,
+              attemptId: run.attemptId,
+            },
+            (value) => redact(value, secrets),
+          );
+      } catch {
+        // A turn never fails because its trace could not be written.
+        process.stderr.write("Claude adapter left no normalized trace of this turn\n");
+      }
+    };
     const usage = claudeUsageTracker();
     if (maxBudgetUsd !== undefined) {
       await receipt(() =>
@@ -942,6 +1078,10 @@ export async function runAdapter(
                 toolServers,
                 mounts,
                 scope,
+                nativeToolCheck(harness.mcp, sequenced, secrets, (error) => {
+                  backgroundError ??= error;
+                  controller.abort(error);
+                }),
               ),
             ],
           },
@@ -1126,9 +1266,10 @@ export async function runAdapter(
           },
         });
         if (Buffer.byteLength(event) > 16000) continue;
-        const sequence = ++eventSequence;
-        await receipt(() =>
-          client.publish({ sequence, text: event, kind: TaskEventKind.PROGRESS }, options()),
+        await sequenced((sequence) =>
+          receipt(() =>
+            client.publish({ sequence, text: event, kind: TaskEventKind.PROGRESS }, options()),
+          ),
         );
       }
       if (message.type === "stream_event") {
@@ -1152,9 +1293,10 @@ export async function runAdapter(
         const safe = redact(text, secrets).replaceAll("\0", "");
         if (safe.trim())
           for (const chunk of utf8Chunks(safe, 16000)) {
-            const sequence = ++eventSequence;
-            await receipt(() =>
-              client.publish({ sequence, text: chunk, kind: TaskEventKind.MESSAGE }, options()),
+            await sequenced((sequence) =>
+              receipt(() =>
+                client.publish({ sequence, text: chunk, kind: TaskEventKind.MESSAGE }, options()),
+              ),
             );
           }
         // Then one activity line per tool call it starts, from the call's input only.
@@ -1164,9 +1306,10 @@ export async function runAdapter(
             redact(text, secrets).replaceAll("\0", ""),
           );
           if (!line) continue;
-          const sequence = ++eventSequence;
-          await receipt(() =>
-            client.publish({ sequence, text: line, kind: TaskEventKind.ACTIVITY }, options()),
+          await sequenced((sequence) =>
+            receipt(() =>
+              client.publish({ sequence, text: line, kind: TaskEventKind.ACTIVITY }, options()),
+            ),
           );
         }
       }
@@ -1225,6 +1368,7 @@ export async function runAdapter(
       await coordination.objectiveReport(),
       quiet,
     );
+    takeTrace()?.();
     completionProposed = true;
     await receipt(() => client.complete(outcome, options()));
   } catch (error) {
@@ -1238,6 +1382,11 @@ export async function runAdapter(
         await stopTree(tree);
         tree = undefined;
       } catch (cause) {
+        // Say what stopped the turn too: the cleanup failure would otherwise hide it.
+        const stopped = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+        process.stderr.write(
+          `Claude adapter stopping after: ${redact(stopped, secrets).replaceAll("\0", "").slice(0, 600)}\n`,
+        );
         throw new ExecutionCleanupError("Claude process cleanup is unconfirmed", { cause });
       }
     }
@@ -1257,6 +1406,8 @@ export async function runAdapter(
           : wasStopped
             ? "Claude execution stopped. No checkpoint was accepted."
             : `Claude ${phase} failed${detail}. No checkpoint was accepted.`;
+    // What a failed or stopped turn did is kept too, once Claude Code has stopped.
+    takeTrace()?.();
     await receipt(() => client.complete({ succeeded: false, result: failure }, options()));
   } finally {
     clearTimeout(timeout);
@@ -1267,8 +1418,11 @@ export async function runAdapter(
   }
 }
 
+/** How long Claude Code's process tree, with whatever builds and tests it started, may take to stop. */
+const STOP_TREE_MS = 30_000;
+
 async function stopTree(tree: ClaudeProcessTree) {
-  const deadline = Date.now() + 5000;
+  const deadline = Date.now() + STOP_TREE_MS;
   try {
     await tree.terminate(deadline);
     await tree.confirm(deadline);

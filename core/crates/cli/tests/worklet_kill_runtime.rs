@@ -212,7 +212,7 @@ async fn scenario(database: &str, killed: Killed, point: &str, stage: &str) -> R
         "files:read",
         "--allow",
         "files:write",
-        "--workspace-id",
+        "--workspace",
         "app",
         "--workspace-base",
         &base,

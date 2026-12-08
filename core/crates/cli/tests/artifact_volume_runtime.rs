@@ -108,6 +108,8 @@ fn resource(credentials: &Credentials, public: &str, args: &[&str]) -> Command {
 }
 #[path = "support/s3_artifact_volume.rs"]
 mod s3_artifact_volume;
+#[path = "support/trace_store.rs"]
+mod trace_store;
 
 async fn capture(
     credentials: &Credentials,
@@ -478,7 +480,7 @@ async fn after_the_producer(
                 access: VolumeAccess::Read as i32,
                 acquisition_id: acquisition.acquisition_id,
                 path: "report.txt".into(),
-                native_memory_blob: None,
+                ..Default::default()
             },
             generation,
         ))

@@ -2,15 +2,16 @@
 //!
 //! Everything here is asked of the target or of the running Control Plane: whether a
 //! deployment exists, which secrets the store holds, whether the endpoint is healthy, and which
-//! SuperTag release answers. This machine's files are never the answer. The committed CA file
-//! is only compared with the deployment: it belongs to the deployed certificate when SuperTag's
-//! TLS handshake through the endpoint succeeds with it.
+//! SuperTag release answers. This machine's files are never the answer. On a self-hosted target
+//! the committed CA file is only compared with the deployment: it belongs to the deployed
+//! certificate when SuperTag's TLS handshake through the endpoint succeeds with it. On a hosted
+//! target the platform's edge holds a public certificate, and there is no CA file to compare.
 use std::{net::IpAddr, path::Path, time::Duration};
 
 use anyhow::Result;
 use serde_json::json;
 use supertag_protocol::{
-    negotiation::{PROTOCOL_MINOR, PROTOCOL_VERSIONS, build_version},
+    negotiation::{LEGACY_PROTOCOL_MAJOR, LEGACY_PROTOCOL_MINOR, PROTOCOL, build_version},
     v2::{
         NegotiateProtocolRequest, ServiceRole,
         protocol_negotiation_client::ProtocolNegotiationClient,
@@ -19,7 +20,7 @@ use supertag_protocol::{
 
 use super::{
     certificate_names,
-    config::Config,
+    config::{Config, TlsMode},
     health_client, healthy, operator_token, store,
     target::{Endpoint, Target},
     tls, variable_of,
@@ -116,12 +117,20 @@ pub(super) async fn run(config: &Config, directory: &Path, target: &dyn Target) 
         "healthy": endpoint.is_some(),
         "secret_store": store.describe(),
         "secrets": secrets,
-        "certificate": {
+        "tls_mode": match config.tls_mode() {
+            TlsMode::Platform => "platform",
+            TlsMode::Generated => "generated",
+            TlsMode::Provided => "provided",
+        },
+    });
+    let platform = config.tls_mode() == TlsMode::Platform;
+    if !platform {
+        report["certificate"] = json!({
             "ca_file": ca_file,
             "ca_file_present": ca.is_some(),
             "matches_deployment": null,
-        },
-    });
+        });
+    }
     if let (None, Some(unhealthy)) = (endpoint, unhealthy) {
         report["health"] = unhealthy.into();
     }
@@ -163,9 +172,10 @@ pub(super) async fn run(config: &Config, directory: &Path, target: &dyn Target) 
                 }
                 let mut request = tonic::Request::new(NegotiateProtocolRequest {
                     role: ServiceRole::Client as i32,
-                    protocol_versions: PROTOCOL_VERSIONS.to_vec(),
-                    protocol_minor: PROTOCOL_MINOR,
+                    protocol_versions: vec![LEGACY_PROTOCOL_MAJOR],
+                    protocol_minor: LEGACY_PROTOCOL_MINOR,
                     build_version: build_version().into(),
+                    protocol: PROTOCOL.to_string(),
                 });
                 request.set_timeout(Duration::from_secs(15));
                 if let Ok(answer) = ProtocolNegotiationClient::new(channel)
@@ -188,12 +198,16 @@ pub(super) async fn run(config: &Config, directory: &Path, target: &dyn Target) 
                 }
             }
             Err(error) => {
-                // Only a refused certificate is a mismatch; any other failure leaves the
-                // question open.
-                if ca_file.is_some() && refused_certificate(&error) {
-                    report["certificate"]["matches_deployment"] = false.into();
+                if platform {
+                    report["connection_error"] = error.into();
+                } else {
+                    // Only a refused certificate is a mismatch; any other failure leaves the
+                    // question open.
+                    if ca_file.is_some() && refused_certificate(&error) {
+                        report["certificate"]["matches_deployment"] = false.into();
+                    }
+                    report["certificate"]["error"] = error.into();
                 }
-                report["certificate"]["error"] = error.into();
             }
         }
     }
@@ -224,21 +238,21 @@ mod tests {
         assert_eq!(
             urls(Some(&regional.ca)),
             [
-                "wss://acme--supertag.us-east.modal.run",
-                "wss://acme--supertag.modal.run"
+                "https://acme--supertag.us-east.modal.run",
+                "https://acme--supertag.modal.run"
             ]
         );
         // The predicted host, once.
         let predicted_host = tls::issue(&["acme--supertag.modal.run".to_owned()])?;
         assert_eq!(
             urls(Some(&predicted_host.ca)),
-            ["wss://acme--supertag.modal.run"]
+            ["https://acme--supertag.modal.run"]
         );
         // No CA file, or one deploy did not write: only what the target predicts.
-        assert_eq!(urls(None), ["wss://acme--supertag.modal.run"]);
+        assert_eq!(urls(None), ["https://acme--supertag.modal.run"]);
         assert_eq!(
             urls(Some("-----BEGIN CERTIFICATE-----\n")),
-            ["wss://acme--supertag.modal.run"]
+            ["https://acme--supertag.modal.run"]
         );
         Ok(())
     }

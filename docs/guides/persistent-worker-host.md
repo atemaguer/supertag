@@ -67,6 +67,7 @@ services:
     type: host
     control-plane: https://supertag.example.com
     auth-key: build-1-key
+    control-plane-ca: ~/ca.pem
     harnesses: [codex, claude-code]
     sandbox-commands: [claude-code]
     workspaces:
@@ -77,17 +78,19 @@ secrets:
   build-1-key: { file: ~/build-1.key }
 ```
 
-`workspaces` maps each Workspace name to a Git repository on this machine. Add
+`control-plane-ca` names the certificate authority that issued the Control Plane's certificate,
+for the host and for landing its Sessions; leave it out when a public CA issued it, as for a
+Control Plane on Modal or Cloudflare. `workspaces` maps each Workspace name to a Git repository on this machine. Add
 `environment: local-vm` to run Cursor and OpenCode Tasks in containers. See
 [Run Worker Hosts](workers.md) for every option.
 
+The same file can also hold a local Control Plane and its own hosts, such as the ones
+`supertag init` writes. `supertag up` then lands each Control Plane's Sessions into its hosts'
+Workspaces and resumes each one where it stopped after a restart.
+
 ## 4. Start it as a service
 
-When the Control Plane's certificate comes from your own CA, export the CA first.
-`supertag up` copies the variable into the service it installs:
-
 ```sh
-export SUPERTAG_SERVER_CA_FILE=~/ca.pem
 supertag up
 rm ~/build-1.key
 loginctl enable-linger $USER
@@ -129,8 +132,8 @@ too: each runs its own host service from its own state directory, under its own 
 ## If something goes wrong
 
 - **`supertag up` reports an unknown issuer.** The Worklet logs the Control Plane URL and the
-  certificate error in `logs/hosts/NAME.log`, and `supertag up` repeats it. Export
-  `SUPERTAG_SERVER_CA_FILE` with the issuing CA and run `supertag up` again, so the service gets it.
+  certificate error in `logs/hosts/NAME.log`, and `supertag up` repeats it. Set the host's
+  `control-plane-ca` to the issuing CA and run `supertag up` again.
 - **The host is gone after a reboot.** Run `loginctl enable-linger $USER`.
 - **Tasks wait.** Run `supertag placement explain TASK_ID --gateway team` on your own machine.
 

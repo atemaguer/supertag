@@ -1107,7 +1107,7 @@ mod tests {
             .iter()
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
             .collect();
-        McpCatalog::parse(
+        McpCatalog::checked(
             json!({"version":1,"servers":[server]})
                 .to_string()
                 .as_bytes(),
@@ -1510,19 +1510,25 @@ mod tests {
         )
         .unwrap();
         let server = http(&parsed, "cc");
-        let mut first = Session::new(client().unwrap(), server.clone(), None);
+        let first = Session::new(client().unwrap(), server.clone(), None);
         first.initialize().await.unwrap();
         std::fs::write(&secret, "client-secret-two\n").unwrap();
         std::fs::write(&header, "token-header-two\n").unwrap();
-        let mut second = Session::new(client().unwrap(), server.clone(), None);
+        let second = Session::new(client().unwrap(), server.clone(), None);
         second.initialize().await.unwrap();
         // The values each Attempt read are withheld from its Task-visible output.
         for (session, secret, header) in [
             (&first, "client-secret-one", "token-header-one"),
             (&second, "client-secret-two", "token-header-two"),
         ] {
-            assert!(session.tokens.contains(&secret.to_owned()), "{secret}");
-            assert!(session.tokens.contains(&header.to_owned()), "{header}");
+            assert!(
+                session.credentials().contains(&secret.to_owned()),
+                "{secret}"
+            );
+            assert!(
+                session.credentials().contains(&header.to_owned()),
+                "{header}"
+            );
         }
         let requests = served.await.unwrap();
         for (index, secret, header) in [
@@ -1545,14 +1551,14 @@ mod tests {
         // A file that is no longer an owner-only file makes the server unavailable for the
         // Attempt, before any request.
         std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o644)).unwrap();
-        let mut third = Session::new(client().unwrap(), server.clone(), None);
+        let third = Session::new(client().unwrap(), server.clone(), None);
         assert!(matches!(
             third.initialize().await,
             Err(Failure::Unavailable)
         ));
         std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o600)).unwrap();
         std::fs::remove_file(&header).unwrap();
-        let mut fourth = Session::new(client().unwrap(), server, None);
+        let fourth = Session::new(client().unwrap(), server, None);
         assert!(matches!(
             fourth.initialize().await,
             Err(Failure::Unavailable)
@@ -1595,10 +1601,10 @@ mod tests {
         )
         .unwrap();
         let server = http(&parsed, "docs");
-        let mut first = Session::new(client().unwrap(), server.clone(), None);
+        let first = Session::new(client().unwrap(), server.clone(), None);
         first.initialize().await.unwrap();
         // An unchanged file keeps the access token and the rotation it bought.
-        let mut second = Session::new(client().unwrap(), server.clone(), None);
+        let second = Session::new(client().unwrap(), server.clone(), None);
         second.initialize().await.unwrap();
         // A new export, for another client, starts over from its own refresh token, before the
         // old access token expires.
@@ -1607,12 +1613,12 @@ mod tests {
             r#"{"refresh_token":"refresh-new","client_id":"client-b","client_secret":"client-b-secret"}"#,
         )
         .unwrap();
-        let mut third = Session::new(client().unwrap(), server, None);
+        let third = Session::new(client().unwrap(), server, None);
         third.initialize().await.unwrap();
         for token in ["refresh-new", "client-b-secret", "access-3"] {
-            assert!(third.tokens.contains(&token.to_owned()), "{token}");
+            assert!(third.credentials().contains(&token.to_owned()), "{token}");
         }
-        assert!(!third.tokens.contains(&"refresh-2".to_owned()));
+        assert!(!third.credentials().contains(&"refresh-2".to_owned()));
         let requests = served.await.unwrap();
         assert_eq!(requests[0].line, "POST /token HTTP/1.1");
         assert_eq!(form(&requests[0])["refresh_token"], "refresh-1");
@@ -1684,14 +1690,14 @@ mod tests {
                 .encode(json!({"alg": alg, "typ": "JWT"}).to_string())
                 .to_ascii_lowercase()
         };
-        let mut first = Session::new(client().unwrap(), server.clone(), None);
+        let first = Session::new(client().unwrap(), server.clone(), None);
         first.initialize().await.unwrap();
         std::fs::write(&key, EC_KEY).unwrap();
-        let mut second = Session::new(client().unwrap(), server.clone(), None);
+        let second = Session::new(client().unwrap(), server.clone(), None);
         second.initialize().await.unwrap();
         // Each key the Attempt read is withheld from its Task-visible output.
-        assert!(first.tokens.contains(&RSA_KEY.trim().to_owned()));
-        assert!(second.tokens.contains(&EC_KEY.trim().to_owned()));
+        assert!(first.credentials().contains(&RSA_KEY.trim().to_owned()));
+        assert!(second.credentials().contains(&EC_KEY.trim().to_owned()));
         let requests = served.await.unwrap();
         assert_eq!(algorithm(&requests[0]), encoded("RS256"));
         assert_eq!(algorithm(&requests[3]), encoded("ES256"));
@@ -1723,10 +1729,10 @@ mod tests {
         )
         .unwrap();
         let server = http(&parsed, "cc");
-        let mut first = Session::new(client().unwrap(), server.clone(), None);
+        let first = Session::new(client().unwrap(), server.clone(), None);
         first.initialize().await.unwrap();
         std::fs::write(&key, RSA_KEY).unwrap();
-        let mut second = Session::new(client().unwrap(), server, None);
+        let second = Session::new(client().unwrap(), server, None);
         second.initialize().await.unwrap();
         let requests = served.await.unwrap();
         let signed = |request: &Request| {
@@ -1743,7 +1749,7 @@ mod tests {
         assert_eq!(signed(&requests[3]), "RS256");
         // A key file that no longer holds a key makes the server unavailable for the Attempt.
         std::fs::write(&key, "not a key\n").unwrap();
-        let mut third = Session::new(client().unwrap(), http(&parsed, "cc"), None);
+        let third = Session::new(client().unwrap(), http(&parsed, "cc"), None);
         assert!(matches!(
             third.initialize().await,
             Err(Failure::Unavailable)
@@ -1770,9 +1776,9 @@ mod tests {
             &[("CC_SECRET", "s3cret/value")],
         )
         .unwrap();
-        let mut session = Session::new(client().unwrap(), http(&parsed, "cc"), None);
+        let session = Session::new(client().unwrap(), http(&parsed, "cc"), None);
         session.initialize().await.unwrap();
-        assert!(session.tokens.contains(&"cc-access-1".to_owned()));
+        assert!(session.credentials().contains(&"cc-access-1".to_owned()));
         let requests = served.await.unwrap();
         assert_eq!(requests[0].line, "POST /token HTTP/1.1");
         let basic = format!(
@@ -1820,7 +1826,7 @@ mod tests {
             &[("CC_KEY", EC_KEY)],
         )
         .unwrap();
-        let mut session = Session::new(client().unwrap(), http(&parsed, "cc"), None);
+        let session = Session::new(client().unwrap(), http(&parsed, "cc"), None);
         session.initialize().await.unwrap();
         let requests = served.await.unwrap();
         let body = form(&requests[0]);
@@ -1853,7 +1859,7 @@ mod tests {
             300
         );
         // The assertion is withheld like the token it bought.
-        assert!(session.tokens.contains(&body["client_assertion"]));
+        assert!(session.credentials().contains(&body["client_assertion"]));
     }
 
     #[tokio::test]
@@ -1882,7 +1888,7 @@ mod tests {
         .unwrap();
         let mut server = http(&parsed, "gh");
         *server.github_api = Url::parse(&format!("{origin}/api/")).unwrap();
-        let mut session = Session::new(client().unwrap(), server, None);
+        let session = Session::new(client().unwrap(), server, None);
         session.initialize().await.unwrap();
         let requests = served.await.unwrap();
         for index in [0, 2] {
@@ -1911,14 +1917,14 @@ mod tests {
         // Each App JWT is RS256, issued by the App, and valid for nine minutes.
         let public = UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, RSA_PUBLIC);
         let jwts: Vec<_> = session
-            .tokens
-            .iter()
+            .credentials()
+            .into_iter()
             .filter(|token| token.split('.').count() == 3)
             .collect();
         // Two JWTs minted in the same second are identical, so one or two are withheld.
         assert!(!jwts.is_empty());
         for jwt in jwts {
-            let (header, claims) = claims(jwt, |message, signature| {
+            let (header, claims) = claims(&jwt, |message, signature| {
                 public.verify(message, signature).is_ok()
             });
             assert_eq!(header["alg"], "RS256");
@@ -1929,7 +1935,7 @@ mod tests {
             );
         }
         for token in ["ghs_first", "ghs_second"] {
-            assert!(session.tokens.contains(&token.to_owned()));
+            assert!(session.credentials().contains(&token.to_owned()));
         }
     }
 
@@ -1977,11 +1983,11 @@ mod tests {
         )
         .unwrap();
         let server = http(&parsed, "docs");
-        let mut first = Session::new(client().unwrap(), server.clone(), None);
+        let first = Session::new(client().unwrap(), server.clone(), None);
         first.initialize().await.unwrap();
-        let mut second = Session::new(client().unwrap(), server, None);
+        let second = Session::new(client().unwrap(), server, None);
         second.initialize().await.unwrap();
-        assert!(second.tokens.contains(&"refresh-2".to_owned()));
+        assert!(second.credentials().contains(&"refresh-2".to_owned()));
         let requests = served.await.unwrap();
         assert_eq!(
             requests[0].line,
@@ -2198,7 +2204,7 @@ mod tests {
             &[],
         )
         .unwrap();
-        let mut session = Session::new(client().unwrap(), http(&parsed, "x"), None);
+        let session = Session::new(client().unwrap(), http(&parsed, "x"), None);
         assert_eq!(session.initialize().await, Err(Failure::Unavailable));
     }
 }

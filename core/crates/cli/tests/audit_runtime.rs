@@ -533,10 +533,19 @@ async fn connect_saves_a_proven_token_for_later_commands(database: String) -> Re
 
     let (saved, stderr) = connect(&token, "prod", &services.public, false).await?;
     ensure!(!saved && stderr.contains("--replace"), "{stderr}");
+    // A profile saved with a private CA, as for an earlier generated certificate: replacing it
+    // without one, as for a Control Plane behind a platform's public TLS, drops the CA file.
+    let mut profiles: Value = serde_json::from_slice(&std::fs::read(&store)?)?;
+    profiles["gateways"][0]["server_ca_file"] = "/old/supertag-deploy-ca.pem".into();
+    std::fs::write(&store, serde_json::to_vec(&profiles)?)?;
     let (saved, stderr) = connect(&token, "prod", &services.public, true).await?;
     ensure!(saved, "{stderr}");
     let profiles: Value = serde_json::from_slice(&std::fs::read(&store)?)?;
     assert_eq!(profiles["gateways"].as_array().map(Vec::len), Some(1));
+    assert!(
+        profiles["gateways"][0].get("server_ca_file").is_none(),
+        "{profiles}"
+    );
 
     // `supertag disconnect` forgets it, and a second one says nothing is saved under that name.
     let disconnect = || {
@@ -571,12 +580,12 @@ async fn connect_saves_a_proven_token_for_later_commands(database: String) -> Re
     let port = listener.local_addr()?.port();
     for url in [
         format!("http://user:secret@127.0.0.1:{port}"),
-        format!("http://127.0.0.1:{port}/path"),
+        format!("http://127.0.0.1:{port}/#fragment"),
         format!("http://127.0.0.1:{port}/?query=1"),
     ] {
         let (saved, stderr) = connect(&token, "other", &url, false).await?;
         ensure!(
-            !saved && stderr.contains("without credentials, path, query or fragment"),
+            !saved && stderr.contains("without credentials, query or fragment"),
             "{stderr}"
         );
     }
@@ -590,6 +599,43 @@ async fn connect_saves_a_proven_token_for_later_commands(database: String) -> Re
     ensure!(!saved && stderr.contains("could not reach"), "{stderr}");
     let profiles: Value = serde_json::from_slice(&std::fs::read(&store)?)?;
     assert_eq!(profiles["gateways"].as_array().map(Vec::len), Some(1));
+
+    // --keep-credential points a saved Gateway at a new URL with the credential it has, reading
+    // no secret: this command has no token in its environment and nothing on standard input.
+    let repoint = |name: &str, url: &str| {
+        let mut command = binary(&["connect", url, "--name", name, "--keep-credential"]);
+        command.env("HOME", home.path());
+        async move {
+            let output = timeout(WAIT, command.output()).await??;
+            anyhow::Ok((
+                output.status.success(),
+                String::from_utf8_lossy(&output.stdout).into_owned(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ))
+        }
+    };
+    let mut moved: Value = serde_json::from_slice(&std::fs::read(&store)?)?;
+    moved["gateways"][0]["url"] = "http://127.0.0.2:1".into();
+    std::fs::write(&store, serde_json::to_vec(&moved)?)?;
+    let (saved, _, stderr) = repoint("prod", "http://127.0.0.3:1").await?;
+    ensure!(!saved && stderr.contains("could not reach"), "{stderr}");
+    let profiles: Value = serde_json::from_slice(&std::fs::read(&store)?)?;
+    assert_eq!(profiles["gateways"][0]["url"], "http://127.0.0.2:1");
+    let (saved, stdout, stderr) = repoint("prod", &services.public).await?;
+    ensure!(saved, "{stderr}");
+    ensure!(
+        !stdout.contains(token.as_str()),
+        "the credential was printed"
+    );
+    let profiles: Value = serde_json::from_slice(&std::fs::read(&store)?)?;
+    assert_eq!(profiles["gateways"].as_array().map(Vec::len), Some(1));
+    assert_eq!(profiles["gateways"][0]["url"], services.public.as_str());
+    assert_eq!(profiles["gateways"][0]["token"], token.as_str());
+    let (saved, _, stderr) = repoint("missing", &services.public).await?;
+    ensure!(
+        !saved && stderr.contains("no Gateway is saved under \"missing\""),
+        "{stderr}"
+    );
 
     // In a terminal the token is read from a masked prompt: the terminal never shows it.
     let (terminal, input) = pseudo_terminal()?;
@@ -736,6 +782,278 @@ async fn connect_saves_a_proven_token_for_later_commands(database: String) -> Re
     ] {
         let refused = timeout(WAIT, as_client(args).output()).await??;
         ensure!(!refused.status.success(), "a client ran {args:?}");
+    }
+    // The directory. An operator names Alice the Sponsor of a shared Tag, and `get org` shows
+    // who answers for each Tag: as text by default, and as one JSON object.
+    let sponsored = services
+        .json(&[
+            "tag",
+            "put",
+            "allowed",
+            "--instructions",
+            "Help",
+            "--sponsor",
+            "alice",
+        ])
+        .await?;
+    assert_eq!(sponsored["sponsor"], "alice");
+    assert_eq!(
+        services.json(&["get", "tag", "allowed"]).await?["sponsor"],
+        "alice"
+    );
+    assert_eq!(
+        services.json(&["get", "tag", "alice"]).await?["owner"],
+        "alice"
+    );
+    let personal = timeout(
+        WAIT,
+        services
+            .operator(&[
+                "tag",
+                "put",
+                "alice",
+                "--instructions",
+                "Mine",
+                "--sponsor",
+                "alice",
+            ])
+            .output(),
+    )
+    .await??;
+    ensure!(
+        !personal.status.success()
+            && String::from_utf8_lossy(&personal.stderr).contains("personal Tag"),
+        "a personal Tag took a Sponsor: {}",
+        String::from_utf8_lossy(&personal.stderr)
+    );
+    let chart = timeout(WAIT, services.operator(&["get", "org"]).output()).await??;
+    ensure!(
+        chart.status.success(),
+        "{}",
+        String::from_utf8_lossy(&chart.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&chart.stdout),
+        "Operators\n  alice (Alice Ng)\n    alice: personal Tag\n    allowed: sponsored\n  hidden: no Sponsor\n"
+    );
+    let org = services.json(&["get", "org", "--output", "json"]).await?;
+    assert_eq!(
+        org,
+        serde_json::json!({
+            "operators": {"tags": [
+                {"tag_id": "hidden", "name": "hidden", "roles": [], "personal": false, "sponsor": null, "sponsor_source": null, "sponsor_team": null, "home_team": null, "lead": false},
+            ]},
+            "users": [{
+                "name": "alice",
+                "display_name": "Alice Ng",
+                "personal_tags": [
+                    {"tag_id": "alice", "name": "alice", "roles": [], "personal": true, "sponsor": "alice", "sponsor_source": "owner", "sponsor_team": null, "home_team": null, "lead": false},
+                ],
+                "sponsored_tags": [
+                    {"tag_id": "allowed", "name": "allowed", "roles": [], "personal": false, "sponsor": "alice", "sponsor_source": "named", "sponsor_team": null, "home_team": null, "lead": false},
+                ],
+            }],
+            "teams": [],
+            "truncated": false,
+        })
+    );
+    // Alice's own device reads the directory too, cut to what she may see.
+    let hers = timeout(
+        WAIT,
+        as_client(&["get", "orgs", "--output", "json"]).output(),
+    )
+    .await??;
+    ensure!(
+        hers.status.success(),
+        "{}",
+        String::from_utf8_lossy(&hers.stderr)
+    );
+    let hers: Value = serde_json::from_slice(&hers.stdout)?;
+    assert_eq!(hers["operators"]["tags"], serde_json::json!([]));
+    assert_eq!(hers["users"], org["users"]);
+    // `none` removes the Sponsor again.
+    let cleared = services
+        .json(&[
+            "tag",
+            "put",
+            "allowed",
+            "--instructions",
+            "Help",
+            "--sponsor",
+            "none",
+        ])
+        .await?;
+    assert_eq!(cleared["sponsor"], Value::Null);
+    // Teams as a tree. Alice leads Engineering, a Team of people; Platform sits under it and is
+    // led by one of its member Tags, so its Tags answer to Alice, the nearest person above.
+    let engineering = services
+        .json(&[
+            "team",
+            "create",
+            "eng",
+            "--name",
+            "Engineering",
+            "--lead",
+            "user:alice",
+            "--member-user",
+            "alice",
+        ])
+        .await?;
+    assert_eq!(engineering["lead"], "user:alice");
+    assert_eq!(engineering["member_users"], serde_json::json!(["alice"]));
+    assert_eq!(engineering["member_tag_ids"], serde_json::json!([]));
+    assert_eq!(engineering["parent"], Value::Null);
+    let platform = services
+        .json(&[
+            "team",
+            "create",
+            "platform",
+            "--name",
+            "Platform",
+            "--parent",
+            "Engineering",
+            "--lead",
+            "tag:allowed",
+            "--member",
+            "allowed",
+            "--member",
+            "hidden",
+        ])
+        .await?;
+    assert_eq!(platform["parent"], "eng");
+    assert_eq!(platform["lead"], "tag:allowed");
+    assert_eq!(
+        services.json(&["get", "tag", "hidden"]).await?["home_team"],
+        "platform"
+    );
+    let chart = timeout(WAIT, services.operator(&["get", "org"]).output()).await??;
+    ensure!(
+        chart.status.success(),
+        "{}",
+        String::from_utf8_lossy(&chart.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&chart.stdout),
+        "Operators\n  \
+         alice (Alice Ng)\n    \
+         alice: personal Tag\n    \
+         allowed: sponsored as lead of eng\n    \
+         hidden: sponsored as lead of eng\n\
+         \nTeams\n  \
+         Engineering (eng): lead alice; Users alice\n    \
+         Platform (platform): lead Tag allowed\n      \
+         allowed: Sponsor alice (lead of eng); leads the Team\n      \
+         hidden: Sponsor alice (lead of eng)\n"
+    );
+    let org = services.json(&["get", "org", "--output", "json"]).await?;
+    let member = |tag: &str| {
+        serde_json::json!({
+            "tag_id": tag, "name": tag, "roles": [], "personal": false, "sponsor": "alice",
+            "sponsor_source": "team_lead", "sponsor_team": "eng", "home_team": "platform",
+            "lead": false,
+        })
+    };
+    assert_eq!(org["operators"]["tags"], serde_json::json!([]));
+    assert_eq!(
+        org["users"][0]["sponsored_tags"],
+        serde_json::json!([member("allowed"), member("hidden")])
+    );
+    assert_eq!(
+        org["teams"],
+        serde_json::json!([{
+            "team_id": "eng",
+            "name": "Engineering",
+            "parent": null,
+            "lead": "user:alice",
+            "member_users": ["alice"],
+            "members": [],
+            // Neither Team is halted, nor stopped by a halted Team above it.
+            "halted_at_ms": null,
+            "stopped_by": null,
+            "teams": [{
+                "team_id": "platform",
+                "name": "Platform",
+                "parent": "eng",
+                "lead": "tag:allowed",
+                "member_users": [],
+                "members": [member("allowed"), member("hidden")],
+                "halted_at_ms": null,
+                "stopped_by": null,
+                "teams": [],
+            }],
+        }])
+    );
+    // Alice's own read holds the Team she leads and the Tags she answers for through it.
+    let hers = timeout(
+        WAIT,
+        as_client(&["get", "org", "--output", "json"]).output(),
+    )
+    .await??;
+    ensure!(
+        hers.status.success(),
+        "{}",
+        String::from_utf8_lossy(&hers.stderr)
+    );
+    let hers: Value = serde_json::from_slice(&hers.stdout)?;
+    assert_eq!(hers["teams"][0]["team_id"], "eng");
+    assert_eq!(hers["users"][0]["sponsored_tags"][1]["tag_id"], "hidden");
+    // A move that would put a Team under itself is refused, and so is deleting a Team with
+    // Teams under it. `none` moves a Team to the top and removes a lead.
+    for (args, reason) in [
+        (
+            &["team", "update", "eng", "--parent", "platform"][..],
+            "is under Team eng",
+        ),
+        (&["delete", "team", "eng"][..], "has Teams under it"),
+    ] {
+        let refused = timeout(WAIT, services.operator(args).output()).await??;
+        ensure!(
+            !refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains(reason),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&refused.stderr)
+        );
+    }
+    let top = services
+        .json(&[
+            "team", "update", "platform", "--parent", "none", "--lead", "none",
+        ])
+        .await?;
+    assert_eq!(top["parent"], Value::Null);
+    assert_eq!(top["lead"], Value::Null);
+    // A Tag in several Teams names its home Team, and `none` removes the name.
+    services
+        .json(&["team", "update", "eng", "--member", "hidden"])
+        .await?;
+    assert_eq!(
+        services.json(&["get", "tag", "hidden"]).await?["home_team"],
+        Value::Null
+    );
+    let homed = services
+        .json(&[
+            "tag",
+            "put",
+            "hidden",
+            "--instructions",
+            "Help",
+            "--home-team",
+            "Engineering",
+        ])
+        .await?;
+    assert_eq!(homed["home_team"], "eng");
+    let unnamed = services
+        .json(&[
+            "tag",
+            "put",
+            "hidden",
+            "--instructions",
+            "Help",
+            "--home-team",
+            "none",
+        ])
+        .await?;
+    assert_eq!(unnamed["home_team"], Value::Null);
+    for team in ["platform", "eng"] {
+        services.json(&["delete", "team", team]).await?;
     }
     // The same key joins Alice's second device, and her conversation follows her there: a
     // message sent from the laptop is her work on the desktop too.

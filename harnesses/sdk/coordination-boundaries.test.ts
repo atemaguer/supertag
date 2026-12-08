@@ -1,3 +1,4 @@
+import { Code, ConnectError } from "@connectrpc/connect";
 import { expect, it } from "vitest";
 import type { harnessClient } from "./src/rust-harness/client.js";
 import { registerCoordinationTools } from "./src/rust-harness/coordination.js";
@@ -5,6 +6,7 @@ import {
   type HarnessRun,
   MessageKind,
   TagMessageOrigin,
+  TaskState,
 } from "./src/rust-harness/gen/supertag/runtime/v2/runtime_pb.js";
 
 type Handler = (
@@ -16,7 +18,11 @@ type Handler = (
 }>;
 
 /** The tools a turn with these capabilities registers, and the requests its calls send. */
-function register(coordination: Partial<NonNullable<HarnessRun["coordination"]>>) {
+function register(
+  coordination: Partial<NonNullable<HarnessRun["coordination"]>>,
+  extra: Record<string, unknown> = {},
+  callBudgetMs?: number,
+) {
   const registered = new Map<string, { spec: { inputSchema: unknown }; handler: Handler }>();
   const requests: { method: string; input: Record<string, unknown> }[] = [];
   const server = {
@@ -49,7 +55,8 @@ function register(coordination: Partial<NonNullable<HarnessRun["coordination"]>>
   };
   const clients = {
     mailbox,
-    options: () => ({}),
+    options: () => ({ timeoutMs: 5000 }),
+    ...extra,
   } as unknown as ReturnType<typeof harnessClient>;
   const result = registerCoordinationTools(
     server as never,
@@ -67,7 +74,7 @@ function register(coordination: Partial<NonNullable<HarnessRun["coordination"]>>
       signal: new AbortController().signal,
       active: () => true,
     },
-    { questionOperationPrefix: "test" },
+    { questionOperationPrefix: "test", callBudgetMs },
   );
   return { tools: result.tools, registered, requests };
 }
@@ -146,4 +153,102 @@ it("keeps a person conversation's reach to other Tags", () => {
   });
   expect(conversation.tools).toEqual(expect.arrayContaining(["send_message", "read_mailbox"]));
   expect(conversation.tools).not.toContain("ask_tag");
+});
+
+const workSession = {
+  workSessionId: "work/1ed2c531-904a-419e-b7af-332f10537ba2",
+  title: "Build it",
+  starterTaskId: "task",
+  parentTagId: "lead",
+  parentSessionId: "session",
+  tagId: "lead",
+  latestTaskId: "child-task",
+  latestTaskState: TaskState.QUEUED,
+  createdOrder: 1n,
+};
+
+it("passes the server's refusal through to the model", async () => {
+  const refusals = [
+    new ConnectError("the Tag has 3 of 3 Work Sessions open", Code.ResourceExhausted),
+    new ConnectError("this turn may not start Work Sessions", Code.PermissionDenied),
+  ];
+  const { registered } = register(
+    { mayStartWorkSession: true, mayContinueWorkSession: true },
+    {
+      workSessions: {
+        async start() {
+          throw refusals.shift();
+        },
+        async continue() {
+          throw new ConnectError("no question waiting", Code.FailedPrecondition);
+        },
+      },
+    },
+  );
+  const start = registered.get("start_session")?.handler;
+  const text = async (handler: Handler | undefined, input: Record<string, unknown>) => {
+    const result = await call(handler, input);
+    expect(result?.isError).toBe(true);
+    return result?.content[0]?.text;
+  };
+  const args = { title: "Build it", instruction: "Build the thing" };
+  expect(await text(start, args)).toBe(
+    "start_session was refused: the Tag has 3 of 3 Work Sessions open",
+  );
+  expect(await text(start, args)).toBe(
+    "start_session was refused: this turn may not start Work Sessions",
+  );
+  expect(
+    await text(registered.get("continue_session")?.handler, {
+      sessionId: workSession.workSessionId,
+      message: "Go on",
+    }),
+  ).toBe("continue_session was refused: no question waiting");
+});
+
+it("retries a call whose outcome is unknown with the same operation ID", async () => {
+  const operations: string[] = [];
+  let created = false;
+  let reachable = false;
+  const { registered } = register(
+    { mayStartWorkSession: true },
+    {
+      workSessions: {
+        async start({ operationId }: { operationId: string }) {
+          operations.push(operationId);
+          // The first try creates the Work Session, but its answer is lost; the Worker Host then
+          // stays unreachable past the tool call's budget.
+          if (!created) {
+            created = true;
+            throw new ConnectError("Timeout expired", Code.Canceled);
+          }
+          if (!reachable) throw new ConnectError("unreachable", Code.Unavailable);
+          return workSession;
+        },
+      },
+    },
+    300,
+  );
+  const start = registered.get("start_session")?.handler;
+  const args = { title: "Build it", instruction: "Build the thing" };
+  const unknown = await call(start, args);
+  expect(unknown?.isError).toBe(true);
+  expect(unknown?.content[0]?.text).toContain(
+    "Call start_session again with the same title, instruction and harness",
+  );
+  expect(operations.length).toBeGreaterThan(1);
+  reachable = true;
+  const accepted = await call(start, args);
+  expect(accepted?.isError).toBeUndefined();
+  expect(JSON.parse(accepted?.content[0]?.text ?? "{}")).toEqual({
+    status: "accepted",
+    workSessionId: workSession.workSessionId,
+    taskId: "child-task",
+  });
+  // Every try, in both calls, sent one operation ID, so the server returns the first result.
+  expect(new Set(operations).size).toBe(1);
+  // A different request is a different operation.
+  reachable = true;
+  await call(start, { title: "Other", instruction: "Build the thing" });
+  expect(new Set(operations).size).toBe(2);
 });

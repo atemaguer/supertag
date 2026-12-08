@@ -186,6 +186,23 @@ pub struct PrepareRequest {
     /// Who the Task's commit names as its author; SuperTag's own identity when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<CommitAuthor>,
+    /// What the commit SuperTag makes of the Task's changes is titled after; its result's first
+    /// sentence when absent. A harness's own commit keeps its message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<CommitTitle>,
+}
+
+/// The title of the commit SuperTag makes of a Task's changes, such as its Work Session's: the
+/// result then goes in the commit's body, so a reply such as "I stopped where you asked." never
+/// titles a commit.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CommitTitle {
+    /// This title.
+    Given(String),
+    /// The subject of the Session's first commit since its base: a later turn of a Session its
+    /// first turn titled. The result's first sentence when the Session has no commit yet.
+    FirstCommit,
 }
 
 /// A commit's author and committer, and a person credited with a `Co-authored-by` trailer.
@@ -525,11 +542,23 @@ impl Workspace {
             paths::remove_owned_directory(&trusted)?;
         }
         // A merge follow-up's checkout holds the merge, with conflict markers left in place.
-        let (merged_tree, merge) = match &request.merge_commit {
-            None => (None, None),
+        let merge_commit = match &request.merge_commit {
+            None => None,
             Some(commit) => {
                 git::validate_oid(commit)?;
                 repository.verify_commit(commit, cancel).await?;
+                // A target the Session already contains has nothing to merge: the Attempt starts
+                // as an ordinary one, and finishing without changes delivers nothing.
+                let contained = repository
+                    .assert_ancestor(commit, &start, cancel)
+                    .await
+                    .is_ok();
+                (!contained).then_some(commit)
+            }
+        };
+        let (merged_tree, merge) = match merge_commit {
+            None => (None, None),
+            Some(commit) => {
                 let (tree, conflicts) = repository.merge_tree(&start, commit, cancel).await?;
                 (
                     Some(tree),
@@ -638,6 +667,41 @@ impl Workspace {
             atomic_json(&session_path, &request.task_id)?;
         }
         Ok(checkout)
+    }
+
+    /// Lets the harness read commits its checkout does not start from, such as its Workspace's
+    /// current main branch and the branches its Work Sessions delivered: each `(branch, commit)`
+    /// becomes the remote-tracking ref `refs/remotes/origin/<branch>` in the prepared checkout,
+    /// with the commit's history since the checkout's base. `HEAD`, the index and the files stay
+    /// as prepared. A commit this Workspace's repository does not hold is left out; the branches
+    /// added are returned. Call it before the harness starts, while the checkout's `.git` is
+    /// still SuperTag's.
+    pub async fn add_references(
+        &self,
+        checkout: &Checkout,
+        references: &[(String, String)],
+        cancel: &CancellationToken,
+    ) -> Result<Vec<String>> {
+        check_cancelled(cancel)?;
+        let _guard = self.inner.gate.lock().await;
+        paths::verify_directory(&checkout.path)?;
+        let references: Vec<(String, String)> = references
+            .iter()
+            .map(|(branch, commit)| (format!("refs/remotes/origin/{branch}"), commit.clone()))
+            .collect();
+        let repository = self.repository(cancel).await?;
+        let added = repository
+            .add_checkout_references(
+                &checkout.path,
+                (&checkout.base_commit, &checkout.start_commit),
+                &references,
+                cancel,
+            )
+            .await?;
+        Ok(added
+            .into_iter()
+            .map(|name| name["refs/remotes/origin/".len()..].to_owned())
+            .collect())
     }
 
     pub async fn finalize(
@@ -869,11 +933,44 @@ impl Workspace {
             parents.push(merge.commit.as_str());
         }
         let head = if committed {
+            let author = prior.request.author.as_ref();
+            let message = match own_message(
+                &checkout.path,
+                &checkout.start_commit,
+                &tree,
+                author,
+                cancel,
+            )
+            .await
+            {
+                Some(message) => message,
+                None => match &prior.request.title {
+                    None => commit_message(&request.summary, author),
+                    Some(title) => {
+                        let title = match title {
+                            CommitTitle::Given(title) => Some(title.clone()),
+                            CommitTitle::FirstCommit => repository
+                                .first_subject(
+                                    &checkout.base_commit,
+                                    &checkout.start_commit,
+                                    cancel,
+                                )
+                                .await
+                                .ok()
+                                .flatten(),
+                        };
+                        match title {
+                            Some(title) => titled_message(&title, &request.summary, author),
+                            None => commit_message(&request.summary, author),
+                        }
+                    }
+                },
+            };
             repository
                 .commit(
                     &tree,
                     &parents,
-                    &commit_message(&request.summary, prior.request.author.as_ref()),
+                    &message,
                     prior.request.author.as_ref(),
                     prior.commit_seconds,
                     cancel,
@@ -1302,12 +1399,33 @@ impl Workspace {
     /// Attempt's checkout for its Session's next Attempt on this host, which then starts without
     /// writing its files again. The checkout's `.git`, which the harness could write, is removed
     /// here; the next Attempt rebuilds it from packs SuperTag kept. At most [`MAX_PARKED`]
-    /// Sessions keep one; the oldest is discarded.
+    /// Sessions keep one; the oldest is discarded. With less than [`MIN_FREE_FOR_PARKING`] free on
+    /// the disk (or a tenth of a smaller disk), none is kept, and those already kept are discarded.
     pub fn park_checkout(&self, checkout: &Checkout) -> Result<()> {
         if let Err(error) = self.park(checkout) {
             tracing::debug!("checkout was not kept for its Session: {error:#}");
         }
         self.discard_checkout(checkout)
+    }
+
+    /// This workspace state and the ones beside it that hold parked checkouts: one per base
+    /// commit of the same Worker slot, which runs one Task Attempt at a time.
+    fn parking_states(&self) -> Result<Vec<PathBuf>> {
+        let mut states = vec![self.inner.root.clone()];
+        if let Some(parent) = self.inner.root.parent() {
+            for entry in fs::read_dir(parent)? {
+                let state = entry?.path();
+                if state != self.inner.root
+                    && fs::symlink_metadata(state.join(PARKED)).is_ok_and(|kind| kind.is_dir())
+                {
+                    states.push(state);
+                }
+            }
+        }
+        states.retain(|state| {
+            fs::symlink_metadata(state.join(PARKED)).is_ok_and(|kind| kind.is_dir())
+        });
+        Ok(states)
     }
 
     fn park(&self, checkout: &Checkout) -> Result<()> {
@@ -1316,6 +1434,21 @@ impl Workspace {
             .gate
             .try_lock()
             .context("workspace operation is in progress")?;
+        // A parked checkout holds its build outputs, often gigabytes: below the floor, keep none,
+        // and let go of those already kept. The background purge then frees their space.
+        if low_on_disk(&self.inner.root) {
+            let discarded = self.inner.root.join(DISCARDED);
+            for state in self.parking_states()? {
+                let parked = state.join(PARKED);
+                paths::verify_directory(&parked)?;
+                for entry in fs::read_dir(&parked)? {
+                    let path = entry?.path();
+                    paths::verify_directory(&path)?;
+                    discard(&path, &discarded)?;
+                }
+            }
+            anyhow::bail!("the disk is low on free space");
+        }
         let id = identity(&checkout.task_id, &checkout.attempt_id);
         ensure!(
             checkout.path == self.inner.root.join("checkouts").join(&id)
@@ -1368,21 +1501,10 @@ impl Workspace {
             },
         )?;
         File::open(&parked)?.sync_all()?;
-        // Keep the most recently parked; a slot a crash left without its record goes first.
-        let mut slots = Vec::new();
-        for entry in fs::read_dir(&parked)? {
-            let path = entry?.path();
-            let parked_at = fs::metadata(path.join("parked.json"))
-                .and_then(|metadata| metadata.modified())
-                .ok();
-            slots.push((parked_at, path));
-        }
-        slots.sort();
-        let excess = slots.len().saturating_sub(MAX_PARKED);
-        for (_, path) in slots.into_iter().take(excess) {
-            paths::verify_directory(&path)?;
-            discard(&path, &discarded)?;
-        }
+        // Keep the most recently parked; a slot a crash left without its record goes first. The
+        // limit counts every workspace state beside this one: each base commit has its own state,
+        // and a state whose base commit moved on is never opened again to trim its own.
+        keep_newest_parked(&self.parking_states()?, &discarded, MAX_PARKED)?;
         Ok(())
     }
 
@@ -1520,12 +1642,70 @@ const PARKED: &str = "parked";
 const TRUSTED: &str = "trusted";
 /// How many Sessions keep a checkout in one workspace state directory.
 const MAX_PARKED: usize = 8;
+/// Checkouts are kept for their Sessions only while the disk has this much free, or a tenth of
+/// its size when that is less, so a small disk still keeps some.
+const MIN_FREE_FOR_PARKING: u64 = 40 << 30;
+
+/// Whether the disk holding `path` has too little free to keep checkouts.
+/// `SUPERTAG_TEST_PARK_MIN_FREE_BYTES` replaces the floor, for tests on a machine whose free
+/// space they don't control.
+fn low_on_disk(path: &Path) -> bool {
+    let Some((free, total)) = disk_space(path) else {
+        return false;
+    };
+    let floor = std::env::var("SUPERTAG_TEST_PARK_MIN_FREE_BYTES")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or_else(|| MIN_FREE_FOR_PARKING.min(total / 10));
+    free < floor
+}
+
+/// Bytes available to this process, and the size, of the filesystem holding `path`.
+fn disk_space(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `name` is a NUL-terminated path and `stats` is written by statvfs on success.
+    if unsafe { libc::statvfs(name.as_ptr(), stats.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    // SAFETY: statvfs succeeded, so it initialized `stats`.
+    let stats = unsafe { stats.assume_init() };
+    // The fields' widths differ by platform, so some of these casts are no-ops.
+    #[allow(clippy::unnecessary_cast)]
+    Some((
+        (stats.f_bavail as u64).saturating_mul(stats.f_frsize as u64),
+        (stats.f_blocks as u64).saturating_mul(stats.f_frsize as u64),
+    ))
+}
 /// Pack, index and reverse-index files a reused checkout may carry: about 30 reuses.
 const MAX_REUSED_PACK_FILES: usize = 96;
 
 /// Moves an owned directory into `discarded` with one rename, so the caller does not wait for
 /// its files to be deleted. A checkout of a large repository took seconds to delete, and the
 /// Worker Host claimed its next Task only after it.
+/// Discards all but the `keep` most recently parked checkouts across `states`, oldest first; a
+/// parked checkout without its record counts as oldest.
+fn keep_newest_parked(states: &[PathBuf], discarded: &Path, keep: usize) -> Result<()> {
+    let mut slots = Vec::new();
+    for state in states {
+        for entry in fs::read_dir(state.join(PARKED))? {
+            let path = entry?.path();
+            let parked_at = fs::metadata(path.join("parked.json"))
+                .and_then(|metadata| metadata.modified())
+                .ok();
+            slots.push((parked_at, path));
+        }
+    }
+    slots.sort();
+    let excess = slots.len().saturating_sub(keep);
+    for (_, path) in slots.into_iter().take(excess) {
+        paths::verify_directory(&path)?;
+        discard(&path, discarded)?;
+    }
+    Ok(())
+}
+
 fn discard(directory: &Path, discarded: &Path) -> Result<()> {
     paths::verify_directory(discarded)?;
     let name = format!(
@@ -1634,8 +1814,8 @@ fn delivery_excludes<T>(base_tree: &BTreeMap<String, T>) -> String {
     }
 }
 
-/// The commit message: the subject, the whole first line when the subject had to shorten it,
-/// and the requester as a `Co-authored-by` trailer.
+/// The commit message: the subject, the whole first sentence when the subject had to shorten
+/// it, and the requester as a `Co-authored-by` trailer.
 fn commit_message(summary: &str, author: Option<&CommitAuthor>) -> String {
     let line = summary_line(summary);
     let subject = commit_subject(summary);
@@ -1643,6 +1823,71 @@ fn commit_message(summary: &str, author: Option<&CommitAuthor>) -> String {
     if subject != line {
         message.push_str(&format!("\n\n{line}"));
     }
+    with_co_author(message, author)
+}
+
+/// The most characters of a result a titled commit's body keeps.
+const BODY_CHARS: usize = 4_000;
+
+/// A commit titled `title`, with the result as its body and the requester as a
+/// `Co-authored-by` trailer.
+fn titled_message(title: &str, summary: &str, author: Option<&CommitAuthor>) -> String {
+    let title: String = title
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect();
+    let subject = shortened(title);
+    let mut message = if subject.is_empty() {
+        commit_subject(summary)
+    } else {
+        subject
+    };
+    let body: String = summary
+        .chars()
+        .filter(|character| !character.is_control() || matches!(character, '\n' | '\t'))
+        .collect();
+    let body = body.trim();
+    if !body.is_empty() {
+        let mut kept: String = body.chars().take(BODY_CHARS).collect();
+        if kept.len() < body.len() {
+            kept.push('…');
+        }
+        message.push_str(&format!("\n\n{kept}"));
+    }
+    with_co_author(message, author)
+}
+
+/// The message the harness gave its own commit, when the checkout's `HEAD` is a new commit
+/// whose tree is exactly `tree`, the tree being delivered: the agent described this change
+/// itself. Control characters other than newlines and tabs are dropped.
+async fn own_message(
+    checkout: &Path,
+    start: &str,
+    tree: &str,
+    author: Option<&CommitAuthor>,
+    cancel: &CancellationToken,
+) -> Option<String> {
+    let repository = git::Repository::of_checkout(checkout, start.len());
+    let (head, head_tree, message) = repository.head_commit(cancel).await.ok()??;
+    if head == start || head_tree != tree {
+        return None;
+    }
+    let message: String = message
+        .chars()
+        .filter(|character| !character.is_control() || matches!(character, '\n' | '\t'))
+        .collect();
+    let message = message.trim();
+    let subject = message.lines().next()?.trim();
+    if subject.is_empty() {
+        return None;
+    }
+    Some(with_co_author(message.to_owned(), author))
+}
+
+fn with_co_author(message: String, author: Option<&CommitAuthor>) -> String {
     match author.map(|author| author.co_author.as_str()) {
         Some(co_author) if !co_author.is_empty() && !co_author.chars().any(char::is_control) => {
             format!("{message}\n\nCo-authored-by: {co_author}\n")
@@ -1657,7 +1902,12 @@ const SUBJECT_CHARS: usize = 72;
 /// The result's first non-empty line, as the commit's subject: at most `SUBJECT_CHARS`, cut at a
 /// word boundary and marked with an ellipsis when longer, never mid-word.
 fn commit_subject(summary: &str) -> String {
-    let line = summary_line(summary);
+    shortened(summary_line(summary))
+}
+
+/// `line` as a commit subject: at most `SUBJECT_CHARS`, cut at a word boundary and marked with
+/// an ellipsis when longer.
+fn shortened(line: String) -> String {
     if line.chars().count() <= SUBJECT_CHARS {
         return line;
     }
@@ -1669,8 +1919,30 @@ fn commit_subject(summary: &str) -> String {
     format!("{}…", cut.trim_end_matches([' ', ',', ';', ':', '.']))
 }
 
-/// The result's first non-empty line, without link targets or control characters.
+/// The first sentence of the result's first non-empty line, without link targets or control
+/// characters.
 fn summary_line(summary: &str) -> String {
+    first_sentence(&summary_first_line(summary))
+}
+
+/// `line` up to its first sentence end: a `.`, `?`, or `!` followed by a space, outside code.
+fn first_sentence(line: &str) -> String {
+    let mut in_code = false;
+    let mut previous = None;
+    for (at, character) in line.char_indices() {
+        if character == '`' {
+            in_code = !in_code;
+        }
+        if character == ' ' && !in_code && matches!(previous, Some('.' | '?' | '!')) {
+            return line[..at].trim_end().to_owned();
+        }
+        previous = Some(character);
+    }
+    line.to_owned()
+}
+
+/// The result's first non-empty line, without link targets or control characters.
+fn summary_first_line(summary: &str) -> String {
     let line = summary
         .lines()
         .map(str::trim)
@@ -1881,6 +2153,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parked_checkouts_are_kept_newest_first_across_base_commits() -> Result<()> {
+        let temporary = tempfile::tempdir()?;
+        // The checks refuse a path through a link, and macOS's temporary directory is under one.
+        let root = fs::canonicalize(temporary.path())?;
+        let park = |state: &str, slot: &str, age: u64| -> Result<()> {
+            let directory = root.join(state).join(PARKED).join(slot);
+            fs::create_dir_all(&directory)?;
+            let record = directory.join("parked.json");
+            fs::write(&record, "{}")?;
+            let when = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+            File::options()
+                .write(true)
+                .open(&record)?
+                .set_modified(when)?;
+            Ok(())
+        };
+        // An old base commit's state, never opened again, and the current one.
+        park("old-base", "a", 300)?;
+        park("old-base", "b", 200)?;
+        park("current", "c", 100)?;
+        park("current", "d", 0)?;
+        let discarded = root.join("current").join(DISCARDED);
+        fs::create_dir_all(&discarded)?;
+        let states = vec![root.join("current"), root.join("old-base")];
+        keep_newest_parked(&states, &discarded, 2)?;
+        let left = |state: &str| -> Vec<String> {
+            let mut names: Vec<String> = fs::read_dir(root.join(state).join(PARKED))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        assert!(
+            left("old-base").is_empty(),
+            "the old base commit's checkouts go first"
+        );
+        assert_eq!(left("current"), ["c", "d"]);
+        assert_eq!(
+            fs::read_dir(&discarded)?.count(),
+            2,
+            "both moved where the purge deletes them"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn cargo_target_is_left_out_only_in_a_cargo_repository() {
         let tree = |paths: &[&str]| -> BTreeMap<String, ()> {
             paths.iter().map(|path| ((*path).to_owned(), ())).collect()
@@ -1889,6 +2208,15 @@ mod tests {
         assert!(delivery_excludes(&tree(&["Cargo.toml"])).contains("target/\n"));
         assert!(delivery_excludes(&tree(&["core/crates/a/Cargo.toml"])).contains("target/"));
         assert!(delivery_excludes(&tree(&[])).contains("__pycache__/\n"));
+    }
+
+    #[test]
+    fn free_space_is_read_from_the_filesystem() {
+        let directory = tempfile::tempdir().unwrap();
+        assert!(
+            disk_space(directory.path()).is_some_and(|(free, total)| free > 0 && total >= free)
+        );
+        assert_eq!(disk_space(Path::new("/no/such/directory")), None);
     }
 
     #[test]
@@ -1920,6 +2248,15 @@ mod tests {
         );
         // A short one stays as it is, with no body.
         assert_eq!(commit_message("Fix the parser.", None), "Fix the parser.");
+        // Only the first sentence becomes the message; a period inside code doesn't end it.
+        assert_eq!(
+            commit_message("Rewrapped the header. No words changed.", None),
+            "Rewrapped the header."
+        );
+        assert_eq!(
+            commit_message("Renamed `a. b` to c. Tests pass.", None),
+            "Renamed `a. b` to c."
+        );
     }
 
     #[test]

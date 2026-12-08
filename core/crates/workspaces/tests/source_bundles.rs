@@ -89,6 +89,7 @@ async fn source_bundle_delivers_exact_git_parent_without_mutating_source() -> an
                 setup: None,
                 merge_commit: None,
                 author: None,
+                title: None,
             },
             &cancel,
         )

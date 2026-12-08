@@ -17,8 +17,9 @@ use supertag_protocol::negotiation::ProtocolChannel;
 use supertag_protocol::{
     MAX_MESSAGE_BYTES,
     v2::{
-        GetTaskRequest, TaskState, WatchKind, WatchRequest, operator_client::OperatorClient,
-        operator_events_client::OperatorEventsClient, watch_event::Update,
+        GetTaskRequest, ListWorkSessionsRequest, TaskState, WatchKind, WatchRequest,
+        operator_client::OperatorClient, operator_events_client::OperatorEventsClient,
+        watch_event::Update, work_sessions_client::WorkSessionsClient,
     },
 };
 use tonic::Code;
@@ -61,16 +62,53 @@ pub type Repositories = BTreeMap<String, LocalLanding>;
 
 const STATE: &str = "session-branches.json";
 
-/// Follow Task changes on the local Control Plane and import each succeeded Task's delivery
-/// into the repository mapped for its Workspace. The resume token survives restarts, so a
-/// delivery made while the supervisor was stopped is imported when it starts again.
+/// Remove the single landing state file of earlier releases. Nothing reads it: reconciling finds
+/// each closed Work Session that has not landed from its Control Plane.
+pub fn remove_single_state(root: &Path) {
+    let _ = std::fs::remove_file(root.join(STATE));
+}
+
+/// Where the supervisor keeps its landing state for one Control Plane: its resume token, the
+/// Sessions waiting to merge, and their checks. The local Control Plane's is `landings/local`;
+/// a remote one's is named after its URL, so each lands and resumes on its own.
+pub fn state_directory(root: &Path, remote: Option<&str>) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let name = remote.map_or_else(
+        || "local".to_owned(),
+        |url| {
+            Sha256::digest(url.as_bytes())[..16]
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        },
+    );
+    root.join("landings").join(name)
+}
+
+/// How often the supervisor reconciles closed Work Sessions with what it merged, so a Session
+/// whose Task change it missed (a stream reconnect, a restart) still lands. It also runs at start.
+const RECONCILE_INTERVAL: Duration = Duration::from_secs(60);
+
+/// How often [`merge_loop`] looks for Sessions to merge.
+const MERGE_INTERVAL: Duration = Duration::from_secs(3);
+
+/// Follow Task changes on one Control Plane and import each succeeded Task's delivery into the
+/// repository mapped for its Workspace. `directory` is that Control Plane's
+/// [`state_directory`]; its resume token survives restarts, so a delivery made while the
+/// supervisor was stopped is imported when it starts again.
 pub async fn follow(
     endpoint: String,
+    server_ca: Option<PathBuf>,
     token: String,
     directory: PathBuf,
     repositories: Repositories,
     log: impl Fn(&str) + Send + Sync + 'static,
 ) {
+    if let Err(error) = create_private_directory(&directory) {
+        log(&format!(
+            "Session landing state directory was not created: {error:#}"
+        ));
+    }
     let state = read_state(&directory);
     let mut resume = state.resume_token;
     let pending: crate::local_landing::Pending =
@@ -83,6 +121,7 @@ pub async fn follow(
         .then(|| {
             tokio::spawn(merge_loop(
                 endpoint.clone(),
+                server_ca.clone(),
                 token.clone(),
                 directory.clone(),
                 repositories.clone(),
@@ -98,8 +137,9 @@ pub async fn follow(
         let result: Result<()> = async {
             // The stream is long lived; each call on the channel sets its own deadline.
             let channel = crate::network::operator_channel(
-                &crate::network::endpoint_with_timeout(
-                    endpoint.clone(),
+                &dial(
+                    &endpoint,
+                    server_ca.as_ref(),
                     Duration::from_secs(u32::MAX as u64),
                 )
                 .await?,
@@ -119,6 +159,7 @@ pub async fn follow(
             while let Some(event) = stream.message().await? {
                 delay = Duration::from_millis(250);
                 match event.update {
+                    Some(Update::Change(_)) if drops_changes() => {}
                     Some(Update::Change(change)) => {
                         if let Err(error) = import_task(
                             &channel,
@@ -126,6 +167,7 @@ pub async fn follow(
                             &change.id,
                             (&repositories, &pending),
                             &mut imported,
+                            true,
                             &*log,
                         )
                         .await
@@ -137,7 +179,7 @@ pub async fn follow(
                         }
                     }
                     Some(Update::Resync(_)) => log(
-                        "Session landing missed Task changes; a Session's next delivery lands it",
+                        "Session landing missed Task changes; reconciling closed Work Sessions lands them",
                     ),
                     _ => {}
                 }
@@ -166,12 +208,89 @@ pub async fn follow(
     }
 }
 
+/// Test builds drop every Task change when `SUPERTAG_TEST_DROP_LANDING_EVENTS` is set, so only
+/// reconciling lands a Session.
+fn drops_changes() -> bool {
+    #[cfg(feature = "test-fixtures")]
+    if std::env::var_os("SUPERTAG_TEST_DROP_LANDING_EVENTS").is_some() {
+        return true;
+    }
+    false
+}
+
+/// Queues each closed Work Session of a `merge` Workspace whose committed delivery was neither
+/// merged nor stopped on, through the same path as its Task's change. A Session already queued
+/// stays as it is, and one already merged is found merged again, so racing the change event
+/// merges it once.
+async fn reconcile(
+    channel: &ProtocolChannel,
+    token: &str,
+    repositories: &Repositories,
+    pending: &crate::local_landing::Pending,
+    log: &(impl Fn(&str) + Send + Sync),
+) -> Result<()> {
+    let mut sessions =
+        WorkSessionsClient::new(channel.clone()).max_decoding_message_size(MAX_MESSAGE_BYTES);
+    let mut cursor = String::new();
+    loop {
+        let page = sessions
+            .list(request(
+                ListWorkSessionsRequest {
+                    unlanded: true,
+                    limit: 100,
+                    cursor: cursor.clone(),
+                    ..Default::default()
+                },
+                token,
+            )?)
+            .await?
+            .into_inner();
+        for work in page.work_sessions {
+            let Some(delivery) = &work.workspace_delivery else {
+                continue;
+            };
+            let merges = repositories
+                .get(&delivery.workspace_id)
+                .is_some_and(|landing| landing.merge.is_some());
+            if !merges
+                || pending
+                    .lock()
+                    .await
+                    .contains_key(&format!("{} {}", work.tag_id, work.work_session_id))
+            {
+                continue;
+            }
+            if let Err(error) = import_task(
+                channel,
+                token,
+                &work.latest_task_id,
+                (repositories, pending),
+                &mut HashSet::new(),
+                false,
+                log,
+            )
+            .await
+            {
+                log(&format!(
+                    "Work Session {} was not reconciled: {error:#}",
+                    work.work_session_id
+                ));
+            }
+        }
+        if page.next_cursor.is_empty() {
+            return Ok(());
+        }
+        cursor = page.next_cursor;
+    }
+}
+
 async fn import_task(
     channel: &ProtocolChannel,
     token: &str,
     task_id: &str,
     (repositories, pending): (&Repositories, &crate::local_landing::Pending),
     imported: &mut HashSet<String>,
+    replace: bool,
     log: &(impl Fn(&str) + Send + Sync),
 ) -> Result<()> {
     let mut operator = OperatorClient::new(channel.clone())
@@ -216,7 +335,22 @@ async fn import_task(
         repository.display()
     );
     imported.insert(delivery.delivery_id.clone());
-    crate::local_landing::imported(&task, &branch, landing, pending, log).await
+    crate::local_landing::imported(&task, &branch, landing, pending, replace, log).await
+}
+
+/// The landing Control Plane's endpoint: `server_ca`, the landing hosts' `control-plane-ca`,
+/// replaces `SUPERTAG_SERVER_CA_FILE` when set, as it does for the hosts themselves.
+async fn dial(
+    endpoint: &str,
+    server_ca: Option<&PathBuf>,
+    timeout: Duration,
+) -> Result<supertag_transport::Target> {
+    let files = server_ca.map(|server_ca| crate::network::TlsFiles {
+        server_ca: Some(server_ca.clone()),
+        client_cert: std::env::var_os("SUPERTAG_CLIENT_CERT_FILE").map(PathBuf::from),
+        client_key: std::env::var_os("SUPERTAG_CLIENT_KEY_FILE").map(PathBuf::from),
+    });
+    crate::network::operator_endpoint(endpoint.into(), timeout, files.as_ref()).await
 }
 
 struct AbortOnDrop(tokio::task::JoinHandle<()>);
@@ -226,28 +360,73 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// Merges each pending Session once its work is done, every few seconds.
+/// Merges each pending Session once its work is done, every few seconds, and reconciles closed
+/// Work Sessions at start and every [`RECONCILE_INTERVAL`].
 async fn merge_loop(
     endpoint: String,
+    server_ca: Option<PathBuf>,
     token: String,
     directory: PathBuf,
     repositories: Repositories,
     pending: crate::local_landing::Pending,
     log: std::sync::Arc<impl Fn(&str) + Send + Sync + 'static>,
 ) {
-    let mut interval = tokio::time::interval(Duration::from_secs(3));
+    let mut interval = tokio::time::interval(MERGE_INTERVAL);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut ticks: u64 = 0;
+    let mut caught_up_error: BTreeMap<String, String> = BTreeMap::new();
     loop {
         interval.tick().await;
-        if pending.lock().await.is_empty() {
+        // About once a minute, each pushed merge branch catches up with its remote, so new
+        // Sessions, which start from it, start from what others pushed.
+        if ticks.is_multiple_of(20) {
+            for (workspace, landing) in &repositories {
+                let (Some(target), Some(remote)) = (&landing.merge, &landing.push) else {
+                    continue;
+                };
+                match crate::local_landing::catch_up(&landing.path, remote, target).await {
+                    Ok(true) => {
+                        caught_up_error.remove(workspace);
+                        log(&format!(
+                            "{target} in {} caught up with {remote}'s",
+                            landing.path.display()
+                        ));
+                    }
+                    Ok(false) => {
+                        caught_up_error.remove(workspace);
+                    }
+                    Err(error) => {
+                        let reason = format!("{error:#}");
+                        if caught_up_error.get(workspace) != Some(&reason) {
+                            log(&format!(
+                                "{target} in {} did not catch up with {remote}'s: {reason}",
+                                landing.path.display()
+                            ));
+                            caught_up_error.insert(workspace.clone(), reason);
+                        }
+                    }
+                }
+            }
+        }
+        let reconciling =
+            ticks.is_multiple_of((RECONCILE_INTERVAL.as_secs() / MERGE_INTERVAL.as_secs()).max(1));
+        ticks += 1;
+        if !reconciling && pending.lock().await.is_empty() {
             continue;
         }
         let result: Result<bool> = async {
             let channel = crate::network::operator_channel(
-                &crate::network::endpoint_with_timeout(endpoint.clone(), Duration::from_secs(30))
-                    .await?,
+                &dial(&endpoint, server_ca.as_ref(), Duration::from_secs(30)).await?,
             )
             .await?;
+            if reconciling
+                && let Err(error) =
+                    reconcile(&channel, &token, &repositories, &pending, &*log).await
+            {
+                log(&format!(
+                    "Closed Work Sessions were not reconciled: {error:#}"
+                ));
+            }
             crate::local_landing::merge_pending(
                 &channel,
                 &token,
@@ -281,6 +460,14 @@ struct State {
     pending_merges: BTreeMap<String, crate::local_landing::PendingMerge>,
 }
 
+fn create_private_directory(directory: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(directory)
+}
+
 fn read_state(directory: &Path) -> State {
     std::fs::read(directory.join(STATE))
         .ok()
@@ -301,4 +488,60 @@ fn write_state(
             pending_merges: pending.clone(),
         })?,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tonic::transport::{Identity, Server, ServerTlsConfig};
+
+    /// A Control Plane whose certificate comes from a CA named only in the landing hosts'
+    /// `control-plane-ca` is reachable for landing, and is not without it.
+    #[tokio::test]
+    async fn landing_trusts_the_hosts_control_plane_ca() {
+        let directory = tempfile::tempdir().unwrap();
+        let authority_key = rcgen::KeyPair::generate().unwrap();
+        let mut authority = rcgen::CertificateParams::default();
+        authority.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let authority = authority.self_signed(&authority_key).unwrap();
+        let key = rcgen::KeyPair::generate().unwrap();
+        let leaf = rcgen::CertificateParams::new(vec!["localhost".into()])
+            .unwrap()
+            .signed_by(&key, &authority, &authority_key)
+            .unwrap();
+        let ca = directory.path().join("ca.pem");
+        std::fs::write(&ca, authority.pem()).unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (_, health) = tonic_health::server::health_reporter();
+        tokio::spawn(
+            Server::builder()
+                .tls_config(
+                    ServerTlsConfig::new()
+                        .identity(Identity::from_pem(leaf.pem(), key.serialize_pem())),
+                )
+                .unwrap()
+                .add_service(health)
+                .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
+        );
+        let url = format!("https://localhost:{port}");
+
+        let trusted = super::dial(&url, Some(&ca), Duration::from_secs(5))
+            .await
+            .unwrap();
+        trusted
+            .connect()
+            .await
+            .expect("control-plane-ca is trusted");
+        let untrusted = super::dial(&url, None, Duration::from_secs(5))
+            .await
+            .unwrap();
+        let error = untrusted
+            .connect()
+            .await
+            .expect_err("an unknown CA is refused");
+        assert!(format!("{error:?}").contains("UnknownIssuer"), "{error:?}");
+    }
 }

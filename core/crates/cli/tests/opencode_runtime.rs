@@ -366,6 +366,9 @@ impl Runtime {
             .into_inner();
         // Only GetTask computes the execution report; these cases compare Tasks other calls return.
         task.execution_report = None;
+        // Nor when it and its Attempts ran.
+        (task.claimed_at_ms, task.started_at_ms, task.finished_at_ms) = (None, None, None);
+        task.attempts.clear();
         Ok(task)
     }
     async fn wait_text(&mut self, id: &str, text: &str) -> Result<Task> {
@@ -1074,6 +1077,22 @@ async fn opencode_recovers_missing_terminal_from_credential_free_local_export(
     ensure!(
         exports.len() == 1,
         "fallback did not perform exactly one local export"
+    );
+    // That one export also gives the turn its trace: OpenCode's events as they arrived, the
+    // exported Session, and their normalized form.
+    let [trace] = result.traces.as_slice() else {
+        anyhow::bail!("the turn stored no trace: {:?}", result.traces);
+    };
+    let stored: Vec<&str> = trace
+        .objects
+        .iter()
+        .map(|object| object.name.as_str())
+        .collect();
+    ensure!(
+        trace.normalized
+            && trace.step_count == 1
+            && stored == ["raw/events.jsonl", "raw/export.jsonl", "trace.atif.json"],
+        "unexpected OpenCode trace: {trace:?}"
     );
     let calls = runtime.calls()?;
     ensure!(

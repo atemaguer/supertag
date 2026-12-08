@@ -1,6 +1,7 @@
 use super::{Connector, DELIVERY_TIMEOUT, bounded_json, numeric_id, service_url};
 use crate::delivery_journal::{
-    Claim, Entry, Hold, Outcome, claim_call, private_call, settle_call, with_claim_lease,
+    Claim, Entry, Hold, Outcome, Refused, claim_call, paced, private_call, rate_limited,
+    settle_call, with_claim_lease,
 };
 use anyhow::{Result, ensure};
 use serde_json::json;
@@ -109,7 +110,13 @@ impl Connector {
                             "gateway.microsoft-teams-reply",
                             "sending-journaled",
                         );
-                        let outcome = self.post(&reply, &route, &token).await;
+                        let (reply, route) = (&reply, &route);
+                        let outcome = paced(
+                            token,
+                            |token| async move { self.post(reply, route, &token).await },
+                            || async { self.access_token().await.ok() },
+                        )
+                        .await;
                         supertag_protocol::crash_point(
                             "gateway.microsoft-teams-reply",
                             "provider-answered",
@@ -171,9 +178,14 @@ impl Connector {
         Ok(true)
     }
 
-    async fn post(&self, reply: &Reply, route: &MicrosoftTeamsReplyRoute, token: &str) -> Outcome {
+    async fn post(
+        &self,
+        reply: &Reply,
+        route: &MicrosoftTeamsReplyRoute,
+        token: &str,
+    ) -> Result<Outcome, Refused> {
         let Some(destination) = &reply.destination else {
-            return Outcome::Failed;
+            return Ok(Outcome::Failed);
         };
         if reply.account_id != self.config.account_id
             || route.app_id != self.config.app_id
@@ -186,10 +198,10 @@ impl Connector {
             || reply.state() != ReplyState::Claimed
             || reply.text.trim().is_empty()
         {
-            return Outcome::Failed;
+            return Ok(Outcome::Failed);
         }
         let Ok(base) = service_url(&route.service_url) else {
-            return Outcome::Failed;
+            return Ok(Outcome::Failed);
         };
         let mut url = if let Some(origin) = &self.test_origin {
             let mut fixture = origin.clone();
@@ -204,7 +216,7 @@ impl Connector {
             route.root_activity_id
         );
         let Ok(mut segments) = url.path_segments_mut() else {
-            return Outcome::Failed;
+            return Ok(Outcome::Failed);
         };
         segments
             .pop_if_empty()
@@ -212,7 +224,7 @@ impl Connector {
         drop(segments);
         let text = match render(&reply.text) {
             Ok(text) => text,
-            Err(_) => return Outcome::Failed,
+            Err(_) => return Ok(Outcome::Failed),
         };
         let body = json!({"type":"message","textFormat":"markdown","text":text,"from":{"id":self.config.app_id,"role":"bot"},"conversation":{"id":conversation}});
         let response = self
@@ -223,22 +235,25 @@ impl Connector {
             .send()
             .await;
         let Ok(response) = response else {
-            return Outcome::Uncertain;
+            return Ok(Outcome::Uncertain);
         };
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             *self.token.lock().await = None;
-            return Outcome::Failed;
+            return Err(Refused::Unauthorized);
+        }
+        if let Some(refused) = rate_limited(&response) {
+            return Err(refused);
         }
         if matches!(
             response.status().as_u16(),
-            400 | 403 | 404 | 405 | 410 | 413 | 422 | 429
+            400 | 403 | 404 | 405 | 410 | 413 | 422
         ) {
-            return Outcome::Failed;
+            return Ok(Outcome::Failed);
         }
         if !response.status().is_success() {
-            return Outcome::Uncertain;
+            return Ok(Outcome::Uncertain);
         }
-        match bounded_json(response).await {
+        Ok(match bounded_json(response).await {
             Ok(value) => match value["id"].as_str().filter(|v| {
                 !v.trim().is_empty() && v.len() <= 4096 && !v.chars().any(char::is_control)
             }) {
@@ -248,7 +263,7 @@ impl Connector {
                 None => Outcome::Uncertain,
             },
             Err(_) => Outcome::Uncertain,
-        }
+        })
     }
 }
 fn render(markdown: &str) -> Result<String> {

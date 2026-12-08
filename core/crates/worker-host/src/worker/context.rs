@@ -36,14 +36,16 @@ const USER_SOURCES: [(&str, &str); 2] = [
 ];
 
 /// The Skills a Worker Host can load: its configured catalog, if any, the repository Skills of
-/// each Task's checkout, and its user's own Skills.
-#[derive(Clone, Default)]
+/// each Task's checkout, and its user's own Skills. A Worklet hands the one it read to each
+/// Worker it starts.
+#[derive(Clone, Default, Deserialize, Serialize)]
 pub struct ContextCatalog {
     /// Whether this host's harness loads Skills; a host whose harness does not advertises no
     /// Skill contract.
     enabled: bool,
     entries: BTreeMap<String, CatalogEntry>,
     /// Skills from GitHub-hosted catalogs, by reference (the Skill's directory name).
+    #[serde(with = "github::handed")]
     github: BTreeMap<String, github::GithubCatalog>,
     /// The host user's home directory, whose `.claude/skills` and `.agents/skills` hold Skills.
     home: Option<PathBuf>,
@@ -57,7 +59,7 @@ pub struct ContextCatalog {
 pub fn harness_loads_skills(harness: HarnessKind) -> bool {
     !matches!(harness, HarnessKind::OpenaiAgents | HarnessKind::Cursor)
 }
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct CatalogEntry {
     id: String,
@@ -234,8 +236,6 @@ impl Resolution<'_> {
 }
 
 impl ContextCatalog {
-    /// A catalog for a host whose harness loads Skills: the configured `path`, if any, and the
-    /// Skills of `home`, the host user's home directory.
     /// A catalog for a host whose harness does not load Skills: it advertises no Skill contract,
     /// and records each optional Skill item as an omission.
     pub fn without_skills() -> Self {
@@ -244,6 +244,8 @@ impl ContextCatalog {
             ..Self::default()
         }
     }
+    /// A catalog for a host whose harness loads Skills: the configured `path`, if any, and the
+    /// Skills of `home`, the host user's home directory.
     pub fn load(path: Option<&Path>, home: Option<&Path>) -> Result<Self> {
         let mut catalog = match path {
             Some(path) => Self::configured(path)?,

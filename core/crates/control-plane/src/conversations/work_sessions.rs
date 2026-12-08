@@ -12,7 +12,8 @@ const VIEW: &str = "SELECT ws.work_session_id, ws.title, ws.parent_tag_id, ws.pa
     child.workspace_delivery, child.accepted_order AS created_order,
     report.report_task_id, delivered.state AS report_task_state,
     q.attempt_id AS question_attempt_id, q.text AS question_text,
-    q.asked_at_ms, q.published_at_ms, q.answer_task_id, ws.closed_at_ms, ws.close_reason
+    q.asked_at_ms, q.published_at_ms, q.answer_task_id, ws.closed_at_ms, ws.close_reason,
+    ws.created_order AS ws_created_order
     FROM supertag_v2_work_sessions ws
     JOIN supertag_v2_work_session_tasks k ON k.work_session_id=ws.work_session_id AND k.kind=1
     JOIN supertag_v2_tasks child ON child.task_id=k.task_id
@@ -116,6 +117,8 @@ impl Store {
         read_in(&mut tx, &input.work_session_id, Some(principal), None).await?;
         let reason = if input.delivery_pulled {
             WorkSessionCloseReason::DeliveryPulled
+        } else if input.discard {
+            WorkSessionCloseReason::Discarded
         } else {
             WorkSessionCloseReason::Operator
         };
@@ -158,6 +161,12 @@ impl Store {
         input: &ListWorkSessionsRequest,
     ) -> Result<ListWorkSessionsResponse> {
         crate::store::actor(principal)?;
+        if input.unlanded {
+            return self.list_unlanded_work_sessions(principal, input).await;
+        }
+        if input.parent_session_id.is_empty() && input.starter_task_id.is_none() {
+            return self.list_open_work_sessions(principal, input).await;
+        }
         name("parent Tag ID", &input.parent_tag_id)?;
         name("parent Session ID", &input.parent_session_id)?;
         if let Some(id) = &input.starter_task_id {
@@ -199,6 +208,128 @@ impl Store {
             next_cursor,
             open_work_sessions: open,
             max_work_sessions: max,
+        })
+    }
+}
+
+/// Open Work Sessions from the Work Session record alone, as `open_count_in` counts them: one
+/// whose latest Task or its relation is missing still shows.
+const OPEN_VIEW: &str = "SELECT ws.work_session_id, ws.title, ws.parent_tag_id, ws.parent_session_id,
+    ws.tag_id, ws.objective_id, COALESCE(k.starter_task_id, ws.starter_task_id) AS starter_task_id,
+    ws.latest_task_id AS latest_task_id, COALESCE(child.state, 0) AS latest_task_state,
+    (SELECT running.task_id FROM supertag_v2_work_session_tasks running_key
+       JOIN supertag_v2_tasks running ON running.task_id=running_key.task_id
+       WHERE running_key.work_session_id=ws.work_session_id AND running_key.kind=1 AND running.state=2
+       ORDER BY running.accepted_order DESC LIMIT 1) AS running_task_id,
+    child.workspace_delivery, COALESCE(child.accepted_order, ws.created_order) AS created_order,
+    report.report_task_id, delivered.state AS report_task_state,
+    q.attempt_id AS question_attempt_id, q.text AS question_text,
+    q.asked_at_ms, q.published_at_ms, q.answer_task_id, ws.closed_at_ms, ws.close_reason,
+    ws.created_order AS ws_created_order
+    FROM supertag_v2_work_sessions ws
+    LEFT JOIN supertag_v2_work_session_tasks k ON k.task_id=ws.latest_task_id
+    LEFT JOIN supertag_v2_tasks child ON child.task_id=ws.latest_task_id
+    LEFT JOIN supertag_v2_task_audience audience ON audience.task_id=ws.latest_task_id
+    LEFT JOIN supertag_v2_work_session_reports report ON report.child_task_id=ws.latest_task_id
+    LEFT JOIN supertag_v2_tasks delivered ON delivered.task_id=report.report_task_id
+    LEFT JOIN supertag_v2_work_session_questions q ON q.attempt_id=child.attempt_id
+        AND q.task_id=child.task_id AND q.published_at_ms IS NOT NULL";
+
+impl Store {
+    /// Operators only, with a parent Tag and no parent Session: the Tag's open Work Sessions
+    /// across all its Sessions, the same ones `open_work_sessions` counts.
+    async fn list_open_work_sessions(
+        &self,
+        principal: &str,
+        input: &ListWorkSessionsRequest,
+    ) -> Result<ListWorkSessionsResponse> {
+        crate::policy::operator(principal)?;
+        name("parent Tag ID", &input.parent_tag_id)?;
+        let limit = page_size(input.limit);
+        let cursor = order_cursor(&input.cursor)?;
+        let owner2 = crate::store::sees_owner_sql("audience.owner", "$2");
+        let rows = sqlx::query(&format!(
+            "{OPEN_VIEW} WHERE ws.parent_tag_id=$1 AND ws.closed_at_ms IS NULL
+            AND ws.created_order<$3 AND (audience.owner IS NULL OR {owner2})
+            ORDER BY ws.created_order DESC LIMIT $4"
+        ))
+        .bind(&input.parent_tag_id)
+        .bind(principal)
+        .bind(cursor)
+        .bind(limit + 1)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut page = Page::new(limit);
+        for row in rows {
+            let work = projection(&row)?;
+            let cursor: i64 = row.try_get("ws_created_order")?;
+            if !page.push(work, cursor.to_string())? {
+                break;
+            }
+        }
+        let (work_sessions, next_cursor) = page.finish();
+        let mut tx = self.pool.begin().await?;
+        let (open, max) =
+            crate::work_sessions::open_count_in(&mut tx, &input.parent_tag_id).await?;
+        tx.commit().await?;
+        Ok(ListWorkSessionsResponse {
+            work_sessions,
+            next_cursor,
+            open_work_sessions: open,
+            max_work_sessions: max,
+        })
+    }
+
+    /// Closed Work Sessions whose committed delivery a local Workspace's `merge` has not
+    /// recorded yet, each with its delivering Task as its child.
+    async fn list_unlanded_work_sessions(
+        &self,
+        principal: &str,
+        input: &ListWorkSessionsRequest,
+    ) -> Result<ListWorkSessionsResponse> {
+        crate::policy::operator(principal)?;
+        if !input.parent_tag_id.is_empty()
+            || !input.parent_session_id.is_empty()
+            || input.starter_task_id.is_some()
+        {
+            return Err(StoreError::InvalidArgument(
+                "unlanded Work Sessions are listed without a parent".into(),
+            ));
+        }
+        let limit = page_size(input.limit);
+        let cursor = order_cursor(&input.cursor)?;
+        let owner2 = crate::store::sees_owner_sql("audience.owner", "$2");
+        let rows = sqlx::query(&format!(
+            "{VIEW} JOIN supertag_v2_workspace_heads h ON h.tag_id=ws.tag_id AND h.session_id=ws.work_session_id
+            JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id AND d.task_id=child.task_id
+            WHERE ws.closed_at_ms IS NOT NULL AND ws.close_reason IN ($4,$5,$6)
+            AND d.committed_at_ms IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM supertag_v2_local_landings ll WHERE ll.task_id=d.task_id)
+            AND NOT EXISTS (SELECT 1 FROM supertag_v2_workspace_landings wl WHERE wl.task_id=d.task_id)
+            AND ws.created_order<$1 AND {owner2}
+            ORDER BY ws.created_order DESC LIMIT $3"
+        ))
+        .bind(cursor)
+        .bind(principal)
+        .bind(limit + 1)
+        .bind(WorkSessionCloseReason::Tag as i64)
+        .bind(WorkSessionCloseReason::Operator as i64)
+        .bind(WorkSessionCloseReason::ObjectiveClosed as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut page = Page::new(limit);
+        for row in rows {
+            let work = projection(&row)?;
+            let cursor: i64 = row.try_get("ws_created_order")?;
+            if !page.push(work, cursor.to_string())? {
+                break;
+            }
+        }
+        let (work_sessions, next_cursor) = page.finish();
+        Ok(ListWorkSessionsResponse {
+            work_sessions,
+            next_cursor,
+            ..Default::default()
         })
     }
 }

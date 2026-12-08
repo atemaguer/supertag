@@ -6,13 +6,15 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use supertag_protocol::v2::{SessionCheckpoint, Task, TaskState};
+use supertag_protocol::v2::{
+    HarnessExecutionProfile, HarnessKind, SessionCheckpoint, Task, TaskState,
+};
 use tokio::time::{self, Instant};
 use tokio_util::sync::CancellationToken;
 use tonic::{Code, Status};
 
 use crate::{
-    WorkerOptions, ensure_attempt, failures, lost_ownership, retryable, wait_for_work,
+    ensure_attempt, failures, lost_ownership, retryable, wait_for_work,
     worker::adapter,
     worklet::{
         authority::{AUTHORITY_EXPIRED, Authority},
@@ -40,7 +42,7 @@ pub(crate) struct Launched {
 /// host has answered for it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn launch(
-    options: &WorkerOptions,
+    (harness, profile): (HarnessKind, &HarnessExecutionProfile),
     attempt: Attempt,
     workspaces: &workspaces::Workspaces,
     transfers: &checkpoints::Transfers,
@@ -51,7 +53,7 @@ pub(crate) async fn launch(
     let mut attempt = attempt;
     // Starting is durable before requesting authority and never records a launch.
     // A lost start response can therefore be retried using this exact Attempt.
-    let can_launch = attempt.can_launch(options)?;
+    let can_launch = attempt.can_launch(harness, profile)?;
     let start = if can_launch {
         authority.start(&attempt).await?
     } else {
@@ -201,7 +203,7 @@ pub(crate) async fn launch(
             )
             .map(|()| None);
     }
-    if !supertag_protocol::mcp::supports(&task, options.harness, &options.execution_profile) {
+    if !supertag_protocol::mcp::supports(&task, harness, profile) {
         return authority
             .finish(
                 attempt,
@@ -209,11 +211,7 @@ pub(crate) async fn launch(
             )
             .map(|()| None);
     }
-    if !supertag_protocol::network_scope::supports(
-        &task,
-        options.harness,
-        &options.execution_profile,
-    ) {
+    if !supertag_protocol::network_scope::supports(&task, harness, profile) {
         return authority
             .finish(
                 attempt,
@@ -221,11 +219,7 @@ pub(crate) async fn launch(
             )
             .map(|()| None);
     }
-    if !supertag_protocol::output_policy::supports(
-        &task,
-        options.harness,
-        &options.execution_profile,
-    ) {
+    if !supertag_protocol::output_policy::supports(&task, harness, profile) {
         return authority
             .finish(
                 attempt,
@@ -233,15 +227,12 @@ pub(crate) async fn launch(
             )
             .map(|()| None);
     }
-    if !supertag_protocol::task_artifact_inputs::supports(
-        &task,
-        options.harness,
-        &options.execution_profile,
-    ) || (!task.input_artifacts.is_empty()
-        && !task
-            .attempt_execution
-            .as_ref()
-            .is_some_and(|execution| execution.task_artifact_inputs))
+    if !supertag_protocol::task_artifact_inputs::supports(&task, harness, profile)
+        || (!task.input_artifacts.is_empty()
+            && !task
+                .attempt_execution
+                .as_ref()
+                .is_some_and(|execution| execution.task_artifact_inputs))
     {
         return authority
             .finish(
@@ -257,7 +248,7 @@ pub(crate) async fn launch(
     .await
     {
         Ok(Ok(checkpoint)) => {
-            checkpoint.filter(|checkpoint| checkpoints::resumable(options.harness, checkpoint))
+            checkpoint.filter(|checkpoint| checkpoints::resumable(harness, checkpoint))
         }
         Ok(Err(error)) if retryable(&error) || error.code() == Code::ResourceExhausted => {
             wait_for_work(shutdown).await;

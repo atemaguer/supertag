@@ -28,10 +28,10 @@ you (head of marketing)
      └─ research          watches competitors and customer conversations, briefs the team
 ```
 
-The six Tags form one **Team**, `marketing`. A Team is a flat list of Tags that message each other
+The six Tags form one **Team**, `marketing`. A Team is a group of Tags that message each other
 without a grant and share a **Workstream**, a record of posts every member reads. The chart's
-lines are how the work flows, not a hierarchy: SuperTag has no reporting lines. The lead directs
-the others by message, and you direct the lead.
+lines are how the work flows, not a hierarchy: no Tag holds authority over another. The lead
+directs the others by message, and you direct the lead.
 
 | Tag | Role | May | Standing work |
 | --- | --- | --- | --- |
@@ -69,7 +69,7 @@ The example needs one host service that runs Claude Code with `claude-opus-5-5` 
 
 ## 1. Write the Roles and the voice
 
-A **Role** describes how a Tag works and what it may do. Its instructions apply to every **Task**,
+A **Role** describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do. Its instructions apply to every **Task**,
 one turn of a Tag's work. The example has one Role per function, and one shared Role every Tag
 holds:
 

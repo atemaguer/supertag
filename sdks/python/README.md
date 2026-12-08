@@ -17,15 +17,15 @@ Python dependencies are declared in [pyproject.toml](pyproject.toml).
 Install the published SDK from PyPI, pinned to the version of your CLI:
 
 ```sh
-python -m pip install 'supertag==0.3.19'
-python -m pip install 'supertag[runtime]==0.3.19'
+python -m pip install 'supertag==0.3.34'
+python -m pip install 'supertag[runtime]==0.3.34'
 ```
 
 The `runtime` extra installs gRPC and protobuf for the adapter and Gateway clients. Add the
 harness integrations you use:
 
 ```sh
-python -m pip install 'supertag[agents]==0.3.19'
+python -m pip install 'supertag[agents]==0.3.34'
 ```
 
 `agents` installs the OpenAI Agents SDK. For source development, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
@@ -88,12 +88,29 @@ with GatewayClientSync(
 `GatewayClient` exposes the same services with `async with` and awaitable unary calls.
 The generated gRPC methods use the protobuf RPC names, such as `ListTags` and `Watch`.
 Pass a `timeout` in seconds to bound a call. Watch streams can resume from their last
-`resume_token`. Use HTTPS for a remote Gateway and a loopback IP address for local
-cleartext. Pass a PEM `ca` for private TLS and a PEM certificate chain and key as
-`identity=(cert, key)` if the Gateway requires mutual TLS. The first call negotiates the
+`resume_token`.
+
+The Gateway URL is `https://`, or `http://` on a loopback IP address, and may carry a path,
+such as `https://gateway.example.com/supertag`. Creating a client sends one WebSocket upgrade
+to the URL. When the Gateway answers with a tunnel, as one behind Cloudflare or Modal does,
+the client starts a thread that listens on a loopback port and carries each gRPC connection
+through its own tunnel; `close()` stops it. Any other answer means the URL serves gRPC itself,
+and the client connects to it directly. The client picks direct gRPC or the tunnel once,
+when it is created, so creating one waits on the network: about 5 seconds to connect, and up
+to 30 seconds if the platform holds the upgrade. A client created while the Gateway was
+unreachable keeps using direct gRPC; create a new client after the Gateway comes back. Pass a PEM `ca` for private TLS and a PEM certificate chain and key as
+`identity=(cert, key)` if the Gateway requires mutual TLS. A client with a `ca` requires the
+Gateway's own TLS inside the tunnel and raises `ConnectionError` for a tunnel without it.
+The first call negotiates the
 SuperTag protocol version with the Gateway and raises `GatewayProtocolError` when the
-Gateway runs an incompatible release. `negotiation()` returns what was agreed, such as
-`version == "8.1"`. Before a call that needs a newer minor, `negotiation().require_minor(2,
+Gateway speaks an incompatible version. Compatibility follows the protocol version, never the
+release. A Control Plane's address raises `ReachedControlPlaneError`, whose `gateway_url` is
+where the deployment's Gateway typically answers: the same URL plus `/gateway`.
+`negotiation()` returns what was agreed, such as `version == "0.1.0"`, and what the Gateway
+says about this client's version: `status` is `current` or `deprecated`, with `sunset_at_ms`,
+`minimum_version`, and `upgrade_to`. A Gateway that no longer accepts this version raises
+`GatewayProtocolError` naming the minimum. Before a call that needs a newer legacy minor,
+which only a Gateway before protocol versions lacks, `negotiation().require_minor(2,
 "this command")` raises `ProtocolMinorError`, which names both versions and which side to
 upgrade.
 

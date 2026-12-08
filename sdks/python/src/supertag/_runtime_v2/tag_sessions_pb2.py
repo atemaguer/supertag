@@ -23,52 +23,65 @@ _sym_db = _symbol_database.Default()
 
 
 from . import runtime_pb2 as supertag_dot_runtime_dot_v2_dot_runtime__pb2
+from . import artifact_pb2 as supertag_dot_runtime_dot_v2_dot_artifact__pb2
 from . import objective_overview_pb2 as supertag_dot_runtime_dot_v2_dot_objective__overview__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n&supertag/runtime/v2/tag_sessions.proto\x12\x13supertag.runtime.v2\x1a!supertag/runtime/v2/runtime.proto\x1a,supertag/runtime/v2/objective_overview.proto\"\xba\x01\n\x11TagSessionSummary\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12\x39\n\x08\x61udience\x18\x02 \x01(\x0e\x32\'.supertag.runtime.v2.TagSessionAudience\x12\x10\n\x08provider\x18\x03 \x01(\t\x12\r\n\x05scope\x18\x04 \x01(\t\x12\x15\n\rfirst_request\x18\x05 \x01(\t\x12\x1e\n\x16last_interaction_at_ms\x18\x06 \x01(\x03\"F\n\x16ListTagSessionsRequest\x12\r\n\x05limit\x18\x02 \x01(\r\x12\x0e\n\x06offset\x18\x03 \x01(\rJ\x04\x08\x01\x10\x02R\x07\x61ttempt\"S\n\x17ListTagSessionsResponse\x12\x38\n\x08sessions\x18\x01 \x03(\x0b\x32&.supertag.runtime.v2.TagSessionSummary\"G\n\x18SearchTagSessionsRequest\x12\r\n\x05query\x18\x02 \x01(\t\x12\r\n\x05limit\x18\x03 \x01(\rJ\x04\x08\x01\x10\x02R\x07\x61ttempt\"\xbe\x01\n\x13TagSessionSearchHit\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12\x0f\n\x07task_id\x18\x02 \x01(\t\x12\x1c\n\x0f\x63ompleted_at_ms\x18\x03 \x01(\x03H\x00\x88\x01\x01\x12\x10\n\x08provider\x18\x04 \x01(\t\x12\r\n\x05scope\x18\x05 \x01(\t\x12\x17\n\x0frequest_excerpt\x18\x06 \x01(\t\x12\x16\n\x0eresult_excerpt\x18\x07 \x01(\tB\x12\n\x10_completed_at_ms\"V\n\x19SearchTagSessionsResponse\x12\x39\n\x07matches\x18\x01 \x03(\x0b\x32(.supertag.runtime.v2.TagSessionSearchHit\"i\n\x15ReadTagSessionRequest\x12\x12\n\nsession_id\x18\x02 \x01(\t\x12\r\n\x05limit\x18\x03 \x01(\r\x12\x13\n\x06\x62\x65\x66ore\x18\x04 \x01(\x04H\x00\x88\x01\x01\x42\t\n\x07_beforeJ\x04\x08\x01\x10\x02R\x07\x61ttempt\"\xa4\x01\n\x0fTagSessionEntry\x12\x0f\n\x07task_id\x18\x01 \x01(\t\x12-\n\x05state\x18\x02 \x01(\x0e\x32\x1e.supertag.runtime.v2.TaskState\x12\x0f\n\x07request\x18\x03 \x01(\t\x12\x0e\n\x06result\x18\x04 \x01(\t\x12\x1c\n\x0f\x63ompleted_at_ms\x18\x05 \x01(\x03H\x00\x88\x01\x01\x42\x12\n\x10_completed_at_ms\"\xb2\x01\n\x16ReadTagSessionResponse\x12\x37\n\x07session\x18\x01 \x01(\x0b\x32&.supertag.runtime.v2.TagSessionSummary\x12\x35\n\x07\x65ntries\x18\x02 \x03(\x0b\x32$.supertag.runtime.v2.TagSessionEntry\x12\x18\n\x0bnext_before\x18\x03 \x01(\x04H\x00\x88\x01\x01\x42\x0e\n\x0c_next_before\"a\n\x12ReadTagTurnRequest\x12\x0f\n\x07task_id\x18\x02 \x01(\t\x12\x12\n\x05\x61\x66ter\x18\x03 \x01(\x04H\x00\x88\x01\x01\x12\r\n\x05limit\x18\x04 \x01(\rB\x08\n\x06_afterJ\x04\x08\x01\x10\x02R\x07\x61ttempt\"\xb0\x01\n\x13ReadTagTurnResponse\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12-\n\x05state\x18\x02 \x01(\x0e\x32\x1e.supertag.runtime.v2.TaskState\x12.\n\x06\x65vents\x18\x03 \x03(\x0b\x32\x1e.supertag.runtime.v2.TaskEvent\x12\x17\n\nnext_after\x18\x04 \x01(\x04H\x00\x88\x01\x01\x42\r\n\x0b_next_after\"\xde\x01\n\x13TagObjectiveSummary\x12\x14\n\x0cobjective_id\x18\x01 \x01(\t\x12\x34\n\x06status\x18\x02 \x01(\x0e\x32$.supertag.runtime.v2.ObjectiveStatus\x12\x0f\n\x07outcome\x18\x03 \x01(\t\x12\x18\n\x0b\x64\x65\x61\x64line_ms\x18\x04 \x01(\x03H\x00\x88\x01\x01\x12\x15\n\rupdated_at_ms\x18\x05 \x01(\x03\x12\x15\n\rhome_provider\x18\x06 \x01(\t\x12\x12\n\nhome_scope\x18\x07 \x01(\tB\x0e\n\x0c_deadline_ms\"H\n\x18ListTagObjectivesRequest\x12\r\n\x05limit\x18\x02 \x01(\r\x12\x0e\n\x06offset\x18\x03 \x01(\rJ\x04\x08\x01\x10\x02R\x07\x61ttempt\"h\n\x19ListTagObjectivesResponse\x12<\n\nobjectives\x18\x01 \x03(\x0b\x32(.supertag.runtime.v2.TagObjectiveSummary\x12\r\n\x05total\x18\x02 \x01(\r\"T\n\x17ReadTagObjectiveRequest\x12\x19\n\x0cobjective_id\x18\x02 \x01(\tH\x00\x88\x01\x01\x42\x0f\n\r_objective_idJ\x04\x08\x01\x10\x02R\x07\x61ttempt\"\xea\x02\n\x10TagObjectiveView\x12\x31\n\tobjective\x18\x01 \x01(\x0b\x32\x1e.supertag.runtime.v2.Objective\x12\x36\n\x04pool\x18\x03 \x01(\x0b\x32(.supertag.runtime.v2.ObjectiveBudgetPool\x12<\n\x08\x64\x65\x61\x64line\x18\x04 \x01(\x0b\x32*.supertag.runtime.v2.ObjectiveDeadlineView\x12:\n\x07notices\x18\x05 \x03(\x0b\x32).supertag.runtime.v2.ObjectiveLimitNotice\x12;\n\x08sessions\x18\x06 \x03(\x0b\x32).supertag.runtime.v2.ObjectiveSessionView\x12\x16\n\x0etotal_sessions\x18\x07 \x01(\r\x12\x10\n\x08\x61s_of_ms\x18\x08 \x01(\x03J\x04\x08\x02\x10\x03R\x04team*}\n\x12TagSessionAudience\x12$\n TAG_SESSION_AUDIENCE_UNSPECIFIED\x10\x00\x12\x1f\n\x1bTAG_SESSION_AUDIENCE_SHARED\x10\x01\x12 \n\x1cTAG_SESSION_AUDIENCE_PRIVATE\x10\x02\x32\x8e\x05\n\x12\x41ttemptTagSessions\x12i\n\x0cListSessions\x12+.supertag.runtime.v2.ListTagSessionsRequest\x1a,.supertag.runtime.v2.ListTagSessionsResponse\x12o\n\x0eSearchSessions\x12-.supertag.runtime.v2.SearchTagSessionsRequest\x1a..supertag.runtime.v2.SearchTagSessionsResponse\x12\x66\n\x0bReadSession\x12*.supertag.runtime.v2.ReadTagSessionRequest\x1a+.supertag.runtime.v2.ReadTagSessionResponse\x12]\n\x08ReadTurn\x12\'.supertag.runtime.v2.ReadTagTurnRequest\x1a(.supertag.runtime.v2.ReadTagTurnResponse\x12o\n\x0eListObjectives\x12-.supertag.runtime.v2.ListTagObjectivesRequest\x1a..supertag.runtime.v2.ListTagObjectivesResponse\x12\x64\n\rReadObjective\x12,.supertag.runtime.v2.ReadTagObjectiveRequest\x1a%.supertag.runtime.v2.TagObjectiveView2\x8e\x05\n\x12HarnessTagSessions\x12i\n\x0cListSessions\x12+.supertag.runtime.v2.ListTagSessionsRequest\x1a,.supertag.runtime.v2.ListTagSessionsResponse\x12o\n\x0eSearchSessions\x12-.supertag.runtime.v2.SearchTagSessionsRequest\x1a..supertag.runtime.v2.SearchTagSessionsResponse\x12\x66\n\x0bReadSession\x12*.supertag.runtime.v2.ReadTagSessionRequest\x1a+.supertag.runtime.v2.ReadTagSessionResponse\x12]\n\x08ReadTurn\x12\'.supertag.runtime.v2.ReadTagTurnRequest\x1a(.supertag.runtime.v2.ReadTagTurnResponse\x12o\n\x0eListObjectives\x12-.supertag.runtime.v2.ListTagObjectivesRequest\x1a..supertag.runtime.v2.ListTagObjectivesResponse\x12\x64\n\rReadObjective\x12,.supertag.runtime.v2.ReadTagObjectiveRequest\x1a%.supertag.runtime.v2.TagObjectiveViewb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n&supertag/runtime/v2/tag_sessions.proto\x12\x13supertag.runtime.v2\x1a!supertag/runtime/v2/runtime.proto\x1a\"supertag/runtime/v2/artifact.proto\x1a,supertag/runtime/v2/objective_overview.proto\"\xba\x01\n\x11TagSessionSummary\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12\x39\n\x08\x61udience\x18\x02 \x01(\x0e\x32\'.supertag.runtime.v2.TagSessionAudience\x12\x10\n\x08provider\x18\x03 \x01(\t\x12\r\n\x05scope\x18\x04 \x01(\t\x12\x15\n\rfirst_request\x18\x05 \x01(\t\x12\x1e\n\x16last_interaction_at_ms\x18\x06 \x01(\x03\"F\n\x16ListTagSessionsRequest\x12\r\n\x05limit\x18\x02 \x01(\r\x12\x0e\n\x06offset\x18\x03 \x01(\rJ\x04\x08\x01\x10\x02R\x07\x61ttempt\"S\n\x17ListTagSessionsResponse\x12\x38\n\x08sessions\x18\x01 \x03(\x0b\x32&.supertag.runtime.v2.TagSessionSummary\"G\n\x18SearchTagSessionsRequest\x12\r\n\x05query\x18\x02 \x01(\t\x12\r\n\x05limit\x18\x03 \x01(\rJ\x04\x08\x01\x10\x02R\x07\x61ttempt\"\xbe\x01\n\x13TagSessionSearchHit\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12\x0f\n\x07task_id\x18\x02 \x01(\t\x12\x1c\n\x0f\x63ompleted_at_ms\x18\x03 \x01(\x03H\x00\x88\x01\x01\x12\x10\n\x08provider\x18\x04 \x01(\t\x12\r\n\x05scope\x18\x05 \x01(\t\x12\x17\n\x0frequest_excerpt\x18\x06 \x01(\t\x12\x16\n\x0eresult_excerpt\x18\x07 \x01(\tB\x12\n\x10_completed_at_ms\"V\n\x19SearchTagSessionsResponse\x12\x39\n\x07matches\x18\x01 \x03(\x0b\x32(.supertag.runtime.v2.TagSessionSearchHit\"i\n\x15ReadTagSessionRequest\x12\x12\n\nsession_id\x18\x02 \x01(\t\x12\r\n\x05limit\x18\x03 \x01(\r\x12\x13\n\x06\x62\x65\x66ore\x18\x04 \x01(\x04H\x00\x88\x01\x01\x42\t\n\x07_beforeJ\x04\x08\x01\x10\x02R\x07\x61ttempt\"\xa4\x01\n\x0fTagSessionEntry\x12\x0f\n\x07task_id\x18\x01 \x01(\t\x12-\n\x05state\x18\x02 \x01(\x0e\x32\x1e.supertag.runtime.v2.TaskState\x12\x0f\n\x07request\x18\x03 \x01(\t\x12\x0e\n\x06result\x18\x04 \x01(\t\x12\x1c\n\x0f\x63ompleted_at_ms\x18\x05 \x01(\x03H\x00\x88\x01\x01\x42\x12\n\x10_completed_at_ms\"\xb2\x01\n\x16ReadTagSessionResponse\x12\x37\n\x07session\x18\x01 \x01(\x0b\x32&.supertag.runtime.v2.TagSessionSummary\x12\x35\n\x07\x65ntries\x18\x02 \x03(\x0b\x32$.supertag.runtime.v2.TagSessionEntry\x12\x18\n\x0bnext_before\x18\x03 \x01(\x04H\x00\x88\x01\x01\x42\x0e\n\x0c_next_before\"a\n\x12ReadTagTurnRequest\x12\x0f\n\x07task_id\x18\x02 \x01(\t\x12\x12\n\x05\x61\x66ter\x18\x03 \x01(\x04H\x00\x88\x01\x01\x12\r\n\x05limit\x18\x04 \x01(\rB\x08\n\x06_afterJ\x04\x08\x01\x10\x02R\x07\x61ttempt\"\xf1\x01\n\x13ReadTagTurnResponse\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12-\n\x05state\x18\x02 \x01(\x0e\x32\x1e.supertag.runtime.v2.TaskState\x12.\n\x06\x65vents\x18\x03 \x03(\x0b\x32\x1e.supertag.runtime.v2.TaskEvent\x12\x17\n\nnext_after\x18\x04 \x01(\x04H\x00\x88\x01\x01\x12\x35\n\x05trace\x18\x05 \x01(\x0b\x32!.supertag.runtime.v2.TagTurnTraceH\x01\x88\x01\x01\x42\r\n\x0b_next_afterB\x08\n\x06_trace\"J\n\x0cTagTurnTrace\x12\x12\n\nattempt_id\x18\x01 \x01(\t\x12\x12\n\nnormalized\x18\x02 \x01(\x08\x12\x12\n\nstep_count\x18\x03 \x01(\r\"H\n\x13\x46indTagTraceRequest\x12\x0f\n\x07task_id\x18\x01 \x01(\t\x12\x12\n\nattempt_id\x18\x02 \x01(\t\x12\x0c\n\x04part\x18\x03 \x01(\r\"\x95\x01\n\x14\x46indTagTraceResponse\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12-\n\x05trace\x18\x02 \x01(\x0b\x32\x1e.supertag.runtime.v2.TaskTrace\x12:\n\nnormalized\x18\x03 \x01(\x0b\x32&.supertag.runtime.v2.StoredTraceObject\"o\n\x13ReadTagTraceRequest\x12\x0f\n\x07task_id\x18\x01 \x01(\t\x12\x12\n\nattempt_id\x18\x02 \x01(\t\x12\r\n\x05\x61\x66ter\x18\x03 \x01(\r\x12\r\n\x05limit\x18\x04 \x01(\r\x12\x15\n\rtrajectory_id\x18\x05 \x01(\t\"\x8e\x02\n\x14ReadTagTraceResponse\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12\x12\n\nattempt_id\x18\x02 \x01(\t\x12\x0f\n\x07harness\x18\x03 \x01(\t\x12\x16\n\x0eschema_version\x18\x04 \x01(\t\x12\x12\n\nstep_count\x18\x05 \x01(\r\x12\r\n\x05steps\x18\x06 \x03(\t\x12\x17\n\nnext_after\x18\x07 \x01(\rH\x00\x88\x01\x01\x12\x0c\n\x04\x63uts\x18\x08 \x03(\t\x12\x38\n\tsubagents\x18\t \x03(\x0b\x32%.supertag.runtime.v2.TagTraceSubagent\x12\x12\n\nunreadable\x18\n \x01(\tB\r\n\x0b_next_after\"=\n\x10TagTraceSubagent\x12\x15\n\rtrajectory_id\x18\x01 \x01(\t\x12\x12\n\nstep_count\x18\x02 \x01(\r\"\xde\x01\n\x13TagObjectiveSummary\x12\x14\n\x0cobjective_id\x18\x01 \x01(\t\x12\x34\n\x06status\x18\x02 \x01(\x0e\x32$.supertag.runtime.v2.ObjectiveStatus\x12\x0f\n\x07outcome\x18\x03 \x01(\t\x12\x18\n\x0b\x64\x65\x61\x64line_ms\x18\x04 \x01(\x03H\x00\x88\x01\x01\x12\x15\n\rupdated_at_ms\x18\x05 \x01(\x03\x12\x15\n\rhome_provider\x18\x06 \x01(\t\x12\x12\n\nhome_scope\x18\x07 \x01(\tB\x0e\n\x0c_deadline_ms\"H\n\x18ListTagObjectivesRequest\x12\r\n\x05limit\x18\x02 \x01(\r\x12\x0e\n\x06offset\x18\x03 \x01(\rJ\x04\x08\x01\x10\x02R\x07\x61ttempt\"h\n\x19ListTagObjectivesResponse\x12<\n\nobjectives\x18\x01 \x03(\x0b\x32(.supertag.runtime.v2.TagObjectiveSummary\x12\r\n\x05total\x18\x02 \x01(\r\"T\n\x17ReadTagObjectiveRequest\x12\x19\n\x0cobjective_id\x18\x02 \x01(\tH\x00\x88\x01\x01\x42\x0f\n\r_objective_idJ\x04\x08\x01\x10\x02R\x07\x61ttempt\"\xea\x02\n\x10TagObjectiveView\x12\x31\n\tobjective\x18\x01 \x01(\x0b\x32\x1e.supertag.runtime.v2.Objective\x12\x36\n\x04pool\x18\x03 \x01(\x0b\x32(.supertag.runtime.v2.ObjectiveBudgetPool\x12<\n\x08\x64\x65\x61\x64line\x18\x04 \x01(\x0b\x32*.supertag.runtime.v2.ObjectiveDeadlineView\x12:\n\x07notices\x18\x05 \x03(\x0b\x32).supertag.runtime.v2.ObjectiveLimitNotice\x12;\n\x08sessions\x18\x06 \x03(\x0b\x32).supertag.runtime.v2.ObjectiveSessionView\x12\x16\n\x0etotal_sessions\x18\x07 \x01(\r\x12\x10\n\x08\x61s_of_ms\x18\x08 \x01(\x03J\x04\x08\x02\x10\x03R\x04team*}\n\x12TagSessionAudience\x12$\n TAG_SESSION_AUDIENCE_UNSPECIFIED\x10\x00\x12\x1f\n\x1bTAG_SESSION_AUDIENCE_SHARED\x10\x01\x12 \n\x1cTAG_SESSION_AUDIENCE_PRIVATE\x10\x02\x32\xd5\x06\n\x12\x41ttemptTagSessions\x12i\n\x0cListSessions\x12+.supertag.runtime.v2.ListTagSessionsRequest\x1a,.supertag.runtime.v2.ListTagSessionsResponse\x12o\n\x0eSearchSessions\x12-.supertag.runtime.v2.SearchTagSessionsRequest\x1a..supertag.runtime.v2.SearchTagSessionsResponse\x12\x66\n\x0bReadSession\x12*.supertag.runtime.v2.ReadTagSessionRequest\x1a+.supertag.runtime.v2.ReadTagSessionResponse\x12]\n\x08ReadTurn\x12\'.supertag.runtime.v2.ReadTagTurnRequest\x1a(.supertag.runtime.v2.ReadTagTurnResponse\x12o\n\x0eListObjectives\x12-.supertag.runtime.v2.ListTagObjectivesRequest\x1a..supertag.runtime.v2.ListTagObjectivesResponse\x12\x64\n\rReadObjective\x12,.supertag.runtime.v2.ReadTagObjectiveRequest\x1a%.supertag.runtime.v2.TagObjectiveView\x12`\n\tFindTrace\x12(.supertag.runtime.v2.FindTagTraceRequest\x1a).supertag.runtime.v2.FindTagTraceResponse\x12\x63\n\x0cSearchTraces\x12(.supertag.runtime.v2.SearchTracesRequest\x1a).supertag.runtime.v2.SearchTracesResponse2\xd5\x06\n\x12HarnessTagSessions\x12i\n\x0cListSessions\x12+.supertag.runtime.v2.ListTagSessionsRequest\x1a,.supertag.runtime.v2.ListTagSessionsResponse\x12o\n\x0eSearchSessions\x12-.supertag.runtime.v2.SearchTagSessionsRequest\x1a..supertag.runtime.v2.SearchTagSessionsResponse\x12\x66\n\x0bReadSession\x12*.supertag.runtime.v2.ReadTagSessionRequest\x1a+.supertag.runtime.v2.ReadTagSessionResponse\x12]\n\x08ReadTurn\x12\'.supertag.runtime.v2.ReadTagTurnRequest\x1a(.supertag.runtime.v2.ReadTagTurnResponse\x12o\n\x0eListObjectives\x12-.supertag.runtime.v2.ListTagObjectivesRequest\x1a..supertag.runtime.v2.ListTagObjectivesResponse\x12\x64\n\rReadObjective\x12,.supertag.runtime.v2.ReadTagObjectiveRequest\x1a%.supertag.runtime.v2.TagObjectiveView\x12`\n\tReadTrace\x12(.supertag.runtime.v2.ReadTagTraceRequest\x1a).supertag.runtime.v2.ReadTagTraceResponse\x12\x63\n\x0cSearchTraces\x12(.supertag.runtime.v2.SearchTracesRequest\x1a).supertag.runtime.v2.SearchTracesResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'supertag._runtime_v2.tag_sessions_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_TAGSESSIONAUDIENCE']._serialized_start=2433
-  _globals['_TAGSESSIONAUDIENCE']._serialized_end=2558
-  _globals['_TAGSESSIONSUMMARY']._serialized_start=145
-  _globals['_TAGSESSIONSUMMARY']._serialized_end=331
-  _globals['_LISTTAGSESSIONSREQUEST']._serialized_start=333
-  _globals['_LISTTAGSESSIONSREQUEST']._serialized_end=403
-  _globals['_LISTTAGSESSIONSRESPONSE']._serialized_start=405
-  _globals['_LISTTAGSESSIONSRESPONSE']._serialized_end=488
-  _globals['_SEARCHTAGSESSIONSREQUEST']._serialized_start=490
-  _globals['_SEARCHTAGSESSIONSREQUEST']._serialized_end=561
-  _globals['_TAGSESSIONSEARCHHIT']._serialized_start=564
-  _globals['_TAGSESSIONSEARCHHIT']._serialized_end=754
-  _globals['_SEARCHTAGSESSIONSRESPONSE']._serialized_start=756
-  _globals['_SEARCHTAGSESSIONSRESPONSE']._serialized_end=842
-  _globals['_READTAGSESSIONREQUEST']._serialized_start=844
-  _globals['_READTAGSESSIONREQUEST']._serialized_end=949
-  _globals['_TAGSESSIONENTRY']._serialized_start=952
-  _globals['_TAGSESSIONENTRY']._serialized_end=1116
-  _globals['_READTAGSESSIONRESPONSE']._serialized_start=1119
-  _globals['_READTAGSESSIONRESPONSE']._serialized_end=1297
-  _globals['_READTAGTURNREQUEST']._serialized_start=1299
-  _globals['_READTAGTURNREQUEST']._serialized_end=1396
-  _globals['_READTAGTURNRESPONSE']._serialized_start=1399
-  _globals['_READTAGTURNRESPONSE']._serialized_end=1575
-  _globals['_TAGOBJECTIVESUMMARY']._serialized_start=1578
-  _globals['_TAGOBJECTIVESUMMARY']._serialized_end=1800
-  _globals['_LISTTAGOBJECTIVESREQUEST']._serialized_start=1802
-  _globals['_LISTTAGOBJECTIVESREQUEST']._serialized_end=1874
-  _globals['_LISTTAGOBJECTIVESRESPONSE']._serialized_start=1876
-  _globals['_LISTTAGOBJECTIVESRESPONSE']._serialized_end=1980
-  _globals['_READTAGOBJECTIVEREQUEST']._serialized_start=1982
-  _globals['_READTAGOBJECTIVEREQUEST']._serialized_end=2066
-  _globals['_TAGOBJECTIVEVIEW']._serialized_start=2069
-  _globals['_TAGOBJECTIVEVIEW']._serialized_end=2431
-  _globals['_ATTEMPTTAGSESSIONS']._serialized_start=2561
-  _globals['_ATTEMPTTAGSESSIONS']._serialized_end=3215
-  _globals['_HARNESSTAGSESSIONS']._serialized_start=3218
-  _globals['_HARNESSTAGSESSIONS']._serialized_end=3872
+  _globals['_TAGSESSIONAUDIENCE']._serialized_start=3285
+  _globals['_TAGSESSIONAUDIENCE']._serialized_end=3410
+  _globals['_TAGSESSIONSUMMARY']._serialized_start=181
+  _globals['_TAGSESSIONSUMMARY']._serialized_end=367
+  _globals['_LISTTAGSESSIONSREQUEST']._serialized_start=369
+  _globals['_LISTTAGSESSIONSREQUEST']._serialized_end=439
+  _globals['_LISTTAGSESSIONSRESPONSE']._serialized_start=441
+  _globals['_LISTTAGSESSIONSRESPONSE']._serialized_end=524
+  _globals['_SEARCHTAGSESSIONSREQUEST']._serialized_start=526
+  _globals['_SEARCHTAGSESSIONSREQUEST']._serialized_end=597
+  _globals['_TAGSESSIONSEARCHHIT']._serialized_start=600
+  _globals['_TAGSESSIONSEARCHHIT']._serialized_end=790
+  _globals['_SEARCHTAGSESSIONSRESPONSE']._serialized_start=792
+  _globals['_SEARCHTAGSESSIONSRESPONSE']._serialized_end=878
+  _globals['_READTAGSESSIONREQUEST']._serialized_start=880
+  _globals['_READTAGSESSIONREQUEST']._serialized_end=985
+  _globals['_TAGSESSIONENTRY']._serialized_start=988
+  _globals['_TAGSESSIONENTRY']._serialized_end=1152
+  _globals['_READTAGSESSIONRESPONSE']._serialized_start=1155
+  _globals['_READTAGSESSIONRESPONSE']._serialized_end=1333
+  _globals['_READTAGTURNREQUEST']._serialized_start=1335
+  _globals['_READTAGTURNREQUEST']._serialized_end=1432
+  _globals['_READTAGTURNRESPONSE']._serialized_start=1435
+  _globals['_READTAGTURNRESPONSE']._serialized_end=1676
+  _globals['_TAGTURNTRACE']._serialized_start=1678
+  _globals['_TAGTURNTRACE']._serialized_end=1752
+  _globals['_FINDTAGTRACEREQUEST']._serialized_start=1754
+  _globals['_FINDTAGTRACEREQUEST']._serialized_end=1826
+  _globals['_FINDTAGTRACERESPONSE']._serialized_start=1829
+  _globals['_FINDTAGTRACERESPONSE']._serialized_end=1978
+  _globals['_READTAGTRACEREQUEST']._serialized_start=1980
+  _globals['_READTAGTRACEREQUEST']._serialized_end=2091
+  _globals['_READTAGTRACERESPONSE']._serialized_start=2094
+  _globals['_READTAGTRACERESPONSE']._serialized_end=2364
+  _globals['_TAGTRACESUBAGENT']._serialized_start=2366
+  _globals['_TAGTRACESUBAGENT']._serialized_end=2427
+  _globals['_TAGOBJECTIVESUMMARY']._serialized_start=2430
+  _globals['_TAGOBJECTIVESUMMARY']._serialized_end=2652
+  _globals['_LISTTAGOBJECTIVESREQUEST']._serialized_start=2654
+  _globals['_LISTTAGOBJECTIVESREQUEST']._serialized_end=2726
+  _globals['_LISTTAGOBJECTIVESRESPONSE']._serialized_start=2728
+  _globals['_LISTTAGOBJECTIVESRESPONSE']._serialized_end=2832
+  _globals['_READTAGOBJECTIVEREQUEST']._serialized_start=2834
+  _globals['_READTAGOBJECTIVEREQUEST']._serialized_end=2918
+  _globals['_TAGOBJECTIVEVIEW']._serialized_start=2921
+  _globals['_TAGOBJECTIVEVIEW']._serialized_end=3283
+  _globals['_ATTEMPTTAGSESSIONS']._serialized_start=3413
+  _globals['_ATTEMPTTAGSESSIONS']._serialized_end=4266
+  _globals['_HARNESSTAGSESSIONS']._serialized_start=4269
+  _globals['_HARNESSTAGSESSIONS']._serialized_end=5122
 # @@protoc_insertion_point(module_scope)

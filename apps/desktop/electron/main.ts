@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   GatewayState,
-  PROTOCOL_VERSIONS,
+  LEGACY_PROTOCOL_VERSIONS,
   probeGateway,
   readLocalGateway,
 } from "@supertag/client/node";
@@ -332,7 +332,7 @@ function start() {
       { state: gateway, cacheRoot: cacheDirectory() },
       {
         app: appIdentity,
-        protocolVersions: PROTOCOL_VERSIONS,
+        protocolVersions: LEGACY_PROTOCOL_VERSIONS,
         probe: (url, token) => probeGateway(url, token, app.getVersion()),
         chooseWorkspaceFolder: () => chooseFolder(dialog, mainWindow, FOLDER_TITLES.workspace),
         localStateOf: (connectionId) => gateway.localStateOf(connectionId),

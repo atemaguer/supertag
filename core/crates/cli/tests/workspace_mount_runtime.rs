@@ -193,7 +193,11 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
 
     let credentials = Credentials::new();
     let mut plane = credentials.command(&["control-plane"]);
-    plane.env("SUPERTAG_DATABASE_URL", database);
+    // The crash case recovers the killed Host's Attempt once its lease lapses; no partition
+    // grace keeps it held.
+    plane
+        .env("SUPERTAG_DATABASE_URL", database)
+        .env("SUPERTAG_PARTITION_GRACE_SECONDS", "0");
     let (mut plane, public) = service(plane).await?;
 
     let volume = json_output(credentials.command(&[
@@ -218,7 +222,7 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
             "Read the mounted data.",
             "--harness",
             "codex",
-            "--workspace-id",
+            "--workspace",
             "project",
             "--workspace-base",
             &base,

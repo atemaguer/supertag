@@ -9,6 +9,357 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- Stored traces can be searched by their words. `supertag task search "words"` finds the steps of any turn for an operator, and the `search_traces` tool lets a Tag's turn search the traces `read_trace` already lets it read. The Worker sends bounded, redacted text of each step to a full-text index in the Control Plane's database (SQLite FTS5 or a PostgreSQL GIN index), whichever store holds the trace. Traces stored before this release are not indexed. It adds migration 0148, the `trace-search` capability and protocol 0.1.2.
+
+### Fixed
+
+- One MCP catalog server that fails its checks no longer stops the Worker Host. Since 0.3.34 a server such as one that named a `SUPERTAG_*` variable kept the Worklet from starting. The Worklet now leaves out each server that fails its checks, prints a warning naming it and why, and offers the rest, at start and at each reload alike. A catalog file that cannot be read starts the host without MCP servers. A server this host never logged in to is left out the same way.
+- A normalized trace over 768 KiB is now stored. The Worker sent it as several segments, which every trace store refuses, so a long turn kept only its raw records.
+
+## [0.3.34] - 2026-12-08
+
+### Added
+
+- A Role reads like a job description: `spec.responsibilities` lists its ongoing duties in order and `spec.success` says what success looks like, and the Tag reads both on every Task with the purpose and its instructions, now under "How you work". A responsibility marked `standing: true` gives each Tag that holds the Role one ongoing Objective for it, opened when the Tag gets the Role and cancelled, not deleted, when it loses the Role or the responsibility; an `id` keeps the Objective through rewording. `supertag get role` shows both fields, behind the `role-responsibilities` capability and protocol 0.1.1.
+- `supertag connect URL --name NAME --keep-credential` points a Gateway saved with `supertag connect` at a new URL and keeps its saved credential, reading no secret. It checks the credential at the new URL first, takes TLS files from the flags and variables as a new connection does, and refuses a name that is not saved.
+- `supertag deploy down` stops what `supertag deploy` rolled out and removes the Gateway it saved for this CLI; `--delete-data` also deletes the deployment's secrets, its Modal volume, and this machine's private files for it, and `--dry-run` prints what it would do. `supertag gateway credential store` and `delete` accept `--config FILE` to use that deployment's private `credentials.json`, which `supertag deploy secret push` uploads, without exporting `SUPERTAG_CREDENTIAL_FILE`.
+- A Worklet reloads its Skill and MCP catalogs without a restart: edits take effect for new Task Attempts, and SIGHUP forces a reload. Running Task Attempts keep their catalogs. MCP catalog servers that were added start, removed ones stop, changed ones start again, and unchanged ones keep running. A catalog that fails its checks is reported once and the Worklet keeps the ones it runs. Workers now take the catalogs from their Worklet instead of reading the files, and no longer inherit the variables the MCP catalog names.
+- Triggers let another system wake a Tag. Declare a `kind: Trigger` manifest with the Tag, an optional Session, the shared secret as a file on the Gateway's machine (`secret: {file: PATH}`) or a credential in the Gateway's credential store (`secret: {credential: NAME}`, which hosted deployments use), a prompt with `{{event}}`, and an optional filter and dedupe path; the system posts a JSON event signed with HMAC-SHA256 in `X-SuperTag-Signature` to `<gateway>/triggers/ID`. The Gateway checks the signature and answers `202` at once; the Control Plane drops events that miss the filter or repeat an ID within 7 days, records every delivery, and queues an ordinary turn with the event marked as untrusted data. `supertag trigger test ID --body FILE` posts a sample signed with the secret on this machine (`--config FILE` reads a hosted deployment's credential), `supertag trigger deliveries ID` lists recent deliveries, and `supertag get trigger` and `supertag delete trigger` read and remove them. The API is the `Triggers` service, behind the `triggers` capability; the protocol is now `0.1.1`.
+
+### Changed
+
+- `supertag operator-token create NAME` for a name that already exists, as after a try whose answer was lost, now succeeds without issuing anything: it prints that token without its secret and says to rotate it for a new one. A revoked name is still refused, since names are never reused.
+
+### Fixed
+
+- A Tag without a harness, such as a personal Tag, no longer fails when a Codex lane picks up a Task it cannot run: the Task waits for a lane that can run it, and `placement explain` says why it is waiting. Its owner can also choose a harness after the Tag has run, and its conversations continue on that harness.
+- A turn that ends while the trace store is slow to answer no longer loses the end of its trace. The Worker gave up after one failed upload and stored no normalized trace; it now tries again for up to two minutes and stores only what is missing.
+- `supertag deploy` now repoints the Gateway it saved for this CLI, keeping its credential, when a redeploy moves the deployment's URL, as from `wss://` to `https://`. Before, it only warned that the name belonged to another URL.
+- Codex Tasks now store a trace, and a Codex Tag's native memory now reaches its turns. The Codex adapter read only a fixed list of variables from its Worker, and the list left out the trace directory and the memory working copy, so both were silently skipped.
+
+## [0.3.33] - 2026-12-07
+
+### Added
+
+- `supertag host bind HOST --tag TAG` and `supertag host unbind HOST --tag TAG` change which Tags an enrolled Worker Host runs without enrolling it again; `--work-sessions-of TAG` binds a Tag for its Work Sessions only. Binding a shared host to a personal Tag lets that Tag run there. Operators only, and audited; `supertag get host` lists the bindings in `tag_ids`, `work_session_tag_ids`, and `all_tags`. The API is `Operator.BindHostTags` and `UnbindHostTags`, behind the `host-tag-bindings` capability.
+
+### Changed
+
+- Host catalog MCP servers start when the Worklet starts and keep running, shared by every Tag on the Worker Host, so a Task Attempt no longer launches each server and lists its tools before its harness starts. A server that exits or stops answering is started again, waiting from 1 to 60 seconds between tries; a stdio server is started again when its credential file changes. Which tools a Task sees and every per-call check are unchanged. Workspace `.mcp.json` servers still run per Task Attempt.
+- `supertag up` on `~/.supertag` always runs a local Control Plane and Gateway: when `supertag.yaml` there has only hosts of a shared Control Plane, it adds the local Control Plane `supertag init` writes, prints that it did, and leaves the hosts unchanged. A file with comments or variables is refused with the entry to add.
+- The protocol version is now `MAJOR.MINOR.PATCH`, starting at `0.1.0`, and compatibility follows it, never the release. Releases through 0.3.32 still connect. Negotiation now says whether a peer's version is current, deprecated (with a sunset date and the release to install), or unsupported; the CLI warns on a deprecation, and the SDKs return it from `negotiation()`. Reaching a Control Plane's address where a Gateway is expected now says so and names the Gateway's usual address, the same URL plus `/gateway`, which the CLI and the TypeScript client try by themselves for an `https://` root address.
+- `supertag init` works outside a Git repository: it sets up the local Control Plane, Gateway, and Worker Host with no Workspace or lead Tag, and inside a repository it offers that repository's Workspace and a lead Tag, defaulting to yes. On a machine already set up, it no longer asks to keep or replace `supertag.yaml`: it adds only what is missing, such as a local Worker Host beside hosts of a shared Control Plane, this repository's Workspace, and a lead Tag, prints what it added, and leaves every other service as it is.
+- One `supertag up` lands Sessions for every Control Plane its hosts name: a local Worker Host with a Workspace beside hosts that land for a remote Control Plane no longer stops it from starting. Each Control Plane keeps its own landing state under `landings/` in the state directory, so each resumes on its own after a restart; the single landing state file of earlier releases is removed, and Sessions it held waiting still land from their Control Plane.
+
+### Removed
+
+- `Operator.GetServerInfo` no longer reports `busy` or `next_wake_at_ms`, nor the `next-wake` capability, and `supertag get server` no longer prints them. A host that suspends an idle Control Plane reads the same facts from existing calls: queued, claimed, and running Task counts from `supertag metrics`, active Schedules' next times from `supertag get schedule`, and open Objectives' deadlines from `supertag get objective`.
+
+### Fixed
+
+- A Worker Host that runs Claude Code beside another harness can take an MCP catalog: give `--mcp-catalog` to the Claude Code harness of the harness set, and the others run without it. Before, the Worklet exited with "MCP tools require a local Claude Code Worker Host with the matching catalog".
+
+## [0.3.32] - 2026-12-06
+
+### Added
+
+- The TypeScript Gateway client (`supertag-ai/gateway-client`) has `users`, so an operator's app can invite, list, and remove Users as `supertag user` does.
+
+## [0.3.31] - 2026-12-06
+
+### Added
+
+- Attach a Workspace to an existing Tag, change it, or detach it from the Workspace field in the desktop app's Tag details; `supertag tag put --workspace-id` is now `--workspace` and also takes a folder and adds its repository as a local Workspace first; and `supertag delete workspace` now names the Tags to detach when it refuses a Workspace in use.
+
+### Changed
+
+- The CLI, Worker Hosts, and Gateways reach every Control Plane and Gateway by an `https://` URL (or `http://` on loopback), including one behind Cloudflare or Modal: each connection tries the WebSocket tunnel there first and otherwise speaks native gRPC. `wss://` and `ws://` URLs are no longer accepted. A new `SUPERTAG_TLS_MODE=platform` lets a Control Plane or Gateway behind a platform's public TLS run without a certificate of its own, and clients reach it without a CA file.
+- The desktop app, terminal UI, and the `supertag-ai` TypeScript SDK take the same `https://` Gateway URLs (or `http://` on loopback), with an optional path: each connection tries the WebSocket tunnel there first and otherwise speaks native gRPC, and a client given a CA file requires the Gateway's own TLS inside the tunnel. `wss://` and `ws://` URLs are no longer accepted.
+- The Python SDK's `GatewayClient` and `GatewayClientSync` reach a Gateway behind Cloudflare or Modal at its `https://` URL, which may now carry a path: when the Gateway answers the WebSocket upgrade there, calls run through the tunnel, with the Gateway's own TLS inside it or, under `SUPERTAG_TLS_MODE=platform`, the platform's public TLS alone.
+- Deployments on Modal and Cloudflare now use the platform's public certificate: `supertag deploy` runs the services in `tls.mode: platform` (the only mode it allows there), prints `https://` endpoints, and gives Worker Hosts and the CLI no CA file. Its next run deletes the certificate an earlier deploy stored and names the old `supertag-deploy-ca.pem` to remove; remove `control-plane-ca` from Worker Hosts and save the CLI's connection again with `supertag connect URL --name NAME --replace`, which drops the old CA file. `supertag deploy status` reports `tls_mode`, and `--renew-certificate` is refused there.
+
+### Fixed
+
+- A running Task Attempt now survives its Worker Host losing contact with the Control Plane for up to 5 minutes, such as when a hosted Control Plane's connections drop: the harness keeps running and the Task Attempt resumes once back in touch, instead of being stopped and marked uncertain after 30 seconds. `partition-grace-seconds` on the control-plane service in `supertag.yaml` changes the grace.
+- A User may talk to the Tags an operator names them Sponsor of. Before, a User reached only their personal Tag and the shared Tags listed when they were invited, so no User could reach a Tag made later.
+- A Workspace landing check that leaves read-only directories behind, such as a test's read-only mount, no longer blocks every later landing with "removing …/landing-checks/…: Permission denied": the supervisor makes its own scratch directory writable before removing it.
+- A Task Attempt no longer fails at its end with "Claude process cleanup is unconfirmed" because one process listing missed the Worker itself, as macOS `ps` can under heavy load: the inventory scans again up to three times before it reports the Worker unlisted. A long Work Session's whole turn used to be lost this way.
+- `supertag up` and `supertag update --wait` now wait for Task Attempts running on a Worker Host on this machine that serves another Control Plane, even while a local Control Plane runs.
+- `supertag up` no longer restarts every service when `supertag.yaml` changes. It starts added hosts, stops removed ones, and leaves unchanged services and their Task Attempts running. A changed host restarts once its running Task Attempts finish, and a changed Control Plane or Gateway restarts everything once none runs. `--force` still restarts at once.
+- A second supervisor, such as an older desktop app's service unit, no longer starts on a state directory while the first supervisor or the services it started still run, which registered the same Worker Hosts again and stopped the first one's Worklets. The services now hold the state directory's lock too, so a supervisor that crashed frees it once its services have exited, and `supertag up --foreground` beside a running supervisor exits saying to run `supertag up` or `supertag down`.
+
+## [0.3.30] - 2026-12-05
+
+### Added
+
+- Tags can read the full trace of an earlier turn with the new `read_trace` tool: its reasoning, tool calls and their output, by step range, under the same rules as `read_turn`. `read_turn` says when a turn has a trace. OpenCode and Cursor turns now keep traces too, and the Claude Code and Codex traces hold more (Codex calls made inside `exec`, Claude Code API errors and subagent links). The protocol is 8.8.
+- Tasks, Task Attempts, events, and Objectives show when they happened. `supertag get task` shows when each Task was accepted, claimed, started, and finished. `supertag describe task` also shows each Task Attempt's times and reported cost (`unknown` when none was reported). `supertag task events` shows when each event was recorded. `supertag get objective` shows when each Objective was created, last updated, and closed.
+
+### Fixed
+
+- `supertag get tasks` and `supertag get objectives` no longer fail or stop silently on large pages. A page holds fewer items when more would not fit in one response, and its `next_cursor` names the next page. Objective pages now carry completion summaries and hold up to 100 Objectives; `--cursor` replaces `--after-id`. `supertag status` counts every open Objective, not only the first 12, and `supertag task events` prints every event, not only the first 32.
+- `supertag describe task` and `supertag task trace` no longer time out against a distant Control Plane: reading a Task runs its database reads together instead of one after another. `task trace` reads up to eight segments at a time and allows large segments more time.
+
+### Changed
+
+- The terminal UI names the services `supertag up` will start, such as the Control Plane, Gateway and each Worker Host, when it starts this machine's stopped services or tries again after they did not start.
+- A coordination tool the Control Plane refuses, such as `start_session` or an answer sent to an Objective, now returns the Control Plane's reason (`start_session was refused: ...`) instead of "could not be confirmed". A call that gets no answer stops after about 12 seconds and says its outcome is unknown, and calling it again with the same arguments in the same turn returns the first call's result, such as the work Session it started, instead of starting a second one. Codex Tags' coordination tools do the same; before, a Codex turn failed outright when a coordination call got no answer.
+- In a local Workspace, the checkout of an Objective's conversation can read `origin/BRANCH`, the branch its Workspace follows, as it is now, and `origin/supertag/session/HASH` for each of its work Sessions' latest delivery, so the owner can `git diff` what it integrates. Other turns outside work Sessions get `origin/BRANCH` too.
+- `continue_session` now works after the Workspace's branch moved or the Tag's Role or instructions changed: the next turn runs under the continuing turn's current permissions, as a new Work Session would. Only the Work Session's harness and Workspace stay fixed, and a continued Work Session keeps working on the base its delivery was made on. An approval still resumes only while the permissions it was decided under hold, compared on grants alone.
+- A Work Session's report now carries up to 16,000 characters of its result with an explicit `[truncated: N more characters]` marker, why its Worker Host failed it, its delivered commit, branch, and changed-file count, and how its landing stands.
+- A report or Objective landing notice whose turn failed, such as at a usage limit, is no longer lost: the next turn of the same Session carries it until a turn that carried it succeeds.
+- Closing a Work Session to land it is now a standing decision: after a conflict or failed check, the follow-up's fix merges again by itself without a report turn or a second close, and the Objective's owner hears once, when it lands or waits for a person. Discarding cancels a queued or running follow-up and records the discard time; `supertag up` no longer merges a discarded Work Session's follow-up.
+- Closing a Work Session, or its Objective, now cancels its queued Tasks, and a landing after its Objective closed starts no follow-up that could never run.
+- Listing Work Sessions with a parent Tag and no parent Session shows the Tag's open Work Sessions, the same ones `open_work_sessions` counts, and the limit refusal lists every one it counts. `read_objective` shows each Work Session's close and landing.
+
+- A Task Attempt interrupted before SuperTag heard how it ended, such as by a Control Plane restart, now runs again as a new Task Attempt a minute after its lease lapsed when its Worker Host confirmed it stopped and it recorded no reply, message, delivery, or other effect, instead of being marked failed; it is still marked failed when running it again could repeat something.
+- Every turn of an Objective's conversation now has the same coordination tools, whatever delivered it: a landing or other notice, a resume, an idle wake, an answer, or a work Session's report can call `ask`, `ask_tag` and `report_objective`, start, continue and close work Sessions, and schedule. Before, a notice turn could neither ask nor report the Objective's status, so the turn that learned the last change landed could not complete the Objective.
+- An Objective's question now stays open until it is answered, replaced by the owner's next `ask`, superseded by `report_objective`, or the Objective closes. Before, any later turn of its conversation, such as a message, a work Session's report or a resume after a pause, silently closed it. Every later turn's context repeats the open question. An approval request of an Objective's conversation likewise waits until it is decided or the Objective closes. While a question or approval request waits, a later owner turn that ends with nothing running gets no idle wake. A question to a Tag's Sponsor likewise stays open until it is answered or the Tag's next question in that Session replaces it.
+
+### Fixed
+
+- A Control Plane whose database refuses connections, such as when a hosted database's quota runs out, answers `UNAVAILABLE` instead of an internal error, so its Worker Hosts retry under the same registration instead of stopping as fenced with `registration generation N is no longer current`.
+- The Control Plane no longer rewrites every open Objective on each Task Attempt's lease renewal, start, and finish: it reconciles only that Task's Objective, and writes an Objective only when its limits or status changed. Every renewal used to take the global write order once per open Objective and publish a watch notice for each, which on a busy deployment slowed every call to several seconds and let leases lapse.
+- A work Session's commit that SuperTag makes is titled after the work Session, with the Task's result as its body, instead of after the result's first sentence, such as "I stopped where you asked.".
+- A Task Attempt removes the harness adapter directories a killed Worker left in its slot, such as `adapter-attempt-XXXXXX` with a database a Task started.
+
+### Fixed
+
+- The supervisor now trusts a host's `control-plane-ca` when it lands that host's Work Sessions on a remote Control Plane, so closed Work Sessions land without `SUPERTAG_SERVER_CA_FILE`.
+
+## [0.3.29] - 2026-12-05
+
+### Added
+
+- Every Claude Code and Codex Task Attempt now keeps a trace of its full turn (reasoning, tool calls and their output) outside the harness, as the harness's own records and as ATIF v1.8. The Worker stores it in segments while the turn runs, so a crash keeps what was written. `traces` on the control-plane service in `supertag.yaml` chooses the store: `database` (the default), `host`, or `{volume: NAME}`. `supertag describe task` shows each Task Attempt's trace, and `supertag task trace` prints one for an operator.
+- `supertag status` and the operator inbox warn about reusable Auth Keys and Operator Tokens that expire within 7 days, as `credential-expiry` items naming the command that renews each.
+- A host service's `control-plane-ca` in `supertag.yaml` names the CA its Worker Host trusts for the Control Plane, so a service restart no longer depends on `SUPERTAG_SERVER_CA_FILE`; `supertag deploy` prints a host service that uses it.
+- A Permission Set change that removes an action now refuses a running Task's native tool calls of it within about 5 seconds (`Permission Set changed; ACTION is no longer granted`, audited as a `tool_decision` event); additions still apply only to new Tasks. The protocol is 8.7.
+
+### Fixed
+
+- A work Session's report turn outside an Objective is told which coordination tools it lacks and why.
+- `supertag update` finds the release GitHub marks Latest as soon as it is published, instead of reporting the previous release for minutes afterwards.
+- A closed Work Session of a `merge` Workspace now lands even when `supertag up` missed its Task's change: the supervisor reconciles closed, unmerged Work Sessions at start and about once a minute.
+
+### Changed
+
+- `supertag up` onto a newer build waits for running Task Attempts to finish before it restarts the local services, as `supertag update --wait` does; `--force` restarts at once.
+- A Worklet that misses its readiness no longer stops `supertag up`'s other Worker Hosts: it retries with a doubling delay, `supertag ps` shows it as `failing` with the reason, and `supertag up` reports it and exits with an error naming it while the other Worker Hosts keep running.
+
+## [0.3.28] - 2026-12-04
+
+### Added
+
+- `modal.region` in `supertag-deploy.yaml` pins the Modal container to a region, such as `us-east`,
+  near its database. Unpinned, Modal ran the dogfood's Control Plane in the UK, 78 ms from its
+  database in us-east-1, and every write held the write lock for seconds.
+
+## [0.3.27] - 2026-12-04
+
+### Added
+
+- Claude Code asks its Worker before every call of its own tools, root or subagent, and the Worker
+  records each decision as a `tool_decision` event of the Task (`supertag task events TASK`). A
+  call outside the Task's permissions is refused with `denied by SuperTag policy: REASON`; the Tag's
+  own memory stays readable and writable. With `SUPERTAG_NATIVE_TOOL_APPROVALS=on`, a runtime
+  action marked `approvalRequired: true` asks approval on each call instead of being left out of
+  the Task. The protocol is 8.6.
+
+### Fixed
+
+- When a turn SuperTag started for an Objective fails, such as its first turn or a Work Session
+  report, the owner gets one more turn that says what failed. It can retry, or report the Objective
+  blocked. A second failure in a row leaves it idle for a person. Before, it stayed working with
+  nothing queued. A failed Task that someone submitted gets no retry, since they see the failure.
+
+## [0.3.26] - 2026-12-04
+
+### Fixed
+
+- A deployment whose `gateway.flags` set `--websocket-listen`, as the 0.3.24 docs had it, no longer
+  crash-loops on 0.3.25: deploy refuses `--listen`, `--websocket-listen`, and `--control-plane` there
+  with a message, since the deployment sets them. `gateway: {}`, with no connector flags, now runs
+  the Gateway for clients at `/gateway`; before, a Gateway needed a connector.
+- A Work Session that followed its branch to a later commit before its first commit continues on
+  the base that commit was made on. Before, its next Task went back to the Session's first base and
+  failed with "approved continuation belongs to another workspace".
+
+## [0.3.25] - 2026-12-03
+
+### Added
+
+- A Gateway deployed beside the Control Plane on Modal or Cloudflare is reachable at the deployment's URL plus `/gateway`: `supertag control-plane --websocket-forward PATH=ADDRESS` passes that path's tunnel connections, unopened, to the Gateway, which serves with the Control Plane's certificate and, when a client CA is set, requires client certificates. `supertag deploy` prints the Gateway's URL.
+
+### Fixed
+
+- Discarding a Work Session that was already closed for landing takes the landing back: what it
+  delivered no longer lands, and no merge or check follow-up runs for it. Before, the discard
+  answered "closed" while the landing kept going.
+- A Control Plane started with a new local Gateway credential replaces the one it recorded, so a
+  database imported from another deployment starts; before, it stopped with "gateway:local is
+  enrolled with a different credential". A Gateway an Auth Key enrolled is still never replaced.
+- `supertag up` waits for a Control Plane that is migrating a large database, up to an hour, instead
+  of stopping it after 15 seconds; each stop rolled the migration back, so it never finished.
+- A Task whose ephemeral Worker Host was removed runs again on another host only when its Task
+  Attempt did nothing that running it again could do twice, and within the three-Attempt limit.
+  Otherwise it fails, says why, and appears in the operator inbox. Before, every such Task ran
+  again, even when the removed host might still have been running it with network access.
+- Replies to GitHub, Linear, Lark, and Microsoft Teams are sent again after the surface's rate
+  limit refused them, and once with a fresh credential after the surface refused a cached one.
+  Before, either refusal failed the reply for good. Slack already retried rate limits.
+- A crash while a Tag's memory was being replaced no longer leaves the memory empty on the next
+  turn: the Worker Host puts the last complete revision back.
+- The egress proxy refuses IPv4-compatible, 6to4, Teredo, site-local, benchmarking, and discard
+  IPv6 addresses as private, as it does loopback and private IPv4 addresses.
+- The hosted service image includes `git` and `ssh`, which a hosted Control Plane needs to
+  resolve and land git Workspaces.
+- `supertag deploy` replaces its private files (the operator environment file and TLS keys)
+  atomically, so a failed write no longer destroys the previous file.
+
+## [0.3.24] - 2026-12-03
+
+### Changed
+
+- The operator API, the harness protocol, and the TypeScript and Python SDK modules for them
+  (`supertag-ai/gateway-client`, `supertag-ai/harness`, `supertag.gateway_client`,
+  `supertag.harness_adapter`) are Beta: ready for real use, with breaking changes called out and,
+  when practical, deprecated for a minor release first. See `docs/reference/api-stability.md`.
+- An ended Task keeps only its latest progress update; the Control Plane deletes the earlier
+  ones, including those of Tasks that ended before this release. A host that retries a deleted
+  update gets success, not "Task is not running".
+- A Task left for a waiting sandboxed lane stays left for it across Control Plane replicas and
+  restarts: waiting claims are recorded in the database.
+
+### Added
+
+- The operator Inbox shows a `team-halt` item for each halted Team, with when it was halted, until
+  `supertag team resume NAME` resumes it.
+- `supertag-ai/gateway-client` has `spend` and `metrics`, so an operator program reads recorded spend
+  and the operational snapshot through a Gateway, as `supertag spend` and `supertag metrics` do.
+- Email is a collaboration surface: a Tag gets its own mailbox, read over IMAP and answered over SMTP, so it needs no public endpoint. Only senders on `allowed-senders` whose mail the mailbox provider authenticated (DMARC pass) reach the Tag; replies are plain text in the same thread, go only to that sender, and say an AI agent wrote them. Set it up with `supertag setup surface email`. See `docs/surfaces/email.md` for what this first version leaves out.
+- Halting a Team now stops the Tags of every Team under it too: a Tag starts no Task Attempt while a Team it is in, or a Team above one of those, is halted. `supertag get org` marks a halted Team and the Teams stopped by it, a missing Team's error names the Team, and removing a User lists the Teams whose lead changed (`led_team_ids`).
+- `supertag spend --by team` reports recorded spend by Team: each Tag's spend counts toward its home Team as membership stands now, each Team shows its own total and the total with the Teams under it, and Tags with no home Team share one `no-home-team` group.
+- A Team is now the organization's unit. It may sit under another Team (`supertag team create NAME --parent TEAM`, at most three levels), name a lead (`--lead user:NAME` or `--lead tag:ID`), and list people as members (`--member-user NAME`). A Tag in several Teams names its home Team with `supertag tag put TAG --home-team TEAM`. A Tag with no owner and no Sponsor of its own answers to the nearest person leading its home Team or a Team above it, and `supertag get org` prints the tree. The tree grants no access: a lead holds no authority over the other members.
+- `supertag status` lists each Tag with its Workspace and, on this machine, the folder; `supertag get tag` and `describe tag` show the folder too. `supertag message` says on standard error where the Tag works when you send from another git repository than its Workspace (#22).
+- A host of a remote Control Plane can name an `operator-token` secret in `supertag.yaml`; with it,
+  `supertag up` merges, checks, and pushes the host's Sessions as its Workspaces' `land` says, as it
+  does beside a local Control Plane. Before, a remote host's merge or push was silently skipped.
+  `supertag update` also restarts such a machine's services once its hosts run no Task Attempt.
+
+- `supertag team halt NAME` stops a Team's work: its Tags start no Task Attempt, their running Attempts are cancelled and queued again, and their open Objectives pause. `supertag team resume NAME` undoes it, leaving Objectives you paused yourself paused.
+- An Objective's owner hears when one of its Work Sessions lands, or stops and waits for a person,
+  and a blocked Objective works again. Before, a local Workspace's merge told the Control Plane
+  nothing, so an owner waiting on it stayed blocked. Landing follow-ups also commit their fix with
+  their own message.
+- `GetServerInfo` and `supertag get server` also say whether the Control Plane is busy and when it
+  next has work of its own to start, so a host can suspend an idle one and wake it in time. The
+  protocol is 8.5.
+- `supertag export FILE` writes every row of the Control Plane's database to one file while it
+  runs, and `supertag import FILE` loads it into an empty SQLite or PostgreSQL database: a backup
+  and restore, a move to a new machine, or a move from SQLite to PostgreSQL.
+
+### Fixed
+
+- A merge follow-up whose Session already holds the target, or whose merge changes no file, now
+  finishes; before, it failed with "Workspace output no longer matches its receipt".
+- A Worker Host keeps at most eight parked checkouts per slot across all base commits. Each new base
+  commit started a workspace state of its own, and the old states' parked checkouts, gigabytes of
+  build output each, were never removed.
+- `supertag up` that gives up waiting for running Task Attempts no longer leaves the Worker Hosts
+  draining: SuperTag keeps running, so they take work again.
+- A User can no longer point their personal Tag at a cataloged remote Workspace, or change the
+  Volumes it copies in, and a Worker Host a User owns receives only minted git credentials. Before,
+  a User with their own host could receive the organization's stored token or SSH key for any
+  remote Workspace.
+- Worker Hosts polling for landings no longer grow the database without bound: a landing claim
+  that finds nothing keeps no receipt, and the upgrade deletes the ones kept so far (3.9 million
+  rows, 499 MB, on one deployment). `supertag import` also prints each step as it goes.
+
+## [0.3.23] - 2026-12-03
+
+### Added
+
+- `Operator.GetServerInfo` and `supertag get server` report a Control Plane's release, protocol,
+  database schema and kind, and named capabilities, so clients adapt to what a deployment
+  offers. The protocol is 8.4.
+
+## [0.3.22] - 2026-12-03
+
+### Fixed
+
+- A long-lived conversation or Objective whose only delivery changed nothing failed each Task
+  with "approved continuation belongs to another workspace" once its branch moved, since 0.3.22
+  re-reads the branch for such Sessions. That empty delivery is no longer offered as a
+  continuation.
+- The Claude Code and Cursor adapters give the harness's process tree 30 seconds to stop instead
+  of 5, and the process listing they check it with 15 instead of 5. On a loaded machine, with the
+  builds and tests a turn started, a turn that was ending failed with "could not complete its
+  execution safely". The Claude Code adapter also says what stopped the turn when that happens.
+
+## [0.3.21] - 2026-12-03
+
+### Added
+
+- A Tag can have a Sponsor, the person accountable for it: `supertag tag put --sponsor NAME` or
+  `sponsor` in its manifest. The Sponsor may decide the Tag's approval requests and receives the
+  questions it asks from its inbox Session or a conversation, as a personal Tag's owner does.
+  Operators keep their rights, and `supertag user remove --transfer-to` moves sponsorships.
+- `supertag get org` prints the organization: each person with their personal Tag and the Tags
+  they sponsor, Tags with no Sponsor, and each Team's members.
+- A release commit that lands on `main` releases itself: **Release train** tags it, builds and
+  attaches the release, publishes it, and runs the installer check and SDK publishes.
+- `updates: { verify: COMMAND }` in `supertag.yaml` installs each new release on its own once
+  COMMAND passes on it and no Task Attempt is running.
+- `supertag update` backs up the local SQLite database before it restarts the services on a new
+  release, and goes back to the previous release and that backup when the new one doesn't start.
+  `--verify COMMAND` tries the new release first and switches only when COMMAND succeeds, and
+  `--wait` waits for running Task Attempts instead of leaving the services on the old release.
+- `supertag session close ID --discard`, and `discard` on the `close_session` tool, close a work
+  Session without landing its changes, for work that was reviewed and rejected. The protocol is
+  8.3.
+
+### Changed
+
+- A Session that follows a local branch (`ref`) and has delivered no commit of its own looks the
+  branch up again for each Task, so a long-lived conversation or Objective that only directs work
+  no longer works from the code it first saw.
+- In Slack, each Tag's replies appear under the Tag's ID when the app has the
+  `chat:write.customize` scope, which the starter manifest now requests. An app without the scope
+  posts as itself, as before.
+
+### Fixed
+
+- A local Workspace with `land: { merge: BRANCH, push: REMOTE }` now catches `BRANCH` up with the
+  remote's about once a minute, not only before a merge, so new Sessions start from what others
+  pushed.
+- A Worker Host keeps a finished Task's checkout for its Session's next Task only while the disk has
+  at least 40 GiB free, or a tenth of a smaller disk; below that it keeps none and lets go of those
+  it kept, which, with their build outputs, had filled a disk.
+- A merge whose follow-up Task failed, such as when the provider's usage limit was reached, no
+  longer strands the Session's work: the merge runs again with a new follow-up, and waits for a
+  person after three failed follow-ups.
+- The Claude Code adapter no longer reports token counters lower than it reported before, which
+  made the Control Plane refuse them and fail the Task when a final result counted less than the
+  messages before it.
+- When two hosts in `supertag.yaml` mapped the same local Workspace with different `land`,
+  `setup`, or `check` settings, the last host's settings silently replaced the others', so a merge
+  and its check could be dropped. `supertag up` now refuses such a file and names both hosts.
+- In Codex, a report turn could see `close_session` but not use it; it can now close the work
+  Session it reports.
+
+## [0.3.20] - 2026-12-02
+
+### Changed
+
+- A work Session's report turn may close the work Session it reports with `close_session`, so
+  work that is done lands where its Workspace merges finished work Sessions. The protocol is 8.2.
+- A delivered commit keeps the message the harness gave its own commit when that commit holds the
+  whole change. Otherwise its message is the first sentence of the Task's result, not its first
+  line.
+
 ## [0.3.19] - 2026-12-02
 
 ### Changed
@@ -2054,7 +2405,22 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.19...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.34...HEAD
+[0.3.34]: https://github.com/atemaguer/supertag/compare/v0.3.33...v0.3.34
+[0.3.33]: https://github.com/atemaguer/supertag/compare/v0.3.32...v0.3.33
+[0.3.32]: https://github.com/atemaguer/supertag/compare/v0.3.31...v0.3.32
+[0.3.31]: https://github.com/atemaguer/supertag/compare/v0.3.30...v0.3.31
+[0.3.30]: https://github.com/atemaguer/supertag/compare/v0.3.29...v0.3.30
+[0.3.29]: https://github.com/atemaguer/supertag/compare/v0.3.28...v0.3.29
+[0.3.28]: https://github.com/atemaguer/supertag/compare/v0.3.27...v0.3.28
+[0.3.27]: https://github.com/atemaguer/supertag/compare/v0.3.26...v0.3.27
+[0.3.26]: https://github.com/atemaguer/supertag/compare/v0.3.25...v0.3.26
+[0.3.25]: https://github.com/atemaguer/supertag/compare/v0.3.24...v0.3.25
+[0.3.24]: https://github.com/atemaguer/supertag/compare/v0.3.23...v0.3.24
+[0.3.23]: https://github.com/atemaguer/supertag/compare/v0.3.22...v0.3.23
+[0.3.22]: https://github.com/atemaguer/supertag/compare/v0.3.21...v0.3.22
+[0.3.21]: https://github.com/atemaguer/supertag/compare/v0.3.20...v0.3.21
+[0.3.20]: https://github.com/atemaguer/supertag/compare/v0.3.19...v0.3.20
 [0.3.19]: https://github.com/atemaguer/supertag/compare/v0.3.18...v0.3.19
 [0.3.18]: https://github.com/atemaguer/supertag/compare/v0.3.17...v0.3.18
 [0.3.17]: https://github.com/atemaguer/supertag/compare/v0.3.16...v0.3.17

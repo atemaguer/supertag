@@ -29,12 +29,26 @@ supertag tag put reviewer --instructions "Review changes for correctness and tes
 ```
 
 `tag put` creates or replaces a Tag's instructions, allowed actions, harness, models
-(`--model`, default first), efforts (`--effort`), and Workspace (`--workspace-id`, with a pinned
+(`--model`, default first), efforts (`--effort`), and Workspace (`--workspace`, with a pinned
 `--workspace-base COMMIT` or a followed local branch, `--workspace-ref BRANCH`). A Worker Host
 runs a Tag only when the host may run it: a local host runs every Tag, and a shared one runs the
 Tags its Auth Key names. `supertag placement runs-on TAG LABEL...` keeps a Tag on hosts with those
 labels. `supertag tag retire TAG` retires a Tag and keeps its history; `--dry-run` shows what
 retirement would detach.
+
+A Tag can name a Sponsor, the User accountable for it: `tag put TAG --sponsor USER` or a
+manifest's `spec.sponsor`, and `--sponsor none` removes it. The Sponsor may decide the Tag's
+approval requests, beside the operators and named approvers, and receives the questions the Tag
+asks from its inbox Session. A personal Tag's owner is already its Sponsor, so it refuses the
+flag. `supertag get org` prints who answers for each Tag and why, and the tree of Teams.
+
+A Team is a unit of the organization: `team create TEAM --member TAG --member-user USER --lead
+user:NAME --parent TEAM`, or a Team manifest's `spec.members`, `spec.memberUsers`, `spec.lead`,
+and `spec.parent`. Teams nest at most three levels. A lead is `user:NAME` or `tag:ID` (a member
+Tag) and only coordinates: it gains no authority over other members. A User who leads is the
+Sponsor of the Team's Tags that have no owner and no named Sponsor, and so is the User leading
+the nearest Team above; a Tag that leads is passed over and never approves. A Tag in several
+Teams posts to no Workstream until `tag put TAG --home-team TEAM` names its home Team.
 
 One Tag may be the Control Plane's lead Tag, the default Tag `supertag init` creates, which the
 desktop app shows first. `tag put TAG --lead` or a manifest's `spec.lead: true`
@@ -78,7 +92,11 @@ metadata: { name: builder }
 spec:
   displayName: Builder
   purpose: Implement bounded changes with tests.
+  responsibilities:
+    - Keep each change small enough to review in one sitting.
+    - { id: main-green, text: Keep main green., standing: true }
   instructions: Run the project's checks before reporting, and report the exact commands.
+  success: Every change lands with passing checks and a test that covers it.
   permissionSets: [engineering-access]
   execution: { harness: claude-code }
 ---
@@ -95,6 +113,13 @@ supertag apply -f team.yaml
 ```
 
 A grant with `approvalRequired: true` waits in the operator inbox for each call.
+
+A Role reads like a job description: `purpose`, ordered `responsibilities`, `instructions` (how
+the Tag works), and `success`; the Tag reads them on every Task. A Tag can hold several Roles. A
+`standing: true` responsibility gives every Tag holding the Role one ongoing Objective for it,
+opened on assignment and cancelled when the Role or the responsibility goes. Give a standing
+responsibility an `id` so rewording it keeps its Objective. See
+[Role responsibilities](../../docs/reference/resource-model.md#role-responsibilities).
 
 A Context Set's `supertag/skill` item loads Skills (SuperTag's reusable instruction packages).
 `config.reference` names one Skill, or is `"*"` for every Skill the Task's Worker Host has: the
@@ -117,6 +142,11 @@ spec:
 A Tag sets [Schedules](../../docs/reference/coordination.md#schedules), wake-ups for itself,
 only when it holds `{ target: runtime, action: schedule:create }`. `supertag init` grants it to
 the lead; add it to a set to let another Tag follow up on its own, and leave it out to stop one.
+
+To wake a Tag from another system (CI, monitoring, a cron job elsewhere), declare a `kind: Trigger`
+with the Tag, a secret file on the Gateway's machine, and a prompt with `{{event}}`; the system
+posts signed JSON to `<gateway>/triggers/ID`. `supertag trigger test ID --body FILE` checks it. See
+[Wake a Tag from another system](../../docs/guides/triggers.md).
 
 Every Tag keeps [Memory](../../docs/reference/coordination.md#memory) unless its spec sets
 `memory: false` (or `supertag tag put TAG --memory false`): its harness's own memory (Claude

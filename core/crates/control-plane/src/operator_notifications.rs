@@ -718,6 +718,20 @@ fn headline(kind: InboxItemKind, item: &InboxItem, blocking: bool) -> (String, O
                 Some(format!("supertag mcp login {server}")),
             )
         }
+        // The reason ends with the resume command in backticks.
+        InboxItemKind::TeamHalt => (
+            summary(item.reason.split(':').next().unwrap_or(&item.reason)),
+            item.reason
+                .rsplit('`')
+                .nth(1)
+                .filter(|command| command.starts_with("supertag team resume "))
+                .map(str::to_owned),
+        ),
+        // The reason's first sentence names the credential; the command is in backticks.
+        InboxItemKind::CredentialExpiry => (
+            summary(item.reason.split(". ").next().unwrap_or(&item.reason)),
+            item.reason.rsplit('`').nth(1).map(str::to_owned),
+        ),
         InboxItemKind::Unspecified => ("An item waits for you".into(), None),
     }
 }
@@ -996,6 +1010,40 @@ mod tests {
                 "Task t1 was interrupted and not run again: it ran an action that needed approval"
                     .into(),
                 Some("supertag task events t1".into())
+            )
+        );
+    }
+
+    #[test]
+    fn an_expiring_credential_names_its_renewal_command() {
+        let item = InboxItem {
+            key: "credential_expiry:operator_token:ci".into(),
+            kind: InboxItemKind::CredentialExpiry as i32,
+            reason: "Operator Token ci expires in 4 days. Rotate it with `supertag operator-token rotate ci` before then.".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            headline(InboxItemKind::CredentialExpiry, &item, false),
+            (
+                "Operator Token ci expires in 4 days".into(),
+                Some("supertag operator-token rotate ci".into())
+            )
+        );
+    }
+
+    #[test]
+    fn a_halted_team_names_its_resume_command() {
+        let item = InboxItem {
+            key: "team_halt:release".into(),
+            kind: InboxItemKind::TeamHalt as i32,
+            reason: "Team Release review is halted: its Tags and the Tags of every Team under it start no Task Attempt. Resume it with `supertag team resume release`.".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            headline(InboxItemKind::TeamHalt, &item, false),
+            (
+                "Team Release review is halted".into(),
+                Some("supertag team resume release".into())
             )
         );
     }

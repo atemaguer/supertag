@@ -199,7 +199,8 @@ async fn login_runs_pkce_with_registration_and_stores_only_the_login() -> Result
     assert!(listed.contains("stdio: /usr/bin/true"), "{listed}");
     assert!(listed.contains("missing: ACME_DB_TOKEN"), "{listed}");
 
-    // A Worker Host refuses to start with an OAuth server this host never logged in to.
+    // A Worker Host leaves out an OAuth server this host never logged in to, says why, and
+    // still starts: it goes on to dial its (unreachable) Control Plane.
     let entry = directory.path().join("entry.js");
     std::fs::write(&entry, "")?;
     let mut host = command(
@@ -223,13 +224,24 @@ async fn login_runs_pkce_with_registration_and_stores_only_the_login() -> Result
         .arg(&catalog)
         .env("PLAIN_AUTH", "Bearer plain-fixture")
         .env("ACME_DB_TOKEN", "db-fixture-token")
-        .env("SUPERTAG_HOST_TOKEN", "fixture-host-token");
-    let (ok, _, refused) = output(host).await?;
-    assert!(
-        !ok && refused
-            .contains("MCP server docs is not logged in on this host; run supertag mcp login docs"),
-        "{refused}"
-    );
+        .env("SUPERTAG_HOST_TOKEN", "fixture-host-token")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut host = host.spawn()?;
+    let mut warnings = BufReader::new(host.stderr.take().context("host stderr")?);
+    let expected = "The Worker Host does not offer MCP server docs: this host never logged in to it; run supertag mcp login docs";
+    let mut seen = String::new();
+    while !seen.contains(expected) {
+        let mut line = String::new();
+        ensure!(
+            timeout(Duration::from_secs(30), warnings.read_line(&mut line)).await?? > 0,
+            "the Worker Host exited without the warning: {seen}"
+        );
+        seen.push_str(&line);
+    }
+    // No other server was left out.
+    assert!(!seen.contains("MCP server plain") && !seen.contains("MCP server db"));
+    host.kill().await?;
 
     for (server, message) in [
         ("plain", "does not use \"oauth\": true"),

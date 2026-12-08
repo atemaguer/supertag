@@ -476,7 +476,11 @@ impl Store {
 
     /// Records a credential from the Control Plane's startup configuration: `host:local` with
     /// every Tag, or `gateway:local`, which may serve any connector account with every Tag.
-    /// Restarting with the same credential changes nothing.
+    /// Restarting with the same credential changes nothing. A Gateway's different credential
+    /// replaces the recorded one, as rotation would, since a setting is how such a credential
+    /// changes; a database imported from another deployment needs that, as its `gateway:local`
+    /// was the other deployment's. A host's different credential, or a name an Auth Key
+    /// enrolled, is a conflict.
     pub async fn seed_enrollment(&self, role: Role, id: &str, token_digest: &[u8]) -> Result<()> {
         enrollee_name(id)?;
         if role == Role::Client {
@@ -485,20 +489,37 @@ impl Store {
         let token = credential_digest(token_digest)?;
         let (mut transaction, _) = self.write().await?;
         let existing = sqlx::query(
-            "SELECT token_digest FROM supertag_v2_enrollments WHERE role=$1 AND name=$2",
+            "SELECT token_digest, auth_key_name, revoked_at_ms, credential_revision FROM supertag_v2_enrollments WHERE role=$1 AND name=$2",
         )
         .bind(role.as_str())
         .bind(id)
         .fetch_optional(&mut *transaction)
         .await?;
         if let Some(row) = existing {
-            if row.try_get::<String, _>("token_digest")? != token {
+            if row.try_get::<String, _>("token_digest")? == token {
+                transaction.rollback().await?;
+                return Ok(());
+            }
+            // Only a Gateway's: a host's recorded credential also fences its running Task
+            // Attempts, so a different one stays a conflict for its operator to resolve.
+            if role != Role::Gateway
+                || row.try_get::<Option<String>, _>("auth_key_name")?.is_some()
+                || row.try_get::<Option<i64>, _>("revoked_at_ms")?.is_some()
+            {
                 return Err(StoreError::Conflict(format!(
                     "{}:{id} is enrolled with a different credential",
                     role.as_str()
                 )));
             }
-            transaction.rollback().await?;
+            credential_unused_in(&mut transaction, &token).await?;
+            let revision: i64 = row.try_get("credential_revision")?;
+            sqlx::query("UPDATE supertag_v2_enrollments SET token_digest=$1,credential_revision=$2 WHERE role=$3 AND name=$4 AND credential_revision=$5")
+                .bind(&token).bind(revision + 1).bind(role.as_str()).bind(id).bind(revision)
+                .execute(&mut *transaction).await?;
+            sqlx::query("INSERT INTO supertag_v2_enrollment_secrets (token_digest,role,name,credential_revision) VALUES ($1,$2,$3,$4)")
+                .bind(&token).bind(role.as_str()).bind(id).bind(revision + 1)
+                .execute(&mut *transaction).await?;
+            transaction.commit().await?;
             return Ok(());
         }
         credential_unused_in(&mut transaction, &token).await?;
@@ -753,7 +774,8 @@ impl Store {
 }
 
 /// The Tags a person may talk to: `None` for every Tag, and for every principal but a User or a
-/// client. A User reaches the shared Tags their invitation lists.
+/// client. A User reaches their own Tags, the Tags an operator named them Sponsor of, and the
+/// shared Tags their invitation lists.
 pub(crate) async fn client_tags_in(
     transaction: &mut Transaction<'_, Any>,
     principal: &str,
@@ -765,11 +787,11 @@ pub(crate) async fn client_tags_in(
                 .fetch_optional(&mut **transaction)
                 .await?
                 .ok_or(StoreError::PermissionDenied)?;
-        // Their own Tags, and the shared Tags their invitation lists.
+        // Their own Tags, the Tags they answer for, and the shared Tags their invitation lists.
         let mut tags: Vec<String> = serde_json::from_str(&tags)?;
         tags.extend(
             sqlx::query_scalar::<_, String>(
-                "SELECT tag_id FROM supertag_v2_tags WHERE owner_user=$1",
+                "SELECT tag_id FROM supertag_v2_tags WHERE owner_user=$1 OR sponsor_user=$1",
             )
             .bind(user)
             .fetch_all(&mut **transaction)

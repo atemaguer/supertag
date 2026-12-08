@@ -18,16 +18,17 @@ supertag deploy               # deploys, waits for health, verifies, prints the 
 supertag deploy status        # what Modal runs now
 ```
 
-Modal's web endpoint terminates TLS and forwards HTTP/1.1 and WebSocket upgrades. The Control
-Plane therefore carries its gRPC API inside a WebSocket, the **tunnel**, and runs SuperTag's own
-TLS end to end inside it. Clients use the endpoint's stable URL with `wss://`. Modal sees only
-ciphertext. Modal's raw TCP tunnels would carry native gRPC, but their addresses change with
-each container, so this deployment does not use them.
+Modal's web endpoint ends TLS with Modal's public certificate and forwards HTTP/1.1 and
+WebSocket upgrades. The Control Plane therefore carries its gRPC API inside a WebSocket, the
+**tunnel**, and holds no certificate of its own (`SUPERTAG_TLS_MODE=platform`). Clients use the
+endpoint's stable `https://` URL, where each connection opens the tunnel, and need no CA file.
+Modal's raw TCP tunnels would carry native gRPC, but their addresses change with each container,
+so this deployment does not use them.
 
 ```text
-operators, Worker Hosts ── wss://WORKSPACE--supertag.modal.run ──> web endpoint, port 8080
+operators, Worker Hosts ── https://WORKSPACE--supertag.modal.run ──> web endpoint, port 8080
                                                                     Control Plane
-                                                                    Gateway (optional)
+                                                                    Gateway (optional), at /gateway
                                                                       │
                                     external PostgreSQL, Modal Volume
 ```
@@ -35,11 +36,13 @@ operators, Worker Hosts ── wss://WORKSPACE--supertag.modal.run ──> web e
 The deployment is one container (`min_containers=1`, `max_containers=1`, non-preemptible) from the
 hosted image, defined by [`app.py`](../../deploy/modal/app.py), which is built into the CLI. A
 Modal Volume at `/var/lib/supertag` holds the Gateway's connector state. With the Gateway on, it
-runs in the same container and reaches the Control Plane on `https://127.0.0.1:3434`. The Gateway
-is not given the database URL, the operator token, or the Control Plane's TLS settings, and the
-Control Plane is not given the surface settings or surface credentials. Both run as one user in
-one container, though, so either could read the other's files, including the TLS key: they share
-one trust boundary.
+runs in the same container and reaches the Control Plane's loopback listener on
+`http://127.0.0.1:3434`. Clients reach the Gateway at the same URL plus `/gateway`, such as
+`https://WORKSPACE--supertag.modal.run/gateway`: the Control Plane passes that path's
+connections, unopened, to the Gateway's own tunnel listener. The Gateway is not given the
+database URL or the operator token, and the Control Plane is not given the surface settings or
+surface credentials. Both run as one user in one container, though, so either could read the
+other's files: they share one trust boundary.
 
 The function supervises the service: if the Control Plane, or the Gateway beside it, exits, the
 container exits too and Modal starts a replacement.
@@ -52,10 +55,12 @@ Control Plane runs. See [Run a harness in a sandbox](workers.md#run-a-harness-in
 - The `supertag` CLI. See [Install SuperTag](../operations/install.md).
 - The Modal CLI at the version in [`requirements.txt`](../../deploy/modal/requirements.txt),
   signed in to your workspace with `modal setup`.
-- A PostgreSQL database reachable from Modal with TLS.
+- A PostgreSQL database reachable from Modal with TLS. Set `modal.region` to the region nearest it,
+  such as `us-east` for a database in AWS us-east-1: unpinned, Modal may run the container on
+  another continent, and every write waits on those round trips.
 
-You build no image and issue no certificate: deploy runs the release's published image and issues
-the certificate itself.
+You build no image and issue no certificate: deploy runs the release's published image, and
+Modal's edge holds the certificate.
 
 ## 1. Write the configuration
 
@@ -98,17 +103,13 @@ for it at a masked prompt. The first deploy:
 2. Creates the secrets Modal does not hold yet. It generates the admin **Operator Token**, the
    credential that signs in the deployment's first operator, and the Gateway's credential
    straight into Modal. Neither is written to the repository.
-3. Issues a certificate authority and the Control Plane's certificate, stores the certificate and
-   key in Modal, and writes the authority's public certificate to `supertag-deploy-ca.pem` beside
-   the configuration.
-4. Rolls out the image, pinned by digest.
-5. Waits for the endpoint's `/healthz`, then checks what `supertag verify deployment` checks:
+3. Rolls out the image, pinned by digest.
+4. Waits for the endpoint's `/healthz`, then checks what `supertag verify deployment` checks:
    gRPC health, that anonymous calls and an invalid Worker Host credential are refused, and that
    the Operator Token works.
-6. Prints the `wss://` URL and the next commands.
+5. Prints the `https://` URL and the next commands.
 
-Commit `supertag-deploy.yaml` and `supertag-deploy-ca.pem`. The CA file is public: every client
-and Worker Host needs it.
+Commit `supertag-deploy.yaml`.
 
 The machine that ran the first deploy keeps the Operator Token in a private file outside the
 repository, and deploy saves the deployment for the CLI under the app's name, as
@@ -123,8 +124,8 @@ secret, so a deploy with nothing changed only rolls the same deployment out agai
 
 ## Check before you deploy
 
-Two commands say what a deploy would do without doing it. Neither creates a secret, issues a
-certificate, or rolls anything out.
+Two commands say what a deploy would do without doing it. Neither creates a secret or rolls
+anything out.
 
 ```sh
 supertag deploy check
@@ -144,7 +145,7 @@ Check for the modal target
   secret        create   SUPERTAG_GATEWAY_CREDENTIAL (generated)
   secret        missing  SUPERTAG_DATABASE_URL
   secret        create   credentials (none until `supertag deploy secret push`)
-  certificate   issue    for acme--supertag.modal.run, 127.0.0.1; writes its public CA certificate to supertag-deploy-ca.pem
+  certificate   none     the platform's edge ends TLS
 problem: SUPERTAG_DATABASE_URL is not stored yet and this run cannot prompt for it; set it in the environment for this run, or store it with `supertag deploy secret set SUPERTAG_DATABASE_URL`
 ```
 
@@ -163,49 +164,53 @@ on pull requests. A real deploy prints this plan before it acts.
 supertag deploy status
 ```
 
-`status` asks Modal and the running Control Plane, and prints JSON. This machine's files are only
-compared with the answer, never used in place of it:
+`status` asks Modal and the running Control Plane, and prints JSON:
 
 | Field | Says | Asked of |
 | --- | --- | --- |
 | `deployed`, `state` | Whether the app is deployed | Modal |
-| `endpoint`, `healthy` | The `wss://` URL, and whether its `/healthz` answers. `status` asks the host the CA file says the certificate names, then the host Modal's naming predicts | The endpoint |
+| `endpoint`, `healthy` | The `https://` URL, and whether its `/healthz` answers, at the host Modal's naming predicts | The endpoint |
 | `version` | The SuperTag release that answers | The Control Plane |
 | `secrets` | The names of the secrets, never a value | Modal |
-| `certificate.matches_deployment` | Whether `supertag-deploy-ca.pem` belongs to the deployed certificate: SuperTag's TLS connects with it | The Control Plane |
-| `certificate.ends_in_days` | Days until the certificate ends, when the CA file matches | The CA file |
+| `tls_mode` | `platform`: Modal's edge holds the certificate | The configuration |
 | `verification` | The result of `supertag verify deployment`'s checks | The Control Plane |
+| `connection_error` | Why the tunnel could not be opened, when `/healthz` answers but the tunnel does not | The endpoint |
 
-`certificate.matches_deployment` is `false` when the Control Plane presents a certificate the CA
-file did not issue, and `null` when that could not be checked: the file is missing, or the
-endpoint does not answer. Modal does not report which image a deployment runs, so `status` gives the release the Control
+Modal does not report which image a deployment runs, so `status` gives the release the Control
 Plane itself reports. `status` fails only when Modal cannot be asked.
 
 ## 3. Connect a Worker Host
 
-Create an **Auth Key** (a one-time enrollment secret) for the host, then enroll and run it on the
+Create an **Auth Key** (a one-time enrollment secret) for the host, then start the host on the
 machine that owns the **harness** (the coding agent that does the work, such as Codex):
 
 ```sh
 supertag auth-key create build-1 --role host --all-tags --gateway supertag
-# Save the printed key as build-1.key (mode 0600) on the Worker Host, copy
-# supertag-deploy-ca.pem there, then:
-export SUPERTAG_SERVER_CA_FILE=$PWD/supertag-deploy-ca.pem
-supertag host enroll build-1 --control-plane wss://WORKSPACE--supertag.modal.run \
-  --state-directory ~/.supertag-build-1 --auth-key file:build-1.key
-supertag worklet --control-plane wss://WORKSPACE--supertag.modal.run \
-  --state-directory ~/.supertag-build-1 --harness codex
 ```
 
-`--all-tags` lets the host run every Tag; name them with `--tag` instead to allow only some. The
-Worker Host connects outbound and needs no inbound port. A state directory of its own keeps this
-host apart from a local setup in `~/.supertag` on the same machine.
+Save the printed key as `build-1.key` (mode 0600) on the Worker Host. There, write a
+`supertag.yaml` in the same directory:
+
+```yaml
+services:
+  build-1:
+    type: host
+    control-plane: https://WORKSPACE--supertag.modal.run
+    auth-key: join
+    harnesses: [codex]
+secrets:
+  join: { file: ./build-1.key }
+```
+
+Then run `supertag up` in that directory. The host trusts Modal's public certificate through its
+system roots, so it needs no CA file. `--all-tags` lets the
+host run every Tag; name them with `--tag` instead to allow only some. The Worker Host connects
+outbound and needs no inbound port.
 
 ## Check that it worked
 
 ```sh
-export SUPERTAG_SERVER_CA_FILE=$PWD/supertag-deploy-ca.pem
-supertag verify deployment wss://WORKSPACE--supertag.modal.run --require-ready
+supertag verify deployment https://WORKSPACE--supertag.modal.run --require-ready
 ```
 
 `--require-ready` fails until a Worker Host is ready. Verification reads the Operator Token from
@@ -220,7 +225,6 @@ Modal holds the deployment's secrets, each in a Modal secret named after the app
 | `supertag-operator-token` | The admin Operator Token | Generated by the first deploy |
 | `supertag-gateway-credential` | The credential the Gateway signs in with | Generated by the first deploy |
 | `supertag-database-url` | The PostgreSQL URL | You, on the first deploy or with `secret set` |
-| `supertag-tls` | The Control Plane's certificate and key, and the CA certificate | Issued by the first deploy |
 | `supertag-credentials` | Collaboration surface, Workspace, and Volume credentials | `secret push` |
 | `supertag-env-NAME` | One more secret variable | `secret set` |
 
@@ -252,8 +256,9 @@ secrets can change these secrets and deploy.
 
 ## Collaboration surfaces
 
-Turn the Gateway on by naming its connectors in `supertag-deploy.yaml`. Their settings that are
-not secret go in `env`:
+Turn the Gateway on with a `gateway` block in `supertag-deploy.yaml`. `gateway: {}` runs it for
+clients only, at the deployment's URL plus `/gateway`; name its connectors in `flags` to serve
+collaboration surfaces too. Their settings that are not secret go in `env`:
 
 ```yaml
 gateway:
@@ -266,8 +271,8 @@ env:
   SUPERTAG_SLACK_ALLOWED_USERS: U0123456789
 ```
 
-The web endpoint reaches only the Control Plane's tunnel, so the Gateway can serve only connectors
-that connect outbound:
+The web endpoint carries only WebSocket tunnels, so the Gateway can serve only connectors that
+connect outbound:
 
 - **Lark or Feishu**, over its outbound long connection:
   `--lark-state-directory /var/lib/supertag/lark`, with `SUPERTAG_LARK_ACCOUNT_ID`,
@@ -292,7 +297,7 @@ again.
 
 GitHub, Linear, Microsoft Teams, and Slack HTTP events need inbound webhooks, which this
 deployment cannot receive. For them, run a Gateway on a host that can receive webhooks (see
-[service deployment definitions](../../deploy/native/README.md)), enrolled with a gateway Auth Key (`supertag gateway enroll NAME`); it dials this Control Plane's `wss://`
+[service deployment definitions](../../deploy/native/README.md)), enrolled with a gateway Auth Key (`supertag gateway enroll NAME`); it dials this Control Plane's `https://`
 URL with its own credential.
 
 ### Change a credential
@@ -308,6 +313,9 @@ machine and upload them:
    ```
 
    On macOS the directory is `~/Library/Application Support/supertag/deployments/supertag`.
+   To store one collaboration surface secret, you can skip the export:
+   `supertag gateway credential store ID --config supertag-deploy.yaml` finds the file from the
+   deployment configuration.
 
 2. Store what the deployment needs, against the deployed Control Plane. Each command works as it
    does on a local setup:
@@ -338,14 +346,14 @@ gives the format and its size limit. To keep credentials in HashiCorp Vault inst
 
 CI runs the same command with the same file. It needs only Modal's own credentials: create a
 token with `modal token new` and store its two values as CI secrets. Deploy from a laptop first,
-so the secrets exist and the CA file is committed.
+so the secrets exist.
 
 ```yaml
 name: Deploy SuperTag
 on:
   push:
     branches: [main]
-    paths: [supertag-deploy.yaml, supertag-deploy-ca.pem]
+    paths: [supertag-deploy.yaml]
   workflow_dispatch:
 concurrency: deploy-supertag
 jobs:
@@ -375,27 +383,21 @@ image, or a secret is not ready, and it changes nothing.
 
 ## The certificate
 
-The host name `WORKSPACE--LABEL.modal.run` cannot carry a publicly trusted certificate for
-SuperTag's own TLS. Deploy therefore issues a certificate authority of its own, and from it one
-certificate for the endpoint's host and for `127.0.0.1`, where the Gateway reaches the Control
-Plane. Every client trusts that authority through `SUPERTAG_SERVER_CA_FILE`, or through
-`supertag connect --server-ca-file`.
+Modal's web endpoint holds a publicly trusted certificate for `WORKSPACE--LABEL.modal.run` and
+renews it. The services behind it hold none, so there is nothing to issue, copy, or renew, and
+`tls.mode` is always `platform`. `--renew-certificate` is refused here.
 
-Deploy discards the authority's private key once the certificate is signed. Nothing can then
-issue another certificate your clients would trust, and no secret store has to guard that key.
-The certificate and its authority are valid for five years; deploy warns from 60 days before the
-end. To renew, or after renaming the app, its label, or its environment:
+### Move from a generated certificate
 
-```sh
-supertag deploy --renew-certificate
-```
+Earlier releases issued the deployment's own certificate authority and wrote
+`supertag-deploy-ca.pem`. Your next `supertag deploy` deletes the stored `APP-tls` secret, whose
+certificate and key nothing reads any more, and names the old CA file. Then:
 
-Renewing issues a new authority and rewrites `supertag-deploy-ca.pem`. Commit it and copy it to
-every client and Worker Host; they cannot connect until they have it.
-
-To use a certificate you issued, set `tls.mode: provided` and name its files; see
-[supertag-deploy.yaml](../reference/supertag-deploy-yaml.md#tls). Deploy by hand, as the last
-section shows, to require client certificates from every caller.
+1. Delete `supertag-deploy-ca.pem` from the repository and from any CI `paths` filter.
+2. On each Worker Host, remove `control-plane-ca` from `supertag.yaml` and run `supertag up`.
+3. On each machine that saved the deployment with a CA file, save it again without one, at its
+   `https://` endpoint and with the credential it has:
+   `supertag connect https://WORKSPACE--LABEL.modal.run --name NAME --keep-credential`.
 
 ## Upgrade
 
@@ -419,12 +421,12 @@ Plane migrates its database schema when it starts. See
 ## Limits
 
 - One container. Every Control Plane runs the controllers, so do not raise `max_containers`.
-- Native gRPC (`https://`) does not reach this deployment; clients use the `wss://` URL. The
-  CLI uses your CA when the deployment is saved with `supertag connect --server-ca-file`, as
-  deploy saves it; the desktop app trusts only the system roots, so it cannot connect to a
-  certificate from your own CA.
-- The web endpoint forwards only the tunnel port, so the Gateway here serves Lark, Slack Socket
-  Mode, and webhook notifications only. GitHub, Linear, Microsoft Teams, and Slack HTTP events
+- Native gRPC does not reach this deployment; clients reach the tunnel at the `https://` URL.
+- The services hold no certificate, so they cannot require client certificates. Callers
+  authenticate with their credentials alone.
+- The web endpoint carries WebSocket tunnels and [Trigger](triggers.md) events only, so the
+  Gateway here serves clients at `/gateway`, Triggers at `/gateway/triggers/ID`, Lark, Slack
+  Socket Mode, and webhook notifications only. GitHub, Linear, Microsoft Teams, and Slack HTTP events
   need a Gateway on another host.
 - Modal returns no secret's value, so the credentials you push have one readable copy, on the
   machine that pushed them.
@@ -432,16 +434,25 @@ Plane migrates its database schema when it starts. See
 ## Remove the deployment
 
 ```sh
-modal app stop supertag
-modal volume delete supertag-state
-supertag deploy secret list
+supertag deploy down --dry-run
+supertag deploy down
 ```
 
-Delete each Modal secret the list names with `modal secret delete`: `supertag-operator-token`,
-`supertag-gateway-credential`, `supertag-database-url`, `supertag-tls`, `supertag-credentials`,
-and any `supertag-env-NAME`. Then delete the database if it was dedicated to this deployment,
-and this machine's private directory for it. `modal app list` and `modal volume list` confirm the
-removal.
+`down` stops the Modal app and removes the Gateway that deploy saved for this CLI. The secrets,
+the `supertag-state` Modal volume, and this machine's private directory stay, so
+`supertag deploy` starts the same deployment again. `--dry-run` prints what it would stop,
+delete, and keep, and changes nothing.
+
+To delete the deployment for good, add `--delete-data`:
+
+```sh
+supertag deploy down --delete-data
+```
+
+It also deletes the secrets deploy and `supertag deploy secret set` created, the volume, and
+this machine's private directory. A Modal secret you made yourself, such as
+`modal.registry-secret`, stays. The database is never touched: delete it yourself if it served
+only this deployment. `modal app list` and `modal volume list` confirm the removal.
 
 ## If something goes wrong
 
@@ -455,26 +466,17 @@ removal.
 - **The deployment does not become healthy.** The container exits whenever its service does.
   Read its log with `modal app logs supertag`: an unreachable database stops the Control Plane,
   and a connector without its settings or credentials stops the Gateway.
-- **Verification cannot reach the Control Plane over TLS.** The stored certificate is not the one
-  `supertag-deploy-ca.pem` belongs to, for example after the file was restored from an older
-  commit. Run `supertag deploy --renew-certificate`.
-- **Deploy says the certificate is stored but its CA file is missing.** Restore
-  `supertag-deploy-ca.pem` from version control.
+- **A Worker Host or client still fails with a certificate error.** It still trusts only the old
+  `supertag-deploy-ca.pem`. Follow [Move from a generated certificate](#move-from-a-generated-certificate).
 - **A connector says its credentials are missing.** Modal holds an older upload. Follow
   [Change a credential](#change-a-credential).
 
 ## Deploy by hand
 
-`supertag deploy` composes steps you can also run yourself, for example to require client
-certificates. They are the steps every platform shares; see
-[Configure a deployment](deployment-setup.md).
+`supertag deploy` composes steps you can also run yourself. They are the steps every platform
+shares; see [Configure a deployment](deployment-setup.md).
 
-1. Issue the Control Plane's certificate from your own CA for the endpoint's host and
-   `IP:127.0.0.1`, as
-   [Issue certificates from your own CA](../../deploy/native/README.md#issue-certificates-from-your-own-ca)
-   shows. The host is `WORKSPACE--LABEL.modal.run`; deployed to a Modal environment other than
-   your default one, it also carries the environment's name (`WORKSPACE-ENVIRONMENT--LABEL`).
-2. Write and check the service files:
+1. Write and check the service files:
 
    ```sh
    export SUPERTAG_DATABASE_URL='postgresql://...?sslmode=require'
@@ -482,31 +484,27 @@ certificates. They are the steps every platform shares; see
    supertag check deployment modal --directory supertag-deployment
    ```
 
-3. Create the Modal secrets and deploy the app definition from a checkout:
+2. Create the Modal secret and deploy the app definition from a checkout:
 
    ```sh
    modal secret create supertag-control-plane --from-dotenv supertag-deployment/control-plane.env
-   modal secret create supertag-control-plane-tls \
-     SUPERTAG_TLS_CERT_PEM="$(cat server.pem)" SUPERTAG_TLS_KEY_PEM="$(cat server.key)"
    SUPERTAG_MODAL_IMAGE=REGISTRY/supertag-hosted@sha256:DIGEST modal deploy deploy/modal/app.py
    ```
 
    With the Gateway on, create `supertag-gateway` from `gateway.env` plus your connector
-   settings, and `supertag-gateway-tls` with `SUPERTAG_SERVER_CA_PEM` (your CA), and deploy with
-   `SUPERTAG_MODAL_GATEWAY=on` and `SUPERTAG_MODAL_GATEWAY_FLAGS` naming the connectors. To
-   require client certificates, add `SUPERTAG_TLS_CLIENT_CA_PEM` to `supertag-control-plane-tls`
-   and the Gateway's `SUPERTAG_CLIENT_CERT_PEM` and `SUPERTAG_CLIENT_KEY_PEM` to
-   `supertag-gateway-tls`; each operator and Worker Host then sets `SUPERTAG_CLIENT_CERT_FILE`
-   and `SUPERTAG_CLIENT_KEY_FILE`. For a private registry, set `SUPERTAG_MODAL_REGISTRY_SECRET`
-   to a Modal secret with `REGISTRY_USERNAME` and `REGISTRY_PASSWORD`.
+   settings, and deploy with `SUPERTAG_MODAL_GATEWAY=on` and `SUPERTAG_MODAL_GATEWAY_FLAGS`
+   naming the connectors. For a private registry, set `SUPERTAG_MODAL_REGISTRY_SECRET` to a
+   Modal secret with `REGISTRY_USERNAME` and `REGISTRY_PASSWORD`.
 
-4. Verify:
+3. Verify:
 
    ```sh
-   export SUPERTAG_SERVER_CA_FILE=$PWD/ca.pem
-   supertag verify deployment wss://WORKSPACE--supertag.modal.run \
+   supertag verify deployment https://WORKSPACE--supertag.modal.run \
      --env-file supertag-deployment/operator.env
    ```
+
+   The host is `WORKSPACE--LABEL.modal.run`; deployed to a Modal environment other than your
+   default one, it also carries the environment's name (`WORKSPACE-ENVIRONMENT--LABEL`).
 
 To change a credential, store it as
 [Store credentials](deployment-setup.md#store-credentials) shows, run
@@ -516,5 +514,5 @@ with `modal secret create --force`, and deploy again.
 ## Next
 
 - [supertag-deploy.yaml](../reference/supertag-deploy-yaml.md) for every configuration key
-- [Service deployment definitions](../../deploy/native/README.md) for the role contract and TLS files
+- [Service deployment definitions](../../deploy/native/README.md) for the role contract
 - [Control Plane operations](../operations/control-plane.md)

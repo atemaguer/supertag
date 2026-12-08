@@ -41,8 +41,10 @@ only `report_objective` changes an Objective's status from a turn. If the woken 
 idle, the Objective stays working and shows as idle until a person acts.
 
 A person directs the Objective from the CLI or by replying in its home thread. The
-owner asks the person a question with `ask`, which ends the turn. The answer arrives as the
-next turn. See [Define and complete an Objective](../guides/objectives.md).
+owner asks the person a question with `ask`, which ends the turn. The question stays open through
+later turns until the person answers it, the owner replaces it or reports the Objective's status,
+or the Objective closes. The answer arrives as the next turn. Every turn of the Objective's
+conversation has the same tools, whatever delivered it. See [Define and complete an Objective](../guides/objectives.md).
 
 ## Task
 
@@ -82,6 +84,16 @@ result, and the messages the Tag wrote during it. A Tag that reads its Sessions 
 turns with `read_session`, and what happened during one turn with `read_turn`. A Task never
 receives the recap alongside a resume.
 
+A turn also leaves a trace: its reasoning and every tool call with its input
+and output, with credentials hidden. SuperTag stores it outside the harness while the turn runs,
+both as the harness's own records and in one common format, so a turn that fails or loses its
+native state still has its trace. By default traces go in the Control Plane's database; an
+operator can keep them on a Volume or on Worker Hosts instead, and prints one with
+`supertag task trace`. A Tag reads the trace of a turn it may see with `read_trace`, whichever
+harness ran that turn. SuperTag also indexes each trace's steps for search, so an operator finds
+a step with `supertag task search`, and a Tag with `search_traces`. See
+[Turn traces](../reference/control-plane.md#turn-traces).
+
 The recap covers a first turn, lost state, and a turn that failed for a reason other than its
 spending limit. SuperTag also drops a Session's native state on purpose, so the next turn starts
 from the recap:
@@ -94,7 +106,8 @@ from the recap:
 So a conversation never grows too large to continue, and a Tag can change model without losing
 it. A Session keeps one harness for its whole life, because a Tag keeps the harness it was
 created with. A fresh native session loses the earlier tool output and the harness's own
-reasoning; the recap and `read_turn` recover what matters.
+reasoning; the recap and `read_turn` recover what matters, and `read_trace` reads the rest from
+the turn's trace.
 
 ### Memory
 
@@ -180,8 +193,8 @@ While an answer is due, the Objective is waiting, not idle.
 
 A work Session sees only its own work. It doesn't get the Tag's open Objectives, and it can't
 read the Tag's other Sessions or Objectives. Its own history comes from its native session, and
-it can reread its own earlier turns with `read_session` and `read_turn`, so the Tag's
-instruction has to carry everything else it needs. Information passes between work
+it can reread its own earlier turns with `read_session`, `read_turn`, and `read_trace`, and
+search them with `search_traces`, so the Tag's instruction has to carry everything else it needs. Information passes between work
 Sessions only through the conversation.
 
 Nothing a work Session writes is posted while it works; the only thing posted mid-run is
@@ -199,9 +212,9 @@ question to the person, and the conversation lists the work Sessions still waiti
 answers, a later conversation Task passes the answer on with `continue_session`. That starts the
 work Session's next Task, which resumes the work Session's own native session. The answer is the
 Tag's relay of what the person said, so it grants nothing. The next Task runs under the continuing
-conversation Task's permissions and counts against its limits. If the conversation's permissions
-changed since the work Session last ran, the Tag starts a new work Session instead. Only the
-the Tag that owns a work Session can relay to it. A stopped work Session starts its next Task
+conversation Task's current permissions, as a new work Session would, and counts against its
+limits. Only the harness the work Session started on and the Workspace that holds its branch stay
+fixed. Only the Tag that owns a work Session can relay to it. A stopped work Session starts its next Task
 after its report turn has run.
 
 When a work Session's Task calls an action that needs approval, the call doesn't run. The Task
@@ -453,8 +466,8 @@ If delivery or execution completion is uncertain, SuperTag blocks further execut
 Session rather than retrying the message or resuming an older session state. Uncertain execution
 blocks the Session until someone decides about it, from the inbox, the conversation, or
 `supertag task resolve-attempt`. When its Worklet confirmed that it stopped and it recorded no
-effect, SuperTag records it as failed on its own a minute later and the Session's next turns run;
-the uncertain Task still never runs again on its own (see
+effect, SuperTag runs it again on its own a minute later, as for a lost Task Attempt, or records it
+as failed when running it again could repeat something, and the Session's next turns run (see
 [Uncertain Task Attempts](../reference/scheduling-and-recovery.md#uncertain-task-attempts)). The durable delivery
 record retains the exact target Task Attempt. If that Task Attempt later withdraws the input as
 unread before SuperTag queues a recovery notice, the message returns to the Session's next turn

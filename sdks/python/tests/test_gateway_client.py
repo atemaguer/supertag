@@ -4,7 +4,7 @@ import os
 import selectors
 import subprocess
 import sys
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -14,11 +14,14 @@ import pytest
 
 from supertag._runtime_v2 import negotiation_pb2, negotiation_pb2_grpc, runtime_pb2_grpc
 from supertag.gateway_client import (
+    _PROTOCOL,
     GatewayClient,
     GatewayClientSync,
     GatewayProtocolError,
     Negotiation,
     ProtocolMinorError,
+    ReachedControlPlaneError,
+    _selected,
     artifacts,
     runtime,
 )
@@ -33,11 +36,10 @@ GATEWAY_CREDENTIAL = "stcr_" + "a" * 64
     [
         ("http://192.0.2.1:3434", TOKEN, "loopback"),
         ("http://localhost:3434", TOKEN, "loopback"),
-        ("http://[::1]tail:3434", TOKEN, "origin"),
-        ("http://127.0.0.1:0", TOKEN, "origin"),
-        ("https://gateway.test/path", TOKEN, "origin"),
-        ("https://user:password@gateway.test", TOKEN, "origin"),
-        ("https://gateway.test?", TOKEN, "origin"),
+        ("http://[::1]tail:3434", TOKEN, "Gateway URL"),
+        ("http://127.0.0.1:0", TOKEN, "Gateway URL"),
+        ("https://user:password@gateway.test", TOKEN, "Gateway URL"),
+        ("https://gateway.test?", TOKEN, "Gateway URL"),
         ("https://gateway.test", TOKEN + "\n", "operator token"),
     ],
 )
@@ -189,18 +191,20 @@ async def test_async_client_negotiates_again_after_a_protocol_refusal():
 def test_a_0_3_17_gateway_connects_at_minor_0_and_a_newer_call_names_the_fix():
     with replaced_gateway() as (url, handler), GatewayClientSync(url + "/", TOKEN) as client:
         agreed = client.negotiation()
-        assert handler.minors == [1]
+        assert handler.minors == [8]
         assert agreed == Negotiation(
             major=8, minor=0, gateway_minor=0, gateway_build="fixture", endpoint=url
         )
-        assert agreed.version == "8.0"
+        assert agreed.version == "legacy 8.0"
+        assert agreed.protocol is None
+        assert agreed.status == "current"
         agreed.require_minor(0)
         with pytest.raises(ProtocolMinorError) as refused:
             agreed.require_minor(1, "this command")
         assert str(refused.value) == (
-            f"This client (supertag-python) speaks SuperTag protocol 8.1, but the Gateway at "
-            f"{url} runs SuperTag fixture (protocol 8.0), and this command needs protocol 8.1. "
-            "Upgrade the Gateway."
+            f"This client (supertag-python) speaks SuperTag protocol {_PROTOCOL}, but the "
+            f"Gateway at {url} runs SuperTag fixture (legacy protocol 8.0), and this command "
+            "needs legacy protocol 8.1. Upgrade the Gateway."
         )
         assert isinstance(refused.value, GatewayProtocolError)
 
@@ -208,20 +212,20 @@ def test_a_0_3_17_gateway_connects_at_minor_0_and_a_newer_call_names_the_fix():
 async def test_async_client_reports_the_negotiated_version():
     with replaced_gateway() as (url, _):
         async with GatewayClient(url, TOKEN) as client:
-            assert (await client.negotiation()).version == "8.0"
+            assert (await client.negotiation()).version == "legacy 8.0"
 
 
 @pytest.mark.parametrize(
     ("gateway_minor", "required", "fix"),
     [
-        (3, 2, "Upgrade this client."),
-        (1, 2, "Upgrade both."),
+        (10, 9, "Upgrade this client."),
+        (8, 9, "Upgrade both."),
     ],
 )
 def test_a_call_that_needs_a_newer_minor_names_which_side_to_upgrade(gateway_minor, required, fix):
     agreed = Negotiation(
         major=8,
-        minor=min(1, gateway_minor),
+        minor=min(8, gateway_minor),
         gateway_minor=gateway_minor,
         gateway_build="0.4.0",
         endpoint="https://gateway.test",
@@ -229,9 +233,98 @@ def test_a_call_that_needs_a_newer_minor_names_which_side_to_upgrade(gateway_min
     with pytest.raises(ProtocolMinorError) as refused:
         agreed.require_minor(required)
     assert str(refused.value) == (
-        "This client (supertag-python) speaks SuperTag protocol 8.1, but the Gateway at "
-        f"https://gateway.test runs SuperTag 0.4.0 (protocol 8.{gateway_minor}), and this "
-        f"call needs protocol 8.{required}. {fix}"
+        f"This client (supertag-python) speaks SuperTag protocol {_PROTOCOL}, but the Gateway "
+        f"at https://gateway.test runs SuperTag 0.4.0 (legacy protocol 8.{gateway_minor}), and "
+        f"this call needs legacy protocol 8.{required}. {fix}"
+    )
+
+
+def _answer(**fields) -> negotiation_pb2.NegotiateProtocolResponse:
+    return negotiation_pb2.NegotiateProtocolResponse(
+        **{
+            "role": negotiation_pb2.SERVICE_ROLE_GATEWAY,
+            "protocol_version": 8,
+            "protocol_versions": [8],
+            "protocol_minor": 8,
+            "build_version": "0.5.0",
+            **fields,
+        }
+    )
+
+
+_MAJOR, _MINOR, _PATCH = (int(part) for part in _PROTOCOL.split("."))
+_LATER = f"0.{_MINOR}.{_PATCH + 1}" if _MAJOR == 0 else f"{_MAJOR}.{_MINOR + 1}.0"
+_NEXT_UNIT = f"0.{_MINOR + 1}.0" if _MAJOR == 0 else f"{_MAJOR + 1}.0.0"
+
+
+def test_a_gateway_that_deprecates_this_version_says_when_and_what_to_install():
+    agreed = _selected(
+        _answer(
+            protocol=_LATER,
+            status=negotiation_pb2.PROTOCOL_STATUS_DEPRECATED,
+            sunset_at_ms=1_800_000_000_000,
+            minimum_version=_PROTOCOL,
+            upgrade_to="SuperTag 0.5.0\x07",
+        ),
+        "https://gateway.test/",
+    )
+    assert agreed == Negotiation(
+        major=8,
+        minor=8,
+        gateway_minor=8,
+        gateway_build="0.5.0",
+        endpoint="https://gateway.test",
+        protocol=_PROTOCOL,
+        gateway_protocol=_LATER,
+        status="deprecated",
+        sunset_at_ms=1_800_000_000_000,
+        minimum_version=_PROTOCOL,
+        upgrade_to="SuperTag 0.5.0",
+    )
+    assert agreed.version == _PROTOCOL
+    current = _selected(
+        _answer(protocol=_PROTOCOL, status=negotiation_pb2.PROTOCOL_STATUS_CURRENT),
+        "https://gateway.test",
+    )
+    assert (current.status, current.sunset_at_ms, current.upgrade_to) == ("current", None, None)
+
+
+def test_a_gateway_that_no_longer_accepts_this_version_names_the_minimum():
+    with pytest.raises(GatewayProtocolError) as refused:
+        _selected(
+            _answer(
+                protocol=_LATER,
+                status=negotiation_pb2.PROTOCOL_STATUS_UNSUPPORTED,
+                minimum_version=_LATER,
+                upgrade_to="SuperTag 0.5.0",
+            ),
+            "https://gateway.test",
+        )
+    assert str(refused.value) == (
+        f"The Gateway at https://gateway.test no longer accepts this client's protocol "
+        f"{_PROTOCOL}: it needs protocol {_LATER} or later. Upgrade this client: install "
+        "SuperTag 0.5.0."
+    )
+
+
+def test_a_gateway_in_another_unit_is_refused_even_on_the_same_legacy_major():
+    with pytest.raises(
+        GatewayProtocolError, match=f"protocol {_NEXT_UNIT}\\); upgrade this client"
+    ):
+        _selected(_answer(protocol=_NEXT_UNIT), "https://gateway.test")
+
+
+def test_a_control_plane_address_names_where_the_gateway_usually_is():
+    with pytest.raises(ReachedControlPlaneError) as reached:
+        _selected(
+            _answer(role=negotiation_pb2.SERVICE_ROLE_CONTROL_PLANE, protocol=_PROTOCOL),
+            "https://supertag.example.com/",
+        )
+    assert reached.value.gateway_url == "https://supertag.example.com/gateway"
+    assert str(reached.value) == (
+        "https://supertag.example.com is the SuperTag Control Plane's address, but this client "
+        "needs a Gateway. Clients connect to the deployment's Gateway, typically the same URL "
+        "plus /gateway: https://supertag.example.com/gateway"
     )
 
 
@@ -244,7 +337,8 @@ class Deployment:
 
 
 @contextmanager
-def service(binary: str, args: list[str], env: dict[str, str]):
+def service(binary: str, args: list[str], env: dict[str, str], addresses: int = 1):
+    """Starts a SuperTag service and yields the URLs of the addresses it reports binding."""
     process = subprocess.Popen(
         [binary, *args], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True
     )
@@ -253,9 +347,13 @@ def service(binary: str, args: list[str], env: dict[str, str]):
         with selectors.DefaultSelector() as ready:
             ready.register(process.stdout, selectors.EVENT_READ)
             assert ready.select(10), "SuperTag service did not bind"
-        endpoint = process.stdout.readline().strip()
-        assert endpoint.startswith("127.0.0.1:"), "SuperTag service did not bind on loopback"
-        yield "http://" + endpoint
+        # A service reports every address it bound together, so only the first is awaited.
+        urls = []
+        for _ in range(addresses):
+            endpoint = process.stdout.readline().strip()
+            assert endpoint.startswith("127.0.0.1:"), "SuperTag service did not bind"
+            urls.append("http://" + endpoint)
+        yield urls[0] if addresses == 1 else urls
     finally:
         if process.poll() is None:
             process.terminate()
@@ -300,7 +398,7 @@ async def test_gateway_clients_replay_task_and_stream_events(deployment):
         assert rejected.value.code() == grpc.StatusCode.UNAUTHENTICATED
 
     with GatewayClientSync(gateway_url, TOKEN) as client:
-        assert client.negotiation().version == "8.1"
+        assert client.negotiation().version == _PROTOCOL
         tags = client.operator.ListTags(runtime.ListTagsRequest(), timeout=3)
         assert not tags.tags
         with pytest.raises(grpc.RpcError) as missing:
@@ -422,3 +520,154 @@ asyncio.run(run())
             runtime.ListEventsRequest(task_id=task.task_id), timeout=3
         )
         assert sum(event.text == final.result for event in events.events) == 1
+
+
+def _gateway(deployment: Deployment, env: dict[str, str]):
+    """A Gateway that also listens for WebSocket tunnels; yields its gRPC and tunnel URLs."""
+    return service(
+        os.environ["SUPERTAG_RUST_TEST_CLI"],
+        [
+            "gateway",
+            "--control-plane",
+            deployment.control_plane,
+            "--listen",
+            "127.0.0.1:0",
+            "--websocket-listen",
+            "127.0.0.1:0",
+        ],
+        {"SUPERTAG_GATEWAY_CREDENTIAL": GATEWAY_CREDENTIAL, **env},
+        addresses=2,
+    )
+
+
+def _verify(client: GatewayClientSync) -> None:
+    assert client.negotiation().version == _PROTOCOL
+    client.operator.PutTag(
+        runtime.PutTagRequest(tag_id="tunnel", instructions="Cross the tunnel."), timeout=10
+    )
+    # A response larger than one WebSocket frame, and a stream, cross the bridge.
+    tags = client.operator.ListTags(runtime.ListTagsRequest(), timeout=10)
+    assert [tag.tag_id for tag in tags.tags] == ["tunnel"]
+    stream = client.events.Watch(runtime.WatchRequest(kinds=[runtime.WATCH_KIND_TAG]), timeout=10)
+    try:
+        assert next(stream).HasField("heartbeat")
+    finally:
+        stream.cancel()
+
+
+def _certificates(directory: Path) -> dict[str, Path]:
+    """A private certificate authority and a certificate it issued for 127.0.0.1."""
+    # LibreSSL's keys do not parse in rustls; prefer OpenSSL 3 where Homebrew installs it.
+    openssl = Path("/opt/homebrew/opt/openssl@3/bin/openssl")
+    openssl = str(openssl) if openssl.exists() else "openssl"
+
+    def run(*args: str) -> None:
+        subprocess.run([openssl, *args], cwd=directory, check=True, capture_output=True)
+
+    run(
+        "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem",
+        "-subj", "/CN=SuperTag SDK test CA", "-days", "2",
+        "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign",
+    )  # fmt: skip
+    run(
+        "req", "-newkey", "rsa:2048", "-nodes", "-keyout", "server.key", "-out", "server.csr",
+        "-subj", "/CN=127.0.0.1",
+    )  # fmt: skip
+    (directory / "server.ext").write_text(
+        "subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n"
+    )
+    run(
+        "x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
+        "-CAcreateserial", "-out", "server.pem", "-days", "2", "-extfile", "server.ext",
+    )  # fmt: skip
+    return {name: directory / f"{name}.pem" for name in ("ca", "server")} | {
+        "key": directory / "server.key"
+    }
+
+
+@contextmanager
+def tls_edge(certificates: dict[str, Path], target: str):
+    """A platform-style edge: it ends the outer TLS and forwards the connection to ``target``,
+    so the Gateway's own TLS, if any, runs inside the tunnel."""
+    import socket
+    import ssl
+    import threading
+
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificates["server"], certificates["key"])
+    context.set_alpn_protocols(["http/1.1"])
+    host, port = target.removeprefix("http://").split(":")
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def forward(client: socket.socket) -> None:
+        try:
+            outer = context.wrap_socket(client, server_side=True)
+        except (OSError, ssl.SSLError):
+            client.close()
+            return
+        upstream = socket.create_connection((host, int(port)))
+        with outer, upstream, selectors.DefaultSelector() as ready, suppress(OSError):
+            ready.register(outer, selectors.EVENT_READ, upstream)
+            ready.register(upstream, selectors.EVENT_READ, outer)
+            while True:
+                pending = outer.pending() > 0
+                for key, _ in [] if pending else ready.select():
+                    data = key.fileobj.recv(65536)
+                    if not data:
+                        return
+                    key.data.sendall(data)
+                if pending:
+                    upstream.sendall(outer.recv(65536))
+
+    def accept() -> None:
+        while True:
+            try:
+                client, _ = listener.accept()
+            except OSError:
+                return
+            threading.Thread(target=forward, args=(client,), daemon=True).start()
+
+    threading.Thread(target=accept, daemon=True).start()
+    try:
+        yield f"https://127.0.0.1:{listener.getsockname()[1]}/edge/supertag"
+    finally:
+        listener.close()
+
+
+def test_a_platform_gateway_serves_calls_through_a_plain_tunnel(deployment, tmp_path):
+    certificates = _certificates(tmp_path)
+    with _gateway(deployment, {"SUPERTAG_TLS_MODE": "platform"}) as (_, tunnel):
+        # Cleartext supertag.plain on loopback, as beside a Gateway.
+        with GatewayClientSync(tunnel + "/t", TOKEN) as client:
+            assert client._bridge is not None
+            _verify(client)
+        # Behind a platform's public TLS, here an edge trusted through the server CA.
+        with tls_edge(certificates, tunnel) as url:
+            # A client with its own server CA requires the Gateway's TLS inside the tunnel.
+            with pytest.raises(ConnectionError, match="server CA file"):
+                GatewayClientSync(url, TOKEN, ca=certificates["ca"].read_bytes())
+
+
+async def test_a_tls_gateway_serves_calls_through_a_tls_tunnel(deployment, tmp_path):
+    certificates = _certificates(tmp_path)
+    ca = certificates["ca"].read_bytes()
+    env = {
+        "SUPERTAG_TLS_CERT_FILE": str(certificates["server"]),
+        "SUPERTAG_TLS_KEY_FILE": str(certificates["key"]),
+    }
+    with _gateway(deployment, env) as (native, tunnel), tls_edge(certificates, tunnel) as url:
+        native = native.replace("http://", "https://")
+        for target in (url, tunnel + "/t", native):
+            # Without the private authority, neither the Gateway's TLS nor the edge's is trusted.
+            if target.startswith("https://"):
+                with GatewayClientSync(target, TOKEN) as untrusted:
+                    with pytest.raises(grpc.RpcError) as refused:
+                        untrusted.negotiation()
+                    assert refused.value.code() == grpc.StatusCode.UNAVAILABLE
+            with GatewayClientSync(target, TOKEN, ca=ca) as client:
+                assert (client._bridge is None) == (target == native)
+                _verify(client)
+        async with GatewayClient(url, TOKEN, ca=ca) as client:
+            assert (await client.negotiation()).version == _PROTOCOL
+            tags = await client.operator.ListTags(runtime.ListTagsRequest(), timeout=10)
+            assert [tag.tag_id for tag in tags.tags] == ["tunnel"]

@@ -71,9 +71,20 @@ does not start it again, since that would fence the other registration in turn. 
 shows the host as `fenced`, and `supertag status` says why under its row. Stop the other process,
 then run `supertag up`, which restarts the services to start the host again.
 
+A Worklet that misses its readiness within 90 seconds is stopped and started again after 1
+second, then after waits that double up to a minute, while the supervisor's other Worklets keep
+running. `supertag ps` shows the host as `failing` with the reason under its row until a start
+succeeds. A `supertag up` that started the services reports the reason under the host and exits
+with an error naming the Worklet; later restarts retry quietly.
+
 A Worklet that can't record a presence report, for example because the disk is full, keeps
 running and sends no presence until it can. The Control Plane shows the host offline meanwhile,
 and the host's log says why. Nothing fenced it.
+
+When the Control Plane's database refuses or drops connections, for example during an outage or
+once a hosted database's quota runs out, the Control Plane answers `UNAVAILABLE`. The Worklet
+keeps its registration and retries its presence reports and claims until the database returns.
+Only a newer registration or a revocation fences a Worklet.
 
 ## Data endpoint
 
@@ -116,6 +127,8 @@ can start now. `supertag ps` shows the pool's use, such as `1/3 Task Attempts`, 
   host in the same `supertag.yaml` as its local Control Plane;
 - carries every label in the Tag's `runsOn`;
 - serves the Task's harness and model, and the limits the Task requires;
+- checks each call of the harness's own tools, when the Task has a runtime action such as
+  `commands:execute` that requires approval: only Claude Code does today;
 - maps the Tag's Workspace, and any Workspace Volume the Task copies;
 - is ready and not draining, with a free slot its harness's limit leaves room for.
 
@@ -168,7 +181,12 @@ STATE_DIRECTORY/
     attempt.json                            the journal entry; claim.json while a claim is held
     attempt-processes/, checkpoint.bin      what recovery reads: processes, staged checkpoint
     workspaces/                             the slot's checkouts
+    adapter-attempt-XXXXXX/                 the running harness adapter's disposable state
 ```
+
+The harness adapter's directory goes when its Task Attempt ends. When a Worker was killed before
+it could remove it, the next Task Attempt in that slot removes it: one older than 10 minutes that
+no running adapter holds.
 
 A slot whose recorded harness the host no longer runs, such as after the harness was removed
 from its host service, is stranded, as is a slot directory named after a harness by an earlier
@@ -229,12 +247,14 @@ A Worker starts from an allowlist of its Worklet's environment, never the whole 
 | Transport | `HTTPS_PROXY`, `NO_PROXY` (either case), `SUPERTAG_SERVER_CA_FILE`, `SUPERTAG_CLIENT_CERT_FILE`, `SUPERTAG_CLIENT_KEY_FILE` |
 | SuperTag state | `SUPERTAG_STATE_DIR` |
 | Its own harness | The non-secret provider variables of its harness, such as `CODEX_HOME` for Codex |
-| Its own harness's configuration | Its sandbox provider's variables, the variables its MCP catalog and Workspace mount mappings name, `SUPERTAG_MCP_*` for Claude Code and Cursor, and `GITHUB_TOKEN` and `GIT_CONFIG_GLOBAL` with a Skill catalog |
+| Its own harness's configuration | Its sandbox provider's variables, the variables its Workspace mount mappings name, `SUPERTAG_MCP_*` for Claude Code and Cursor, and `GITHUB_TOKEN` and `GIT_CONFIG_GLOBAL` with a Skill catalog |
 
 Another harness's variables never reach it. Its harness's provider keys and tokens, and the
 network credentials its Task may use, arrive in its assignment instead, never in its environment.
 The assignment also names the other secrets in the Worklet's environment, such as another
-harness's keys, so the Worker can hide them if a harness repeats them. The Worker never uses those
+harness's keys, so the Worker can hide them if a harness repeats them. It also carries the host's
+Skill and MCP catalogs as the Worklet read them, with the values of the variables the MCP catalog
+names, so a Worker never reads the catalog files itself. The Worker never uses those
 values, and the list never includes the host credential.
 
 A Worker is never given the host credential, in its environment, its arguments, or any message.
@@ -301,6 +321,18 @@ turns. Reported tokens are not a billing cap. See [Budgets and allocation](coord
 
 `supertag sign-in HARNESS` checks a harness's credentials the way a host uses them, and
 `supertag init` runs the same check.
+
+### Tool call checks
+
+Before Claude Code runs one of its own tools, such as `Bash` or `Write`, its adapter asks the
+Worker. The Worker answers from the Task's authorization snapshot, and refuses every call once a
+halt, a revocation, or a lost lease ends the Task Attempt. Each lease renewal also names the
+actions a Permission Set change removed since the Task was accepted, and the Worker refuses
+those for the rest of the Task Attempt; an added action never widens it. Only a call whose action requires
+approval goes to the Control Plane, and it is refused when the Control Plane can't be reached.
+The Worker records each decision as a `tool_decision` event of the Task, with the command line or
+path redacted. Codex, OpenCode, and Cursor don't send these checks yet. See
+[Native tool calls](iam.md#native-tool-calls).
 
 ## Workspaces
 
@@ -454,12 +486,38 @@ Permission Sets grant it, and calls that require approval wait in the operator i
 server's login lives on the host: `supertag mcp login NAME`. A Workspace's own `.mcp.json` servers
 run only when the Tag lists them with `--workspace-mcp`.
 
+The Worklet reads both catalogs when it starts, and again within a second of an edit: a changed
+catalog file, or a Skill directory added to or removed from a directory catalog. Edits take effect
+for new Task Attempts, without a restart. SIGHUP (`kill -HUP PID`) forces a reload at once, as a
+supervisor sends SIGUSR1 to change its concurrency. The Worklet uses the catalogs it read for each
+Task Attempt that starts from then on. A Task Attempt already running keeps the catalogs it started
+with. SIGHUP exists on Linux and macOS only.
+
+The two catalogs fail differently:
+
+| What fails | At start | At a reload |
+| --- | --- | --- |
+| One MCP server's checks | The server is left out, with a warning naming it and why; the rest are offered | The same |
+| The MCP catalog file can't be read as a catalog | The Worklet starts with no MCP servers and a warning | The Worklet prints the error once and keeps the MCP servers it runs |
+| The Skill catalog's checks | The Worklet does not start | The Worklet prints the error once and keeps both catalogs it runs |
+
+A Task that needs an MCP server left out waits for a host that offers it.
+
+The Worklet starts each catalog server when it starts and keeps it running for every Tag on the
+host. It starts a failed server again, and stops them all when it stops; see
+[Servers run for the whole host](../surfaces/worker-tools.md#servers-run-for-the-whole-host). A
+Workspace's `.mcp.json` servers still start and stop with each Task Attempt.
+
 Each MCP catalog credential names a Worker Host variable (`headerEnv`, `clientSecretEnv`,
 `privateKeyEnv`) or a file through the matching `File` field (`headerFile`, `clientSecretFile`,
 `privateKeyFile`); a stdio server's `env` value is a variable name or `{"file": PATH}`. A file path
 is absolute or starts with `~/`, and the file must be a regular file you own with no group or
 other permissions, such as mode `0600`. The host reads it again for each Task Attempt and after a
-401 or 403, so a replaced file takes effect without a restart. MCP credentials never reach the
+401 or 403, so a replaced file takes effect without restarting the host. An HTTP server's request
+carries the new value from then on. A stdio server reads its environment only when it launches, so
+the Worklet starts it again when a Task Attempt that uses it starts and the file's value differs.
+That ends the calls other Task Attempts have in flight on that server. Each Task Attempt also
+mints an HTTP server's token again, or runs its helper again. MCP credentials never reach the
 Control Plane or a sandbox.
 
 ## Artifacts

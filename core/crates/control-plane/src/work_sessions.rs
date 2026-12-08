@@ -100,16 +100,21 @@ async fn insert_child_in(
 ) -> Result<Task> {
     // A new Session resolves the branch it follows anew, like any other new Session. The parent's
     // commit is only what its own Session resolved, perhaps weeks ago for a conversation, and a
-    // Work Session's checkout starts from the commit alone, never from the parent's changes.
+    // Work Session's checkout starts from the commit alone, never from the parent's changes. A
+    // continued Work Session that delivered a commit works on the base that delivery was made on.
     let child = insert_task_from_snapshot(tx, order, parent, session_id, prompt).await?;
-    if child
+    let Some(mut workspace) = child
         .workspace
-        .as_ref()
-        .is_none_or(|spec| spec.base_ref.is_empty() || spec.base_commit.is_empty())
-    {
+        .clone()
+        .filter(|spec| !spec.base_ref.is_empty() && !spec.base_commit.is_empty())
+    else {
         return Ok(child);
-    }
-    sqlx::query("UPDATE supertag_v2_tasks SET workspace_base_commit='' WHERE task_id=$1")
+    };
+    workspace.base_commit.clear();
+    let mut workspace = Some(workspace);
+    crate::workspaces::bind_session_ref_in(tx, (&child.tag_id, session_id), &mut workspace).await?;
+    sqlx::query("UPDATE supertag_v2_tasks SET workspace_base_commit=$1 WHERE task_id=$2")
+        .bind(workspace.map(|spec| spec.base_commit).unwrap_or_default())
         .bind(&child.task_id)
         .execute(&mut **tx)
         .await?;
@@ -131,23 +136,40 @@ fn work_session_harness(parent: &Task, requested: Option<&str>) -> Result<Option
     Ok(Some(harness))
 }
 
-/// Direct owner Objective reports may start follow-up work. An approval
-/// continuation remains scoped to its original report and cannot gain this right.
+/// Every turn of an open Objective's owner Session may start Work Sessions, whatever started the
+/// turn. Elsewhere a person directs the work: only a turn of the Tag's own Sessions that is not
+/// a Work Session's report starts new work.
 pub(crate) async fn may_start_in(tx: &mut Transaction<'_, Any>, parent: &Task) -> Result<bool> {
     if crate::mailbox::private_session(&parent.session_id)
         || crate::memories::review_session(&parent.session_id)
+        || reserved_session(&parent.session_id)
     {
         return Ok(false);
     }
-    match task_scope_in(tx, &parent.task_id).await? {
-        None => Ok(!reserved_session(&parent.session_id)),
-        Some(scope) if scope.kind == REPORT && scope.task_id == parent.task_id => {
-            let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_work_sessions w JOIN supertag_v2_objectives o ON o.objective_id=w.objective_id WHERE w.work_session_id=$1 AND o.owner_tag_id=$2 AND o.session_id=$3 AND o.status NOT IN (5,6) AND EXISTS (SELECT 1 FROM supertag_v2_work_session_reports r WHERE r.work_session_id=w.work_session_id AND r.report_task_id=$4)")
-                .bind(scope.work_session_id).bind(&parent.tag_id).bind(&parent.session_id).bind(&parent.task_id).fetch_one(&mut **tx).await?;
-            Ok(count == 1)
-        }
-        _ => Ok(false),
+    if crate::objectives::owner_session_objective_in(tx, parent)
+        .await?
+        .is_some()
+    {
+        return Ok(true);
     }
+    Ok(task_scope_in(tx, &parent.task_id).await?.is_none())
+}
+
+/// Why a conversation's Work Session report turn lacks start_session, so the Tag need not guess.
+/// Other turns that lack it (Work Sessions, private and review Sessions) get no note.
+pub(crate) fn withheld_tools_note(
+    scope_kind: Option<i64>,
+    may_start: bool,
+    may_continue: bool,
+) -> Option<&'static str> {
+    if scope_kind != Some(REPORT) || may_start {
+        return None;
+    }
+    Some(if may_continue {
+        "This turn has no start_session: in a conversation, only a person's turn starts new work; a Work Session's report may continue or close its own Work Session."
+    } else {
+        "This turn has no start_session or continue_session: in a conversation, only a person's turn starts new work; a Work Session's report may close its own Work Session, and continue it to answer its question."
+    })
 }
 
 /// A Tag's `max_work_sessions` being written: as requested, else as it was, else the default.
@@ -190,7 +212,8 @@ pub(crate) async fn open_count_in(tx: &mut Transaction<'_, Any>, tag: &str) -> R
     ))
 }
 
-/// Closes a Work Session. Closing a closed one changes nothing.
+/// Closes a Work Session. Closing a closed one changes nothing, except a discard: it takes back
+/// a close to land, and records when.
 pub(crate) async fn close_in(
     tx: &mut Transaction<'_, Any>,
     work_session_id: &str,
@@ -200,6 +223,27 @@ pub(crate) async fn close_in(
     let closed = sqlx::query("UPDATE supertag_v2_work_sessions SET closed_at_ms=$1, close_reason=$2 WHERE work_session_id=$3 AND closed_at_ms IS NULL")
         .bind(now).bind(reason as i64).bind(work_session_id).execute(&mut **tx).await?
         .rows_affected();
+    // Discarding a Work Session already closed for landing takes the landing back: what it
+    // delivered no longer lands, and no merge or check follow-up runs for it.
+    let discarded = reason == WorkSessionCloseReason::Discarded;
+    if discarded {
+        if closed == 0 {
+            sqlx::query(
+                "UPDATE supertag_v2_work_sessions SET closed_at_ms=$1, close_reason=$2 WHERE work_session_id=$3",
+            )
+            .bind(now)
+            .bind(reason as i64)
+            .bind(work_session_id)
+            .execute(&mut **tx)
+            .await?;
+        }
+        crate::workspace_landings::session_discarded_in(tx, work_session_id).await?;
+    }
+    // A closed Work Session takes no more turns: its queued ones never run. A discard also stops
+    // the one at work, such as a landing follow-up.
+    if closed > 0 || discarded {
+        cancel_turns_in(tx, work_session_id, discarded, now).await?;
+    }
     // Its Tag or an operator reporting the work done lands it in a `merge` Workspace.
     if closed > 0
         && matches!(
@@ -208,6 +252,42 @@ pub(crate) async fn close_in(
         )
     {
         crate::workspace_landings::session_done_in(tx, work_session_id).await?;
+    }
+    Ok(())
+}
+
+/// Cancels a closed Work Session's queued turns, and with `running` its claimed and running ones.
+/// Each settles without a report: its parent closed it.
+async fn cancel_turns_in(
+    tx: &mut Transaction<'_, Any>,
+    work_session_id: &str,
+    running: bool,
+    now: i64,
+) -> Result<()> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT t.task_id FROM supertag_v2_work_session_tasks k JOIN supertag_v2_tasks t ON t.task_id=k.task_id
+         WHERE k.work_session_id=$1 AND k.kind=$2 AND (t.state=$3 OR ($4=1 AND t.state IN ($5,$6)))
+         ORDER BY t.accepted_order",
+    )
+    .bind(work_session_id)
+    .bind(CHILD)
+    .bind(TaskState::Queued as i64)
+    .bind(i64::from(running))
+    .bind(TaskState::Claimed as i64)
+    .bind(TaskState::Running as i64)
+    .fetch_all(&mut **tx)
+    .await?;
+    for id in ids {
+        // Cancellation is not acknowledgement that an adapter stopped: cleanup stays pending.
+        sqlx::query("UPDATE supertag_v2_tasks SET state=$1 WHERE task_id=$2")
+            .bind(TaskState::Cancelled as i64)
+            .bind(&id)
+            .execute(&mut **tx)
+            .await?;
+        let order = crate::store::next_order(tx).await?;
+        sqlx::query("INSERT INTO supertag_v2_work_session_reports (child_task_id,work_session_id,report_task_id,created_order) VALUES ($1,$2,NULL,$3) ON CONFLICT (child_task_id) DO NOTHING")
+            .bind(&id).bind(work_session_id).bind(order).execute(&mut **tx).await?;
+        crate::mailbox::task_ended_in(tx, &id, now).await?;
     }
     Ok(())
 }
@@ -223,11 +303,47 @@ pub(crate) async fn close_objective_in(
     sqlx::query("UPDATE supertag_v2_work_sessions SET closed_at_ms=$1, close_reason=$2 WHERE objective_id=$3 AND closed_at_ms IS NULL")
         .bind(now).bind(WorkSessionCloseReason::ObjectiveClosed as i64).bind(objective_id)
         .execute(&mut **tx).await?;
-    // A closed Objective's work is done: its Work Sessions land in a `merge` Workspace.
+    // A closed Objective's work is done: its Work Sessions take no more turns, and land in a
+    // `merge` Workspace.
     for work_session_id in open {
+        cancel_turns_in(tx, &work_session_id, false, now).await?;
         crate::workspace_landings::session_done_in(tx, &work_session_id).await?;
     }
     Ok(())
+}
+
+/// A Work Session's close and landing in words, for a reader with no field for them: "open",
+/// or why it closed and how its landing stands. `None` for a Session that is no Work Session.
+pub(crate) async fn standing_in(
+    tx: &mut Transaction<'_, Any>,
+    tag_id: &str,
+    session_id: &str,
+) -> Result<Option<String>> {
+    let reason: Option<(Option<i64>, i64)> = sqlx::query_as(
+        "SELECT closed_at_ms, close_reason FROM supertag_v2_work_sessions WHERE work_session_id=$1 AND tag_id=$2",
+    )
+    .bind(session_id)
+    .bind(tag_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some((closed_at, reason)) = reason else {
+        return Ok(None);
+    };
+    let landing = crate::workspace_landings::landing_state_in(tx, tag_id, session_id).await?;
+    let closed = match closed_at
+        .map(|_| WorkSessionCloseReason::try_from(reason as i32).unwrap_or_default())
+    {
+        None => "open",
+        Some(WorkSessionCloseReason::Tag | WorkSessionCloseReason::Operator) => "closed to land",
+        Some(WorkSessionCloseReason::ObjectiveClosed) => "closed with its Objective",
+        Some(WorkSessionCloseReason::Discarded) => "discarded",
+        Some(WorkSessionCloseReason::Idle) => "closed while idle",
+        Some(_) => "closed",
+    };
+    Ok(Some(match landing {
+        Some(landing) if closed != "discarded" => format!("{closed}; landing: {landing}"),
+        _ => closed.to_owned(),
+    }))
 }
 
 /// Why each of these Work Sessions closed, for the closed ones.
@@ -316,6 +432,7 @@ pub(crate) async fn reopen_in(
             WorkSessionCloseReason::DeliveryPulled => "its delivery was pulled",
             WorkSessionCloseReason::ObjectiveClosed => "its Objective closed",
             WorkSessionCloseReason::Upgrade => "it had finished before an upgrade",
+            WorkSessionCloseReason::Discarded => "its changes were discarded",
             _ => "it was closed",
         };
         return Err(StoreError::FailedPrecondition(format!(
@@ -343,13 +460,14 @@ async fn limit_refusal_in(
 ) -> Result<StoreError> {
     let kind = task_kind_in(tx, &parent.task_id).await?;
     let viewer = crate::tag_sessions::viewer_in(tx, parent.clone(), kind).await?;
+    // The same Work Sessions open_count_in counts, even one whose latest Task is missing.
     let rows = sqlx::query(
-        "SELECT ws.work_session_id, ws.title, ws.parent_session_id, t.state,
+        "SELECT ws.work_session_id, ws.title, ws.parent_session_id, COALESCE(t.state, 0) AS state,
                 CASE WHEN EXISTS (SELECT 1 FROM supertag_v2_work_session_reports r WHERE r.child_task_id=t.task_id)
                      THEN 1 ELSE 0 END AS reported,
                 CASE WHEN EXISTS (SELECT 1 FROM supertag_v2_work_session_questions q WHERE q.task_id=t.task_id
                         AND q.published_at_ms IS NOT NULL AND q.answer_task_id IS NULL) THEN 1 ELSE 0 END AS asking
-         FROM supertag_v2_work_sessions ws JOIN supertag_v2_tasks t ON t.task_id=ws.latest_task_id
+         FROM supertag_v2_work_sessions ws LEFT JOIN supertag_v2_tasks t ON t.task_id=ws.latest_task_id
          WHERE ws.parent_tag_id=$1 AND ws.closed_at_ms IS NULL
          ORDER BY ws.created_order LIMIT 1024",
     )
@@ -397,7 +515,7 @@ async fn limit_refusal_in(
 
 impl Store {
     /// The `close_session` tool: closes a Work Session the turn's Tag started that the turn may
-    /// see.
+    /// see, or, in a report turn, the Work Session it reports.
     pub async fn close_attempt_work_session(
         &self,
         authority: &AttemptAccess,
@@ -422,7 +540,15 @@ impl Store {
                 "closing work requires a live running Attempt".into(),
             ));
         }
-        if !may_start_in(&mut tx, &parent).await? {
+        // A turn that may start Work Sessions closes any it may see; a report turn closes only
+        // the Work Session it reports.
+        let reporting = crate::work_sessions::reports::reports_session_in(
+            &mut tx,
+            &parent.task_id,
+            &input.work_session_id,
+        )
+        .await?;
+        if !reporting && !may_start_in(&mut tx, &parent).await? {
             return Err(StoreError::PermissionDenied);
         }
         let missing = || StoreError::NotFound("Work Session was not found".into());
@@ -444,13 +570,12 @@ impl Store {
         if !visible {
             return Err(missing());
         }
-        close_in(
-            &mut tx,
-            &input.work_session_id,
-            WorkSessionCloseReason::Tag,
-            now,
-        )
-        .await?;
+        let reason = if input.discard {
+            WorkSessionCloseReason::Discarded
+        } else {
+            WorkSessionCloseReason::Tag
+        };
+        close_in(&mut tx, &input.work_session_id, reason, now).await?;
         let result = work_session_in(&mut tx, &input.work_session_id).await?;
         tx.commit().await?;
         Ok(result)

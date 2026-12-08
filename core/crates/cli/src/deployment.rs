@@ -39,11 +39,15 @@ pub const TUNNEL_PORT: u16 = 8080;
 /// The Gateway's test notification listener, reachable only inside its container.
 #[cfg(test)]
 const GATEWAY_LISTEN: &str = "127.0.0.1:3436";
+/// The Gateway's tunnel listener in the hosted pair, which the Control Plane forwards
+/// `/gateway` to.
+#[cfg(test)]
+const GATEWAY_TUNNEL: &str = "127.0.0.1:3437";
 /// Each service's persistent state mount: the Control Plane's SQLite database when it uses one,
 /// and the Gateway's file credential vault and connector state.
 pub const STATE_DIRECTORY: &str = "/var/lib/supertag";
-/// Where each container finds its TLS files, mounted (Compose) or written from secrets by
-/// `deploy/docker/rust-hosted-entrypoint.sh` (every other platform).
+/// Where each Compose container finds its mounted TLS files. Hosted platforms end TLS at their
+/// own edge and give the services no TLS files.
 pub const TLS_DIRECTORY: &str = "/run/supertag-tls";
 
 const CONTROL_PLANE_FILE: &str = "control-plane.env";
@@ -54,8 +58,8 @@ const POSTGRES_FILE: &str = "postgres.env";
 /// vault, `supertag gateway credential export` renders it into the two service files.
 const CREDENTIAL_FILE: &str = "gateway-credentials.json";
 
-/// TLS settings each service reads. Compose names files in the env files; the hosted entrypoint
-/// derives them from the matching `..._PEM` secrets, so hosted env files must not name them.
+/// TLS settings each service reads. Compose names files in the env files; hosted platforms end
+/// TLS at their own edge, so hosted env files must not name them.
 pub(crate) const TLS_KEYS: [&str; 6] = [
     "SUPERTAG_TLS_CERT_FILE",
     "SUPERTAG_TLS_KEY_FILE",
@@ -104,9 +108,10 @@ pub(crate) const SECRET_KEYS: [&str; 6] = [
     "POSTGRES_PASSWORD",
 ];
 
-/// A platform that hosts the public Control Plane, with its own TLS, and an optional Gateway
-/// that reaches it as a client. Platforms that forward only HTTP carry the Control Plane's gRPC
-/// in the WebSocket tunnel (`--websocket-listen`), with SuperTag's TLS running inside it.
+/// A platform that hosts the public Control Plane and an optional Gateway that reaches it as a
+/// client. Compose serves SuperTag's own TLS. Hosted platforms forward only HTTP and end public
+/// TLS at their edge: the services run in `SUPERTAG_TLS_MODE=platform` and carry gRPC directly
+/// in the WebSocket tunnel (`--websocket-listen`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Platform {
     /// Docker Compose on your own server: deploy/compose.native.yaml.
@@ -131,13 +136,14 @@ impl Platform {
         }
     }
 
-    /// The Control Plane URL the Gateway dials in this platform's definitions. The Control
-    /// Plane's certificate must name its host as well as the public host.
+    /// The Control Plane URL the Gateway dials in this platform's definitions. Under Compose
+    /// the Control Plane's certificate must name its host as well as the public host.
     pub fn gateway_upstream(self) -> &'static str {
         match self {
             Self::Compose => "https://control-plane:3434",
-            // The Gateway shares the Control Plane's container.
-            Self::Cloudflare | Self::Modal => "https://127.0.0.1:3434",
+            // The Gateway shares the Control Plane's container and dials its plain loopback
+            // listener.
+            Self::Cloudflare | Self::Modal => "http://127.0.0.1:3434",
         }
     }
 
@@ -145,7 +151,7 @@ impl Platform {
         self != Self::Compose
     }
 
-    /// Platforms whose ingress forwards only HTTP, so clients use a `wss://` URL.
+    /// Platforms whose ingress forwards only HTTP, so clients reach the WebSocket tunnel.
     pub fn tunnelled(self) -> bool {
         matches!(self, Self::Cloudflare | Self::Modal)
     }
@@ -173,10 +179,10 @@ impl Platform {
                 "Put each role's TLS files in its own directory (see deploy/native/README.md), then start deploy/compose.native.yaml with deploy/compose.native.ingress.yaml, passing these files as SUPERTAG_CONTROL_ENV_FILE and SUPERTAG_GATEWAY_ENV_FILE. When setup wrote postgres.env, also add deploy/compose.native.postgres.yaml and pass that file as SUPERTAG_POSTGRES_ENV_FILE. Add --profile gateway to run the Gateway for collaboration surfaces."
             }
             Self::Cloudflare => {
-                "Tag the hosted image as supertag-hosted:local, upload control-plane.env and the TLS PEM values as Worker secrets with `wrangler secret bulk`, then run `wrangler deploy` in deploy/cloudflare. For Lark, Slack Socket Mode, or webhook notifications, also upload gateway.env and the connector settings and set SUPERTAG_GATEWAY to on and SUPERTAG_GATEWAY_FLAGS in wrangler.json (see docs/guides/deploy-cloudflare.md)."
+                "Tag the hosted image as supertag-hosted:local, upload control-plane.env as Worker secrets with `wrangler secret bulk`, then run `wrangler deploy` in deploy/cloudflare. For Lark, Slack Socket Mode, or webhook notifications, also upload gateway.env and the connector settings and set SUPERTAG_GATEWAY to on and SUPERTAG_GATEWAY_FLAGS in wrangler.json (see docs/guides/deploy-cloudflare.md)."
             }
             Self::Modal => {
-                "Create the Modal secrets supertag-control-plane from control-plane.env and supertag-control-plane-tls from its TLS PEM values and, for Lark, Slack Socket Mode, or webhook notifications, supertag-gateway from gateway.env plus the connector settings and supertag-gateway-tls from its PEM values, then run `modal deploy deploy/modal/app.py` with SUPERTAG_MODAL_IMAGE set to the hosted image by digest, plus SUPERTAG_MODAL_GATEWAY=on and SUPERTAG_MODAL_GATEWAY_FLAGS for the Gateway (see docs/guides/deploy-modal.md)."
+                "Create the Modal secret supertag-control-plane from control-plane.env and, for Lark, Slack Socket Mode, or webhook notifications, supertag-gateway from gateway.env plus the connector settings, then run `modal deploy deploy/modal/app.py` with SUPERTAG_MODAL_IMAGE set to the hosted image by digest, plus SUPERTAG_MODAL_GATEWAY=on and SUPERTAG_MODAL_GATEWAY_FLAGS for the Gateway (see docs/guides/deploy-modal.md)."
             }
         }
     }
@@ -255,8 +261,8 @@ pub struct CheckArgs {
     after_help = "The operator token comes from SUPERTAG_OPERATOR_TOKEN or --env-file (the operator.env setup wrote). Use SUPERTAG_SERVER_CA_FILE when the Control Plane's certificate comes from a private CA, and SUPERTAG_CLIENT_CERT_FILE and SUPERTAG_CLIENT_KEY_FILE when the Control Plane requires client certificates. Verification registers no Worker Host and runs no Task."
 )]
 pub struct VerifyArgs {
-    /// The Control Plane's public URL: an https://HOST origin for native gRPC, or a wss:// tunnel
-    /// URL behind a platform that forwards only HTTP (Cloudflare, Modal).
+    /// The Control Plane's public https:// URL, with a path when a platform edge serves it under
+    /// one.
     url: String,
     /// Private env file that holds SUPERTAG_OPERATOR_TOKEN.
     #[arg(long)]
@@ -322,7 +328,7 @@ pub async fn setup(command: SetupCommand) -> Result<()> {
         .context("resolve the deployment directory")?;
     let listener = if args.platform.tunnelled() {
         format!(
-            "The Control Plane serves TLS itself inside the WebSocket tunnel on container port {TUNNEL_PORT}, which also answers the platform health check at /healthz. Clients use a wss:// URL; its certificate must name the public host, and for a platform hostname it comes from your own CA, which every client trusts through SUPERTAG_SERVER_CA_FILE."
+            "The platform's edge ends TLS with its public certificate and forwards the WebSocket tunnel to container port {TUNNEL_PORT}, which also answers the platform health check at /healthz. Clients and Worker Hosts use the platform's https:// URL with no CA file."
         )
     } else {
         format!(
@@ -330,12 +336,19 @@ pub async fn setup(command: SetupCommand) -> Result<()> {
         )
     };
     let upstream = args.platform.gateway_upstream();
-    let host = upstream
-        .split_once("://")
-        .map_or(upstream, |(_, rest)| rest)
-        .split(':')
-        .next()
-        .unwrap_or_default();
+    let gateway = if args.platform.hosted() {
+        format!("A Gateway reaches the Control Plane's loopback listener at {upstream}.")
+    } else {
+        let host = upstream
+            .split_once("://")
+            .map_or(upstream, |(_, rest)| rest)
+            .split(':')
+            .next()
+            .unwrap_or_default();
+        format!(
+            "A Gateway reaches the Control Plane at {upstream}, so the certificate must also name {host}."
+        )
+    };
     let credentials = match backend {
         Backend::File => format!(
             "The services keep credentials in the file credential vault on their disk at {STATE_DIRECTORY}."
@@ -356,7 +369,7 @@ pub async fn setup(command: SetupCommand) -> Result<()> {
     out!(
         "Saved {platform} deployment configuration to {} (contains secrets; keep private).\n\
          {listener}\n\
-         A Gateway reaches the Control Plane at {upstream}, so the certificate must also name {host}. It signs in as gateway:local with the credential in gateway.env; client certificates are optional.\n\
+         {gateway} It signs in as gateway:local with the credential in gateway.env.\n\
          {credentials}\n\
          {}\n",
         directory.display(),
@@ -494,7 +507,7 @@ pub fn validate(platform: Platform, files: &Files) -> Result<()> {
                 let service = file == CONTROL_PLANE_FILE || file == GATEWAY_FILE;
                 issues.push(if tls_key && service && !tls_allowed {
                     format!(
-                        "{file}: {key} is set by the hosted entrypoint from the matching _PEM secret; remove it"
+                        "{file}: {key} names a TLS file, but the platform's edge ends TLS and the services hold none; remove it"
                     )
                 } else {
                     format!("{file}: unknown deployment environment key {key}")
@@ -769,18 +782,17 @@ fn https_origin(value: &str, path_allowed: bool) -> bool {
     origin(value, "https://", path_allowed)
 }
 
-/// A Control Plane URL `verify deployment` accepts: an `https://` origin for native gRPC, or a
-/// `wss://` origin for a Control Plane behind an HTTP-only platform edge.
-/// The URL `verify deployment` dials: an https:// origin without its trailing slash, or a wss://
-/// tunnel URL as written, since a tunnel may sit under a path.
+/// The URL `verify deployment` dials: an `https://` origin without its trailing slash, or an
+/// `https://` URL with a path as written, since a tunnel behind a platform edge may sit under
+/// one.
 fn deployment_url(value: &str) -> Option<String> {
-    if value.starts_with("wss://") {
-        // `tunneled_uri` refuses credentials, query, and fragment.
-        supertag_transport::tunneled_uri(value)
-            .is_ok()
-            .then(|| value.to_owned())
+    if !https_origin(value, true) {
+        return None;
+    }
+    if https_origin(value, false) {
+        Some(value.trim_end_matches('/').to_owned())
     } else {
-        https_origin(value, false).then(|| value.trim_end_matches('/').to_owned())
+        Some(value.to_owned())
     }
 }
 
@@ -1116,7 +1128,7 @@ const INVALID_HOST_CREDENTIAL: &str = "supertag-deployment-verification-invalid-
 pub async fn verify(command: VerifyCommand) -> Result<()> {
     let VerifyCommand::Deployment(args) = command;
     let origin = deployment_url(&args.url).context(
-        "Deployment URL must be an https:// origin without credentials, path, query, or fragment, or a wss:// URL without credentials, query, or fragment",
+        "Deployment URL must be an https:// URL without credentials, query, or fragment",
     )?;
     let token = match &args.env_file {
         Some(path) => {
@@ -1138,7 +1150,7 @@ pub async fn verify(command: VerifyCommand) -> Result<()> {
         &crate::network::operator_endpoint(origin, Duration::from_secs(15), None).await?,
     )
     .await
-    .context("could not reach the Control Plane over TLS; check the URL, its certificate, and SUPERTAG_SERVER_CA_FILE (a wss:// URL also needs the platform edge to forward the WebSocket upgrade)")?;
+    .context("could not reach the Control Plane over TLS; check the URL, its certificate, and SUPERTAG_SERVER_CA_FILE (behind a platform edge that forwards only HTTP, the edge must also forward the WebSocket upgrade)")?;
     out!(
         "{}",
         verify_channel(channel, Some(&token), args.require_ready).await?
@@ -1471,7 +1483,7 @@ mod tests {
             assert_eq!(files.gateway["VAULT_ADDR"], "https://vault.example.com");
             assert!(!files.control_plane.contains_key("VAULT_TOKEN"));
             assert!(!files.gateway.contains_key("SUPERTAG_GATEWAY_CREDENTIALS"));
-            // Hosted TLS still arrives as PEM secrets.
+            // The platform's edge ends hosted TLS.
             assert!(
                 !files
                     .control_plane
@@ -1557,10 +1569,12 @@ mod tests {
     #[test]
     fn checks_keys_per_role_and_platform() -> Result<()> {
         let mut files = configured(Platform::Compose, &[("SUPERTAG_DATABASE_URL", DATABASE)])?;
-        // A Compose file set is not a hosted one: hosted TLS comes from _PEM secrets.
+        // A Compose file set is not a hosted one: the platform's edge ends hosted TLS.
         let error = validate(Platform::Modal, &files).unwrap_err().to_string();
         assert!(
-            error.contains("SUPERTAG_TLS_CERT_FILE is set by the hosted entrypoint"),
+            error.contains(
+                "SUPERTAG_TLS_CERT_FILE names a TLS file, but the platform's edge ends TLS"
+            ),
             "{error}"
         );
         files
@@ -1856,37 +1870,33 @@ mod tests {
             assert!(!https_origin(url, false), "{url}");
         }
         assert!(https_origin("https://vault.example.com/v1", true));
-        // `verify deployment` also takes a wss:// tunnel URL behind an HTTP-only platform edge,
-        // kept as written because a tunnel may sit under a path.
+        // `verify deployment` keeps a path as written, because a tunnel behind an HTTP-only
+        // platform edge may sit under one.
         for (url, dialed) in [
             (
                 "https://supertag.example.com/",
                 "https://supertag.example.com",
             ),
             (
-                "wss://supertag.example.workers.dev",
-                "wss://supertag.example.workers.dev",
+                "https://workspace--supertag.modal.run",
+                "https://workspace--supertag.modal.run",
             ),
             (
-                "wss://workspace--supertag.modal.run/",
-                "wss://workspace--supertag.modal.run/",
+                "https://supertag.example.com/tunnel/",
+                "https://supertag.example.com/tunnel/",
             ),
-            (
-                "wss://supertag.example.com/tunnel/",
-                "wss://supertag.example.com/tunnel/",
-            ),
-            ("wss://127.0.0.1:8443", "wss://127.0.0.1:8443"),
+            ("https://127.0.0.1:8443", "https://127.0.0.1:8443"),
         ] {
             assert_eq!(deployment_url(url).as_deref(), Some(dialed), "{url}");
         }
         for url in [
+            "wss://supertag.example.com",
             "ws://127.0.0.1:8443",
             "http://supertag.example.com",
-            "https://supertag.example.com/path",
-            "wss://user:secret@supertag.example.com",
-            "wss://supertag.example.com?query",
-            "wss://supertag.example.com#fragment",
-            "wss://",
+            "https://user:secret@supertag.example.com",
+            "https://supertag.example.com?query",
+            "https://supertag.example.com#fragment",
+            "https://",
         ] {
             assert_eq!(deployment_url(url), None, "{url}");
         }
@@ -2118,21 +2128,9 @@ mod tests {
         let entrypoint = read("docker/rust-hosted-entrypoint.sh");
         let dockerfile = read("docker/rust-service.Dockerfile");
 
-        // The hosted entrypoint writes exactly the files setup and Compose name.
-        for (key, name) in [
-            ("TLS_CERT", "server.pem"),
-            ("TLS_KEY", "server.key"),
-            ("TLS_CLIENT_CA", "client-ca.pem"),
-            ("SERVER_CA", "server-ca.pem"),
-            ("CLIENT_CERT", "client.pem"),
-            ("CLIENT_KEY", "client.key"),
-        ] {
-            assert!(
-                entrypoint.contains(&format!("{key} {name}")),
-                "{key} -> {name}"
-            );
-        }
-        assert!(entrypoint.contains(TLS_DIRECTORY));
+        // The hosted entrypoint runs every service behind the platform's TLS, with no TLS files.
+        assert!(entrypoint.contains("export SUPERTAG_TLS_MODE=platform"));
+        assert!(!entrypoint.contains(TLS_DIRECTORY) && !entrypoint.contains("_PEM"));
         assert!(dockerfile.contains("AS hosted"));
         // The image's default commands are the Compose commands: a public Control Plane and a
         // Gateway that only dials it.
@@ -2254,30 +2252,17 @@ mod tests {
         // A client cannot pick another container port.
         assert!(routing.contains("headers.delete(\"cf-container-target-port\")"));
         assert!(worker.contains("pingEndpoint = `localhost${HEALTH_PATH}`"));
-        // The Worker passes exactly the deployment settings and TLS PEM values.
+        // The Worker passes exactly the deployment settings; the platform's edge ends TLS.
         let passed: std::collections::BTreeSet<String> =
             command_literal(&routing, "CONTAINER_KEYS")
                 .into_iter()
                 .collect();
-        let pem = [
-            "SUPERTAG_TLS_CERT_PEM",
-            "SUPERTAG_TLS_KEY_PEM",
-            "SUPERTAG_TLS_CLIENT_CA_PEM",
-            "SUPERTAG_SERVER_CA_PEM",
-            "SUPERTAG_CLIENT_CERT_PEM",
-            "SUPERTAG_CLIENT_KEY_PEM",
-        ];
         let expected: std::collections::BTreeSet<String> = CONTROL_PLANE_KEYS
             .iter()
             .chain(GATEWAY_KEYS.iter())
-            .chain(pem.iter())
             .map(|key| key.to_string())
             .collect();
         assert_eq!(passed, expected);
-        for key in pem {
-            let name = key.trim_start_matches("SUPERTAG_").trim_end_matches("_PEM");
-            assert!(entrypoint.contains(&format!("\"{name} ")), "{key}");
-        }
         // Plus each service's credential document, which the pair gives that service alone.
         assert!(routing.contains(
             "CREDENTIAL_DOCUMENT = /^SUPERTAG_(GATEWAY|CONTROL_PLANE)_CREDENTIALS(_[1-8])?$/u"
@@ -2288,7 +2273,7 @@ mod tests {
             (Holder::Gateway, "$surface_settings $gateway_documents \\\n"),
             (
                 Holder::ControlPlane,
-                "-u SUPERTAG_TLS_CLIENT_CA_FILE $control_plane_documents\"\n",
+                "-u SUPERTAG_BOOTSTRAP_HOST_TOKEN $control_plane_documents\"\n",
             ),
         ] {
             let variable = holder.variable();
@@ -2343,13 +2328,14 @@ mod tests {
 
         // The pair: the same Control Plane command with the tunnel address, and a Gateway that
         // dials it on loopback without the Control Plane's credentials.
+        // The Control Plane splices /gateway to the Gateway's own tunnel listener.
         assert!(pair.contains(&format!(
-            "control-plane --listen 127.0.0.1:{CONTROL_PLANE_PORT} --websocket-listen \"$tunnel\""
+            "control-plane --listen 127.0.0.1:{CONTROL_PLANE_PORT} --websocket-listen \"$tunnel\" \\\n  --websocket-forward /gateway={GATEWAY_TUNNEL}"
         )));
         assert!(!pair.contains("--checkpoint-directory"));
         for platform in [Platform::Cloudflare, Platform::Modal] {
             assert!(pair.contains(&format!(
-                "gateway --listen {GATEWAY_LISTEN} --control-plane {} \\\n    \"$@\" &",
+                "gateway --listen {GATEWAY_LISTEN} --websocket-listen {GATEWAY_TUNNEL} \\\n    --control-plane {} \\\n    \"$@\" &",
                 platform.gateway_upstream()
             )));
         }
@@ -2359,13 +2345,17 @@ mod tests {
             "SUPERTAG_DATABASE_URL",
             "SUPERTAG_OPERATOR_TOKEN",
             "SUPERTAG_BOOTSTRAP_GATEWAY_CREDENTIAL",
-            "SUPERTAG_TLS_KEY_FILE",
-            "SUPERTAG_TLS_CERT_FILE",
-            "SUPERTAG_TLS_CLIENT_CA_FILE",
             "SUPERTAG_GATEWAY_CREDENTIAL",
         ] {
             assert!(pair.contains(&format!("-u {key}")), "{key}");
         }
+        // Neither process holds a certificate: the pair dials and checks over loopback http.
+        assert!(
+            !pair.contains("https://")
+                && !pair.contains("SUPERTAG_TLS_CERT")
+                && !pair.contains("CA_FILE")
+        );
+        assert!(pair.contains("health --endpoint http://127.0.0.1:3434"));
         assert!(entrypoint.contains("program=/usr/local/bin/supertag-hosted-pair"));
         assert!(dockerfile.contains("rust-hosted-pair.sh /usr/local/bin/supertag-hosted-pair"));
         for platform in Platform::ALL {

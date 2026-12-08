@@ -4,8 +4,10 @@
 
 import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
-import type { Objective, ObjectiveStatus, TaskEvent, TaskState } from "./runtime_pb.js";
+import type { Objective, ObjectiveStatus, TaskEvent, TaskState, TaskTrace } from "./runtime_pb.js";
 import { file_supertag_runtime_v2_runtime } from "./runtime_pb.js";
+import type { SearchTracesRequestSchema, SearchTracesResponseSchema, StoredTraceObject } from "./artifact_pb.js";
+import { file_supertag_runtime_v2_artifact } from "./artifact_pb.js";
 import type { ObjectiveBudgetPool, ObjectiveDeadlineView, ObjectiveLimitNotice, ObjectiveSessionView } from "./objective_overview_pb.js";
 import { file_supertag_runtime_v2_objective_overview } from "./objective_overview_pb.js";
 import type { Message } from "@bufbuild/protobuf";
@@ -14,7 +16,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file supertag/runtime/v2/tag_sessions.proto.
  */
 export const file_supertag_runtime_v2_tag_sessions: GenFile = /*@__PURE__*/
-  fileDesc("CiZzdXBlcnRhZy9ydW50aW1lL3YyL3RhZ19zZXNzaW9ucy5wcm90bxITc3VwZXJ0YWcucnVudGltZS52MiK6AQoRVGFnU2Vzc2lvblN1bW1hcnkSEgoKc2Vzc2lvbl9pZBgBIAEoCRI5CghhdWRpZW5jZRgCIAEoDjInLnN1cGVydGFnLnJ1bnRpbWUudjIuVGFnU2Vzc2lvbkF1ZGllbmNlEhAKCHByb3ZpZGVyGAMgASgJEg0KBXNjb3BlGAQgASgJEhUKDWZpcnN0X3JlcXVlc3QYBSABKAkSHgoWbGFzdF9pbnRlcmFjdGlvbl9hdF9tcxgGIAEoAyJGChZMaXN0VGFnU2Vzc2lvbnNSZXF1ZXN0Eg0KBWxpbWl0GAIgASgNEg4KBm9mZnNldBgDIAEoDUoECAEQAlIHYXR0ZW1wdCJTChdMaXN0VGFnU2Vzc2lvbnNSZXNwb25zZRI4CghzZXNzaW9ucxgBIAMoCzImLnN1cGVydGFnLnJ1bnRpbWUudjIuVGFnU2Vzc2lvblN1bW1hcnkiRwoYU2VhcmNoVGFnU2Vzc2lvbnNSZXF1ZXN0Eg0KBXF1ZXJ5GAIgASgJEg0KBWxpbWl0GAMgASgNSgQIARACUgdhdHRlbXB0Ir4BChNUYWdTZXNzaW9uU2VhcmNoSGl0EhIKCnNlc3Npb25faWQYASABKAkSDwoHdGFza19pZBgCIAEoCRIcCg9jb21wbGV0ZWRfYXRfbXMYAyABKANIAIgBARIQCghwcm92aWRlchgEIAEoCRINCgVzY29wZRgFIAEoCRIXCg9yZXF1ZXN0X2V4Y2VycHQYBiABKAkSFgoOcmVzdWx0X2V4Y2VycHQYByABKAlCEgoQX2NvbXBsZXRlZF9hdF9tcyJWChlTZWFyY2hUYWdTZXNzaW9uc1Jlc3BvbnNlEjkKB21hdGNoZXMYASADKAsyKC5zdXBlcnRhZy5ydW50aW1lLnYyLlRhZ1Nlc3Npb25TZWFyY2hIaXQiaQoVUmVhZFRhZ1Nlc3Npb25SZXF1ZXN0EhIKCnNlc3Npb25faWQYAiABKAkSDQoFbGltaXQYAyABKA0SEwoGYmVmb3JlGAQgASgESACIAQFCCQoHX2JlZm9yZUoECAEQAlIHYXR0ZW1wdCKkAQoPVGFnU2Vzc2lvbkVudHJ5Eg8KB3Rhc2tfaWQYASABKAkSLQoFc3RhdGUYAiABKA4yHi5zdXBlcnRhZy5ydW50aW1lLnYyLlRhc2tTdGF0ZRIPCgdyZXF1ZXN0GAMgASgJEg4KBnJlc3VsdBgEIAEoCRIcCg9jb21wbGV0ZWRfYXRfbXMYBSABKANIAIgBAUISChBfY29tcGxldGVkX2F0X21zIrIBChZSZWFkVGFnU2Vzc2lvblJlc3BvbnNlEjcKB3Nlc3Npb24YASABKAsyJi5zdXBlcnRhZy5ydW50aW1lLnYyLlRhZ1Nlc3Npb25TdW1tYXJ5EjUKB2VudHJpZXMYAiADKAsyJC5zdXBlcnRhZy5ydW50aW1lLnYyLlRhZ1Nlc3Npb25FbnRyeRIYCgtuZXh0X2JlZm9yZRgDIAEoBEgAiAEBQg4KDF9uZXh0X2JlZm9yZSJhChJSZWFkVGFnVHVyblJlcXVlc3QSDwoHdGFza19pZBgCIAEoCRISCgVhZnRlchgDIAEoBEgAiAEBEg0KBWxpbWl0GAQgASgNQggKBl9hZnRlckoECAEQAlIHYXR0ZW1wdCKwAQoTUmVhZFRhZ1R1cm5SZXNwb25zZRISCgpzZXNzaW9uX2lkGAEgASgJEi0KBXN0YXRlGAIgASgOMh4uc3VwZXJ0YWcucnVudGltZS52Mi5UYXNrU3RhdGUSLgoGZXZlbnRzGAMgAygLMh4uc3VwZXJ0YWcucnVudGltZS52Mi5UYXNrRXZlbnQSFwoKbmV4dF9hZnRlchgEIAEoBEgAiAEBQg0KC19uZXh0X2FmdGVyIt4BChNUYWdPYmplY3RpdmVTdW1tYXJ5EhQKDG9iamVjdGl2ZV9pZBgBIAEoCRI0CgZzdGF0dXMYAiABKA4yJC5zdXBlcnRhZy5ydW50aW1lLnYyLk9iamVjdGl2ZVN0YXR1cxIPCgdvdXRjb21lGAMgASgJEhgKC2RlYWRsaW5lX21zGAQgASgDSACIAQESFQoNdXBkYXRlZF9hdF9tcxgFIAEoAxIVCg1ob21lX3Byb3ZpZGVyGAYgASgJEhIKCmhvbWVfc2NvcGUYByABKAlCDgoMX2RlYWRsaW5lX21zIkgKGExpc3RUYWdPYmplY3RpdmVzUmVxdWVzdBINCgVsaW1pdBgCIAEoDRIOCgZvZmZzZXQYAyABKA1KBAgBEAJSB2F0dGVtcHQiaAoZTGlzdFRhZ09iamVjdGl2ZXNSZXNwb25zZRI8CgpvYmplY3RpdmVzGAEgAygLMiguc3VwZXJ0YWcucnVudGltZS52Mi5UYWdPYmplY3RpdmVTdW1tYXJ5Eg0KBXRvdGFsGAIgASgNIlQKF1JlYWRUYWdPYmplY3RpdmVSZXF1ZXN0EhkKDG9iamVjdGl2ZV9pZBgCIAEoCUgAiAEBQg8KDV9vYmplY3RpdmVfaWRKBAgBEAJSB2F0dGVtcHQi6gIKEFRhZ09iamVjdGl2ZVZpZXcSMQoJb2JqZWN0aXZlGAEgASgLMh4uc3VwZXJ0YWcucnVudGltZS52Mi5PYmplY3RpdmUSNgoEcG9vbBgDIAEoCzIoLnN1cGVydGFnLnJ1bnRpbWUudjIuT2JqZWN0aXZlQnVkZ2V0UG9vbBI8CghkZWFkbGluZRgEIAEoCzIqLnN1cGVydGFnLnJ1bnRpbWUudjIuT2JqZWN0aXZlRGVhZGxpbmVWaWV3EjoKB25vdGljZXMYBSADKAsyKS5zdXBlcnRhZy5ydW50aW1lLnYyLk9iamVjdGl2ZUxpbWl0Tm90aWNlEjsKCHNlc3Npb25zGAYgAygLMikuc3VwZXJ0YWcucnVudGltZS52Mi5PYmplY3RpdmVTZXNzaW9uVmlldxIWCg50b3RhbF9zZXNzaW9ucxgHIAEoDRIQCghhc19vZl9tcxgIIAEoA0oECAIQA1IEdGVhbSp9ChJUYWdTZXNzaW9uQXVkaWVuY2USJAogVEFHX1NFU1NJT05fQVVESUVOQ0VfVU5TUEVDSUZJRUQQABIfChtUQUdfU0VTU0lPTl9BVURJRU5DRV9TSEFSRUQQARIgChxUQUdfU0VTU0lPTl9BVURJRU5DRV9QUklWQVRFEAIyjgUKEkF0dGVtcHRUYWdTZXNzaW9ucxJpCgxMaXN0U2Vzc2lvbnMSKy5zdXBlcnRhZy5ydW50aW1lLnYyLkxpc3RUYWdTZXNzaW9uc1JlcXVlc3QaLC5zdXBlcnRhZy5ydW50aW1lLnYyLkxpc3RUYWdTZXNzaW9uc1Jlc3BvbnNlEm8KDlNlYXJjaFNlc3Npb25zEi0uc3VwZXJ0YWcucnVudGltZS52Mi5TZWFyY2hUYWdTZXNzaW9uc1JlcXVlc3QaLi5zdXBlcnRhZy5ydW50aW1lLnYyLlNlYXJjaFRhZ1Nlc3Npb25zUmVzcG9uc2USZgoLUmVhZFNlc3Npb24SKi5zdXBlcnRhZy5ydW50aW1lLnYyLlJlYWRUYWdTZXNzaW9uUmVxdWVzdBorLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ1Nlc3Npb25SZXNwb25zZRJdCghSZWFkVHVybhInLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ1R1cm5SZXF1ZXN0Giguc3VwZXJ0YWcucnVudGltZS52Mi5SZWFkVGFnVHVyblJlc3BvbnNlEm8KDkxpc3RPYmplY3RpdmVzEi0uc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VGFnT2JqZWN0aXZlc1JlcXVlc3QaLi5zdXBlcnRhZy5ydW50aW1lLnYyLkxpc3RUYWdPYmplY3RpdmVzUmVzcG9uc2USZAoNUmVhZE9iamVjdGl2ZRIsLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ09iamVjdGl2ZVJlcXVlc3QaJS5zdXBlcnRhZy5ydW50aW1lLnYyLlRhZ09iamVjdGl2ZVZpZXcyjgUKEkhhcm5lc3NUYWdTZXNzaW9ucxJpCgxMaXN0U2Vzc2lvbnMSKy5zdXBlcnRhZy5ydW50aW1lLnYyLkxpc3RUYWdTZXNzaW9uc1JlcXVlc3QaLC5zdXBlcnRhZy5ydW50aW1lLnYyLkxpc3RUYWdTZXNzaW9uc1Jlc3BvbnNlEm8KDlNlYXJjaFNlc3Npb25zEi0uc3VwZXJ0YWcucnVudGltZS52Mi5TZWFyY2hUYWdTZXNzaW9uc1JlcXVlc3QaLi5zdXBlcnRhZy5ydW50aW1lLnYyLlNlYXJjaFRhZ1Nlc3Npb25zUmVzcG9uc2USZgoLUmVhZFNlc3Npb24SKi5zdXBlcnRhZy5ydW50aW1lLnYyLlJlYWRUYWdTZXNzaW9uUmVxdWVzdBorLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ1Nlc3Npb25SZXNwb25zZRJdCghSZWFkVHVybhInLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ1R1cm5SZXF1ZXN0Giguc3VwZXJ0YWcucnVudGltZS52Mi5SZWFkVGFnVHVyblJlc3BvbnNlEm8KDkxpc3RPYmplY3RpdmVzEi0uc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VGFnT2JqZWN0aXZlc1JlcXVlc3QaLi5zdXBlcnRhZy5ydW50aW1lLnYyLkxpc3RUYWdPYmplY3RpdmVzUmVzcG9uc2USZAoNUmVhZE9iamVjdGl2ZRIsLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ09iamVjdGl2ZVJlcXVlc3QaJS5zdXBlcnRhZy5ydW50aW1lLnYyLlRhZ09iamVjdGl2ZVZpZXdiBnByb3RvMw", [file_supertag_runtime_v2_runtime, file_supertag_runtime_v2_objective_overview]);
+  fileDesc("CiZzdXBlcnRhZy9ydW50aW1lL3YyL3RhZ19zZXNzaW9ucy5wcm90bxITc3VwZXJ0YWcucnVudGltZS52MiK6AQoRVGFnU2Vzc2lvblN1bW1hcnkSEgoKc2Vzc2lvbl9pZBgBIAEoCRI5CghhdWRpZW5jZRgCIAEoDjInLnN1cGVydGFnLnJ1bnRpbWUudjIuVGFnU2Vzc2lvbkF1ZGllbmNlEhAKCHByb3ZpZGVyGAMgASgJEg0KBXNjb3BlGAQgASgJEhUKDWZpcnN0X3JlcXVlc3QYBSABKAkSHgoWbGFzdF9pbnRlcmFjdGlvbl9hdF9tcxgGIAEoAyJGChZMaXN0VGFnU2Vzc2lvbnNSZXF1ZXN0Eg0KBWxpbWl0GAIgASgNEg4KBm9mZnNldBgDIAEoDUoECAEQAlIHYXR0ZW1wdCJTChdMaXN0VGFnU2Vzc2lvbnNSZXNwb25zZRI4CghzZXNzaW9ucxgBIAMoCzImLnN1cGVydGFnLnJ1bnRpbWUudjIuVGFnU2Vzc2lvblN1bW1hcnkiRwoYU2VhcmNoVGFnU2Vzc2lvbnNSZXF1ZXN0Eg0KBXF1ZXJ5GAIgASgJEg0KBWxpbWl0GAMgASgNSgQIARACUgdhdHRlbXB0Ir4BChNUYWdTZXNzaW9uU2VhcmNoSGl0EhIKCnNlc3Npb25faWQYASABKAkSDwoHdGFza19pZBgCIAEoCRIcCg9jb21wbGV0ZWRfYXRfbXMYAyABKANIAIgBARIQCghwcm92aWRlchgEIAEoCRINCgVzY29wZRgFIAEoCRIXCg9yZXF1ZXN0X2V4Y2VycHQYBiABKAkSFgoOcmVzdWx0X2V4Y2VycHQYByABKAlCEgoQX2NvbXBsZXRlZF9hdF9tcyJWChlTZWFyY2hUYWdTZXNzaW9uc1Jlc3BvbnNlEjkKB21hdGNoZXMYASADKAsyKC5zdXBlcnRhZy5ydW50aW1lLnYyLlRhZ1Nlc3Npb25TZWFyY2hIaXQiaQoVUmVhZFRhZ1Nlc3Npb25SZXF1ZXN0EhIKCnNlc3Npb25faWQYAiABKAkSDQoFbGltaXQYAyABKA0SEwoGYmVmb3JlGAQgASgESACIAQFCCQoHX2JlZm9yZUoECAEQAlIHYXR0ZW1wdCKkAQoPVGFnU2Vzc2lvbkVudHJ5Eg8KB3Rhc2tfaWQYASABKAkSLQoFc3RhdGUYAiABKA4yHi5zdXBlcnRhZy5ydW50aW1lLnYyLlRhc2tTdGF0ZRIPCgdyZXF1ZXN0GAMgASgJEg4KBnJlc3VsdBgEIAEoCRIcCg9jb21wbGV0ZWRfYXRfbXMYBSABKANIAIgBAUISChBfY29tcGxldGVkX2F0X21zIrIBChZSZWFkVGFnU2Vzc2lvblJlc3BvbnNlEjcKB3Nlc3Npb24YASABKAsyJi5zdXBlcnRhZy5ydW50aW1lLnYyLlRhZ1Nlc3Npb25TdW1tYXJ5EjUKB2VudHJpZXMYAiADKAsyJC5zdXBlcnRhZy5ydW50aW1lLnYyLlRhZ1Nlc3Npb25FbnRyeRIYCgtuZXh0X2JlZm9yZRgDIAEoBEgAiAEBQg4KDF9uZXh0X2JlZm9yZSJhChJSZWFkVGFnVHVyblJlcXVlc3QSDwoHdGFza19pZBgCIAEoCRISCgVhZnRlchgDIAEoBEgAiAEBEg0KBWxpbWl0GAQgASgNQggKBl9hZnRlckoECAEQAlIHYXR0ZW1wdCLxAQoTUmVhZFRhZ1R1cm5SZXNwb25zZRISCgpzZXNzaW9uX2lkGAEgASgJEi0KBXN0YXRlGAIgASgOMh4uc3VwZXJ0YWcucnVudGltZS52Mi5UYXNrU3RhdGUSLgoGZXZlbnRzGAMgAygLMh4uc3VwZXJ0YWcucnVudGltZS52Mi5UYXNrRXZlbnQSFwoKbmV4dF9hZnRlchgEIAEoBEgAiAEBEjUKBXRyYWNlGAUgASgLMiEuc3VwZXJ0YWcucnVudGltZS52Mi5UYWdUdXJuVHJhY2VIAYgBAUINCgtfbmV4dF9hZnRlckIICgZfdHJhY2UiSgoMVGFnVHVyblRyYWNlEhIKCmF0dGVtcHRfaWQYASABKAkSEgoKbm9ybWFsaXplZBgCIAEoCBISCgpzdGVwX2NvdW50GAMgASgNIkgKE0ZpbmRUYWdUcmFjZVJlcXVlc3QSDwoHdGFza19pZBgBIAEoCRISCgphdHRlbXB0X2lkGAIgASgJEgwKBHBhcnQYAyABKA0ilQEKFEZpbmRUYWdUcmFjZVJlc3BvbnNlEhIKCnNlc3Npb25faWQYASABKAkSLQoFdHJhY2UYAiABKAsyHi5zdXBlcnRhZy5ydW50aW1lLnYyLlRhc2tUcmFjZRI6Cgpub3JtYWxpemVkGAMgASgLMiYuc3VwZXJ0YWcucnVudGltZS52Mi5TdG9yZWRUcmFjZU9iamVjdCJvChNSZWFkVGFnVHJhY2VSZXF1ZXN0Eg8KB3Rhc2tfaWQYASABKAkSEgoKYXR0ZW1wdF9pZBgCIAEoCRINCgVhZnRlchgDIAEoDRINCgVsaW1pdBgEIAEoDRIVCg10cmFqZWN0b3J5X2lkGAUgASgJIo4CChRSZWFkVGFnVHJhY2VSZXNwb25zZRISCgpzZXNzaW9uX2lkGAEgASgJEhIKCmF0dGVtcHRfaWQYAiABKAkSDwoHaGFybmVzcxgDIAEoCRIWCg5zY2hlbWFfdmVyc2lvbhgEIAEoCRISCgpzdGVwX2NvdW50GAUgASgNEg0KBXN0ZXBzGAYgAygJEhcKCm5leHRfYWZ0ZXIYByABKA1IAIgBARIMCgRjdXRzGAggAygJEjgKCXN1YmFnZW50cxgJIAMoCzIlLnN1cGVydGFnLnJ1bnRpbWUudjIuVGFnVHJhY2VTdWJhZ2VudBISCgp1bnJlYWRhYmxlGAogASgJQg0KC19uZXh0X2FmdGVyIj0KEFRhZ1RyYWNlU3ViYWdlbnQSFQoNdHJhamVjdG9yeV9pZBgBIAEoCRISCgpzdGVwX2NvdW50GAIgASgNIt4BChNUYWdPYmplY3RpdmVTdW1tYXJ5EhQKDG9iamVjdGl2ZV9pZBgBIAEoCRI0CgZzdGF0dXMYAiABKA4yJC5zdXBlcnRhZy5ydW50aW1lLnYyLk9iamVjdGl2ZVN0YXR1cxIPCgdvdXRjb21lGAMgASgJEhgKC2RlYWRsaW5lX21zGAQgASgDSACIAQESFQoNdXBkYXRlZF9hdF9tcxgFIAEoAxIVCg1ob21lX3Byb3ZpZGVyGAYgASgJEhIKCmhvbWVfc2NvcGUYByABKAlCDgoMX2RlYWRsaW5lX21zIkgKGExpc3RUYWdPYmplY3RpdmVzUmVxdWVzdBINCgVsaW1pdBgCIAEoDRIOCgZvZmZzZXQYAyABKA1KBAgBEAJSB2F0dGVtcHQiaAoZTGlzdFRhZ09iamVjdGl2ZXNSZXNwb25zZRI8CgpvYmplY3RpdmVzGAEgAygLMiguc3VwZXJ0YWcucnVudGltZS52Mi5UYWdPYmplY3RpdmVTdW1tYXJ5Eg0KBXRvdGFsGAIgASgNIlQKF1JlYWRUYWdPYmplY3RpdmVSZXF1ZXN0EhkKDG9iamVjdGl2ZV9pZBgCIAEoCUgAiAEBQg8KDV9vYmplY3RpdmVfaWRKBAgBEAJSB2F0dGVtcHQi6gIKEFRhZ09iamVjdGl2ZVZpZXcSMQoJb2JqZWN0aXZlGAEgASgLMh4uc3VwZXJ0YWcucnVudGltZS52Mi5PYmplY3RpdmUSNgoEcG9vbBgDIAEoCzIoLnN1cGVydGFnLnJ1bnRpbWUudjIuT2JqZWN0aXZlQnVkZ2V0UG9vbBI8CghkZWFkbGluZRgEIAEoCzIqLnN1cGVydGFnLnJ1bnRpbWUudjIuT2JqZWN0aXZlRGVhZGxpbmVWaWV3EjoKB25vdGljZXMYBSADKAsyKS5zdXBlcnRhZy5ydW50aW1lLnYyLk9iamVjdGl2ZUxpbWl0Tm90aWNlEjsKCHNlc3Npb25zGAYgAygLMikuc3VwZXJ0YWcucnVudGltZS52Mi5PYmplY3RpdmVTZXNzaW9uVmlldxIWCg50b3RhbF9zZXNzaW9ucxgHIAEoDRIQCghhc19vZl9tcxgIIAEoA0oECAIQA1IEdGVhbSp9ChJUYWdTZXNzaW9uQXVkaWVuY2USJAogVEFHX1NFU1NJT05fQVVESUVOQ0VfVU5TUEVDSUZJRUQQABIfChtUQUdfU0VTU0lPTl9BVURJRU5DRV9TSEFSRUQQARIgChxUQUdfU0VTU0lPTl9BVURJRU5DRV9QUklWQVRFEAIy1QYKEkF0dGVtcHRUYWdTZXNzaW9ucxJpCgxMaXN0U2Vzc2lvbnMSKy5zdXBlcnRhZy5ydW50aW1lLnYyLkxpc3RUYWdTZXNzaW9uc1JlcXVlc3QaLC5zdXBlcnRhZy5ydW50aW1lLnYyLkxpc3RUYWdTZXNzaW9uc1Jlc3BvbnNlEm8KDlNlYXJjaFNlc3Npb25zEi0uc3VwZXJ0YWcucnVudGltZS52Mi5TZWFyY2hUYWdTZXNzaW9uc1JlcXVlc3QaLi5zdXBlcnRhZy5ydW50aW1lLnYyLlNlYXJjaFRhZ1Nlc3Npb25zUmVzcG9uc2USZgoLUmVhZFNlc3Npb24SKi5zdXBlcnRhZy5ydW50aW1lLnYyLlJlYWRUYWdTZXNzaW9uUmVxdWVzdBorLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ1Nlc3Npb25SZXNwb25zZRJdCghSZWFkVHVybhInLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ1R1cm5SZXF1ZXN0Giguc3VwZXJ0YWcucnVudGltZS52Mi5SZWFkVGFnVHVyblJlc3BvbnNlEm8KDkxpc3RPYmplY3RpdmVzEi0uc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VGFnT2JqZWN0aXZlc1JlcXVlc3QaLi5zdXBlcnRhZy5ydW50aW1lLnYyLkxpc3RUYWdPYmplY3RpdmVzUmVzcG9uc2USZAoNUmVhZE9iamVjdGl2ZRIsLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ09iamVjdGl2ZVJlcXVlc3QaJS5zdXBlcnRhZy5ydW50aW1lLnYyLlRhZ09iamVjdGl2ZVZpZXcSYAoJRmluZFRyYWNlEiguc3VwZXJ0YWcucnVudGltZS52Mi5GaW5kVGFnVHJhY2VSZXF1ZXN0Gikuc3VwZXJ0YWcucnVudGltZS52Mi5GaW5kVGFnVHJhY2VSZXNwb25zZRJjCgxTZWFyY2hUcmFjZXMSKC5zdXBlcnRhZy5ydW50aW1lLnYyLlNlYXJjaFRyYWNlc1JlcXVlc3QaKS5zdXBlcnRhZy5ydW50aW1lLnYyLlNlYXJjaFRyYWNlc1Jlc3BvbnNlMtUGChJIYXJuZXNzVGFnU2Vzc2lvbnMSaQoMTGlzdFNlc3Npb25zEisuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VGFnU2Vzc2lvbnNSZXF1ZXN0Giwuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VGFnU2Vzc2lvbnNSZXNwb25zZRJvCg5TZWFyY2hTZXNzaW9ucxItLnN1cGVydGFnLnJ1bnRpbWUudjIuU2VhcmNoVGFnU2Vzc2lvbnNSZXF1ZXN0Gi4uc3VwZXJ0YWcucnVudGltZS52Mi5TZWFyY2hUYWdTZXNzaW9uc1Jlc3BvbnNlEmYKC1JlYWRTZXNzaW9uEiouc3VwZXJ0YWcucnVudGltZS52Mi5SZWFkVGFnU2Vzc2lvblJlcXVlc3QaKy5zdXBlcnRhZy5ydW50aW1lLnYyLlJlYWRUYWdTZXNzaW9uUmVzcG9uc2USXQoIUmVhZFR1cm4SJy5zdXBlcnRhZy5ydW50aW1lLnYyLlJlYWRUYWdUdXJuUmVxdWVzdBooLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ1R1cm5SZXNwb25zZRJvCg5MaXN0T2JqZWN0aXZlcxItLnN1cGVydGFnLnJ1bnRpbWUudjIuTGlzdFRhZ09iamVjdGl2ZXNSZXF1ZXN0Gi4uc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VGFnT2JqZWN0aXZlc1Jlc3BvbnNlEmQKDVJlYWRPYmplY3RpdmUSLC5zdXBlcnRhZy5ydW50aW1lLnYyLlJlYWRUYWdPYmplY3RpdmVSZXF1ZXN0GiUuc3VwZXJ0YWcucnVudGltZS52Mi5UYWdPYmplY3RpdmVWaWV3EmAKCVJlYWRUcmFjZRIoLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ1RyYWNlUmVxdWVzdBopLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ1RyYWNlUmVzcG9uc2USYwoMU2VhcmNoVHJhY2VzEiguc3VwZXJ0YWcucnVudGltZS52Mi5TZWFyY2hUcmFjZXNSZXF1ZXN0Gikuc3VwZXJ0YWcucnVudGltZS52Mi5TZWFyY2hUcmFjZXNSZXNwb25zZWIGcHJvdG8z", [file_supertag_runtime_v2_runtime, file_supertag_runtime_v2_artifact, file_supertag_runtime_v2_objective_overview]);
 
 /**
  * @generated from message supertag.runtime.v2.TagSessionSummary
@@ -357,6 +359,14 @@ export type ReadTagTurnResponse = Message<"supertag.runtime.v2.ReadTagTurnRespon
    * @generated from field: optional uint64 next_after = 4;
    */
   nextAfter?: bigint | undefined;
+
+  /**
+   * The trace of the turn's latest Task Attempt that stored one, which `read_trace` reads.
+   * Unset when the turn stored none.
+   *
+   * @generated from field: optional supertag.runtime.v2.TagTurnTrace trace = 5;
+   */
+  trace?: TagTurnTrace | undefined;
 };
 
 /**
@@ -365,6 +375,256 @@ export type ReadTagTurnResponse = Message<"supertag.runtime.v2.ReadTagTurnRespon
  */
 export const ReadTagTurnResponseSchema: GenMessage<ReadTagTurnResponse> = /*@__PURE__*/
   messageDesc(file_supertag_runtime_v2_tag_sessions, 10);
+
+/**
+ * That a turn has a trace: what its harness reasoned, each tool call with its input and output,
+ * and what it said.
+ *
+ * @generated from message supertag.runtime.v2.TagTurnTrace
+ */
+export type TagTurnTrace = Message<"supertag.runtime.v2.TagTurnTrace"> & {
+  /**
+   * @generated from field: string attempt_id = 1;
+   */
+  attemptId: string;
+
+  /**
+   * Whether the trace has a normalized form. Without one, only the harness's own records were
+   * kept, and `read_trace` reads none of it.
+   *
+   * @generated from field: bool normalized = 2;
+   */
+  normalized: boolean;
+
+  /**
+   * How many steps the normalized form holds.
+   *
+   * @generated from field: uint32 step_count = 3;
+   */
+  stepCount: number;
+};
+
+/**
+ * Describes the message supertag.runtime.v2.TagTurnTrace.
+ * Use `create(TagTurnTraceSchema)` to create a new message.
+ */
+export const TagTurnTraceSchema: GenMessage<TagTurnTrace> = /*@__PURE__*/
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 11);
+
+/**
+ * @generated from message supertag.runtime.v2.FindTagTraceRequest
+ */
+export type FindTagTraceRequest = Message<"supertag.runtime.v2.FindTagTraceRequest"> & {
+  /**
+   * @generated from field: string task_id = 1;
+   */
+  taskId: string;
+
+  /**
+   * The Task Attempt whose trace to find. Empty: the Task's latest Attempt that stored one.
+   *
+   * @generated from field: string attempt_id = 2;
+   */
+  attemptId: string;
+
+  /**
+   * TRACE_BACKEND_DATABASE: which part of the normalized trace's bytes, from 0.
+   *
+   * @generated from field: uint32 part = 3;
+   */
+  part: number;
+};
+
+/**
+ * Describes the message supertag.runtime.v2.FindTagTraceRequest.
+ * Use `create(FindTagTraceRequestSchema)` to create a new message.
+ */
+export const FindTagTraceRequestSchema: GenMessage<FindTagTraceRequest> = /*@__PURE__*/
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 12);
+
+/**
+ * @generated from message supertag.runtime.v2.FindTagTraceResponse
+ */
+export type FindTagTraceResponse = Message<"supertag.runtime.v2.FindTagTraceResponse"> & {
+  /**
+   * @generated from field: string session_id = 1;
+   */
+  sessionId: string;
+
+  /**
+   * The trace's record. `objects` holds only the normalized trace, when there is one.
+   *
+   * @generated from field: supertag.runtime.v2.TaskTrace trace = 2;
+   */
+  trace?: TaskTrace | undefined;
+
+  /**
+   * The normalized trace, or where its bytes are. Unset when the trace has no normalized form.
+   *
+   * @generated from field: supertag.runtime.v2.StoredTraceObject normalized = 3;
+   */
+  normalized?: StoredTraceObject | undefined;
+};
+
+/**
+ * Describes the message supertag.runtime.v2.FindTagTraceResponse.
+ * Use `create(FindTagTraceResponseSchema)` to create a new message.
+ */
+export const FindTagTraceResponseSchema: GenMessage<FindTagTraceResponse> = /*@__PURE__*/
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 13);
+
+/**
+ * A range of a trace's steps: those after step `after`, at most `limit` of them.
+ *
+ * @generated from message supertag.runtime.v2.ReadTagTraceRequest
+ */
+export type ReadTagTraceRequest = Message<"supertag.runtime.v2.ReadTagTraceRequest"> & {
+  /**
+   * @generated from field: string task_id = 1;
+   */
+  taskId: string;
+
+  /**
+   * The Task Attempt whose trace to read. Empty: the Task's latest Attempt that stored one.
+   *
+   * @generated from field: string attempt_id = 2;
+   */
+  attemptId: string;
+
+  /**
+   * A previous response's `next_after`; 0 or unset starts at the first step.
+   *
+   * @generated from field: uint32 after = 3;
+   */
+  after: number;
+
+  /**
+   * At most 50 steps (default 20). With 1, the step's tool output is not cut short.
+   *
+   * @generated from field: uint32 limit = 4;
+   */
+  limit: number;
+
+  /**
+   * An embedded subagent trajectory to read in place of the turn's own steps, by the
+   * `trajectory_id` a response lists it under.
+   *
+   * @generated from field: string trajectory_id = 5;
+   */
+  trajectoryId: string;
+};
+
+/**
+ * Describes the message supertag.runtime.v2.ReadTagTraceRequest.
+ * Use `create(ReadTagTraceRequestSchema)` to create a new message.
+ */
+export const ReadTagTraceRequestSchema: GenMessage<ReadTagTraceRequest> = /*@__PURE__*/
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 14);
+
+/**
+ * Steps in order. A response stops early at about 256 KiB. Any one text in a step is cut at
+ * 8,000 characters, and a tool's output at 2,000, each with a marker that gives its full
+ * length; a step read alone (`limit` 1) keeps up to 64,000 characters of each.
+ *
+ * @generated from message supertag.runtime.v2.ReadTagTraceResponse
+ */
+export type ReadTagTraceResponse = Message<"supertag.runtime.v2.ReadTagTraceResponse"> & {
+  /**
+   * @generated from field: string session_id = 1;
+   */
+  sessionId: string;
+
+  /**
+   * @generated from field: string attempt_id = 2;
+   */
+  attemptId: string;
+
+  /**
+   * The harness whose turn this is, such as `claude-code`; empty for a custom adapter.
+   *
+   * @generated from field: string harness = 3;
+   */
+  harness: string;
+
+  /**
+   * The normalized form's version, such as `ATIF-v1.8`.
+   *
+   * @generated from field: string schema_version = 4;
+   */
+  schemaVersion: string;
+
+  /**
+   * How many steps the trajectory read holds in all.
+   *
+   * @generated from field: uint32 step_count = 5;
+   */
+  stepCount: number;
+
+  /**
+   * Each step as one ATIF step object, in JSON.
+   *
+   * @generated from field: repeated string steps = 6;
+   */
+  steps: string[];
+
+  /**
+   * Set when later steps remain: pass it as `after`.
+   *
+   * @generated from field: optional uint32 next_after = 7;
+   */
+  nextAfter?: number | undefined;
+
+  /**
+   * What was cut from the steps returned, and how to read it.
+   *
+   * @generated from field: repeated string cuts = 8;
+   */
+  cuts: string[];
+
+  /**
+   * The subagent trajectories embedded in the trajectory read.
+   *
+   * @generated from field: repeated supertag.runtime.v2.TagTraceSubagent subagents = 9;
+   */
+  subagents: TagTraceSubagent[];
+
+  /**
+   * Why no step can be read from here, when none can: the trace has no normalized form, or
+   * another Worker Host holds it. `steps` is then empty.
+   *
+   * @generated from field: string unreadable = 10;
+   */
+  unreadable: string;
+};
+
+/**
+ * Describes the message supertag.runtime.v2.ReadTagTraceResponse.
+ * Use `create(ReadTagTraceResponseSchema)` to create a new message.
+ */
+export const ReadTagTraceResponseSchema: GenMessage<ReadTagTraceResponse> = /*@__PURE__*/
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 15);
+
+/**
+ * @generated from message supertag.runtime.v2.TagTraceSubagent
+ */
+export type TagTraceSubagent = Message<"supertag.runtime.v2.TagTraceSubagent"> & {
+  /**
+   * @generated from field: string trajectory_id = 1;
+   */
+  trajectoryId: string;
+
+  /**
+   * @generated from field: uint32 step_count = 2;
+   */
+  stepCount: number;
+};
+
+/**
+ * Describes the message supertag.runtime.v2.TagTraceSubagent.
+ * Use `create(TagTraceSubagentSchema)` to create a new message.
+ */
+export const TagTraceSubagentSchema: GenMessage<TagTraceSubagent> = /*@__PURE__*/
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 16);
 
 /**
  * @generated from message supertag.runtime.v2.TagObjectiveSummary
@@ -413,7 +673,7 @@ export type TagObjectiveSummary = Message<"supertag.runtime.v2.TagObjectiveSumma
  * Use `create(TagObjectiveSummarySchema)` to create a new message.
  */
 export const TagObjectiveSummarySchema: GenMessage<TagObjectiveSummary> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_tag_sessions, 11);
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 17);
 
 /**
  * @generated from message supertag.runtime.v2.ListTagObjectivesRequest
@@ -435,7 +695,7 @@ export type ListTagObjectivesRequest = Message<"supertag.runtime.v2.ListTagObjec
  * Use `create(ListTagObjectivesRequestSchema)` to create a new message.
  */
 export const ListTagObjectivesRequestSchema: GenMessage<ListTagObjectivesRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_tag_sessions, 12);
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 18);
 
 /**
  * Open Objectives the caller's Tag owns whose Session it may see, most
@@ -460,7 +720,7 @@ export type ListTagObjectivesResponse = Message<"supertag.runtime.v2.ListTagObje
  * Use `create(ListTagObjectivesResponseSchema)` to create a new message.
  */
 export const ListTagObjectivesResponseSchema: GenMessage<ListTagObjectivesResponse> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_tag_sessions, 13);
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 19);
 
 /**
  * Omit `objective_id` for the Objective this turn works for. An Objective's
@@ -480,7 +740,7 @@ export type ReadTagObjectiveRequest = Message<"supertag.runtime.v2.ReadTagObject
  * Use `create(ReadTagObjectiveRequestSchema)` to create a new message.
  */
 export const ReadTagObjectiveRequestSchema: GenMessage<ReadTagObjectiveRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_tag_sessions, 14);
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 20);
 
 /**
  * What a Tag reads of an Objective: its record, budget pool, deadline,
@@ -531,7 +791,7 @@ export type TagObjectiveView = Message<"supertag.runtime.v2.TagObjectiveView"> &
  * Use `create(TagObjectiveViewSchema)` to create a new message.
  */
 export const TagObjectiveViewSchema: GenMessage<TagObjectiveView> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_tag_sessions, 15);
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 21);
 
 /**
  * Who sees a Session from the Tag's other Sessions.
@@ -623,6 +883,30 @@ export const AttemptTagSessions: GenService<{
     input: typeof ReadTagObjectiveRequestSchema;
     output: typeof TagObjectiveViewSchema;
   },
+  /**
+   * Where the normalized trace of a turn is, for the Worker Host that serves `read_trace`: the
+   * trace's record and its `trace.atif.json`, as bytes from the database store, a presigned GET
+   * or the object's key for a Volume, the holder and key for host storage. A turn is visible
+   * exactly as it is to ReadTurn. Never the harness's own records. Since protocol 8.7.
+   *
+   * @generated from rpc supertag.runtime.v2.AttemptTagSessions.FindTrace
+   */
+  findTrace: {
+    methodKind: "unary";
+    input: typeof FindTagTraceRequestSchema;
+    output: typeof FindTagTraceResponseSchema;
+  },
+  /**
+   * `search_traces`: indexed steps of the traces this turn may read with `read_trace`, and of
+   * no other: finished turns of its own Tag in Sessions it may see. Since protocol 0.1.2.
+   *
+   * @generated from rpc supertag.runtime.v2.AttemptTagSessions.SearchTraces
+   */
+  searchTraces: {
+    methodKind: "unary";
+    input: typeof SearchTracesRequestSchema;
+    output: typeof SearchTracesResponseSchema;
+  },
 }> = /*@__PURE__*/
   serviceDesc(file_supertag_runtime_v2_tag_sessions, 0);
 
@@ -680,6 +964,27 @@ export const HarnessTagSessions: GenService<{
     methodKind: "unary";
     input: typeof ReadTagObjectiveRequestSchema;
     output: typeof TagObjectiveViewSchema;
+  },
+  /**
+   * `read_trace`: a range of the steps of a visible finished turn's normalized trace. The Worker
+   * Host finds the trace with AttemptTagSessions.FindTrace and reads it from the trace store.
+   *
+   * @generated from rpc supertag.runtime.v2.HarnessTagSessions.ReadTrace
+   */
+  readTrace: {
+    methodKind: "unary";
+    input: typeof ReadTagTraceRequestSchema;
+    output: typeof ReadTagTraceResponseSchema;
+  },
+  /**
+   * `search_traces`: full-text search over the steps of the traces `read_trace` reads.
+   *
+   * @generated from rpc supertag.runtime.v2.HarnessTagSessions.SearchTraces
+   */
+  searchTraces: {
+    methodKind: "unary";
+    input: typeof SearchTracesRequestSchema;
+    output: typeof SearchTracesResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_supertag_runtime_v2_tag_sessions, 1);

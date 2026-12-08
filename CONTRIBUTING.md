@@ -233,7 +233,7 @@ command's own names, such as `operator-token` and `tls`.
 
 A target also declares its `Capabilities`, and the command chooses defaults from them, never
 from the target's name: without a durable disk, credentials default to the secret store
-(`credential-vault: env`); without native gRPC, clients get a `wss://` tunnel URL. Add a flag
+(`credential-vault: env`); every endpoint is an `https://` URL, tunnel or not. Add a flag
 when the command gains a decision that needs one, such as a stable URL or scale-to-zero.
 
 To add a target:
@@ -257,12 +257,14 @@ What the command does not assume, and where that shows:
 - **A secret store on the target.** `Target::secrets` may return `None`. Another store, such as
   HashiCorp Vault, Kubernetes Secrets, or private env files on a server, is then a new
   `SecretStore`, selected by a new top-level `secrets` key that defaults to the target's own.
-- **A platform edge that terminates TLS.** `Endpoint` carries the URL clients use, `wss://` or
-  `https://`, and an optional plain health URL. Without one, the command goes straight to
+- **A platform edge that terminates TLS.** `Endpoint` carries the `https://` URL clients use,
+  and an optional plain health URL. Without one, the command goes straight to
   verification.
-- **That SuperTag issues the certificate.** `tls.mode: provided` publishes files the user issued.
-  A managed service that supplies its own certificate, secrets, and sign-in would add a `tls`
-  mode and return no secret store; its block may be only a name and a plan.
+- **Who holds the certificate.** A hosted target (`config.rs` `hosted`) allows only
+  `tls.mode: platform`: its edge holds a public certificate and the services hold none.
+  `generated` and `provided` are for a self-hosted target, which issues or publishes its own; no
+  such target exists yet. A managed service that also supplies its own secrets and sign-in would
+  return no secret store; its block may be only a name and a plan.
 
 The lifecycle commands sit on the same interfaces. `supertag deploy check` and `--dry-run` run
 `deploy/preflight.rs`, which asks the target and changes nothing; `supertag deploy status`
@@ -271,9 +273,8 @@ machine's files only compared with it. The subcommand names `logs` and `down` ar
 becomes a `Target` method, so do not use the names for anything else.
 
 Still specific to Modal, to generalize when a second target needs it: the hosted image is
-published for `linux/amd64` only; the `SUPERTAG_*_PEM` variables that carry the certificate are
-the hosted image entrypoint's contract, which Compose does not use; and the endpoint's host is
-checked against the certificate only after a rollout, when Modal reports it.
+published for `linux/amd64` only, and its entrypoint always runs the services in
+`SUPERTAG_TLS_MODE=platform`.
 
 ## Test your change
 
@@ -294,6 +295,22 @@ separately from log tails; a child may not print anything before a short deadlin
 
 Add or update tests for changed behavior. If a required check cannot run in
 your environment, say so in the pull request and describe what you verified.
+
+### Scale benchmark
+
+When you change how Tasks are claimed, started, or finished, or how Work Sessions start, run the
+scale benchmark before and after. It starts eight Work Sessions for each of `SUPERTAG_SCALE_TAGS`
+Tags (40 by default) and has `SUPERTAG_SCALE_HOSTS` Worker Hosts (16) claim and finish every Task,
+then prints each call's latency percentiles and the Tasks finished per second:
+
+```sh
+SUPERTAG_SCALE_BENCHMARK=1 cargo test --manifest-path core/Cargo.toml --release \
+  -p supertag-control-plane --test scale_benchmark -- --ignored --nocapture
+```
+
+The PostgreSQL case also needs `SUPERTAG_RUST_TEST_POSTGRES_URL_FILE`. Other work on the machine
+moves its numbers a great deal, so compare runs on a quiet one: the **Scale** workflow
+(`scale.yml`) runs it on a fresh runner for the shapes you give it.
 
 ### Attention eval
 
@@ -467,6 +484,12 @@ SUPERTAG_DOWNLOAD_URL=file:///tmp/supertag-assets HOME=$(mktemp -d) sh install.s
 
 `scripts/test_install_script.py` runs the installer against fixture archives; CI runs it
 with the other `scripts/` Python tests on every pull request.
+`scripts/test_upgrades.py` checks that every published release from protocol 8 on upgrades to a
+build with its data: each release's local services record a Tag and a Task, then the build's
+`supertag up` migrates their state and must still list them. Run it with
+`SUPERTAG_UPGRADE_BINARY` naming the build, and `SUPERTAG_UPGRADE_FROM=0.3.20,0.3.21` to pick
+releases; the **End to end** workflow runs it on every push to `main`.
+
 `scripts/smoke-installed-supertag.sh PATH_TO_SUPERTAG` starts an installed command's local
 services with a temporary state directory, lists Tags, and stops them.
 
@@ -477,8 +500,19 @@ does not mean a release has been published.
 The version in `core/Cargo.toml` is the release version: the tag must be `v` followed by it, and
 every manifest and lockfile must carry the same version. The release and SDK publish workflows run
 `release_version.py` on the tag before they build or publish anything.
-A release takes three steps, so the README's `releases/latest` installer URL never points at a
-release without its archives:
+A release commit releases itself once it lands on `main`, pushed directly or inside a landing's
+merge. Its subject starts with `Release X.Y.Z`, where X.Y.Z is `core/Cargo.toml`'s new version,
+followed by nothing, a space, a comma, or a colon, and it carries the version bump
+(`release_version.py --sync`, the lockfiles, the dated `CHANGELOG.md` section, and the versions
+in the install docs). Land one only with the operator's approval. **Release train**
+(`release-train.yml`) then does the three steps below itself: it tags the pushed commit, dispatches
+**Release SuperTag** with `upload_assets`, waits for it, publishes the draft, and dispatches the
+installer check and both SDK publishes. Events made with a workflow's own token start no other
+workflow, which is why it dispatches each one. For a release commit already on `main` whose push
+did not start it, run it by hand: `gh workflow run release-train.yml --ref main`.
+
+By hand, a release takes three steps, so the README's `releases/latest` installer URL never points
+at a release without its archives:
 
 1. Push the release tag, for example `git push origin v0.3.0`. **Release SuperTag**
    (`release.yml`) builds and verifies the four archives with `native-release-check.yml`, checks

@@ -16,6 +16,7 @@ mod remote;
 mod schedules;
 mod skills;
 mod tag_sessions;
+mod trace;
 
 use std::{
     collections::BTreeMap,
@@ -152,7 +153,7 @@ pub async fn run(options: CodexOptions, bootstrap: AdapterBootstrap) -> Result<(
         attach_artifacts: attached.may_materialize_artifacts,
         tag_sessions: tag_sessions::Reads::new(&capabilities),
         schedule: capabilities.may_schedule,
-        close_sessions: capabilities.may_start_work_session,
+        close_sessions: capabilities.may_start_work_session || capabilities.may_close_work_session,
         quiet: capabilities.may_stay_quiet,
         report_objective: questions::Reporting::new(&capabilities),
     };
@@ -348,10 +349,13 @@ async fn execute(
         let extra: Vec<&std::path::Path> = std::iter::once(sign_in.as_path())
             .chain(host_state.as_deref())
             .collect();
-        // The checkout, its read-write copies, and the Codex home stay readable; the sign-in
-        // inside that home does not.
+        // The checkout, the Git directories a linked worktree points to, its read-write copies,
+        // and the Codex home stay readable; the sign-in inside that home does not. A worktree's
+        // common Git directory often sits in the host's state directory too.
+        let git_directories = config::pointed_git_directories(&workspace)?;
         let kept: Vec<&std::path::Path> = [workspace.as_path(), authentication.home()]
             .into_iter()
+            .chain(git_directories.iter().map(PathBuf::as_path))
             .chain(policy.writable_roots.iter().map(PathBuf::as_path))
             .collect();
         policy.denied = config::denied_paths(&config::user_home()?, &extra, &kept);
@@ -418,6 +422,12 @@ async fn execute(
             )
         })
         .transpose()?;
+    // What the restored rollouts already hold is not this turn's: its trace starts after it.
+    let trace = trace::Capture::start(
+        &options.environment,
+        authentication.home(),
+        trace::lengths(authentication.home()),
+    );
     let baseline = match previous_checkpoint {
         Some(checkpoint) => checkpoint::usage_baseline(checkpoint)?,
         None => Some(([0, 0, 0], Some(0))),
@@ -521,6 +531,10 @@ async fn execute(
         child.kill().await.context("could not stop Codex process")?;
     }
     child.wait().await.context("could not reap Codex process")?;
+    // Whatever the outcome, and however big the thread, the turn leaves its trace.
+    if let Some(trace) = trace {
+        trace.finish(task, attempt_id, &secrets).await;
+    }
     // Whatever the outcome, the Worker Host decides what of the turn's memory to keep.
     if let Some(directory) = &native_memory {
         native_memory::copy_out(authentication.home(), directory, consolidate)?;

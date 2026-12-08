@@ -7,7 +7,7 @@ This page is the exact contract behind SuperTag's [Objective](glossary.md#object
 An **Objective** is an outcome a [Tag](glossary.md#tag) owns, with a budget, a deadline and a
 status. A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A
 **Session** is one thread of that Tag's work, and a **Task** is one turn of a Session. A **Team**
-is a flat list of member Tags. A Tag's **Mailbox** is its inbox for messages from other Tags, and
+is a group of member Tags and people. A Tag's **Mailbox** is its inbox for messages from other Tags, and
 a Team's **Workstream** is its shared record of posts.
 
 For procedures, start with [Define and complete an Objective](../guides/objectives.md),
@@ -124,8 +124,8 @@ commands. `runtimeActions` is the Objective's ceiling for them.
 - Every turn of the Objective, in the owner's conversation and in each work Session, runs with
   that Tag's Roles narrowed to this list. The Permission Sets of the home thread's location do not
   apply: the Objective is not a conversation there.
-- An inherited action keeps its approval requirement. A turn waits for approval when its own
-  Permission Sets, or the owner's, mark the action `approvalRequired: true`.
+- An inherited action keeps its approval requirement. Each call of it waits for approval when the
+  turn's own Permission Sets, or the owner's, mark the action `approvalRequired: true`.
 - Only operators change the list afterwards, with
   `supertag objective set-runtime-actions ID --runtime-action ACTION ...`. The new list replaces the old one,
   stays within the owner's Permission Sets at that moment, and applies to turns admitted
@@ -157,6 +157,10 @@ thread goes to the Objective, not to the thread's own conversation with the Tag.
 | An approval decision | SuperTag's record of the decision |
 | A budget, deadline or overlap notice | SuperTag's text |
 | An idle turn | SuperTag's wake, once; see [The idle rule](#the-idle-rule) |
+
+Every turn of the conversation gets the same coordination tools, whatever delivered it: a
+person's message, a report, a notice, a resume, a wake, or an answer. The trigger only says what
+arrived and for whom.
 
 Each delivery is one Task. The Control Plane allows one due turn per Session, so an Objective's
 conversation is a serial actor: a second trigger during a running turn waits and is delivered
@@ -221,10 +225,28 @@ An Objective's turn starts work with `start_session {title, instruction, harness
 
 A work Session's result returns to the Objective's conversation as a turn. The owner reads it,
 then either accepts it in its reply or sends fixes with `continue_session {sessionId, message}`.
+In a local Workspace, the checkout of every turn but a work Session's can read with git what it
+integrates: `origin/BRANCH` is the branch the Workspace follows, as the source repository names it
+when the turn starts. In an Objective's conversation, `origin/supertag/session/HASH` is also each
+of its work Sessions' latest delivery that the Worker Host holds, so
+`git diff HEAD origin/supertag/session/HASH` shows one. The checkout's own commit, files, and
+changes stay as they were.
+The continuation runs under the continuing turn's current permissions, as `start_session` does;
+only the work Session's harness and Workspace stay fixed.
+
+The report turn names the work Session's state and its result, up to 16,000 characters, with
+`[truncated: N more characters]` when it is cut. A failed work Session's report adds why its
+Worker Host failed it, such as `the Worklet is shutting down`. A delivery adds its commit, its
+branch `supertag/session/ID`, and how many files changed, so the owner can `git diff` it. A work
+Session closed to land adds how its landing stands. A report counts as delivered only when a turn
+that carried it succeeds. When the report turn fails, such as at a provider's usage limit, the
+next turn of the same Session carries the report after its own input, and so does each later one
+until one succeeds. Landing notices to an Objective are carried the same way.
 In a conversation, a work Session's result returns the same way, and the Tag reports it to the
 person. When the work Session asked a question, the report turn may answer it with
 `continue_session` if what the person already said in that Session answers it; otherwise the Tag
-asks the person.
+asks the person. Every report turn may also close the work Session it reports with
+`close_session`, so work that is done lands where its Workspace merges finished work Sessions.
 The Tag's inbox also lists its running work Sessions with each title, Objective, branch, and
 reported changed paths. An inbox turn can relay relevant messages with `continue_session`.
 The relay identifies its source and grants no authority. A withdrawn offer runs as the queued
@@ -264,8 +286,15 @@ covers every work Session the Tag started, across all its conversations and Obje
 Session stays open after it reports, so the Tag can send fixes with `continue_session`. It closes
 when:
 
-- the Tag calls `close_session` because the work is done or no longer needed;
-- an operator runs `supertag session close ID`;
+- the Tag calls `close_session` because the work is done. Closing lands the work Session's changes
+  where its Workspace merges finished work Sessions, and the close stands: when a merge conflicts
+  or fails the Workspace's check, the follow-up Task's fix merges again by itself, with no report
+  turn and no second close. An Objective's owner hears once, when the work Session lands or waits
+  for a person. `discard: true` closes it without landing them, for work the Tag reviewed and
+  rejected. A discard also takes back an earlier close to land: it cancels any follow-up Task,
+  queued or running, and records when it was discarded;
+- an operator runs `supertag session close ID`, or `supertag session close ID --discard` to close
+  it without landing;
 - the pull request its Workspace's review landing opened is merged, which the Gateway's GitHub
   connector reports (`closed: pull request merged`). A pull request closed without merging leaves the work
   Session open, so it can still send a revision;
@@ -273,7 +302,7 @@ when:
 
 A work Session that has had no turn, continuation, or delivery change for 14 days also closes, as
 `closed after 14 days without activity`, so the limit cannot fill up with abandoned work.
-Closing a work Session leaves a turn it already queued. An explicit close is final: the work
+Closing a work Session cancels a turn it already queued, with no report. An explicit close is final: the work
 Session cannot be continued. An idle close is not: `continue_session` reopens the work Session
 when the Tag is under its limit, and at the limit is refused with the same list as
 `start_session`. `supertag get session ID` shows `closed_at_ms` and `close_reason`, and the
@@ -283,7 +312,9 @@ At the limit, `start_session` starts nothing and the turn goes on. The tool retu
 that lists the open work Sessions, each with its ID, title, and state, and asks the Tag to
 continue one or close one. A work Session in a conversation the turn may not see is listed without
 its title. The `start_session` description says how many are open, such as "3 of 8", and so do
-`supertag get session`, `supertag get tag`, and the desktop app's conversation.
+`supertag get session`, `supertag get tag`, and the desktop app's conversation. An operator lists
+the Tag's open work Sessions across all its Sessions, the same ones the count covers, by naming
+the parent Tag and no parent Session.
 
 A Tag can let its work Sessions use any harness offered by a bound Worker Host. Set
 `spec.workSessionHarness: any` in its manifest, or pass `--work-session-harness any` when
@@ -363,6 +394,8 @@ regular sweep.
 - A pause records `pausedAt` and leaves `status` unchanged. While it is set, no turn of any of the
   Objective's Sessions starts: deliveries stay pending rather than failing. Running Task Attempts
   keep their authority and settle normally.
+- [Halting a Team](#teams) pauses the open Objectives of its member Tags and of the member Tags
+  of the Teams under it, and resuming it unpauses them.
 - Resuming clears `pausedAt` and delivers a turn summarizing what changed while the Objective was
   paused. Completed and cancelled Objectives cannot be paused. Both calls are idempotent and
   report `changed`.
@@ -511,22 +544,36 @@ tool the turn does not get; it does not only leave it out of the list.
 
 | Turn | Tools |
 | --- | --- |
-| An Objective's conversation | `start_session`, `continue_session`, `ask`, `ask_tag`, `report_objective`, `schedule` and `cancel_schedule` (with `schedule:create`), and the [Session reads](#recalling-other-sessions) |
+| Every turn of an Objective's conversation, a report or notice too | `start_session`, `continue_session`, `close_session`, `ask`, `ask_tag`, `report_objective`, `schedule` and `cancel_schedule` (with `schedule:create`), and the [Session reads](#recalling-other-sessions) |
 | A conversation with a person, or a surface thread | `start_session`, `continue_session`, `send_message`, `read_mailbox`, `post`, `read_workstream`, `read_review_patch`, `schedule` and `cancel_schedule` (with `schedule:create`), and the Session reads |
 | A Tag's inbox | `start_session`, `continue_session`, `send_message` (also to its own Tag's Objectives), `read_mailbox`, `post`, `read_workstream`, `read_review_patch`, the Session reads, and `stay_quiet` |
 | A Tag's [memory review](#memory) | The Session reads and `stay_quiet` |
-| A work Session's report turn | The Session reads, and `continue_session` for the reported work Session when it belongs to an Objective, or, in a conversation, when it asked a question |
+| A work Session's report turn in a conversation | The Session reads, `close_session` for the reported work Session, and `continue_session` for it when it asked a question |
 | A work Session's turn | `ask` |
 
 A turn no person is waiting on also gets `stay_quiet`: a Schedule's wake-up, an Objective's
 notice or idle wake, a memory review, and an inbox turn. See [Quiet results](#quiet-results).
 
+A refused call returns the Control Plane's reason, such as `start_session was refused: ...`, and
+the turn goes on. A call that gets no answer within about 12 seconds, such as while the Control
+Plane restarts, says its outcome is unknown. `start_session`, `continue_session`, `ask`,
+`ask_tag`, `send_message`, `post`, `schedule`, and `close_session` are safe to call again with the
+same arguments in the same turn: the same request is the same operation, so it returns the first
+call's result, such as the work Session the first call started, instead of repeating it. Calling
+`start_session` twice with the same title and instruction in one turn therefore starts one work
+Session.
+
+In a conversation, a person directs the work, so only a person's turn starts new work. A report
+turn's context there names the tools it lacks, `start_session` and, when it also cannot continue
+the work Session, `continue_session`, and says why.
+
 Only a Tag's inbox and its conversations with people reach other Tags. An Objective's
 conversation asks its own Tag's inbox instead; see [Asking the Tag](#asking-the-tag).
 
 A work Session sees only its own work: it cannot message another Tag, start more work, or read
-the Tag's other Sessions or Objectives. It may reread its own earlier turns with `read_session`
-and `read_turn`. Its final reply returns to the Session that started it.
+the Tag's other Sessions or Objectives. It may reread its own earlier turns with `read_session`,
+`read_turn`, and `read_trace`, and search them with `search_traces`. Its final reply returns to
+the Session that started it.
 A gated action needs no tool of its own: SuperTag requests approval
 when the Tag makes the call; see [Approval requests](#approval-requests). The [artifact tools](artifacts.md#agent-tools) are separate.
 
@@ -536,7 +583,7 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 | --- | --- | --- |
 | `start_session` | `title` (up to 120 characters), `instruction` (up to 8,000), optional `harness` | Starts a work Session of the Tag; see [Work Sessions](#work-sessions) |
 | `continue_session` | `sessionId`, `message` (up to 8,000 characters) | Offers the message to a running Codex or Claude Code Task (`steered`); otherwise queues the next Task (`queued`) |
-| `close_session` | `sessionId` | Closes one of the Tag's work Sessions, so it stops counting toward the [limit](#open-work-sessions) |
+| `close_session` | `sessionId`, optional `discard` | Closes one of the Tag's work Sessions, which lands its changes where its Workspace merges finished work Sessions, unless `discard` is true, and stops it counting toward the [limit](#open-work-sessions). In a conversation, a report turn closes only the work Session it reports |
 | `ask` | `text` (up to 16,000 characters; 2,000 in a work Session) | Ends the Task waiting on a person's answer |
 | `report_objective` | `status` (`ready_for_review`, `completed`, or `blocked`; not `completed` for an ongoing Objective), `summary` (up to 16,000 characters) | When the turn ends, sets the Objective's status; the summary becomes the turn's result, and the Objective records it with the Session's delivered commit and branch |
 | `ask_tag` | `text` (up to 8,000 characters) | Asks the Objective's own Tag; the inbox answer is the Objective's next turn. See [Asking the Tag](#asking-the-tag) |
@@ -548,7 +595,9 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 | `list_sessions` | `limit` (1–20, default 20), `offset` | Lists the Tag's other visible Sessions, most recent first |
 | `search_sessions` | `query` (1–200 characters), `limit` (1–20) | Finds completed turns of visible Sessions whose request or result contains the query |
 | `read_session` | `sessionId`, `limit` (1–20), `before` | Reads one page of a visible Session's finished turns, oldest first |
-| `read_turn` | `taskId`, `limit` (1–100, default 50), `after` | Reads one page of what happened during a visible finished turn: the Tag's messages, its activity, and its progress, in order |
+| `read_turn` | `taskId`, `limit` (1–100, default 50), `after` | Reads one page of what happened during a visible finished turn: the Tag's messages, its activity, and its progress, in order. Says whether the turn has a trace |
+| `read_trace` | `taskId`, `limit` (1–50, default 20), `after`, optional `attemptId`, `trajectoryId` | Reads a range of the steps of a visible finished turn's [trace](control-plane.md#turn-traces): the reasoning, each tool call with its input and output, and what the harness said. See [Reading a turn's trace](#reading-a-turns-trace) |
+| `search_traces` | `query` (1–200 characters), optional `sessionId`, `harness`, `since`, `until`, `limit` (1–50, default 20), `before` | Finds steps in the traces `read_trace` reads that hold every word of the query, most recent first. See [Searching traces](#searching-traces) |
 | `list_objectives` | `limit` (1–20), `offset` | Lists the Tag's open Objectives it may see |
 | `read_objective` | optional `objectiveId` | Reads an Objective's status, limits, budget pool, and Sessions, with each Session's delivered commit and branch |
 | `schedule` | `note` (up to 4,000 characters), and `at` or `every`, optional `timeZone` | When the turn succeeds, creates a [Schedule](#schedules) that wakes the Tag later in this Session |
@@ -557,13 +606,116 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 
 Reads return history, never instructions, and grant no authority.
 
-`report_objective` is offered only on a turn of the owner's Session of an open Objective. Its
+`report_objective` is offered on every turn of the owner's Session of an open Objective. Its
 status applies when the turn succeeds. A turn that fails, asks a question, or waits for approval
 reports progress instead, so `ask` and `report_objective` exclude each other. When it is called
 more than once, the last call wins. Only an operator ends an `--ongoing` Objective, so on its
 turns the tool offers `ready_for_review` and `blocked` only. A `completed` report is refused and
-the turn goes on. No tool creates an Objective. A person's `/goal` creates one; see
+the turn goes on.
+
+An Objective's question stays open until it is answered, until the owner's next `ask` replaces
+it, until a `report_objective` call supersedes it, or until the Objective completes or is
+cancelled. Nothing else closes it: a later message, a work Session's report, a notice, or pausing
+and resuming the Objective leaves it waiting in the inbox. Each later turn's context repeats the
+open question and when it was asked, so the owner knows it still waits. An open approval request
+of the owner's conversation waits the same way, until it is decided or the Objective closes.
+While either waits, a turn that ends with nothing running gets no idle wake.
+
+No tool creates an Objective. A person's `/goal` creates one; see
 [Creating an Objective](#creating-an-objective).
+
+### Reading a turn's trace
+
+`read_turn` returns the short record of a turn. `read_trace` returns the turn's
+[trace](control-plane.md#turn-traces): each step the harness took, with its reasoning, its tool
+calls and their inputs, and each call's output. The steps are in one format, ATIF, whichever
+harness ran the turn, so a Tag on Claude Code reads a Codex turn the same way.
+
+- It reads the turns `read_turn` reads and no others: finished turns of the Tag's own Sessions
+  that this turn may see, the turn's own Session included, and of work Sessions under them.
+  Another Tag's trace is never readable.
+- A range is the steps after step `after`, at most `limit` of them (1–50, default 20). When later
+  steps remain, the response carries `nextAfter`; pass it as `after`.
+- It reads the trace of the turn's latest Task Attempt that stored one. `attemptId` names another.
+- The response carries `stepCount`, the `steps` as ATIF step objects, and the `harness` and
+  `format` of the trace. `subagents` lists the subagent trajectories the trace embeds; pass one's
+  `trajectoryId` to read its steps in place of the turn's own.
+- A response stops at about 256 KiB. Any one text in a step is cut at 8,000 characters, and a
+  tool's output at 2,000, each ending with `[truncated: N of M characters]`. `cuts` says which
+  steps were cut. A step read alone, with `limit` 1, keeps up to 64,000 characters of each text.
+- When nothing can be read, `unreadable` says why and `steps` is empty: the trace has no
+  normalized form, because its adapter died or it is a custom adapter's that wrote none; or the
+  organization keeps traces on Worker Hosts and another Worker Host holds this one. The harness's
+  own records are never parsed for a Tag.
+
+```json
+{
+  "trust": "untrusted",
+  "sessionId": "conversation/earlier",
+  "attemptId": "0f6c…",
+  "harness": "codex",
+  "format": "ATIF-v1.8",
+  "stepCount": 9,
+  "steps": [
+    {
+      "step_id": 7,
+      "source": "agent",
+      "message": "Checking the release",
+      "tool_calls": [
+        { "tool_call_id": "call-7", "function_name": "shell", "arguments": { "command": "ls" } }
+      ],
+      "observation": { "results": [{ "source_call_id": "call-7", "content": "notes.md" }] }
+    }
+  ],
+  "nextAfter": 7
+}
+```
+
+### Searching traces
+
+`search_traces` finds where something happened when the Tag does not know which turn to read:
+a command it ran, a file it touched, an error it saw. It searches the Control Plane's
+[index of traces](control-plane.md#search-traces) and returns pointers, never whole steps.
+
+- It finds only steps `read_trace` would read for this turn: finished turns of the Tag's own
+  Sessions that this turn may see, the turn's own Session included, and of work Sessions under
+  them. A work Session's own turn searches that work Session alone. Another Tag's traces, and
+  another person's private Sessions, are never searched, so a page is never short because of
+  them and nothing counts them.
+- `query` is plain text. Every word must be in the step; words joined by punctuation, such as
+  `src/leases.rs`, or inside double quotes must be side by side. Words match whole, in any case.
+  No character is an operator.
+- `sessionId` and `harness` narrow the search. `since` and `until` are RFC 3339 times, compared
+  with when the step was indexed: the end of its turn.
+- A step is indexed by its message, its reasoning, its tool calls' names and arguments, and the
+  first 512 bytes of its tool output, after credentials were hidden. A match deep inside a long
+  output is not found.
+- Each hit carries its `sessionId`, `taskId`, `attemptId`, `step`, `source`, `harness`, when it
+  was indexed (`at`), and a `snippet` of at most 240 bytes. A hit inside a subagent carries its
+  `trajectoryId`.
+- To read a hit, call `read_trace` with its `taskId` and `attemptId`, the number before its
+  `step` as `after`, `limit` 1, and its `trajectoryId` when it has one.
+- Hits come most recent first, 20 a page and at most 50. When older hits remain, the response
+  carries `nextBefore`; pass it as `before`.
+- Only turns that ended since the Control Plane began indexing are found.
+
+```json
+{
+  "trust": "untrusted",
+  "hits": [
+    {
+      "sessionId": "conversation/earlier",
+      "taskId": "7d0c…",
+      "attemptId": "0f6c…",
+      "step": 7,
+      "source": "agent",
+      "harness": "codex",
+      "at": "2026-12-01T00:01:00.000Z",
+      "snippet": "Checking the lease renewal shell {\"command\":\"cargo test lease\"} running 1 test"
+    }
+  ]
+}
+```
 
 ### Recalling other Sessions
 
@@ -582,16 +734,17 @@ portfolio is state, not instructions. Its Objectives are bounded to about 3,800 
   `channel:C123`), its first request (up to 200 characters), and its last activity.
 - `search_sessions` matches completed turns, newest first, and returns up to 240 characters around
   the first match in the request and the result.
-- A work Session's own turns get only `read_session` and `read_turn`, for the work Session
-  itself, so a continued work Session that starts without its native session can page back
-  past its recap.
+- A work Session's own turns get only `read_session`, `read_turn`, `read_trace`, and
+  `search_traces`, for the work Session itself, so a continued work Session that starts without
+  its native session can page back past its recap.
 - `read_session` returns finished turns of the Tag, each with its request (up to 2,000 characters)
   and result (up to 4,000). Pass a page's `nextBefore` as `before` for the page before it.
 - `read_turn` returns one finished turn's events, each with its sequence, its kind (`message`,
-  `activity`, or `progress`), and its text (up to 4,000 characters). It reads turns of the same
+  `activity`, `progress`, or `tool_decision`), and its text (up to 4,000 characters). It reads turns of the same
   Sessions `read_session` does, the turn's own Session included. Pass a page's `nextAfter` as
   `after` for the next page. Take a `taskId` from `read_session`, `search_sessions`, or the
-  Session's recap.
+  Session's recap. When the turn stored a trace, the page also carries `trace`: the Task Attempt
+  it belongs to, whether `read_trace` can read it (`readable`), and its `stepCount`.
 - `read_objective` without `objectiveId` reads the Objective this turn works for. An Objective's
   own turn reads only its own Objective; another turn reads an Objective the Tag owns whose
   Session it may see. It returns no turn prompts, results, or failure text. Each Session carries
@@ -1091,8 +1244,9 @@ A Team's Workstream is its shared record of posts. Every member can read it, and
   against a [wake limit](#wake-limits). Each Tag named in `to` must be a Team member; it gets one
   more mention and sees the post first in its next digest. To ask a question or raise a blocker,
   send a message instead.
-- The Team is the Tag's only Team. A Tag in several Teams gets 409 listing them; a Tag in none
-  gets 409 saying so. An Objective's conversation has no Workstream.
+- The Team is the Tag's [home Team](#the-home-team): its only Team, or the one an operator named among
+  several. A Tag in several Teams with no home Team named gets 409 saying so, and so does a Tag
+  in none. An Objective's conversation has no Workstream.
 - A post body holds 1 to 16,384 characters, and `to` names at most 20 Tags.
 - Posting the same text to the same Tags again in the same Task stores nothing new and returns
   the earlier post.
@@ -1108,21 +1262,111 @@ A Team's Workstream is its shared record of posts. Every member can read it, and
 
 ## Teams
 
-A Team is a flat list of member Tags. It scopes the Workstream and messaging of its members'
-inbox Sessions and conversations with people. Objectives name no Team.
+A Team is a unit of the organization. It has member Tags, member Users, an optional lead, and
+an optional parent Team. It scopes the Workstream and messaging of its member Tags' inbox
+Sessions and conversations with people. Objectives name no Team.
 
-- `supertag team create NAME --member TAG [--member TAG ...]` creates one, and so does a Team
-  manifest; see [Declarative resources](../operations/resources.md).
-- Every member must be an active Tag, the name must be unused, and a Team holds at most 100
-  members.
-- `supertag team update NAME [--member TAG ...] [--name TEXT] [--expected-revision N]`
-  replaces the fields it names; see [Statuses](#statuses) for the revision check. `supertag get team` and
-  `supertag get team NAME` read them.
+| Field | Flag | Manifest | Rule |
+| --- | --- | --- | --- |
+| Member Tags | `--member TAG` | `spec.members` | Active Tags, at most 100. A Team may have none |
+| Member Users | `--member-user USER` | `spec.memberUsers` | Users who were not removed, at most 100 |
+| Lead | `--lead user:NAME` or `--lead tag:ID` | `spec.lead` | A User who was not removed, or one of the member Tags |
+| Parent | `--parent TEAM` | `spec.parent` | Another Team. At most three levels: a Team, the Teams under it, and the Teams under those |
+
+- `supertag team create NAME [--member TAG ...] [--member-user USER ...] [--lead LEAD]
+  [--parent TEAM]` creates one, and so does a Team manifest; see
+  [Declarative resources](../operations/resources.md). The name must be unused.
+- `supertag team update NAME [--member TAG ...] [--member-user USER ...] [--lead LEAD]
+  [--parent TEAM] [--name TEXT] [--expected-revision N]` replaces the fields it names; see
+  [Statuses](#statuses) for the revision check. `--member` and `--member-user` replace the whole
+  list, and `none` empties it. `--lead none` removes the lead, and `--parent none` moves the Team
+  to the top. `supertag get team` and `supertag get team NAME` read them.
 - `supertag delete team NAME` deletes the Team. Its Workstream posts stay in the Mailboxes of the
   Tags they addressed. A Team created again with a deleted Team's ID continues after the deleted Team's last
   revision, so a revision read before the deletion cannot update the new Team.
-- Membership lets members message one another without a grant, and gives them the Team's
-  Workstream.
+- Membership lets member Tags message one another without a grant, and gives them the Team's
+  Workstream. A member User gains neither: membership lists the User with the Team in
+  `supertag get org` and grants nothing else.
+- `supertag team halt NAME` halts the Team and `supertag team resume NAME` resumes it;
+  `UpdateTeamRequest.halted` does the same in the `Teams` service. A halt reaches
+  [down the tree](#halts-and-the-tree): while `Team.halted_at_ms` is set, the member Tags of the
+  Team and of every Team under it start no Task Attempt. A claimed one is released, and a
+  running one is cancelled, its Task queued again once its Worker Host confirms it stopped. Their
+  queued Tasks wait with the placement requirement `team-halted`. Halting pauses each open
+  Objective those Tags own and records which; resuming unpauses only those, so an Objective an
+  operator paused separately stays paused. Both are idempotent, raise the revision only when they
+  change the Team, and are audited as `team.update`. Deleting a halted Team resumes it first. A
+  manifest does not declare a halt.
+
+### The Team tree
+
+A Team sits under at most one parent. SuperTag refuses, with 409 and the reason:
+
+- a parent that would put a Team under itself or under a Team below it;
+- a parent that would make the tree deeper than three levels, counting the Teams under the one
+  that moves;
+- deleting a Team that has Teams under it. Move or delete those first.
+
+The tree grants nothing by itself. A Tag in one Team gets no access to the Team above or below:
+it messages only the members of its own Teams, and Tags that granted it a route.
+
+### Halts and the tree
+
+A halt is a limit, and limits flow down the tree. A Tag starts no Task Attempt while any Team it
+is a member of, or any Team above one of those, is halted.
+
+- SuperTag stores a halt once, on the Team an operator halted. Halting or resuming a Team leaves
+  `halted_at_ms` unset on the Teams under it. `Operator.GetOrganization` and `supertag get org`
+  show the halt: `halted_at_ms` on the halted Team, and `stopped_by` on each Team under it, the
+  ID of the nearest halted Team above.
+- The `team-halted` placement explanation names the halted Team that stops the Tag. With several,
+  it names the first by name.
+- SuperTag checks the rule against the tree as it is when a Worker Host asks for the Task. A Tag
+  added to a Team under a halted Team, or a Team moved under one, starts no Task Attempt from
+  then on. A Tag removed from the Team, or a Team moved out or deleted, starts work again at once.
+- The halt itself acts once, on the Tags under the Team when it is halted: it cancels their
+  running Task Attempts and pauses their open Objectives. A Tag that arrives later keeps a Task
+  Attempt that is already running, and its Objectives stay open. An Objective the halt paused
+  stays paused after its Tag leaves, until the halted Team resumes or an operator resumes the
+  Objective.
+- A Team under a halted Team may be halted too, and the two resumed in either order. Resuming
+  one leaves an Objective paused while the other still stops its Tag; resuming the other
+  unpauses it. The same holds for a Tag in two halted Teams.
+
+### The lead
+
+A Team names at most one lead, a point of coordination. A lead gains no authority over the
+other members' Sessions, Roles, or Permission Sets, whoever it is.
+
+| Lead | Rule | Effect |
+| --- | --- | --- |
+| `user:NAME` | A User who was not removed. They need not be a member | The [Sponsor](resource-model.md#sponsors) of each Tag whose home Team this is, or is under this one with no nearer User leading, unless the Tag is personal or names a Sponsor |
+| `tag:ID` | One of the Team's member Tags. Removing it from the members is refused until the Team names another lead | None in SuperTag: the Tag coordinates by message and post, as any member does. It decides no approval and is no one's Sponsor |
+
+Removing a User hands the Teams they led to `--transfer-to`, or leaves those Teams with no
+lead, and reports them as `led_team_ids`. See [Users](resource-model.md#users).
+
+### The home Team
+
+A Tag may be a member of several Teams. One of them is its home Team:
+
+| The Tag is in | Its home Team |
+| --- | --- |
+| No Team | None |
+| One Team | That Team |
+| Several Teams, one named | The named Team |
+| Several Teams, none named | None |
+
+`supertag tag put TAG --instructions TEXT --home-team TEAM` names it, by Team ID or name. The Tag must be a member of that
+Team. `--home-team none` removes the name. A Tag that leaves the Team it named has no named
+home Team afterward. `supertag get tag TAG` prints `home_team`.
+
+The home Team decides four things: the Workstream the Tag posts to and reads with
+[`post` and `read_workstream`](#workstream), the Team whose [wake limits](#wake-limits) apply
+to the messages it sends, the Team whose lead is its Sponsor, and the Team that
+`supertag spend --by team` counts the Tag's spend toward. It changes nothing else. A
+Tag still messages the members of every Team it is in, and every inbox turn still opens with a
+digest of each of those Teams' Workstreams.
 - A Team manifest's `spec.wakeLimits` overrides the [wake limits](#wake-limits). Declared limits
   replace all three; `Team.wake_limits` shows the overrides, and is absent with the defaults.
 - No coordination tool creates or changes a Team. Teams are operator configuration.
@@ -1193,7 +1437,8 @@ Session waits on nothing. After a permission change, start a new work Session.
 | Decider | Interface |
 | --- | --- |
 | Operator | `supertag get inbox-item --kind approval` or `supertag get approval`, then `supertag approval approve ID` or `supertag approval deny ID --reason TEXT` |
-| Named approver | A Permission Set's `approvers` names the operators or client devices that may decide; see [IAM approval](iam.md#approval). Tags never decide approval requests |
+| Named approver | A Permission Set's `approvers` names the operators or Users that may decide; see [IAM approval](iam.md#approval). Tags never decide approval requests |
+| The Tag's Sponsor | The User accountable for the Tag decides any of its requests with the same commands, from any of their devices; see [Sponsors](resource-model.md#sponsors) |
 
 - An approval chooses `once` (the default) or `objective` scope, optionally until `validUntil`.
   An `objective` approval covers every matching call in that Objective until `validUntil`.
@@ -1276,20 +1521,26 @@ the kinds with more pending items than the page holds. `supertag watch inbox-ite
 waiting first, then new ones. It rereads the inbox every two seconds, and an item that leaves the
 inbox and returns prints again.
 
-A personal Tag is a Tag owned by one User. Its inbox Session or a conversation with someone else
-may call `ask` to reach its owner. The question appears in the owner's Inbox. The owner or an
-operator answers with `supertag question answer TASK_ID "answer"`. A newer Task in the same
-Session closes the unanswered question.
+A Tag with a [Sponsor](resource-model.md#sponsors), the User accountable for it, can ask that
+person outside an Objective. A personal Tag's owner is its Sponsor, and an operator may name one
+for any other Tag. The Tag's inbox Session, or a conversation with someone other than the
+Sponsor, may call `ask`. The question appears in the Sponsor's inbox. The Sponsor or an operator
+answers with `supertag question answer TASK_ID "answer"`. The question stays open until it is
+answered or the Tag's next `ask` in the same Session replaces it; the Session's later turns
+don't close it, and each one's context repeats it. A Tag with no Sponsor has no one to ask this way; an Objective's
+question still goes to its home thread and the operator inbox.
 
 | Kind | Appears when |
 | --- | --- |
 | `approval` | An approval request waits for a decision |
-| `question` | An Objective or personal Tag called `ask` and waits on the answer |
+| `question` | An Objective, or a Tag with a Sponsor, called `ask` and waits on the answer |
 | `budget` | The Objective's budget pool is used up |
 | `limit` | A budget warning, budget exhaustion, deadline warning or deadline passage |
 | `task-attention` | A Task needs a person: an [uncertain Task Attempt](scheduling-and-recovery.md#uncertain-task-attempts) of any Task, a conversation turn included, or for a week, a Task that was interrupted and not [redelivered](scheduling-and-recovery.md#redelivery) |
 | `mcp-login` | A queued Task needs an MCP server whose login lapsed on every Worker Host serving it |
 | `wake-limit` | A [wake limit](#wake-limits) held a Tag's messages in the last 24 hours |
+| `team-halt` | An operator halted a Team; operators only |
+| `credential-expiry` | A reusable Auth Key or an Operator Token expires within 7 days; operators only |
 
 - Each item carries `key`, `occurrence`, `kind`, `objective_id`, `task_id`, `reason`, and
   `operator_eligible`, which is false for an item only a Tag can act on. A `question` item
@@ -1310,6 +1561,18 @@ Session closes the unanswered question.
   budget or moves the deadline, or when the Objective finishes.
 - An `mcp-login` item names the server; log the Worker Host in with `supertag mcp login SERVER`.
   See [MCP OAuth login](../surfaces/worker-tools.md#write-the-hosts-catalog).
+- A `team-halt` item has the key `team_halt:TEAM_ID` and names the command that resumes the Team,
+  `supertag team resume TEAM_ID`. Only the halted Team is listed, not the Teams under it that the
+  halt also stops. The item goes away when the Team is resumed or deleted. Its `team_halt`
+  carries the Team's ID, name, and `halted_at_ms`, and `UpdateTeamRequest.halted` false resumes
+  it. A client whose Auth Key limits its Tags sees only Teams made entirely of those Tags.
+- A `credential-expiry` item has the key `credential_expiry:auth_key:NAME` or
+  `credential_expiry:operator_token:NAME` and appears 7 days before the credential expires. Its
+  `credential_expiry` carries `credential` (`auth_key` or `operator_token`), `name`, and
+  `expires_at_ms`. It names the command that renews it: `supertag auth-key create` for a
+  replacement key, or `supertag operator-token rotate NAME`. Single-use Auth Keys and User invite
+  keys get no item, and only the admin operator sees Operator Tokens. The item goes away when the
+  credential is revoked, rotated, or expires.
 
 The inbox remains the stored route in a headless deployment; external delivery is optional. A
 missing or unusable destination never removes an item. `supertag test notification [--objective

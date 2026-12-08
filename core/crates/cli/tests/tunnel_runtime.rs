@@ -1,7 +1,7 @@
 //! The WebSocket tunnel between the shipped Control Plane, Gateway, Worker Host, and
-//! operator CLI processes. Each tunnel crosses a platform-style edge that terminates the
-//! outer `wss://` TLS and forwards plain HTTP/1.1, while SuperTag's mutual TLS runs end to
-//! end inside the tunnel:
+//! operator CLI processes, reached by `https://` URLs. Each tunnel crosses a platform-style
+//! edge that terminates the outer TLS and forwards plain HTTP/1.1, while SuperTag's mutual TLS
+//! runs end to end inside the tunnel (`supertag.tls`):
 //!
 //! - every Control Plane call shape (unary, client-streaming Workspace upload, and a
 //!   server-streaming Watch), a Gateway's calls to the Control Plane,
@@ -9,7 +9,9 @@
 //! - severing either client's tunnel mid-Attempt, after which the Worker Host and Gateway
 //!   reconnect and the Attempt completes once;
 //! - refusal of clients without valid inner TLS;
-//! - `verify deployment` and saved Control Planes with a `wss://` URL;
+//! - `verify deployment` and saved Control Planes with an `https://` tunnel URL;
+//! - a Control Plane in `SUPERTAG_TLS_MODE=platform`, whose tunnels run gRPC directly behind
+//!   the edge's public TLS (`supertag.plain`), reached by clients without a CA file;
 //! - with Docker, the same deployment behind a real HTTP/1.1-only nginx that forwards only
 //!   WebSocket upgrades and closes connections idle longer than 25 seconds.
 #[path = "support/children.rs"]
@@ -51,7 +53,7 @@ use supertag_protocol::{
         watch_event::Update,
     },
 };
-use supertag_transport::{Target, tunneled_uri};
+use supertag_transport::{Target, Tls};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     net::{TcpListener, TcpStream},
@@ -81,7 +83,11 @@ database_tests! {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     severed_tunnels_reconnect_and_the_attempt_completes_once;
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    operator_clients_verify_and_save_a_wss_control_plane;
+    operator_clients_verify_and_save_an_https_tunnel_control_plane;
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    a_platform_mode_control_plane_serves_clients_without_a_ca_file;
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    the_gateway_path_reaches_the_gateway_and_its_client_ca;
 }
 
 // ---------------------------------------------------------------------------
@@ -425,7 +431,7 @@ impl Edge {
     }
 
     fn url(&self) -> String {
-        format!("wss://{}/supertag", self.address)
+        format!("https://{}/supertag", self.address)
     }
 }
 
@@ -551,19 +557,8 @@ impl Deployment {
 
     /// A tunnel target through `url` with the operator's client certificate.
     fn operator_target(&self, url: &str) -> Result<Target> {
-        let endpoint = Endpoint::from_shared(
-            tunneled_uri(url)
-                .map_err(|error| anyhow!(error))?
-                .context("tunnel URL")?,
-        )?
-        .connect_timeout(Duration::from_secs(5))
-        .tls_config(
-            ClientTlsConfig::new()
-                .ca_certificate(Certificate::from_pem(std::fs::read(self.pki.ca())?))
-                .identity(self.operator_leaf.identity()?),
-        )?;
-        Target::tunnel(url, endpoint, Some(&std::fs::read(self.pki.ca())?))
-            .map_err(|error| anyhow!(error))
+        Ok(target(&self.pki, url, Some(&self.operator_leaf))?
+            .connect_timeout(Duration::from_secs(5)))
     }
 
     async fn operator_channel(&self, url: &str) -> Result<ProtocolChannel> {
@@ -1614,7 +1609,7 @@ async fn tunnel_carries_every_service_role_and_call_shape_with_mutual_tls(
         "Improve the repository",
         "--allow",
         "file:write",
-        "--workspace-id",
+        "--workspace",
         "project",
         "--workspace-base",
         &base,
@@ -1722,21 +1717,7 @@ async fn tunnel_carries_every_service_role_and_call_shape_with_mutual_tls(
     ensure!(deployment.gateway_edge.accepted() >= 1);
 
     // The Control Plane requires a client certificate inside its tunnel too.
-    let anonymous = Endpoint::from_shared(
-        tunneled_uri(&deployment.control_edge.url())
-            .map_err(|error| anyhow!(error))?
-            .context("tunnel URL")?,
-    )?
-    .tls_config(
-        ClientTlsConfig::new()
-            .ca_certificate(Certificate::from_pem(std::fs::read(deployment.pki.ca())?)),
-    )?;
-    let anonymous = Target::tunnel(
-        &deployment.control_edge.url(),
-        anonymous,
-        Some(&std::fs::read(deployment.pki.ca())?),
-    )
-    .map_err(|error| anyhow!(error))?;
+    let anonymous = target(&deployment.pki, &deployment.control_edge.url(), None)?;
     let refused = match anonymous.connect().await {
         Err(_) => true,
         Ok(channel) => supertag_protocol::negotiation::negotiate(
@@ -1977,7 +1958,7 @@ http {{
     }
 
     fn url(&self) -> String {
-        format!("wss://{}/supertag", self.address)
+        format!("https://{}/supertag", self.address)
     }
 
     /// Completed WebSocket connections, which nginx logs when each one closes.
@@ -2116,10 +2097,12 @@ async fn save_tunnel_control_plane(
     run_json(connect).await
 }
 
-/// Every operator client entry point takes a `wss://` Control Plane URL: `verify deployment` runs
+/// Every operator client entry point takes an `https://` tunnel URL: `verify deployment` runs
 /// its checks through the tunnel, `connect` proves the token through it and saves the tunnel URL
 /// with its TLS files, and a later command reaches the Control Plane by the saved name.
-async fn operator_clients_verify_and_save_a_wss_control_plane(database: String) -> Result<()> {
+async fn operator_clients_verify_and_save_an_https_tunnel_control_plane(
+    database: String,
+) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let root = directory.path();
     let mut deployment = Deployment::start(&database, root).await?;
@@ -2157,9 +2140,243 @@ async fn operator_clients_verify_and_save_a_wss_control_plane(database: String) 
     let output = run(tags).await?;
     ensure!(
         output.status.success(),
-        "a saved wss:// Control Plane was not reachable by name: {}",
+        "a saved https:// tunnel Control Plane was not reachable by name: {}",
         String::from_utf8_lossy(&output.stderr)
     );
     ensure!(deployment.running()?);
+    Ok(())
+}
+
+/// A client of `url` trusting `pki`'s CA, with `leaf`'s certificate when given.
+fn target(pki: &Pki, url: &str, leaf: Option<&Leaf>) -> Result<Target> {
+    let identity = leaf
+        .map(|leaf| anyhow::Ok((std::fs::read(&leaf.cert)?, std::fs::read(&leaf.key)?)))
+        .transpose()?;
+    let tls = Tls {
+        ca: Some(std::fs::read(pki.ca())?),
+        identity,
+    };
+    Target::new(url, tls).map_err(|error| anyhow!(error))
+}
+
+/// A Control Plane in `SUPERTAG_TLS_MODE=platform` holds no certificate: its tunnel listener
+/// picks `supertag.plain` behind the edge's TLS, which clients trust as a public certificate
+/// (here through `SSL_CERT_FILE`). The operator CLI reaches it by its `https://` URL with no CA
+/// file, a Gateway beside it reaches its gRPC listener over loopback `http://`, and a client
+/// with a CA file refuses the plain tunnel rather than downgrade.
+async fn a_platform_mode_control_plane_serves_clients_without_a_ca_file(
+    database: String,
+) -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    let pki = Pki::authority(root, "platform-edge-ca").await?;
+    let edge_leaf = pki.leaf("edge").await?;
+    let operator_token = Uuid::new_v4().to_string();
+    let gateway_credential =
+        supertag_protocol::new_secret(supertag_protocol::CREDENTIAL_SECRET_PREFIX);
+
+    // A certificate is refused in platform mode, so a misconfigured server never starts.
+    let mut misconfigured = binary(&["control-plane", "--websocket-listen", "127.0.0.1:0"]);
+    misconfigured
+        .env("SUPERTAG_TLS_MODE", "platform")
+        .env("SUPERTAG_TLS_CERT_FILE", &edge_leaf.cert)
+        .env("SUPERTAG_TLS_KEY_FILE", &edge_leaf.key)
+        .env("SUPERTAG_OPERATOR_TOKEN", &operator_token)
+        .env("SUPERTAG_DATABASE_URL", &database);
+    let output = run(misconfigured).await?;
+    ensure!(
+        !output.status.success()
+            && String::from_utf8_lossy(&output.stderr).contains("serves no certificate"),
+        "platform mode accepted a certificate: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let mut command = binary(&["control-plane", "--websocket-listen", "127.0.0.1:0"]);
+    command
+        .env("SUPERTAG_TLS_MODE", "platform")
+        .env("SUPERTAG_BOOTSTRAP_GATEWAY_CREDENTIAL", &gateway_credential)
+        .env("SUPERTAG_OPERATOR_TOKEN", &operator_token)
+        .env("SUPERTAG_DATABASE_URL", &database);
+    let mut control_plane = Service::spawn(command, root, "control-plane")?;
+    let control_native = control_plane.address().await?;
+    let control_tunnel = control_plane.address().await?;
+    let edge = Edge::start(control_tunnel, &edge_leaf).await?;
+    let public = edge.url();
+
+    let operator = |args: &[&str], ca: bool| {
+        let mut command = binary(args);
+        command
+            .args(["--gateway", &public])
+            .env("SUPERTAG_OPERATOR_TOKEN", &operator_token)
+            .env("SSL_CERT_FILE", pki.ca());
+        if ca {
+            command.env("SUPERTAG_SERVER_CA_FILE", pki.ca());
+        }
+        command
+    };
+    run_json(operator(
+        &["tag", "put", "builder", "--instructions", "Build"],
+        false,
+    ))
+    .await?;
+    let output = run(operator(&["get", "tags"], false)).await?;
+    ensure!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("builder"),
+        "the operator CLI did not reach the platform-mode Control Plane: {}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+        control_plane.logs()
+    );
+    let output = run(operator(&["get", "tags"], true)).await?;
+    ensure!(
+        !output.status.success(),
+        "a client with a CA file accepted supertag.plain"
+    );
+
+    let mut command = binary(&[
+        "gateway",
+        "--control-plane",
+        &format!("http://{control_native}"),
+        "--notify",
+        "webhook:https://notify.invalid/hook",
+    ]);
+    command.env("SUPERTAG_GATEWAY_CREDENTIAL", &gateway_credential);
+    let mut gateway = Service::spawn(command, root, "gateway")?;
+    // A Gateway listens only once it has negotiated with its Control Plane.
+    gateway.address().await?;
+    let running = control_plane.running()? && gateway.running()?;
+    ensure!(running, "{}\n{}", control_plane.logs(), gateway.logs());
+    ensure!(edge.accepted() >= 1);
+    Ok(())
+}
+
+/// The service that answers negotiation through `url`, or `None` when the connection fails.
+async fn answering(
+    pki: &Pki,
+    url: &str,
+    leaf: Option<&Leaf>,
+) -> Result<Option<supertag_protocol::v2::ServiceRole>> {
+    let target = target(pki, url, leaf)?
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(15));
+    let Ok(channel) = target.connect().await else {
+        return Ok(None);
+    };
+    Ok(supertag_protocol::negotiation::connect_any(
+        channel,
+        supertag_protocol::v2::ServiceRole::Client,
+        &[
+            supertag_protocol::v2::ServiceRole::Gateway,
+            supertag_protocol::v2::ServiceRole::ControlPlane,
+        ],
+    )
+    .await
+    .ok()
+    .map(|(_, negotiated)| negotiated.peer()))
+}
+
+/// The hosted pair's shape: the Control Plane's tunnel listener forwards /gateway, unopened, to
+/// the Gateway's own tunnel listener, and both serve with the same certificate. Through /gateway
+/// the Gateway answers and every other path reaches the Control Plane. With a client CA the
+/// Gateway itself refuses a client without a valid certificate; without one it accepts any.
+async fn the_gateway_path_reaches_the_gateway_and_its_client_ca(database: String) -> Result<()> {
+    // Both runs share the database, which keeps gateway:local's credential.
+    let gateway_credential =
+        supertag_protocol::new_secret(supertag_protocol::CREDENTIAL_SECRET_PREFIX);
+    for client_ca in [true, false] {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        let pki = Pki::authority(root, "supertag-forward-ca").await?;
+        let server = pki.leaf("server").await?;
+        let client = pki.leaf("operator").await?;
+        let edge_leaf = pki.leaf("edge").await?;
+        let rogue = Pki::authority(root, "rogue-ca")
+            .await?
+            .leaf("operator")
+            .await?;
+        let serve = |command: &mut Command| {
+            command
+                .env("SUPERTAG_TLS_CERT_FILE", &server.cert)
+                .env("SUPERTAG_TLS_KEY_FILE", &server.key);
+            if client_ca {
+                command.env("SUPERTAG_TLS_CLIENT_CA_FILE", pki.ca());
+            }
+        };
+        // The Gateway's tunnel port must be named before the Gateway starts, which it can only
+        // do once the Control Plane answers.
+        let gateway_tunnel = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+
+        let mut command = binary(&[
+            "control-plane",
+            "--websocket-listen",
+            "127.0.0.1:0",
+            "--websocket-forward",
+            &format!("/gateway={gateway_tunnel}"),
+        ]);
+        command
+            .env("SUPERTAG_BOOTSTRAP_GATEWAY_CREDENTIAL", &gateway_credential)
+            .env("SUPERTAG_OPERATOR_TOKEN", Uuid::new_v4().to_string())
+            .env("SUPERTAG_DATABASE_URL", &database);
+        serve(&mut command);
+        let mut control_plane = Service::spawn(command, root, "control-plane")?;
+        let control_native = control_plane.address().await?;
+        let control_tunnel = control_plane.address().await?;
+
+        let mut command = binary(&[
+            "gateway",
+            "--control-plane",
+            &format!("https://{control_native}"),
+            "--websocket-listen",
+            &gateway_tunnel.to_string(),
+            "--notify",
+            "webhook:https://notify.invalid/hook",
+        ]);
+        command.env("SUPERTAG_GATEWAY_CREDENTIAL", &gateway_credential);
+        serve(&mut command);
+        client_tls(&mut command, &pki.ca(), Some(&client));
+        let mut gateway = Service::spawn(command, root, "gateway")?;
+        gateway.address().await?;
+        ensure!(gateway.address().await? == gateway_tunnel);
+
+        let edge = Edge::start(control_tunnel, &edge_leaf).await?;
+        let url = |path: &str| format!("https://{}{path}", edge.address);
+        let pki = &pki;
+        let at = |path: &str, leaf| {
+            let url = url(path);
+            async move { answering(pki, &url, leaf).await }
+        };
+        let logs = |control_plane: &Service, gateway: &Service| {
+            format!("{}\n{}", control_plane.logs(), gateway.logs())
+        };
+
+        // The Gateway's forward covers the paths below it too, such as a Trigger's endpoint.
+        for path in ["/gateway", "/gateway/x"] {
+            ensure!(
+                at(path, Some(&client)).await? == Some(supertag_protocol::v2::ServiceRole::Gateway),
+                "{path}: {}",
+                logs(&control_plane, &gateway)
+            );
+        }
+        for path in ["", "/", "/supertag", "/gatewayx"] {
+            ensure!(
+                at(path, Some(&client)).await?
+                    == Some(supertag_protocol::v2::ServiceRole::ControlPlane),
+                "{path}: {}",
+                logs(&control_plane, &gateway)
+            );
+        }
+        if client_ca {
+            // The Gateway, not the Control Plane, refuses these: its TLS ends at the Gateway.
+            ensure!(at("/gateway", None).await?.is_none());
+            ensure!(at("/gateway", Some(&rogue)).await?.is_none());
+            ensure!(at("/", None).await?.is_none());
+        } else {
+            ensure!(
+                at("/gateway", None).await? == Some(supertag_protocol::v2::ServiceRole::Gateway)
+            );
+            ensure!(at("/", None).await? == Some(supertag_protocol::v2::ServiceRole::ControlPlane));
+        }
+        let running = control_plane.running()? && gateway.running()?;
+        ensure!(running, "{}", logs(&control_plane, &gateway));
+    }
     Ok(())
 }

@@ -221,12 +221,14 @@ impl Policy {
             "Codex adapter cannot enforce the requested allowed actions"
         );
         let has = |name| actions.iter().any(|action| action == name);
-        // Codex reads the Workspace in every sandbox mode, so it needs file access. Writing a file
-        // or running a command already reads it, so either implies read, as in TypeScript.
-        ensure!(
-            has("files:read") || has("files:write") || has("commands:execute"),
-            "Codex requires admitted files:read, files:write, or commands:execute access"
-        );
+        // Codex reads the Workspace in every sandbox mode, so it needs file access. Lanes leave
+        // such Tasks to other harnesses by the same rule.
+        if let Some(reason) = supertag_protocol::native_tools::file_access_refusal(
+            supertag_protocol::v2::HarnessKind::Codex,
+            actions,
+        ) {
+            anyhow::bail!(reason);
+        }
         let policy = Self {
             write: has("files:write"),
             commands: has("commands:execute"),
@@ -775,7 +777,7 @@ fn scoped_entries(
 /// The Git directories a `gitdir:` pointer at `<workspace>/.git` names: its own Git directory
 /// and, for a linked worktree, the common Git directory. A `.git` directory, or no `.git`,
 /// names none.
-fn pointed_git_directories(workspace: &Path) -> Result<Vec<PathBuf>> {
+pub(crate) fn pointed_git_directories(workspace: &Path) -> Result<Vec<PathBuf>> {
     let marker = match std::fs::read_to_string(workspace.join(".git")) {
         Ok(value) => value,
         Err(error)

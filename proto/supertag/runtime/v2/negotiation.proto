@@ -7,12 +7,21 @@ package supertag.runtime.v2;
 // before it can register, claim, forward work, or make an operator call. The
 // exchange carries no credentials.
 //
-// A protocol version is MAJOR.MINOR. `protocol_versions` and `protocol_version`
-// carry majors: peers must share one. `protocol_minor` counts the additions
-// made since that major began. Peers with different minors connect, and what
-// they may both use is the lower of the two.
+// A protocol version is MAJOR.MINOR.PATCH, such as 0.1.0, carried in
+// `protocol`. It follows the release of neither peer. Before 1.0.0, 0.MINOR is
+// the unit of compatibility: 0.1.x and 0.2.x do not connect, and PATCH counts
+// additions and fixes. From 1.0.0, MAJOR is the unit, MINOR counts additions,
+// and PATCH counts fixes. Peers in one unit connect, and what they may both
+// use is the lower of the two versions.
 //
-// After negotiating, the client sends the selected major in the
+// `protocol_versions`, `protocol_version`, and `protocol_minor` carry the
+// legacy numbering that releases before protocol versions read (SuperTag
+// 0.3.32 and earlier). The legacy major names the compatibility unit and
+// changes only when the unit does: it is 8 for all of 0.1.x. A peer that omits
+// `protocol` is such a release, and is compatible when it shares the legacy
+// major.
+//
+// After negotiating, the client sends the selected legacy major in the
 // `x-supertag-protocol` metadata header on every other call. The Control Plane
 // and Gateway refuse a call without it, or naming a version they do not
 // speak, with FAILED_PRECONDITION. Only this service and the standard gRPC
@@ -31,28 +40,59 @@ enum ServiceRole {
   SERVICE_ROLE_CLIENT = 4;
 }
 
+// What the answering service says about the connecting peer's protocol
+// version. A service from a release before statuses omits it, which reads as
+// current.
+enum ProtocolStatus {
+  PROTOCOL_STATUS_UNSPECIFIED = 0;
+  // Nothing to do.
+  PROTOCOL_STATUS_CURRENT = 1;
+  // It works for now. `sunset_at_ms` says when it stops, and `upgrade_to`
+  // names the release to install.
+  PROTOCOL_STATUS_DEPRECATED = 2;
+  // Below `minimum_version`: the peer must upgrade before it can connect.
+  PROTOCOL_STATUS_UNSUPPORTED = 3;
+}
+
 message NegotiateProtocolRequest {
   // The connecting service's role.
   ServiceRole role = 1;
-  // Every protocol major the connecting service can speak.
+  // Every legacy protocol major the connecting service can speak.
   repeated uint32 protocol_versions = 2;
   // The connecting service's release, for diagnostics only.
   string build_version = 3;
-  // The connecting service's minor of its newest major. A service from a
-  // release before minors existed omits it, which reads as 0.
+  // The connecting service's legacy minor of its newest legacy major. A
+  // service from a release before minors existed omits it, which reads as 0.
   uint32 protocol_minor = 4;
+  // The connecting service's protocol version, such as `0.1.0`. A release
+  // before protocol versions omits it.
+  string protocol = 5;
 }
 
 message NegotiateProtocolResponse {
   // The answering service's role.
   ServiceRole role = 1;
-  // The highest protocol major both services speak.
+  // The highest legacy protocol major both services speak.
   uint32 protocol_version = 2;
-  // Every protocol major the answering service can speak.
+  // Every legacy protocol major the answering service can speak.
   repeated uint32 protocol_versions = 3;
   string build_version = 4;
-  // The answering service's own minor of its newest major, not the lower of
-  // the two: each side takes the lower itself. A service from a release before
-  // minors existed omits it, which reads as 0.
+  // The answering service's own legacy minor of its newest legacy major, not
+  // the lower of the two: each side takes the lower itself. A service from a
+  // release before minors existed omits it, which reads as 0.
   uint32 protocol_minor = 5;
+  // The answering service's own protocol version, such as `0.1.0`, not the
+  // lower of the two. A release before protocol versions omits it.
+  string protocol = 6;
+  // What the answering service says about the connecting peer's version.
+  ProtocolStatus status = 7;
+  // When a deprecated version stops working, in milliseconds since the Unix
+  // epoch. Absent when no date is set.
+  optional int64 sunset_at_ms = 8;
+  // The lowest protocol version the answering service accepts from the
+  // connecting peer's role, such as `0.1.0`. Empty when it sets none.
+  string minimum_version = 9;
+  // The release to install, in free text, such as `SuperTag 0.4.0`. May be
+  // empty.
+  string upgrade_to = 10;
 }

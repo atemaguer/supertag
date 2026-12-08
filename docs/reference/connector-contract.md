@@ -2,7 +2,7 @@
 
 A **Connector** links one collaboration surface account to SuperTag. It turns surface events into
 [Tasks](glossary.md#task) and delivers each Task's reply back to the surface. The built-in
-connectors for Slack, GitHub, Linear, Lark, and Microsoft Teams run inside a
+connectors for Slack, GitHub, Linear, Lark, Microsoft Teams, and email run inside a
 [Gateway](glossary.md#gateway). A connector you write runs as its own process and uses the same
 contract.
 
@@ -17,8 +17,7 @@ Plane's endpoint, the same URL Gateways and Worklets use:
 
 | URL scheme | Transport |
 | --- | --- |
-| `https://HOST[:PORT]` | Native gRPC over HTTP/2 with TLS |
-| `wss://HOST[:PORT][/PATH]` | gRPC inside a WebSocket tunnel; the Control Plane's TLS runs end to end inside it |
+| `https://HOST[:PORT][/PATH]` | gRPC over HTTP/2 with TLS, natively or inside a WebSocket tunnel; see [Control Plane API](control-plane-api.md#connect) |
 | `http://127.0.0.1:PORT` | Cleartext, loopback only |
 
 A connector presents a client certificate only when the Control Plane requires one from every
@@ -28,9 +27,11 @@ bearer credential below.
 ## Protocol negotiation
 
 Before any other call, the connector calls `ProtocolNegotiation.Negotiate` with role
-`SERVICE_ROLE_GATEWAY`, the protocol majors it speaks, and its `protocol_minor`. The Control
-Plane answers with role `SERVICE_ROLE_CONTROL_PLANE`, the selected major, and its own minor. Every
-later call sends that major in the `x-supertag-protocol` header. A call without it fails with `FAILED_PRECONDITION`.
+`SERVICE_ROLE_GATEWAY`, its protocol version in `protocol`, and the legacy major and minor in
+`protocol_versions` and `protocol_minor`. The Control Plane answers with role
+`SERVICE_ROLE_CONTROL_PLANE`, its own version, the selected legacy major, and a status for the
+connector's version. Every later call sends that legacy major in the `x-supertag-protocol`
+header. A call without it fails with `FAILED_PRECONDITION`.
 
 ## Credentials
 

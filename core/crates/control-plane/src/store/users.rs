@@ -160,7 +160,7 @@ impl Store {
                     .bind(&input.name).bind(&display).bind(&input.role)
                     .bind(serde_json::to_string(&tags)?).bind(now).bind(principal)
                     .execute(&mut *tx).await?;
-                personal_tag_in(&mut tx, &input.name, &input.role).await?;
+                personal_tag_in(&mut tx, (principal, now), &input.name, &input.role).await?;
                 user_in(&mut tx, &input.name)
                     .await?
                     .ok_or_else(|| StoreError::Conflict("the User was not recorded".into()))?
@@ -287,6 +287,52 @@ impl Store {
         sqlx::query("UPDATE supertag_v2_enrollments SET revoked_at_ms=$1 WHERE user_name=$2 AND revoked_at_ms IS NULL")
             .bind(now).bind(&input.name).execute(&mut *tx).await?;
         let (tags, objectives) = owned_in(&mut tx, &input.name, &person).await?;
+        // Sponsorship follows the transfer, or ends: a Tag is never left to a removed User.
+        let sponsored: Vec<String> = sqlx::query_scalar(
+            "SELECT tag_id FROM supertag_v2_tags WHERE sponsor_user=$1 ORDER BY tag_id",
+        )
+        .bind(&input.name)
+        .fetch_all(&mut *tx)
+        .await?;
+        let heir = (!input.transfer_to.is_empty()).then_some(&input.transfer_to);
+        sqlx::query("UPDATE supertag_v2_tags SET sponsor_user=$1 WHERE sponsor_user=$2")
+            .bind(heir)
+            .bind(&input.name)
+            .execute(&mut *tx)
+            .await?;
+        // The Teams they led follow the transfer too, or have no lead; they are a member of none.
+        let led: Vec<String> = sqlx::query_scalar(
+            "SELECT team_id FROM supertag_v2_teams WHERE lead_user=$1 ORDER BY team_id",
+        )
+        .bind(&input.name)
+        .fetch_all(&mut *tx)
+        .await?;
+        sqlx::query("UPDATE supertag_v2_teams SET lead_user=$1,revision=revision+1,updated_at_ms=$2 WHERE lead_user=$3")
+            .bind(heir)
+            .bind(now)
+            .bind(&input.name)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE supertag_v2_teams SET revision=revision+1,updated_at_ms=$1 WHERE team_id IN (SELECT team_id FROM supertag_v2_team_users WHERE user_name=$2)")
+            .bind(now)
+            .bind(&input.name)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM supertag_v2_team_users WHERE user_name=$1")
+            .bind(&input.name)
+            .execute(&mut *tx)
+            .await?;
+        // A Tag a Team's lead answered for now answers to the next person up, and the questions
+        // it still waits on go there.
+        crate::tags::follow_sponsors_in(&mut tx, None).await?;
+        if let Some(heir) = heir {
+            // The questions their Tags still wait on go to whoever took the Tags over.
+            sqlx::query("UPDATE supertag_v2_objective_questions SET recipient_user=$1 WHERE recipient_user=$2 AND answer_task_id IS NULL")
+                .bind(heir)
+                .bind(&input.name)
+                .execute(&mut *tx)
+                .await?;
+        }
         if !input.transfer_to.is_empty() {
             sqlx::query("UPDATE supertag_v2_tags SET owner_user=$1 WHERE owner_user=$2")
                 .bind(&input.transfer_to)
@@ -342,6 +388,8 @@ impl Store {
                 objectives
             },
             revoked_principals,
+            sponsored_tag_ids: sponsored,
+            led_team_ids: led,
         })
     }
 
@@ -391,7 +439,12 @@ impl Store {
 /// Creates a new User's personal Tag: named after them, owned by them, with their Role, or the
 /// Control Plane's `personal` Role when the operator defined one. The owner chooses its harness
 /// and Workspace later.
-async fn personal_tag_in(tx: &mut Transaction<'_, Any>, user: &str, role: &str) -> Result<()> {
+async fn personal_tag_in(
+    tx: &mut Transaction<'_, Any>,
+    by: (&str, i64),
+    user: &str,
+    role: &str,
+) -> Result<()> {
     Store::put_tag_in(
         tx,
         PutTagRequest {
@@ -405,9 +458,9 @@ async fn personal_tag_in(tx: &mut Transaction<'_, Any>, user: &str, role: &str) 
         .execute(&mut **tx)
         .await?;
     if role.is_empty() {
-        crate::policy::assign_new_tag_role_in(tx, PERSONAL_ROLE, user, false).await?;
+        crate::policy::assign_new_tag_role_in(tx, by, PERSONAL_ROLE, user, false).await?;
     } else {
-        crate::policy::assign_new_tag_role_in(tx, role, user, true).await?;
+        crate::policy::assign_new_tag_role_in(tx, by, role, user, true).await?;
     }
     Ok(())
 }

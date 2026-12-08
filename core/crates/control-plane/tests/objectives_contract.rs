@@ -892,6 +892,38 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
             .state,
         TaskState::Failed as i32
     );
+    // The failed owner turn brings one more turn that says so.
+    let retry = store
+        .claim_task(host, &Uuid::new_v4().to_string())
+        .await
+        .unwrap()
+        .unwrap();
+    let retry_task = retry.task.clone().unwrap();
+    assert!(
+        retry_task.prompt.contains("Your last turn failed"),
+        "{}",
+        retry_task.prompt
+    );
+    let retry_attempt = InspectAttemptRequest {
+        task_id: retry_task.task_id.clone(),
+        attempt_id: retry.attempt_id.clone(),
+        lease_token: retry.lease_token.clone(),
+    };
+    store
+        .start_task(
+            host,
+            &StartTaskRequest {
+                task_id: retry_attempt.task_id.clone(),
+                attempt_id: retry_attempt.attempt_id.clone(),
+                lease_token: retry_attempt.lease_token.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    store
+        .finish_task(host, &finish(&retry_attempt, ObjectiveSignal::Progress))
+        .await
+        .unwrap();
     let after_denial = store
         .submit_task(
             OPERATOR,
@@ -1147,22 +1179,53 @@ async fn audit_objectives(
         )
         .await
         .unwrap();
-    assert_eq!(
-        all.len(),
-        12,
-        "bounded responses cap pages even when a caller requests more"
+    assert_eq!(all.objectives.len(), 13);
+    assert_eq!(all.next_cursor, "", "the last page names no next one");
+    // A page carries each Objective's summary and times, as reading it by ID does.
+    for listed in &all.objectives {
+        assert_eq!(
+            listed,
+            &store
+                .get_objective("operator:local", &listed.objective_id)
+                .await
+                .unwrap()
+        );
+        assert!(listed.created_at_ms >= BASE && listed.updated_at_ms >= listed.created_at_ms);
+        let closed = matches!(
+            listed.status(),
+            ObjectiveStatus::Completed | ObjectiveStatus::Cancelled
+        );
+        assert_eq!(listed.closed_at_ms.is_some(), closed, "{listed:?}");
+    }
+    assert!(
+        all.objectives
+            .iter()
+            .any(|objective| objective.completion_summary.is_some())
     );
+    let all = all.objectives;
+    let first = store
+        .list_objectives(
+            "operator:local",
+            &ListObjectivesRequest {
+                limit: 12,
+                after_id: String::new(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(first.objectives, all[..12]);
+    assert_eq!(first.next_cursor, all[11].objective_id);
     let tail = store
         .list_objectives(
             "operator:local",
             &ListObjectivesRequest {
                 limit: 100,
-                after_id: all.last().unwrap().objective_id.clone(),
+                after_id: first.next_cursor,
             },
         )
         .await
         .unwrap();
-    assert_eq!(tail.len(), 1);
+    assert_eq!((tail.objectives.len(), tail.next_cursor.as_str()), (1, ""));
     let page = store
         .list_objectives(
             "operator:local",
@@ -1172,7 +1235,8 @@ async fn audit_objectives(
             },
         )
         .await
-        .unwrap();
+        .unwrap()
+        .objectives;
     assert_eq!(page, all[2..4]);
     store.close().await;
 }

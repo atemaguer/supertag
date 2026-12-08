@@ -1,0 +1,153 @@
+{
+  "schema_version": "ATIF-v1.8",
+  "agent": {
+    "name": "claude-code",
+    "version": "2.1.0",
+    "model_name": "claude-fixture"
+  },
+  "steps": [
+    {
+      "step_id": 1,
+      "timestamp": "2026-12-04T10:00:00.000Z",
+      "source": "user",
+      "message": "Why does the deploy fail?"
+    },
+    {
+      "step_id": 2,
+      "source": "system",
+      "message": "<system-reminder>be brief"
+    },
+    {
+      "step_id": 3,
+      "timestamp": "2026-12-04T10:00:01.000Z",
+      "source": "agent",
+      "message": "Reading the log.",
+      "model_name": "claude-fixture",
+      "reasoning_content": "The log will say which step failed.",
+      "metrics": {
+        "prompt_tokens": 130,
+        "completion_tokens": 30,
+        "cached_tokens": 100,
+        "extra": {
+          "cache_creation_input_tokens": 20
+        }
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "toolu_1",
+          "function_name": "Bash",
+          "arguments": {
+            "command": "curl -H 'x-api-key: [REDACTED]' https://deploy.test/log"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "toolu_1",
+            "content": "401 for key [REDACTED]",
+            "extra": {
+              "is_error": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 4,
+      "source": "system",
+      "message": "Retrying after an API error",
+      "extra": {
+        "subtype": "api_error"
+      }
+    },
+    {
+      "step_id": 5,
+      "timestamp": "2026-12-04T10:00:05.000Z",
+      "source": "agent",
+      "message": "The deploy key is rejected.",
+      "model_name": "claude-fixture",
+      "metrics": {
+        "prompt_tokens": 5,
+        "completion_tokens": 7,
+        "cached_tokens": 0
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "toolu_2",
+          "function_name": "Task",
+          "arguments": {
+            "prompt": "Check the key"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "toolu_2",
+            "content": "The key expired."
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 6,
+      "timestamp": "2026-12-04T10:00:09.000Z",
+      "source": "agent",
+      "message": "Its key expired.",
+      "model_name": "claude-fixture",
+      "metrics": {
+        "prompt_tokens": 6,
+        "completion_tokens": 4,
+        "cached_tokens": 0
+      }
+    }
+  ],
+  "final_metrics": {
+    "total_prompt_tokens": 141,
+    "total_completion_tokens": 41,
+    "total_cached_tokens": 100,
+    "total_steps": 6
+  },
+  "session_id": "11111111-1111-4111-8111-111111111111",
+  "subagent_trajectories": [
+    {
+      "schema_version": "ATIF-v1.8",
+      "agent": {
+        "name": "claude-code",
+        "version": "2.1.0",
+        "model_name": "claude-fixture"
+      },
+      "steps": [
+        {
+          "step_id": 1,
+          "source": "user",
+          "message": "Check the key"
+        },
+        {
+          "step_id": 2,
+          "timestamp": "2026-12-04T10:00:07.000Z",
+          "source": "agent",
+          "message": "The key expired.",
+          "model_name": "claude-fixture"
+        }
+      ],
+      "final_metrics": {
+        "total_prompt_tokens": 0,
+        "total_completion_tokens": 0,
+        "total_cached_tokens": 0,
+        "total_steps": 2
+      },
+      "trajectory_id": "subagents/agent-7",
+      "session_id": "11111111-1111-4111-8111-111111111111"
+    }
+  ],
+  "extra": {
+    "supertag": {
+      "tag_id": "tag",
+      "session_id": "conversation",
+      "task_id": "task-1",
+      "attempt_id": "attempt-1"
+    }
+  }
+}

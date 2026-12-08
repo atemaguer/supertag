@@ -41,9 +41,9 @@ use crate::worklet::pool::{OutcomeKind, Serve, WorkerProcess, serve};
 use crate::worklet::recovery::{
     cleanup_terminal, purge_discarded, reclaim, recovery_notice, resolved,
 };
-use crate::worklet::{HostSigner, HostStorage, background, registration, workers};
+use crate::worklet::{HostSigner, HostStorage, background, catalogs, registration, workers};
 use crate::{
-    ArtifactSourceConfig, HostHeaders, McpCatalog, RegisteredHost, WorkerOptions, WorkletOptions,
+    ArtifactSourceConfig, HostCatalogs, HostHeaders, RegisteredHost, WorkerOptions, WorkletOptions,
     artifact_inputs, environment, failures, lifecycle_request, lost_ownership,
     provider_environment_for, request, retryable, wait_for_work,
     worker::{adapter, remote},
@@ -85,6 +85,8 @@ struct Worklet {
     credential: HostToken,
     registration: HostRecord,
     protocol: u32,
+    /// The protocol minor both sides speak: the lower of this host's and the Control Plane's.
+    protocol_minor: u32,
     host: RegisteredHost,
     transfers: checkpoints::Transfers,
     storage: HostStorage,
@@ -92,6 +94,8 @@ struct Worklet {
     slots: Arc<readiness::Slots>,
     /// The running Workers, as `supertag ps` lists them.
     workers: workers::Workers,
+    /// The host catalog MCP servers, which run for as long as the Worklet does.
+    mcp: Arc<crate::worker::mcp::HostMcp>,
     keep_awake: Arc<environment::KeepAwake>,
     reported: tokio::sync::watch::Receiver<bool>,
     ready: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -195,13 +199,6 @@ fn validate(options: &WorkletOptions) -> Result<()> {
             "a harness's limit is at least one Task Attempt"
         );
         remote::validate_time_limit(worker.attempt_timeout, worker.remote_provider.as_ref())?;
-        ensure!(
-            worker.execution_profile.mcp_servers == options.mcp_catalog.capabilities()
-                && (worker.execution_profile.mcp_servers.is_empty()
-                    || (worker.harness == HarnessKind::ClaudeCode
-                        && worker.remote_provider.is_none())),
-            "MCP tools require a local Claude Code Worker Host with the matching catalog"
-        );
         provider_environment_for(worker.harness, worker.provider_model.as_deref())?;
         ensure!(
             worker.execution_profile.remote_file_workspace == worker.remote_provider.is_some()
@@ -217,9 +214,21 @@ fn validate(options: &WorkletOptions) -> Result<()> {
                         && !worker.execution_profile.command_sandbox)),
             "invalid Worker Host remote Workspace profile"
         );
+    }
+    validate_catalogs(options, &options.catalogs.borrow())
+}
+
+/// Checks that `catalogs` fit the host's harnesses: one Skill catalog for each, offering Skills
+/// only to a harness that loads them.
+fn validate_catalogs(options: &WorkletOptions, catalogs: &HostCatalogs) -> Result<()> {
+    ensure!(
+        catalogs.skills.len() == options.harnesses.len(),
+        "a Worker Host has one Skill catalog for each harness"
+    );
+    for (harness, skills) in options.harnesses.iter().zip(&catalogs.skills) {
         ensure!(
-            crate::worker::context::harness_loads_skills(worker.harness)
-                || worker.context_catalog.supported_contracts().is_empty(),
+            crate::worker::context::harness_loads_skills(harness.worker.harness)
+                || skills.supported_contracts().is_empty(),
             "the selected harness does not load Skills"
         );
     }
@@ -366,6 +375,19 @@ pub(crate) async fn run(
         None => enrollment::host_token(&journal, &options.control_plane)?,
     };
     failures::remember_credential(&token);
+    // The host catalog's MCP servers start now and run until the Worklet stops. None is waited
+    // for: one that does not start is retried, and holds up neither the host nor a Task that
+    // does not need it. A server an earlier Worklet left running when it was killed is stopped
+    // first.
+    let mcp = {
+        let catalog = options.catalogs.borrow().mcp.clone();
+        let processes =
+            crate::worklet::journal::Processes::host_mcp_servers(&options.state_directory);
+        let processes =
+            tokio::task::spawn_blocking(move || processes.reclaim().map(|_| processes)).await??;
+        crate::worker::mcp::HostMcp::start(&catalog, Some(processes))
+            .map_err(|_| anyhow::anyhow!("the host catalog's MCP servers could not be started"))?
+    };
     let incarnation_id = journal.incarnation()?;
     let channel = options.control_plane.clone().connect_lazy();
     let Some((registration, protocol)) = registration::register(
@@ -379,7 +401,7 @@ pub(crate) async fn run(
     else {
         return Ok(());
     };
-    let headers = HostHeaders::new(registration.generation, protocol);
+    let headers = HostHeaders::new(registration.generation, protocol.major);
     let credential = HostToken::new(token.clone());
     // This host holds every artifact and Workspace delivery it produces; the Control Plane relays
     // none of them.
@@ -507,11 +529,16 @@ pub(crate) async fn run(
             .iter()
             .map(|harness| {
                 let profile = harness.worker.execution_profile.clone();
-                let catalog = options.mcp_catalog.clone();
+                let serves = catalogs::serves_mcp(
+                    harness.worker.harness,
+                    harness.worker.remote_provider.is_some(),
+                );
+                let current = options.catalogs.clone();
                 readiness::Harness {
                     kind: harness.worker.harness,
                     profile: Arc::new(move || {
-                        McpCatalog::advertised(&profile, &catalog.lapsed_logins())
+                        let catalog = current.borrow().mcp.clone();
+                        catalogs::advertised(&profile, serves, &catalog)
                     }),
                     limit: harness.limit,
                 }
@@ -526,13 +553,15 @@ pub(crate) async fn run(
         token,
         credential,
         registration,
-        protocol,
+        protocol: protocol.major,
+        protocol_minor: protocol.minor,
         host,
         transfers,
         storage,
         landings,
         slots: slots.clone(),
         workers: workers::Workers::open(&options.state_directory),
+        mcp: mcp.clone(),
         keep_awake: keep_awake.clone(),
         reported: presence.reported(),
         ready: std::sync::Mutex::new(Some(Box::new(ready))),
@@ -540,11 +569,20 @@ pub(crate) async fn run(
         options,
     });
     let worklet_generation = worklet.registration.generation;
+    let reloads = tokio::spawn(reload_mcp_servers(
+        worklet.options.catalogs.clone(),
+        mcp.clone(),
+        shutdown.clone(),
+    ));
     let outcome = pool(worklet.clone()).await;
+    reloads.abort();
+    let _ = reloads.await;
     let mut host = worklet.host.clone();
     let token = worklet.token.clone();
     drop(worklet);
     drop(serving);
+    // Every Worker has exited: stop the MCP servers they shared, each with its process group.
+    mcp.stop().await;
     memory_shutdown.cancel();
     if let Some(endpoint) = memory_endpoint {
         let _ = endpoint.await;
@@ -575,6 +613,29 @@ pub(crate) async fn run(
     match stopped {
         Err(fenced) => Err(fenced),
         Ok(()) => outcome.map_err(|(error, _)| error),
+    }
+}
+
+/// Runs each catalog the Worklet's supervisor reloads: its MCP servers follow it. Task Attempts
+/// that start later take its other changes when their Workers start.
+async fn reload_mcp_servers(
+    mut catalogs: tokio::sync::watch::Receiver<HostCatalogs>,
+    mcp: Arc<crate::worker::mcp::HostMcp>,
+    shutdown: CancellationToken,
+) {
+    loop {
+        tokio::select! {
+            () = shutdown.cancelled() => return,
+            changed = catalogs.changed() => if changed.is_err() {
+                return;
+            },
+        }
+        let catalog = catalogs.borrow_and_update().mcp.clone();
+        if mcp.reload(&catalog).await.is_err() {
+            supertag_protocol::terminal_text::warn(
+                "The reloaded MCP catalog's servers could not be started; the Worker Host keeps the ones it runs.",
+            );
+        }
     }
 }
 
@@ -833,6 +894,7 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                 let operation_id = Uuid::new_v4().to_string();
                 let claim = claim_request(
                     options,
+                    harness,
                     worklet.worker(harness),
                     workspaces,
                     operation_id.clone(),
@@ -872,7 +934,7 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                     claim.operation_id == operation_id,
                     "stored Claim identity differs"
                 );
-                if claim != claim_request(options, worker, workspaces, operation_id) {
+                if claim != claim_request(options, harness, worker, workspaces, operation_id) {
                     // Never submit an unsent Claim with a superseded profile. A
                     // previously allocated reservation expires on its existing lease.
                     journal.clear()?;
@@ -938,8 +1000,9 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                 }
             }
             Entry::Starting { attempt } | Entry::PreparingInputs { attempt, .. } => {
+                let profile = options.catalogs.borrow().profile(worker);
                 let launched = Box::pin(launch(
-                    worker,
+                    (worker.harness, &profile),
                     attempt,
                     workspaces,
                     transfers,
@@ -1108,10 +1171,18 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                 }
                 // The Worker froze and published a successful turn's outputs, and wrote its
                 // Volume copies back, before it handed the outcome over.
-                if outputs
+                if let Some(output) = outputs
                     .as_ref()
-                    .is_some_and(|output| succeeded && (!output.frozen || output.pending()))
+                    .filter(|output| succeeded && (!output.frozen || output.pending()))
                 {
+                    crate::failures::note(
+                        "Task output files could not be captured safely",
+                        &if output.frozen {
+                            "the Worker handed over a successful turn before publishing its outputs"
+                        } else {
+                            "the Worker handed over a successful turn without freezing its outputs"
+                        },
+                    );
                     save_finish(
                         journal,
                         attempt,
@@ -1718,7 +1789,14 @@ async fn run_worker(
         checkpoint,
         valid_until,
     } = launched;
-    let harness = &worklet.options.harnesses[slot.harness()?];
+    let index = slot.harness()?;
+    let harness = &worklet.options.harnesses[index];
+    // The catalogs current now, which the Worker keeps for its Attempt.
+    let catalogs = worklet
+        .options
+        .catalogs
+        .borrow()
+        .for_worker(index, &harness.worker);
     // The delivery check applies the started Task's path scope to what the turn changed.
     let file_scope = supertag_protocol::file_scope::of_task(&task)
         .map(supertag_protocol::file_scope::Rules::from);
@@ -1736,6 +1814,11 @@ async fn run_worker(
             value: credential.value().to_owned(),
         })
         .collect();
+    // What the Worklet checks the Worker's MCP requests against: the Task it assigns it.
+    let granted = supertag_protocol::mcp::grants(&task)
+        .next()
+        .is_some()
+        .then(|| Arc::new(task.clone()));
     let process = WorkerProcess::spawn(&harness.launch, &worklet.token)?;
     worklet.workers.started(workers::RunningWorker {
         pid: process.pid(),
@@ -1766,6 +1849,7 @@ async fn run_worker(
         .unwrap_or(u64::MAX),
         registration: Proto(worklet.registration.clone()),
         protocol: worklet.protocol,
+        protocol_minor: worklet.protocol_minor,
         // This incarnation's registration names it; a new incarnation's applies to the Workers
         // started after it registered.
         data_endpoint: registration::data_endpoint(
@@ -1786,6 +1870,7 @@ async fn run_worker(
             },
         },
         resume_captures,
+        catalogs,
     };
     // The Attempt credential is the Worker's; the Worklet keeps none of it.
     attempt.attempt_credential.clear();
@@ -1795,6 +1880,7 @@ async fn run_worker(
         attempt,
         workspace,
         file_scope,
+        task: granted,
     };
     let end = serve(
         process,
@@ -1829,6 +1915,8 @@ struct Serving<'a> {
     workspace: Option<workspaces::PreparedWorkspace>,
     /// The started Task's path scope, which the delivery check applies.
     file_scope: Option<supertag_protocol::file_scope::Rules>,
+    /// The assigned Task, when it holds an MCP grant: what its Worker's MCP requests may reach.
+    task: Option<Arc<supertag_protocol::v2::Task>>,
 }
 
 impl Serving<'_> {
@@ -2030,9 +2118,18 @@ impl Serve for Serving<'_> {
         let token = self.worklet.token.clone();
         let storage = self.worklet.storage.clone();
         let transfers = self.worklet.transfers.clone();
+        let mcp = self.worklet.mcp.clone();
+        let task = self.task.clone();
         Box::pin(async move {
             let encoded = |message: &dyn EncodeMessage| Bytes(message.encode());
             match call {
+                HostCall::Mcp(request) => {
+                    let answer = match &task {
+                        Some(task) => Ok(Bytes(mcp.answer(task, request).await)),
+                        None => Err(Status::permission_denied("Task has no admitted MCP tools")),
+                    };
+                    (answer, None)
+                }
                 HostCall::Renew(Proto(attempt)) => {
                     let result = match lifecycle_request(attempt, &token) {
                         Ok(request) => host
@@ -2085,6 +2182,27 @@ impl Serve for Serving<'_> {
                         .grant(grant)
                         .await
                         .map(|grant| encoded(&grant)),
+                    None,
+                ),
+                HostCall::PutTraceObject(Proto(put)) => (
+                    transfers
+                        .put_trace_object(put)
+                        .await
+                        .map(|response| encoded(&response)),
+                    None,
+                ),
+                HostCall::CloseTrace(Proto(close)) => (
+                    transfers
+                        .close_trace(close)
+                        .await
+                        .map(|response| encoded(&response)),
+                    None,
+                ),
+                HostCall::IndexTraceSteps(Proto(index)) => (
+                    transfers
+                        .index_trace_steps(index)
+                        .await
+                        .map(|response| encoded(&response)),
                     None,
                 ),
                 HostCall::AuthorizeArtifactTransfer(Proto(authorize)) => (

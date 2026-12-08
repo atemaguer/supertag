@@ -34,8 +34,8 @@ attach to the Tag across harness sessions and execution processes.
 
 Terms used on this page (see the [glossary](../reference/glossary.md)):
 
-- A **Role** describes how a Tag works and what it may do.
-- A **Team** is a flat list of member Tags.
+- A **Role** describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do.
+- A **Team** is a group of member Tags and people.
 - A **Session** groups Tasks from the same conversation.
 - A **Context Set** selects reusable knowledge that may be added to a Task; a **Permission Set**
   selects allowed actions.
@@ -63,6 +63,26 @@ channels, and platforms. Unrelated conversations still remain separate Sessions.
 | Responsibilities | What it must achieve or maintain | Objectives it owns |
 | Way of working | How each Task executes | Execution settings (harness, models, efforts), Skills, and environment |
 
+## Who answers for a Tag
+
+Every Tag can have a **Sponsor**: the person accountable for it. When the Tag needs sign-off on a
+sensitive action, its Sponsor may give it. When the Tag has a question that no conversation
+answers, it asks its Sponsor.
+
+A **User** is a person admitted to the organization, and each gets a personal Tag when they
+join. A personal Tag is sponsored by its owner. An operator, one of the people who administer the
+organization, may name a User as the Sponsor of any other Tag. Otherwise the Tag's Teams decide:
+its Sponsor is the person who leads its home Team, or the nearest Team above that one. A Tag
+with no Sponsor answers to the operators.
+
+A Tag can be in several Teams. Its **home Team** is the one it belongs to first: the Team whose
+status record it posts to, and whose lead answers for it. A Tag in one Team has that Team as its
+home.
+
+A Sponsor is always a person. No Tag sponsors another Tag, and no Tag approves another Tag's
+work, even a Tag that leads a Team. See
+[the organizational model](organization.md#people-in-the-organization).
+
 ## Where people can call on a Tag
 
 People mention the provider-facing `@SuperTag` identity. The channel, repository, chat, or team
@@ -76,6 +96,10 @@ determines which Tag receives the request:
 Adding a Tag associates it with one stable surface-account scope. A scope can have at most one
 enabled Tag, so every request has one clear destination. The Control Plane stores that association
 as part of the Tag's configured locations rather than exposing another resource.
+
+The answer shows which Tag spoke where the provider lets one app post under more than one name.
+In Slack, each reply appears under the Tag's ID. On the other collaboration surfaces, replies
+appear under the one connected account, and the location tells people which Tag answered.
 
 ## Where a Tag appears is separate from what it can do
 

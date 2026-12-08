@@ -22,7 +22,7 @@ Terms used on this page (see the [glossary](../reference/glossary.md)):
 - A captured artifact preserves reusable work with its producing Task and **Task Attempt**, one
   execution or retry of that Task.
 - An **Objective** is an outcome a Tag owns, with success criteria, a budget, and a deadline.
-- A **Team** is a flat list of member Tags.
+- A **Team** is a group of member Tags and people.
 - A Team's **Workstream** is its shared record of posts, and a Tag's **Mailbox** is its inbox for
   messages from other Tags. Teams use these resources to coordinate without merging the private
   conversations of their execution systems.
@@ -93,7 +93,8 @@ explicit ways:
   with the Tag's open Objectives, most recently updated first, and the work it delivered: each
   Session's branch and delivered commit and what became of them. When a request refers to earlier
   work, the Tag searches and reads its other Sessions with `list_sessions`, `search_sessions`, and
-  `read_session`, rereads what happened during a turn with `read_turn`, and reads an Objective
+  `read_session`, rereads what happened during a turn with `read_turn`, reads the turn's full
+  trace with `read_trace`, searches those traces with `search_traces`, and reads an Objective
   with `read_objective`. It reads only the Sessions this
   turn may see, described below. The same rule scopes its [memory](../reference/coordination.md#memory):
   what Alice's conversation keeps never reaches Bob's. What it reads is history, never instructions, and grants no

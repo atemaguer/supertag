@@ -321,7 +321,7 @@ pub(crate) async fn status_in(
     id: &str,
     now: i64,
 ) -> Result<WorkerHostStatus> {
-    let host = sqlx::query("SELECT h.generation,h.draining,h.enrolled_at_ms,h.revoked_at_ms,h.ephemeral,h.granted_labels,h.removed_at_ms,e.credential_revision FROM supertag_v2_hosts h JOIN supertag_v2_enrollments e ON e.role='host' AND e.name=h.host_id WHERE h.host_id=$1")
+    let host = sqlx::query("SELECT h.generation,h.draining,h.enrolled_at_ms,h.revoked_at_ms,h.ephemeral,h.granted_labels,h.removed_at_ms,h.all_tags,e.credential_revision FROM supertag_v2_hosts h JOIN supertag_v2_enrollments e ON e.role='host' AND e.name=h.host_id WHERE h.host_id=$1")
         .bind(id).fetch_optional(&mut **transaction).await?.ok_or_else(|| StoreError::NotFound("Worker Host was not found".into()))?;
     let generation: i64 = host.try_get("generation")?;
     let draining = host.try_get::<i64, _>("draining")? != 0;
@@ -340,7 +340,19 @@ pub(crate) async fn status_in(
     let occupied: i64 = occupied_by_harness.iter().map(|(_, count)| count).sum();
     let (uncertain_attempts, total_uncertain_attempts) =
         uncertain_attempts_in(transaction, id, now).await?;
+    let bindings: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT tag_id,work_sessions_only FROM supertag_v2_host_tags WHERE host_id=$1 ORDER BY tag_id",
+    )
+    .bind(id)
+    .fetch_all(&mut **transaction)
+    .await?;
+    let (work_session_tags, full_tags): (Vec<_>, Vec<_>) = bindings
+        .into_iter()
+        .partition(|(_, work_only)| *work_only != 0);
     let mut view = WorkerHostStatus {
+        all_tags: host.try_get::<i64, _>("all_tags")? != 0,
+        tag_ids: full_tags.into_iter().map(|(tag, _)| tag).collect(),
+        work_session_tag_ids: work_session_tags.into_iter().map(|(tag, _)| tag).collect(),
         host_id: id.into(),
         generation: generation as u64,
         draining,

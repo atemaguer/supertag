@@ -4,6 +4,7 @@ use subtle::ConstantTimeEq;
 use tonic::{Request, Status, metadata::MetadataValue};
 
 pub mod artifacts;
+pub mod atif;
 pub mod authorization;
 pub mod changed_paths;
 mod crash_points;
@@ -17,9 +18,11 @@ pub mod git_remote;
 pub mod output_policy;
 pub mod task_artifact_inputs;
 pub mod terminal_text;
+pub mod traces;
 mod workspace_tools;
 pub use workspace_tools::{MAX_WORKSPACE_TOOL_OUTPUT_BYTES, validate_workspace_operation};
 pub mod mcp;
+pub mod native_tools;
 pub mod negotiation;
 pub mod network_scope;
 pub mod redaction;
@@ -114,6 +117,53 @@ pub fn memory_context(trusted: bool, harness: Option<HarnessMemory>) -> String {
     }
 }
 pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+/// The largest event body a Gateway accepts for a Trigger.
+pub const MAX_TRIGGER_EVENT_BYTES: usize = 64 * 1024;
+/// The header that carries a Trigger event's signature: `sha256=` and the hex HMAC-SHA256 of the
+/// body under the Trigger's secret.
+pub const TRIGGER_SIGNATURE_HEADER: &str = "x-supertag-signature";
+
+/// Where a Trigger's secret is, as `Trigger.secret` names it: an absolute path on the
+/// Gateway's machine, or `credential:NAME`, the credential `NAME` in the Gateway's credential
+/// store, whose `secret` field holds it. Either way the secret itself never reaches the Control
+/// Plane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TriggerSecret<'a> {
+    File(&'a str),
+    Credential(&'a str),
+}
+
+impl<'a> TriggerSecret<'a> {
+    /// How `secret` names a credential.
+    pub const CREDENTIAL_PREFIX: &'static str = "credential:";
+    /// The credential field that holds the secret.
+    pub const CREDENTIAL_FIELD: &'static str = "secret";
+
+    /// Reads a reference, or `None` when it is neither form. A credential name follows the
+    /// credential store's rule: 3 to 201 ASCII letters, digits, `/`, `_`, and `-`, starting with
+    /// a letter or digit, such as `trigger/ci`.
+    pub fn parse(value: &'a str) -> Option<Self> {
+        if let Some(name) = value.strip_prefix(Self::CREDENTIAL_PREFIX) {
+            let bytes = name.as_bytes();
+            return ((3..=201).contains(&bytes.len())
+                && bytes[0].is_ascii_alphanumeric()
+                && bytes
+                    .iter()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"/_-".contains(byte)))
+            .then_some(Self::Credential(name));
+        }
+        (value.starts_with('/') && value.len() <= 4096 && !value.chars().any(char::is_control))
+            .then_some(Self::File(value))
+    }
+
+    /// The reference as `secret` carries it.
+    pub fn reference(self) -> String {
+        match self {
+            Self::File(path) => path.to_owned(),
+            Self::Credential(name) => format!("{}{name}", Self::CREDENTIAL_PREFIX),
+        }
+    }
+}
 /// The variable naming a Codex Attempt's executor socket on a remote Workspace: Codex runs its
 /// commands and file operations in the sandbox through it.
 /// The start of a Tag's reserved Sessions for its daily memory reviews: `memory:TAG` for its
@@ -336,26 +386,21 @@ pub fn harness_name(kind: v2::HarnessKind) -> Option<&'static str> {
     }
 }
 
-/// Why a Tag cannot move from harness `from` to `to`, or `None` when they are the same. A Tag
-/// keeps the harness it was created with.
+/// Why a Tag cannot move from harness `from` to `to`, or `None` when it may. A Tag keeps the
+/// harness it was created with; one created without a harness may choose its first one, even after
+/// it has run, as it may have run on any lane.
 pub fn harness_change_refusal(
     tag_id: &str,
     from: v2::HarnessKind,
     to: v2::HarnessKind,
 ) -> Option<String> {
-    if from == to {
-        return None;
-    }
-    let from = harness_name(from).map_or_else(
-        || "names no harness".to_owned(),
-        |name| format!("runs on {name}"),
-    );
+    let from = harness_name(from).filter(|_| from != to)?;
     let to = harness_name(to).map_or_else(
         || "with no harness".to_owned(),
         |name| format!("for {name}"),
     );
     Some(format!(
-        "Tag {tag_id} {from}, and a Tag keeps its harness. Create a new Tag {to}"
+        "Tag {tag_id} runs on {from}, and a Tag keeps its harness. Create a new Tag {to}"
     ))
 }
 
@@ -471,11 +516,11 @@ pub fn validate_workspace_delivery(
         .iter()
         .all(|pin| pin.len() == reference.base_commit.len() && valid_git_commit(pin))
         || reference.committed != (reference.start_commit != reference.head_commit)
-        || reference.committed != (reference.changed_files > 0)
-        || reference
-            .patch
-            .as_ref()
-            .is_none_or(|value| !blob(value) || reference.committed != (value.byte_length > 0))
+        // A merge whose resolution keeps the start's tree is a commit that changes no file.
+        || (reference.changed_files > 0 && !reference.committed)
+        || reference.patch.as_ref().is_none_or(|value| {
+            !blob(value) || (reference.changed_files > 0) != (value.byte_length > 0)
+        })
         || reference
             .bundle
             .as_ref()
@@ -486,6 +531,72 @@ pub fn validate_workspace_delivery(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod trigger_secret_tests {
+    use super::TriggerSecret;
+
+    #[test]
+    fn a_trigger_secret_is_a_file_or_a_credential() {
+        let file = TriggerSecret::parse("/etc/supertag/ci.secret");
+        assert_eq!(file, Some(TriggerSecret::File("/etc/supertag/ci.secret")));
+        let credential = TriggerSecret::parse("credential:trigger/ci");
+        assert_eq!(credential, Some(TriggerSecret::Credential("trigger/ci")));
+        assert_eq!(credential.unwrap().reference(), "credential:trigger/ci");
+        for refused in [
+            "",
+            "ci.secret",
+            "/etc/ci\n.secret",
+            "credential:",
+            "credential:ab",
+            "credential:/ci",
+            "credential:trigger ci",
+            "credential:../ci",
+        ] {
+            assert_eq!(TriggerSecret::parse(refused), None, "{refused:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod workspace_delivery_tests {
+    use super::{v2, validate_workspace_delivery};
+
+    fn reference(
+        committed: bool,
+        changed_files: u64,
+        patch_bytes: u64,
+    ) -> v2::WorkspaceDeliveryReference {
+        let commit = |digit: char| digit.to_string().repeat(40);
+        let blob = |byte_length| v2::BlobReference {
+            sha256: "a".repeat(64),
+            byte_length,
+        };
+        v2::WorkspaceDeliveryReference {
+            workspace_id: "supertag".into(),
+            delivery_id: "b".repeat(64),
+            base_commit: commit('1'),
+            start_commit: commit('2'),
+            head_commit: if committed { commit('3') } else { commit('2') },
+            committed,
+            changed_files,
+            patch: Some(blob(patch_bytes)),
+            bundle: Some(blob(10)),
+        }
+    }
+
+    #[test]
+    fn a_merge_that_keeps_the_start_tree_is_a_commit_with_no_changed_files() {
+        assert!(validate_workspace_delivery(&reference(true, 3, 120)).is_ok());
+        assert!(validate_workspace_delivery(&reference(false, 0, 0)).is_ok());
+        // A merge commit whose tree is the start's: committed, nothing changed, an empty patch.
+        assert!(validate_workspace_delivery(&reference(true, 0, 0)).is_ok());
+        // Changes always come with a commit and a patch, and no change with no patch.
+        assert!(validate_workspace_delivery(&reference(false, 2, 80)).is_err());
+        assert!(validate_workspace_delivery(&reference(true, 2, 0)).is_err());
+        assert!(validate_workspace_delivery(&reference(true, 0, 80)).is_err());
+    }
 }
 
 #[cfg(test)]

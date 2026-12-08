@@ -93,6 +93,11 @@ an entry. A rotated secret takes effect when the Gateway restarts. A hosted Gate
 reads the vault from its environment; see
 [Environment credential vault](#environment-credential-vault).
 
+A [Trigger](resource-model.md#declared-triggers) declared with `secret: {credential: NAME}` keeps
+its shared secret in the `secret` field of the credential `NAME`, such as `trigger/ci-failures`.
+The Gateway reads it for each event, so the local file vault takes a change at once; a hosted
+Gateway takes it after `supertag deploy secret push` and a deploy.
+
 The vault never reaches the Control Plane, the CLI after setup, or a Worker Host. In a local
 deployment the file vault sits beside the other local state; any process that can read the file
 can read it, so it is not an operating-system isolation boundary.
@@ -139,8 +144,8 @@ adapter's bootstrap token works only on its Worker's loopback endpoint.
 
 | Process | Holds |
 | --- | --- |
-| The Worklet, one per Worker Host | The host credential, and the provider and network credentials of every harness it runs |
-| A Worker, one per Task Attempt | Its Task Attempt credential, its own harness's provider credentials, the network credentials its Task may use, and the MCP credentials it resolves for its Task Attempt |
+| The Worklet, one per Worker Host | The host credential, the provider and network credentials of every harness it runs, and the credentials of the MCP catalog servers it keeps running |
+| A Worker, one per Task Attempt | Its Task Attempt credential, its own harness's provider credentials, the network credentials its Task may use, and the MCP credentials of the servers its Task was granted, which it only withholds from Task output |
 | A harness adapter | Its own harness's provider credentials and a bootstrap token for its Worker's loopback endpoint |
 
 A Worker inherits only an allowlist of its Worklet's environment: the process basics, the
@@ -169,7 +174,8 @@ outside the Task Attempt sandbox or run the harness under a separately confined 
 ## MCP and git credentials
 
 MCP tool credentials, including those for the GitHub, Slack, Linear, Teams, and Lark presets, come
-from references in the Worker Host's MCP catalog, which the Worker of each Task Attempt resolves.
+from references in the Worker Host's MCP catalog. The Worklet resolves them for the servers it
+keeps running, and reads credential files and mints tokens again when each Task Attempt starts.
 `supertag mcp login` keeps OAuth tokens in `mcp-logins/` in the state directory
 (`SUPERTAG_STATE_DIR`, else `~/.supertag`). They never enter the Surface Account vault. Git repository
 source and pull-request delivery use a separate host-local `GITHUB_TOKEN`. See

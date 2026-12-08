@@ -81,6 +81,39 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
+    // The owner gets one more turn after a failure; when that fails too, the Session shows it.
+    let claim = store.claim_task(&host, "retry").await.unwrap().unwrap();
+    let task = claim.task.clone().unwrap();
+    assert!(
+        task.prompt.contains("Your last turn failed"),
+        "{}",
+        task.prompt
+    );
+    store
+        .start_task(
+            &host,
+            &StartTaskRequest {
+                task_id: task.task_id.clone(),
+                attempt_id: claim.attempt_id.clone(),
+                lease_token: claim.lease_token.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    store
+        .finish_task(
+            &host,
+            &FinishTaskRequest {
+                task_id: task.task_id.clone(),
+                attempt_id: claim.attempt_id.clone(),
+                lease_token: claim.lease_token.clone(),
+                succeeded: false,
+                result: "The harness is not signed in.".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
     let view = overview(&store).await;
     let owner = &view.sessions[0];
     assert_eq!(owner.status(), ObjectiveSessionStatus::Failed);

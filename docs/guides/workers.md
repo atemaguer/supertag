@@ -146,12 +146,27 @@ supertag worklet --control-plane https://supertag.example.com \
 ```
 
 `supertag worklet` runs the Worklet. It reads the host's credential from the state directory
-and stays connected until you stop it. Use the `wss://` URL for a Control Plane behind Cloudflare or Modal. The host needs
+and stays connected until you stop it. A Control Plane behind Cloudflare or Modal uses its `https://` URL too. The host needs
 no inbound port. `--once` exits after one Task Attempt, for a disposable runner.
 
 ## Keep a Tag's Tasks on the right hosts
 
-A host carries **labels**, such as `gpu` or `linux`, from the Auth Key it joined with, from
+A host runs the Tags it is bound to. It joins bound to its Auth Key's Tags; change them later
+without enrolling it again:
+
+```sh
+supertag host bind build-1 --tag lead --tag alice --gateway team
+supertag host bind build-1 --work-sessions-of release-bot --gateway team
+supertag host unbind build-1 --tag lead --gateway team
+```
+
+`--work-sessions-of` binds a Tag for its Work Sessions only, as on an Auth Key. Naming a bound Tag
+again moves it to the list you name it in. An unbound host claims no new Task of the Tag, and
+finishes the Task Attempts it holds. `supertag get host build-1` lists the bindings in `tag_ids`
+and `work_session_tag_ids`, and `all_tags` says whether the host runs every shared Tag. A
+personal Tag, such as `alice` above, runs only on hosts bound to it, even a host for every Tag.
+
+A host also carries **labels**, such as `gpu` or `linux`, from the Auth Key it joined with, from
 `--label` on `supertag worklet`, or from its host service's `labels` in supertag.yaml:
 
 ```yaml
@@ -170,7 +185,7 @@ supertag placement explain TASK_ID --gateway team
 ```
 
 `placement explain` says why a queued Task waits: no host may run its Tag, the eligible hosts lack
-a label, or they are busy or draining. `describe task` includes the same explanation.
+a label, they are busy or draining, or a Team the Tag is in or under is halted. `describe task` includes the same explanation.
 
 ## Choose a harness
 
@@ -273,10 +288,16 @@ at an exact commit when a Task needs one. See
 [Context and permissions](../concepts/context-and-permissions.md) and
 [Skills](../reference/context-resolution.md#skills).
 
+Edits to a catalog take effect for new Task Attempts without a restart: the Worklet notices a
+changed file, or a Skill added to a directory catalog, within a second. SIGHUP (`kill -HUP PID`)
+forces a reload at once. A file that fails its checks leaves the old catalog in use. See
+[Skills and MCP servers](../reference/worker.md#skills-and-mcp-servers).
+
 ## Optional: MCP servers
 
 `--mcp-catalog` names an owner-only JSON catalog of MCP servers that the Worklet offers Claude
-Code Tasks. A Task sees a catalog tool only when its Permission Sets grant it. See
+Code Tasks. A Task sees a catalog tool only when its Permission Sets grant it. A server that fails
+its checks is left out with a warning in the host's output, and the host still starts. See
 [MCP tools for GitHub, Slack, Linear, Teams, and Lark](../surfaces/worker-tools.md).
 
 ## Keep artifacts on Worker Hosts

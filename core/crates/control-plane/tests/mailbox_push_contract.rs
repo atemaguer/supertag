@@ -71,7 +71,7 @@ async fn held_while(
     let held = store.claim_task_waiting(host, &request, Duration::from_secs(6));
     let sending = async {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while store.waiting_claims(host) < 1 {
+        while store.waiting_claims(host).await.unwrap() < 1 {
             assert!(Instant::now() < deadline, "the claim was not held");
             tokio::time::sleep(Duration::from_millis(10)).await;
         }

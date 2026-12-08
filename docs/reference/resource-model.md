@@ -49,7 +49,9 @@ and [execution environments](glossary.md#execution-environment).
   A permission can carry `approvalRequired: true`, and `spec.approvers` lists the operators
   (`operator:<id>`) and [Users](#users) (`user:<name>`) that may decide. See [IAM approval](iam.md#approval).
 - **Context Set** — reusable knowledge and [Skills](glossary.md#skill) that may enter a Task.
-- **Role** — passive reusable policy for a responsibility, combining instructions, Context Sets, and Permission Sets.
+- **Role** — a reusable job description: a purpose, ordered responsibilities, instructions (how
+  the Tag works), what success looks like, Context Sets, and Permission Sets. A Tag can hold
+  several. See [Role responsibilities](#role-responsibilities).
 - **Volume** — a named storage location, a directory or an S3 bucket prefix: a Workspace Volume
   whose data Tasks receive as copies, or an artifact Volume that holds artifact copies; see
   [Volumes](#volumes).
@@ -76,15 +78,23 @@ scheduler then chooses a compatible harness and model on one of those hosts. Non
   enrolls as its own `client:NAME` but acts for them as `user:NAME`, so their conversations and
   work follow them across devices. A Worker Host enrolled with their invite key belongs to them.
   See [Users](#users).
+- **Sponsor** — the person accountable for a Tag: a User who may decide the Tag's approval
+  requests and who receives the questions it asks. A personal Tag's owner is its Sponsor; an
+  operator names one for any other Tag, and a Tag with neither answers to the nearest User who
+  leads its home Team or a Team above it. A Tag with no Sponsor answers to the operators. See
+  [Sponsors](#sponsors).
 - **Objective** — an outcome a Tag owns, with a budget, a deadline, a status and an explicit
   completion assessment. It is a conversation with a goal: it talks in the thread it was created
   in, and the work happens in Sessions started beneath it. Set `ongoing: true` for a continuing
   responsibility that only an operator can end. An Objective names no Team: its conversation
   reaches other Tags only by asking its own Tag's inbox. See
   [Objective coordination](coordination.md#objectives).
-- **Team** is a flat list of member Tags. Members may message one another and share the Team's
-  Workstream, from their inbox and their conversations with people. See
-  [Teams](coordination.md#teams).
+- **Team** is a unit of the organization: member Tags, member Users, an optional lead, and an
+  optional parent Team, in a tree at most three levels deep. Member Tags may message one another
+  and share the Team's Workstream, from their inbox and their conversations with people. A Tag
+  in several Teams has one as its home Team. An operator may halt a Team, which stops the
+  work of its member Tags and of the Tags in the Teams under it, and pauses their open Objectives,
+  until it resumes. See [Teams](coordination.md#teams).
 - **Workstream** is a Team's shared record of posts. Every member reads it. A post has no type and
   wakes nobody; every inbox turn of a member opens with the posts it has not seen, the ones that
   address it first. See [Workstream](coordination.md#workstream).
@@ -104,6 +114,10 @@ scheduler then chooses a compatible harness and model on one of those hosts. Non
   expression in a time zone). When it is due, the Control Plane queues an ordinary Task; it never
   starts a run. A Tag creates one with its `schedule` tool; an operator or client creates one in
   its own conversation with `supertag schedule create`. See [Schedules](coordination.md#schedules).
+- **Trigger** lets another system wake one Tag: it posts a signed JSON event to the Gateway's
+  `/triggers/ID` endpoint, and the Control Plane queues an ordinary Task with the Trigger's prompt
+  and the event, marked as untrusted data. A Trigger grants nothing. See
+  [Declared Triggers](#declared-triggers).
 - **Memory** is what a Tag keeps of what it cannot look up again: its harness's own memory, such
   as Claude Code's auto-memory, which the Worker Host keeps, shared or private to one person's
   conversations. People list and delete memories on that host's machine; they never write them.
@@ -128,7 +142,8 @@ A **connection generation** is the increasing number that identifies the current
 
 Most of these records are inspectable but not declaratively applied. An Objective may also be
 declared in a manifest; see [Declared Objectives](#declared-objectives). So
-may a recurring Schedule; see [Declared Schedules](#declared-schedules).
+may a recurring Schedule; see [Declared Schedules](#declared-schedules). A Trigger is only
+declared; see [Declared Triggers](#declared-triggers).
 Otherwise an Objective comes from `supertag objective create` or a person's `/goal` message,
 a Team from `supertag team create`, a Schedule from a Tag's `schedule` tool or
 `supertag schedule create`, and a Tag's Memory from its harness. A Team's Workstream exists with the Team. Status is never
@@ -157,7 +172,8 @@ phases, and `supertag get KIND ID` prints it as JSON.
 The relationship between Tags and Roles follows that same boundary: `Tag.spec.roles` is desired
 configuration; `supertag get role-assignment` lists the resulting assignments. A Tag's Worker Host
 bindings are not a manifest field: a host that joins with an Auth Key is bound to each of the key's
-Tags, and a host in the same `supertag.yaml` as its Control Plane may run every Tag. A Tag with no
+Tags, and a host in the same `supertag.yaml` as its Control Plane may run every Tag. An operator
+changes an enrolled host's bindings with `supertag host bind` and `supertag host unbind`. A Tag with no
 bound host waits for one. Storage records used to
 preserve policy across admission and recovery are internal implementation details rather than
 additional resources.
@@ -175,6 +191,7 @@ More Tag fields declare where its Tasks run, where the Tag works, and who may me
 | `spec.workSessionHarness` | empty or `any` | Empty runs unnamed work Sessions on the Tag harness. `any` lets the claiming Worker Host select the harness for the work Session. Explicit start harnesses take precedence. |
 | `spec.memory` | `true` or `false` | Whether the Tag keeps [Memory](coordination.md#memory): its harness's own memory and a daily review. Omitted keeps the current value; a new Tag keeps memory. |
 | `spec.volume` | A Volume ID, or `""` | Keeps the Tag's work beyond any one Worker Host: the capturing host's Worklet writes a copy of every capture there, and a capture fails when its copy cannot be written. Its Sessions' checkpoints live there too, so any host that reaches the Volume resumes them; see [Session checkpoints](control-plane.md#session-checkpoints). A file Volume places the Tag only on hosts that map it. Omitted keeps the current value. See [Keep every capture on a Volume](artifacts.md#keep-every-capture-on-a-volume). |
+| `spec.sponsor` | A User's name, or `""` | The Tag's named [Sponsor](#sponsors), the person accountable for it. `""` removes it. Omitted keeps the current value; a new Tag has none. Refused on a personal Tag. |
 | `spec.startRate` | `starts` (1 to 10,000) and `per` (`1m` to `7d`) | At most how many of the Tag's Task Attempts start per period; `starts: 0` removes it. Omitted keeps the current value; a new Tag has none. See [Start rates](scheduling-and-recovery.md#start-rates). |
 
 Where a Tag answers is a separate `SurfaceLocation` resource, a Tag **location**. It names the
@@ -186,6 +203,7 @@ The lead Tag is the Control Plane's default Tag: `supertag init` makes the Tag i
 and the desktop app shows it first. At most one active Tag is the lead; making
 a second one the lead is refused with the name of the current one, so clear that one first with
 `lead: false` or `supertag tag put TAG --lead false`. Retiring the lead Tag leaves no lead.
+The flag only marks the default Tag that clients open first; it is unrelated to a Team's lead.
 
 Each `acceptsMessagesFrom` entry names one sender Tag this Tag accepts messages from. Tags that
 share a Team need no entry. See [Mailbox](coordination.md#mailbox).
@@ -200,7 +218,7 @@ Kubernetes: 1–63 lowercase ASCII letters, digits, and `-`, starting and ending
 digit. `10x`, `security-reviewer`, and a generated UUID are IDs. `Security Reviewer`,
 `release_manager`, and `app.v2` are not.
 
-The rule covers Tags, Roles, Permission Sets, Context Sets, Teams, Objectives, Schedules,
+The rule covers Tags, Roles, Permission Sets, Context Sets, Teams, Objectives, Schedules, Triggers,
 Workspaces, Workspace Credentials, Volumes, Surface Accounts, Tag locations, Worker Hosts, Auth
 Keys, and Operator Tokens. A manifest's `metadata.name` is the resource's ID. The Control Plane
 checks the rule whenever a resource is created or replaced, and whenever one names another, such
@@ -278,8 +296,9 @@ revoked and unbound from its Tags, and `supertag get host ID` shows when it was 
 
 Persistent hosts keep the stricter recovery rule: a Task Attempt whose outcome is unknown keeps its
 capacity until the host's Worklet reports evidence. An ephemeral host cannot come back after removal, so its
-interrupted Task Attempts count as stopped, and their Tasks run again on another host. The usual
-retry limits apply. See [Leases and unknown outcomes](scheduling-and-recovery.md#leases-and-unknown-outcomes).
+interrupted Task Attempts count as stopped. A Task whose Task Attempt did nothing that running it
+again could do twice runs again on another host, within the usual retry limits; any other Task
+fails and says why. See [Ephemeral hosts](scheduling-and-recovery.md#ephemeral-hosts).
 
 #### Storage durability
 
@@ -308,7 +327,7 @@ supertag get user alice
 | `name` | The User's ID, such as `alice`: 1-50 lowercase letters, digits, and hyphens. Never reused. |
 | `display_name` | The person's name as people read it. |
 | `role` | The Role their personal Tag takes; empty means the Control Plane's `personal` Role. |
-| `allowed_tag_ids` | Shared Tags their devices may talk to. |
+| `allowed_tag_ids` | Shared Tags their devices may talk to, beside their personal Tags and the Tags they are the named Sponsor of. |
 
 The invite key is a reusable Auth Key, valid for 7 days unless `--expires-in-seconds` says
 otherwise (at most 90 days). `supertag connect` with it enrolls each of the User's devices as
@@ -330,6 +349,14 @@ settles under the new owner. Without `--transfer-to`, it is refused while Bob ow
 says what; retire his Tag first if no one should take it over. Bob stays in `supertag get users`
 with `removed_at_ms`, and his name is never reused.
 
+Casey also becomes the [Sponsor](#sponsors) of every Tag Bob sponsored and the lead of every
+Team Bob led, and receives the questions those Tags still wait on. Sponsoring a Tag or leading a
+Team does not block a removal: without `--transfer-to`, those Tags have no named Sponsor
+afterward and those Teams have no lead, so each Tag answers to the next person its Teams give
+it, or to the operators. The command prints the Tags Bob was named on as `sponsored_tag_ids`
+and the Teams he led as `led_team_ids`.
+Bob is a member of no Team afterward.
+
 ### Personal Tags
 
 Inviting a new User also creates their **personal Tag**: a Tag with the User's name, owned by them
@@ -340,15 +367,123 @@ a User's name must not be taken by a Tag already.
 
 | Who | May |
 | --- | --- |
-| The owner, from any device | Talk to it; decide its approval requests from any device; set its instructions, harness, model settings, Workspace, and display name with `supertag tag put` |
+| The owner, from any device | Talk to it; decide its approval requests and answer its questions, as its [Sponsor](#sponsors); set its instructions, harness, model settings, Workspace, and display name with `supertag tag put` |
 | Another User | Nothing: their devices don't see it |
 | An operator | Everything, including its Roles, Permission Sets, placement, and retiring it |
 
-The owner picks the harness once, before the Tag first runs; after that the Tag keeps it, like
-every Tag. A personal Tag runs on the owner's own Worker Hosts, the ones enrolled with their invite
-key, or on a shared Worker Host an operator binds to it by name with `supertag auth-key create
-NAME --role host --tag alice`. A host enrolled with `--all-tags` runs shared Tags only, and a
+Until the owner picks a harness, each of the Tag's Tasks runs on a host lane whose harness can run
+it under the Tag's permissions: Codex, for one, runs only a Tag that may read files. The owner picks
+the harness once, even after the Tag has run; after that the Tag keeps it, like every Tag. A personal Tag runs on the owner's own Worker Hosts, the ones enrolled with their invite
+key, or on a shared Worker Host an operator binds to it by name: `supertag host bind HOST --tag alice`
+for an enrolled host, or `supertag auth-key create NAME --role host --tag alice` for a new one. A host enrolled with `--all-tags` runs shared Tags only, and a
 User's own host runs only their Tags.
+
+### Sponsors
+
+A **Sponsor** is the person accountable for a Tag. Every Tag can have one. The first rule that
+names a User decides:
+
+| Order | Rule | `get org` shows |
+| --- | --- | --- |
+| 1 | A personal Tag's owner, always | `owner` |
+| 2 | The User an operator names on the Tag | `named` |
+| 3 | The User who leads the Tag's home Team | `lead of TEAM` |
+| 4 | The User who leads the nearest Team above the home Team | `lead of TEAM` |
+| 5 | No one: the operators answer for the Tag | `no Sponsor` |
+
+Rules 3 and 4 walk up the [Team](coordination.md#teams) tree from the Tag's home Team. A Team
+that a Tag leads, or that has no lead, is passed over, so no Tag ever answers for another. A Tag
+in several Teams with no home Team named gets no Sponsor from its Teams.
+
+An operator names a Sponsor with `--sponsor`, or with `spec.sponsor` in a Tag manifest, and
+`--sponsor none` removes it:
+
+```sh
+supertag tag put release-bot --instructions "Release engineering" --sponsor alice
+supertag get tag release-bot
+```
+
+A named Sponsor must be a User who was not removed. A personal Tag refuses `--sponsor`, because
+its owner is already its Sponsor. `supertag get tag` prints `sponsor` for a named Sponsor,
+`owner` for a personal Tag, and `home_team` for the Team whose lead answers for it otherwise.
+
+Authority follows the Sponsor:
+
+| For the Tag | The Sponsor |
+| --- | --- |
+| Approval requests | Sees them in their inbox and may decide them, beside the named approvers and the operators. See [Approvers](iam.md#approvers) |
+| Questions it asks with `ask` from its inbox Session or a conversation with someone else | Receives and answers them. See [the inbox](coordination.md#operator-inbox) |
+
+Authority follows the Sponsor as it is now. A new Sponsor decides the Tag's pending requests
+and receives the questions it still waits on, at once. That holds however the Sponsor changed:
+an operator named another User, a Team got a new lead, a Team moved in the tree, or the Tag's
+home Team changed. When a change leaves the Tag with no Sponsor, a question already asked stays
+with the person the Tag asked, and with the operators, until the Tag has a Sponsor again.
+
+Being a Sponsor grants nothing else. It does not let the Sponsor start a conversation with the
+Tag, change it, or see other people's conversations with it. A Tag with no Sponsor works as
+before: operators decide its approval requests, and it cannot ask a person outside an Objective.
+
+`supertag get org` prints who answers for each Tag:
+
+```sh
+supertag get org
+```
+
+```text
+Operators
+  alice (Alice Ng)
+    alice: personal Tag; Roles personal
+    planner: sponsored as lead of engineering; Roles engineer
+    release-bot: sponsored; Roles release-engineer
+  bob (Bob Ito)
+    bob: personal Tag; Roles personal
+    builder: sponsored as lead of platform; Roles engineer
+  lead: no Sponsor; lead Tag; Roles engineer
+
+Teams
+  Engineering (engineering): lead alice; Users alice, bob
+    planner: Sponsor alice (lead of engineering); Roles engineer
+    Platform (platform): lead bob
+      builder: Sponsor bob (lead of platform); Roles engineer
+      release-bot: Sponsor alice (named); Roles release-engineer
+    Triage (triage): lead Tag planner
+      lead: no Sponsor; lead Tag; Roles engineer
+      planner: Sponsor alice (lead of engineering); leads the Team; home Team engineering; Roles engineer
+```
+
+Operators stand at the top. Each User holds their personal Tag and the Tags they sponsor, and a
+Tag with no Sponsor stands directly under the operators. The Teams follow as a tree: each Team
+with its lead and member Users on its line, then its member Tags, then the Teams under it. A
+member Tag's line says who its Sponsor is and which rule named them, whether it leads the Team,
+and its home Team when that is another Team. A [halted Team](coordination.md#halts-and-the-tree)'s
+line ends with `halted`, and each Team under it says which Team stops its Tags. Here are the
+Team lines alone:
+
+```text
+Teams
+  Engineering (engineering): lead alice; Users alice, bob; halted
+    Platform (platform): lead bob; stopped by engineering
+```
+
+`--output json` prints the same tree as one object:
+
+| Key | Holds |
+| --- | --- |
+| `operators.tags` | The Tags with no Sponsor |
+| `users` | Each User, with `personal_tags` and `sponsored_tags`. `personal_tags` holds more than one Tag for a User who took over a removed User's personal Tag |
+| `teams` | The Teams at the top. Each has `team_id`, `name`, `parent`, `lead` (`user:NAME`, `tag:ID`, or null), `member_users`, `halted_at_ms` (when an operator halted it, or null), `stopped_by` (the ID of the nearest halted Team above it, or null), `members` (its Tags), and `teams` (the Teams under it, in the same shape) |
+| `truncated` | Whether the organization is larger than one read |
+
+Every Tag in it has `tag_id`, `name`, `roles`, `personal`, `sponsor`, `sponsor_source`
+(`owner`, `named`, `team_lead`, or null), `sponsor_team` (the Team whose lead the Sponsor is, or
+null), `home_team`, and `lead`.
+
+An operator sees the whole organization. A User sees themself, the Tags they may talk to or
+sponsor, the Teams made only of Tags they may talk to, and a Team with no member Tags that
+names them as its lead or a member. A Team whose parent the User does not see stands at the
+top of their tree. Roles are shown to operators only.
+One read returns at most 5,000 Users, Tags, and Teams each, and sets `truncated` beyond that.
 
 ## Operator Tokens
 
@@ -449,6 +584,48 @@ on another Worker Host, such as one serving Codex, or waits. See
 entry under the [field manager rules](#field-managers-and-apply-sets), so a label that one apply
 set adds survives another set's apply. Per-Objective and per-Task labels are not supported yet.
 
+## Role responsibilities
+
+A Role's `spec.responsibilities` lists its ongoing duties in order, and `spec.success` says what
+success looks like. The Tag reads both on every Task, with the purpose and with `spec.instructions`
+under "How you work". An entry is plain text, or an object with these fields:
+
+| Field | Value | Meaning |
+| --- | --- | --- |
+| `text` | Up to 1,000 characters | The duty. Required, and unique within the Role. |
+| `standing` | `true` or `false` (default) | Each Tag that holds the Role owns an ongoing Objective for it. |
+| `id` | A [resource ID](#resource-ids) | The responsibility's key within the Role. Unique. |
+
+```yaml
+apiVersion: supertag/v1
+kind: Role
+metadata:
+  name: maintainer
+spec:
+  purpose: Keep the project healthy.
+  responsibilities:
+    - Answer new issues within a day.
+    - id: main-green
+      text: Keep main green.
+      standing: true
+  instructions: Read the CI logs before changing code.
+  success: Main stays green and no issue waits a day for an answer.
+```
+
+A Role takes at most 64 responsibilities, and `success` at most 8 KiB.
+
+For each Tag that holds an active Role, the Control Plane keeps one open, ongoing Objective per
+standing responsibility, owned by the Tag and created by whoever changed the Role or its holders.
+It reconciles in the same transaction as the change: assigning or removing the Role, putting or
+applying the Role, and retiring the Tag. A new standing responsibility opens an Objective, and one
+that is removed or no longer standing has its Objective cancelled, which keeps it as history.
+The Control Plane links each Objective to the Role's ID and the responsibility's `id`, so repeating
+a change opens nothing new. A standing responsibility without an `id` gets the first 12 hex digits
+of the SHA-256 of its text, which `supertag get role` shows; rewording it then replaces its
+Objective, so give it an `id` to keep one. An open standing Objective does not block retiring its
+Tag; retiring cancels it. The `role-responsibilities` capability in `GetServerInfo` says a Control
+Plane supports these fields.
+
 ## Execution settings
 
 Execution settings choose the harness, model, and reasoning effort a Tag's Tasks run with. For
@@ -490,7 +667,8 @@ already holds conflicting Roles accepts no Task until you resolve it, and `super
 shows the conflict under `execution`. A Role's models apply only to its own harness: a Tag on
 another harness does not inherit them, so they meet no other harness's models.
 A Tag keeps the harness it was created with; changing `harness` on an existing Tag is refused, so
-create a new Tag for another harness. A work Session may name another harness with
+create a new Tag for another harness. A Tag created without a harness may choose its first one
+later. A work Session may name another harness with
 `start_session`; see [work Sessions](../concepts/tasks.md#other-sessions).
 `supertag describe tag` prints the resulting range under `execution`.
 
@@ -558,7 +736,8 @@ A local Workspace needs a full `baseCommit` or a `ref`, never both. New Sessions
 base commit, and later Tasks of a Session continue on the Session's branch,
 `supertag/session/HASH`. `ref` names a local branch, such as `main`, instead: the Worklet
 that starts a Session's first Task records the commit the branch names in its host's checkout, and the
-whole Session works from that commit. See
+Session works from that commit once it has delivered one of its own; until then each Task looks the
+branch up again. See
 [Follow a branch instead of a commit](../guides/workspaces.md#follow-a-branch-instead-of-a-commit).
 A remote Workspace omits both. `mcp` selects servers from the `.mcp.json` at the base commit. The Tag's Tasks run only on
 hosts that serve the Workspace. An Objective has no Workspace of its own: its turns work in the
@@ -858,6 +1037,59 @@ A one-off Schedule cannot be declared; use `supertag schedule create --at`. Each
 [field manager](#field-managers-and-apply-sets), and `apply --set NAME --prune` deletes a Schedule
 the set no longer declares.
 
+## Declared Triggers
+
+A Trigger manifest lets another system, such as CI or monitoring, wake a Tag by posting a signed
+JSON event to `<gateway>/triggers/<name>`. Operators only. The guide
+[Wake a Tag from another system](../guides/triggers.md) walks through one.
+
+```yaml
+apiVersion: supertag/v1
+kind: Trigger
+metadata:
+  name: ci-failures
+spec:
+  tag: release-captain
+  secret: {file: ./ci-trigger.secret}
+  dedupe: "$.id"
+  filter: '$.conclusion == "failure"'
+  prompt: |
+    CI reported a failure. Find the cause and report it in #eng: {{event}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `metadata.name` | The Trigger ID: 1 to 63 lowercase letters, digits, and hyphens. |
+| `spec.tag` | Required. The ID of the Tag it wakes. |
+| `spec.session` | The Session ID every event continues. Omitted: each event starts a new Session. |
+| `spec.secret` | Required. Where the Gateway reads the shared secret, at least 16 bytes, for each event: exactly one of `{file: PATH}` or `{credential: NAME}`. The Control Plane stores where the secret is, never the secret. |
+| `spec.secret.file` | A file on the Gateway's machine. A relative path is read from the manifest's directory. |
+| `spec.secret.credential` | A credential in the Gateway's credential store, such as `trigger/ci-failures`, whose `secret` field holds the secret. Store it with `supertag gateway credential store NAME`; a hosted deployment reads it after `supertag deploy secret push` and a deploy. |
+| `spec.dedupe` | A JSON path to the source's event ID, such as `$.id`. An event whose ID an accepted event carried in the last 7 days is a duplicate. Omitted: no deduplication. |
+| `spec.filter` | `$.path == VALUE`, `$.path != VALUE`, or `$.path` (the field exists). VALUE is a JSON string, number, `true`, `false`, or `null`; a missing field differs from every value. Omitted: every event matches. |
+| `spec.prompt` | Required. What the Tag is asked, up to 4,000 characters. `{{event}}`, at most once, becomes the event's JSON, marked as untrusted data. |
+| `spec.enabled` | Whether it accepts events. Omitted: `true`. |
+
+A JSON path starts with `$` and names fields with `.name` and array items with `[N]`.
+
+The endpoint takes a `POST` whose body is a JSON value of at most 64 KB. Its
+`X-SuperTag-Signature` header holds `sha256=` and the hex HMAC-SHA256 of the exact body under the
+secret. The Gateway compares it in constant time and records each event as one delivery:
+
+| Outcome | Answer | What happened |
+| --- | --- | --- |
+| `accepted` | `202` | It queued a turn in the Tag's Session input queue. |
+| `filtered` | `202` | It did not match the filter. |
+| `duplicate` | `202` | Its dedupe ID was accepted in the last 7 days. |
+| `bad_signature` | `401` | The signature did not match the secret. |
+
+The Gateway answers `400` for a body that is not JSON, `404` for an unknown or disabled Trigger,
+`413` for a body over 64 KB, and `503` when it cannot read the secret file; none of these is
+recorded. `supertag trigger deliveries NAME` lists the deliveries of the last 7 days; at most the
+newest 100 that queued no turn are kept. Each field has a
+[field manager](#field-managers-and-apply-sets), and `apply --set NAME --prune` deletes a Trigger
+the set no longer declares.
+
 ## Declared Surface Accounts
 
 A SurfaceAccount manifest records a connected account's identity and the Gateway that serves it.
@@ -898,8 +1130,8 @@ fields. `supertag get surface-account NAME` returns the account as JSON.
 
 ## Deletion
 
-`supertag delete` removes a Team, Permission Set, Context Set, Volume, Workspace, or surface
-location. Tags and Roles are retired instead, and Objectives and Schedules cancelled; none is
+`supertag delete` removes a Team, Permission Set, Context Set, Volume, Workspace, Trigger, or
+surface location. Tags and Roles are retired instead, and Objectives and Schedules cancelled; none is
 erased. Deletion
 never erases history, and it refuses a resource that is still in use:
 

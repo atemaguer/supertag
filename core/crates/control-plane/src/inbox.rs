@@ -9,7 +9,10 @@ use tonic::{Request, Response, Status};
 
 use crate::{
     ControlPlane, Store, StoreError, objective_limits as limits,
-    objectives::{ensure_objective_access_in, objective_admission_in, objective_link_task_in},
+    objectives::{
+        ensure_objective_access_in, objective_admission_in, objective_link_task_in,
+        owner_session_objective_in,
+    },
     store::{Result, insert_task, invalid, lease_is_live, name, owned, task_in},
 };
 
@@ -57,7 +60,8 @@ impl Store {
                 "capabilities require a live running Attempt".into(),
             ));
         }
-        let objective = question_objective_in(&mut tx, &row, &attempt.task_id).await?;
+        let task = crate::store::task_row(&row)?;
+        let objective = owner_session_objective_in(&mut tx, &task).await?;
         let objective_ongoing = match &objective {
             Some(id) => {
                 sqlx::query_scalar::<_, i64>(
@@ -78,7 +82,6 @@ impl Store {
         let review = crate::memories::review_session(&session);
         let is_root =
             !crate::work_sessions::reserved_session(&session) && kind.is_none() && !review;
-        let task = crate::store::task_row(&row)?;
         // Only the inbox Session and person conversations reach other Tags. An Objective's
         // Session asks its Tag instead.
         let objective_session =
@@ -87,18 +90,25 @@ impl Store {
                 .is_some();
         let reaches_tags = is_root && !objective_session;
         let may_ask_objective_question = objective.is_some()
-            || personal_question_recipient_in(&mut tx, &task)
+            || sponsor_question_recipient_in(&mut tx, &task)
                 .await?
                 .is_some();
-        let may_ask_tag = crate::mailbox::objective_asks::asking_objective_in(&mut tx, &task, kind)
-            .await?
-            .is_some();
+        // Every later turn of a Session that asked is told the question still waits.
+        let open_question = if may_ask_objective_question {
+            open_question_in(&mut tx, &task.tag_id, &task.session_id).await?
+        } else {
+            None
+        };
+        // Every turn of an Objective's owner Session may ask its Tag.
+        let may_ask_tag = objective.is_some();
         let may_request_commit_review =
             crate::commit_reviews::may_request_in(&mut tx, &task).await?;
         let may_continue_work_session =
             crate::work_sessions::continuation::may_continue_in(&mut tx, &task, scope.as_ref())
                 .await?;
         let may_start_work_session = crate::work_sessions::may_start_in(&mut tx, &task).await?;
+        let may_close_work_session = may_start_work_session
+            || crate::work_sessions::reports::reports_in(&mut tx, &task.task_id).await?;
         let (open_work_sessions, max_work_sessions) = if may_start_work_session {
             crate::work_sessions::open_count_in(&mut tx, &task.tag_id).await?
         } else {
@@ -146,6 +156,7 @@ impl Store {
             may_send_tag_message: reaches_tags,
             may_start_work_session,
             may_continue_work_session,
+            may_close_work_session,
             may_ask_work_session_question: kind == Some(crate::work_sessions::CHILD),
             may_request_commit_review,
             may_read_own_session: tag_portfolio.is_none()
@@ -160,7 +171,20 @@ impl Store {
             memory_trusted,
             may_stay_quiet,
             may_ask_tag,
-            delivery_note: crate::tag_sessions::delivery_note(&task).unwrap_or_default(),
+            delivery_note: [
+                crate::tag_sessions::delivery_note(&task),
+                open_question.as_ref().map(open_question_note),
+                crate::work_sessions::withheld_tools_note(
+                    kind,
+                    may_start_work_session,
+                    may_continue_work_session,
+                )
+                .map(str::to_owned),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n"),
         })
     }
 
@@ -208,15 +232,15 @@ impl Store {
                 "asking requires a live running Attempt".into(),
             ));
         }
-        let objective_id = question_objective_in(&mut tx, &row, &attempt.task_id).await?;
         let task = crate::store::task_row(&row)?;
+        let objective_id = owner_session_objective_in(&mut tx, &task).await?;
         let recipient_user = if objective_id.is_none() {
-            personal_question_recipient_in(&mut tx, &task).await?
+            sponsor_question_recipient_in(&mut tx, &task).await?
         } else {
             None
         };
         if objective_id.is_none() && recipient_user.is_none() {
-            return Err(StoreError::FailedPrecondition("asking requires an open Objective or a personal Tag root turn outside its owner's conversation".into()));
+            return Err(StoreError::FailedPrecondition("asking requires an open Objective, or a root turn of a Tag with a Sponsor outside the Sponsor's own conversation".into()));
         }
         crate::mcp_effects::require_no_pending_approval_in(&mut tx, &attempt.attempt_id).await?;
         sqlx::query("INSERT INTO supertag_v2_objective_questions (attempt_id,task_id,objective_id,recipient_user,operation_id,text,asked_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7)")
@@ -273,8 +297,8 @@ impl Store {
             )
             .await?;
         }
-        // Recheck under the same write lock after admission. Administrative limit
-        // notices do not replace a question; newer work still supersedes it.
+        // Recheck under the same write lock after admission: a concurrent answer or a new
+        // question may have closed it.
         if !task_waits_in(&mut tx, &input.task_id).await? {
             return Err(StoreError::FailedPrecondition(
                 "question no longer waits for an answer".into(),
@@ -340,7 +364,7 @@ pub(crate) async fn inbox_page_in(
     }
     let kind = InboxItemKind::try_from(input.kind).map_err(|_| invalid("unknown Inbox kind"))?;
     let scope = format!("{:x}", Sha256::digest(principal.as_bytes()));
-    // A User sees their Objectives and personal Tag questions. Execution recovery and MCP
+    // A User sees their Objectives and the questions of the Tags they sponsor. Execution recovery and MCP
     // logins are Worker Host work, which only operators see and act on.
     let creator = if crate::store::person(principal) {
         principal
@@ -380,7 +404,7 @@ pub(crate) async fn inbox_page_in(
     let mut items = vec![];
     let mut truncated = vec![];
     if wants(&cursor, InboxItemKind::Question) {
-        let rows = sqlx::query("SELECT q.* FROM supertag_v2_objective_questions q JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id LEFT JOIN supertag_v2_objectives o ON o.objective_id=q.objective_id WHERE q.published_at_ms IS NOT NULL AND q.published_at_ms<=$1 AND q.published_order<=$2 AND q.answer_task_id IS NULL AND t.state=$3 AND ( (q.objective_id IS NOT NULL AND o.status NOT IN ($4,$5) AND t.tag_id=o.owner_tag_id AND t.session_id=o.session_id AND ($6='' OR q.objective_id=$6) AND ($8='' OR o.created_by=$8) AND NOT EXISTS (SELECT 1 FROM supertag_v2_tasks newer WHERE newer.tag_id=t.tag_id AND newer.session_id=t.session_id AND newer.accepted_order>t.accepted_order AND NOT EXISTS (SELECT 1 FROM supertag_v2_objective_tasks administrative WHERE administrative.task_id=newer.task_id AND administrative.kind='notice'))) OR (q.recipient_user IS NOT NULL AND $6='' AND (substr(CAST($9 AS TEXT),1,9)='operator:' OR $9='user:'||q.recipient_user) AND NOT EXISTS (SELECT 1 FROM supertag_v2_tasks newer WHERE newer.tag_id=t.tag_id AND newer.session_id=t.session_id AND newer.accepted_order>t.accepted_order)) ) ORDER BY q.published_at_ms,q.task_id LIMIT $7")
+        let rows = sqlx::query("SELECT q.* FROM supertag_v2_objective_questions q JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id LEFT JOIN supertag_v2_objectives o ON o.objective_id=q.objective_id WHERE q.published_at_ms IS NOT NULL AND q.published_at_ms<=$1 AND q.published_order<=$2 AND q.answer_task_id IS NULL AND t.state=$3 AND ( (q.objective_id IS NOT NULL AND o.status NOT IN ($4,$5) AND t.tag_id=o.owner_tag_id AND t.session_id=o.session_id AND ($6='' OR q.objective_id=$6) AND ($8='' OR o.created_by=$8) AND q.closed_at_ms IS NULL) OR (q.recipient_user IS NOT NULL AND $6='' AND (substr(CAST($9 AS TEXT),1,9)='operator:' OR $9='user:'||q.recipient_user) AND q.closed_at_ms IS NULL) ) ORDER BY q.published_at_ms,q.task_id LIMIT $7")
             .bind(cursor.as_of_ms).bind(cursor.upper_order).bind(TaskState::Succeeded as i64).bind(ObjectiveStatus::Completed as i64).bind(ObjectiveStatus::Cancelled as i64).bind(&cursor.objective_id).bind((SCAN + 1) as i64).bind(creator).bind(principal).fetch_all(&mut **tx).await?;
         if rows.len() > SCAN {
             truncated.push(InboxItemKind::Question as i32);
@@ -399,7 +423,7 @@ pub(crate) async fn inbox_page_in(
                 operator_eligible: true,
                 actionable_since_ms: question.published_at_ms.unwrap_or(question.asked_at_ms),
                 reason: if question.objective_id.is_empty() {
-                    "Your Tag finished a turn and waits for your answer."
+                    "A Tag you answer for finished a turn and waits for your answer."
                 } else {
                     "The Objective owner finished a turn and waits for your answer."
                 }
@@ -415,6 +439,8 @@ pub(crate) async fn inbox_page_in(
                 approval: None,
                 notification: None,
                 uncertain_attempt: None,
+                team_halt: None,
+                credential_expiry: None,
             });
         }
     }
@@ -477,6 +503,8 @@ pub(crate) async fn inbox_page_in(
                     approval: None,
                     notification: None,
                     uncertain_attempt: None,
+                    team_halt: None,
+                    credential_expiry: None,
                 });
             }
         }
@@ -523,6 +551,29 @@ pub(crate) async fn inbox_page_in(
             truncated.push(InboxItemKind::WakeLimit as i32);
         }
         items.extend(trips);
+    }
+    // A halted Team is the operator's to resume, so a User sees none, and it has no Objective.
+    if creator.is_empty()
+        && cursor.objective_id.is_empty()
+        && wants(&cursor, InboxItemKind::TeamHalt)
+    {
+        let (teams, more) =
+            crate::teams::halted_teams_in(tx, principal, cursor.as_of_ms, SCAN).await?;
+        if more {
+            truncated.push(InboxItemKind::TeamHalt as i32);
+        }
+        items.extend(teams.into_iter().map(team_halt_item));
+    }
+    // Credentials are operator business and belong to no Objective.
+    if principal.starts_with("operator:")
+        && cursor.objective_id.is_empty()
+        && wants(&cursor, InboxItemKind::CredentialExpiry)
+    {
+        let (expiring, more) = credential_expiries_in(tx, principal, cursor.as_of_ms).await?;
+        if more {
+            truncated.push(InboxItemKind::CredentialExpiry as i32);
+        }
+        items.extend(expiring);
     }
     items.sort_by(|a, b| (a.actionable_since_ms, &a.key).cmp(&(b.actionable_since_ms, &b.key)));
     items.retain(|item| {
@@ -649,6 +700,8 @@ async fn uncertain_attempts_in(
                 auto_resolve_at_ms: auto_resolve_at.unwrap_or(0),
                 held_reason,
             }),
+            team_halt: None,
+            credential_expiry: None,
         });
     }
     Ok((items, rows.len() > SCAN))
@@ -702,6 +755,8 @@ async fn not_redelivered_in(
             approval: None,
             notification: None,
             uncertain_attempt: None,
+            team_halt: None,
+            credential_expiry: None,
         });
     }
     Ok((items, rows.len() > SCAN))
@@ -816,6 +871,8 @@ async fn mcp_logins_in(
                 question: None,
                 approval: None,
                 notification: None, uncertain_attempt: None,
+            team_halt: None,
+            credential_expiry: None,
             });
         }
     }
@@ -906,16 +963,129 @@ async fn wake_limits_in(
             question: None,
             approval: None,
             notification: None, uncertain_attempt: None,
+            team_halt: None,
+            credential_expiry: None,
         });
     }
     Ok((items, rows.len() > SCAN))
+}
+
+/// A halted Team: its Tags start no Task Attempt until an operator resumes it.
+fn team_halt_item(team: Team) -> InboxItem {
+    let halted_at_ms = team.halted_at_ms.unwrap_or_default();
+    let key = format!("team_halt:{}", team.team_id);
+    InboxItem {
+        occurrence: format!("{key}:{halted_at_ms}"),
+        key,
+        kind: InboxItemKind::TeamHalt as i32,
+        objective_id: String::new(),
+        task_id: String::new(),
+        attempt_id: None,
+        operator_eligible: true,
+        actionable_since_ms: halted_at_ms,
+        reason: format!(
+            "Team {} is halted: its Tags and the Tags of every Team under it start no Task Attempt. Resume it with `supertag team resume {}`.",
+            team.name, team.team_id
+        ),
+        question: None,
+        approval: None,
+        notification: None,
+        uncertain_attempt: None,
+        team_halt: Some(InboxTeamHalt {
+            team_id: team.team_id,
+            name: team.name,
+            halted_at_ms,
+        }),
+        credential_expiry: None,
+    }
+}
+
+/// How long before a credential expires the Inbox warns about it.
+pub const CREDENTIAL_EXPIRY_WARNING_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// Reusable Auth Keys and Operator Tokens that expire within [`CREDENTIAL_EXPIRY_WARNING_MS`]
+/// and are not revoked. A single-use key is a one-time bootstrap secret and a User's invite key
+/// lasts a week by design, so their expiry needs no warning. Every operator sees the Auth Keys; only the admin operator, who manages Operator
+/// Tokens, sees them.
+async fn credential_expiries_in(
+    tx: &mut Transaction<'_, Any>,
+    principal: &str,
+    now: i64,
+) -> Result<(Vec<InboxItem>, bool)> {
+    let until = now.saturating_add(CREDENTIAL_EXPIRY_WARNING_MS);
+    let keys = sqlx::query("SELECT name, expires_at_ms FROM supertag_v2_auth_keys WHERE reusable=1 AND user_name IS NULL AND revoked_at_ms IS NULL AND expires_at_ms>$1 AND expires_at_ms<=$2 ORDER BY expires_at_ms, name LIMIT $3")
+        .bind(now).bind(until).bind((SCAN + 1) as i64).fetch_all(&mut **tx).await?;
+    let tokens = if crate::operator_access::is_admin(principal) {
+        sqlx::query("SELECT name, expires_at_ms FROM supertag_v2_operator_tokens WHERE revoked_at_ms IS NULL AND expires_at_ms>$1 AND expires_at_ms<=$2 ORDER BY expires_at_ms, name LIMIT $3")
+            .bind(now).bind(until).bind((SCAN + 1) as i64).fetch_all(&mut **tx).await?
+    } else {
+        Vec::new()
+    };
+    let more = keys.len() > SCAN || tokens.len() > SCAN;
+    let mut items = Vec::new();
+    for (credential, rows) in [("auth_key", &keys), ("operator_token", &tokens)] {
+        for row in rows.iter().take(SCAN) {
+            let name: String = row.try_get("name")?;
+            let expires_at_ms: i64 = row.try_get("expires_at_ms")?;
+            items.push(credential_expiry_item(credential, name, expires_at_ms, now));
+        }
+    }
+    Ok((items, more))
+}
+
+fn credential_expiry_item(
+    credential: &str,
+    name: String,
+    expires_at_ms: i64,
+    now: i64,
+) -> InboxItem {
+    let key = format!("credential_expiry:{credential}:{name}");
+    let hours = (expires_at_ms - now).max(0) / 3_600_000;
+    let left = if hours >= 48 {
+        format!("{} days", hours / 24)
+    } else {
+        format!("{hours} hours")
+    };
+    let reason = if credential == "auth_key" {
+        format!(
+            "Auth Key {name} expires in {left}. Create a replacement with `supertag auth-key create` before then."
+        )
+    } else {
+        format!(
+            "Operator Token {name} expires in {left}. Rotate it with `supertag operator-token rotate {name}` before then."
+        )
+    };
+    InboxItem {
+        occurrence: format!("{key}:{expires_at_ms}"),
+        key,
+        kind: InboxItemKind::CredentialExpiry as i32,
+        objective_id: String::new(),
+        task_id: String::new(),
+        attempt_id: None,
+        operator_eligible: true,
+        actionable_since_ms: expires_at_ms - CREDENTIAL_EXPIRY_WARNING_MS,
+        reason,
+        question: None,
+        approval: None,
+        notification: None,
+        uncertain_attempt: None,
+        team_halt: None,
+        credential_expiry: Some(InboxCredentialExpiry {
+            credential: credential.into(),
+            name,
+            expires_at_ms,
+        }),
+    }
 }
 
 fn mcp_login_command(server: &str) -> String {
     format!("supertag mcp login {server}")
 }
 
-async fn personal_question_recipient_in(
+/// The User a Tag's own question goes to: its Sponsor (a personal Tag's owner, else the Sponsor
+/// an operator named), when the turn runs in the Tag's inbox Session or in a conversation with
+/// someone else. `None` for a Tag with no Sponsor and for every other Session.
+async fn sponsor_question_recipient_in(
     tx: &mut Transaction<'_, Any>,
     task: &Task,
 ) -> Result<Option<String>> {
@@ -932,23 +1102,17 @@ async fn personal_question_recipient_in(
     {
         return Ok(None);
     }
-    let owner: Option<String> =
-        sqlx::query_scalar("SELECT owner_user FROM supertag_v2_tags WHERE tag_id=$1")
-            .bind(&task.tag_id)
-            .fetch_optional(&mut **tx)
-            .await?
-            .flatten();
-    let Some(owner) = owner else {
+    let Some(sponsor) = crate::tags::effective_sponsor_in(tx, &task.tag_id).await? else {
         return Ok(None);
     };
     if crate::conversations::private_session(&task.session_id) {
         match crate::tag_sessions::audience_in(tx, &task.tag_id, &task.session_id).await? {
             crate::tag_sessions::Audience::Private(Some(requester))
-                if requester != format!("user:{owner}") => {}
+                if requester != format!("user:{sponsor}") => {}
             _ => return Ok(None),
         }
     }
-    Ok(Some(owner))
+    Ok(Some(sponsor))
 }
 
 async fn question_access_in(
@@ -974,21 +1138,6 @@ async fn question_access_in(
     } else {
         Err(StoreError::NotFound("question was not found".into()))
     }
-}
-
-async fn question_objective_in(
-    tx: &mut Transaction<'_, Any>,
-    task: &AnyRow,
-    task_id: &str,
-) -> Result<Option<String>> {
-    Ok(sqlx::query_scalar("SELECT o.objective_id FROM supertag_v2_objectives o JOIN supertag_v2_objective_tasks link ON link.objective_id=o.objective_id WHERE link.task_id=$1 AND link.kind<>'notice' AND o.owner_tag_id=$2 AND o.session_id=$3 AND o.status NOT IN ($4,$5)")
-        .bind(task_id)
-        .bind(task.try_get::<String, _>("tag_id")?)
-        .bind(task.try_get::<String, _>("session_id")?)
-        .bind(ObjectiveStatus::Completed as i64)
-        .bind(ObjectiveStatus::Cancelled as i64)
-        .fetch_optional(&mut **tx)
-        .await?)
 }
 
 fn wants(cursor: &Cursor, kind: InboxItemKind) -> bool {
@@ -1028,7 +1177,7 @@ async fn question_in(
     question_row(&row)
 }
 pub(crate) async fn task_waits_in(tx: &mut Transaction<'_, Any>, task_id: &str) -> Result<bool> {
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_objective_questions q JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id LEFT JOIN supertag_v2_objectives o ON o.objective_id=q.objective_id WHERE q.task_id=$1 AND q.published_at_ms IS NOT NULL AND q.answer_task_id IS NULL AND t.state=$2 AND ((q.objective_id IS NOT NULL AND o.status NOT IN ($3,$4) AND t.tag_id=o.owner_tag_id AND t.session_id=o.session_id AND NOT EXISTS (SELECT 1 FROM supertag_v2_tasks newer WHERE newer.tag_id=t.tag_id AND newer.session_id=t.session_id AND newer.accepted_order>t.accepted_order AND NOT EXISTS (SELECT 1 FROM supertag_v2_objective_tasks administrative WHERE administrative.task_id=newer.task_id AND administrative.kind='notice'))) OR (q.recipient_user IS NOT NULL AND NOT EXISTS (SELECT 1 FROM supertag_v2_tasks newer WHERE newer.tag_id=t.tag_id AND newer.session_id=t.session_id AND newer.accepted_order>t.accepted_order)))")
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_objective_questions q JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id LEFT JOIN supertag_v2_objectives o ON o.objective_id=q.objective_id WHERE q.task_id=$1 AND q.published_at_ms IS NOT NULL AND q.answer_task_id IS NULL AND t.state=$2 AND ((q.objective_id IS NOT NULL AND o.status NOT IN ($3,$4) AND t.tag_id=o.owner_tag_id AND t.session_id=o.session_id AND q.closed_at_ms IS NULL) OR (q.recipient_user IS NOT NULL AND q.closed_at_ms IS NULL))")
         .bind(task_id).bind(TaskState::Succeeded as i64).bind(ObjectiveStatus::Completed as i64).bind(ObjectiveStatus::Cancelled as i64).fetch_one(&mut **tx).await?;
     Ok(count != 0)
 }
@@ -1061,7 +1210,52 @@ pub(crate) async fn finish_in(
     }
     sqlx::query("UPDATE supertag_v2_objective_questions SET published_at_ms=$1,published_order=(SELECT revision FROM supertag_v2_write_order WHERE singleton=1) WHERE attempt_id=$2 AND published_at_ms IS NULL")
         .bind(now).bind(attempt).execute(&mut **tx).await?;
+    // A Session's new question replaces the one it asked before.
+    sqlx::query("UPDATE supertag_v2_objective_questions SET closed_at_ms=$1 WHERE attempt_id<>$2 AND answer_task_id IS NULL AND closed_at_ms IS NULL AND task_id IN (SELECT t.task_id FROM supertag_v2_tasks t WHERE t.tag_id=$3 AND t.session_id=$4)")
+        .bind(now).bind(attempt).bind(&task.tag_id).bind(&task.session_id).execute(&mut **tx).await?;
     Ok(())
+}
+
+/// The question the Session waits on, if any: an Objective owner's, or a Tag's to its Sponsor.
+/// It stays open until it is answered or replaced by the Session's next question; an
+/// Objective's also closes on a reported status or when the Objective closes. No other turn
+/// retires it.
+pub(crate) async fn open_question_in(
+    tx: &mut Transaction<'_, Any>,
+    tag_id: &str,
+    session_id: &str,
+) -> Result<Option<ObjectiveQuestion>> {
+    sqlx::query("SELECT q.* FROM supertag_v2_objective_questions q JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id LEFT JOIN supertag_v2_objectives o ON o.objective_id=q.objective_id WHERE t.tag_id=$1 AND t.session_id=$2 AND q.published_at_ms IS NOT NULL AND q.answer_task_id IS NULL AND q.closed_at_ms IS NULL AND t.state=$3 AND (q.objective_id IS NULL OR (o.status NOT IN ($4,$5) AND o.owner_tag_id=t.tag_id AND o.session_id=t.session_id)) ORDER BY q.published_order DESC LIMIT 1")
+        .bind(tag_id).bind(session_id).bind(TaskState::Succeeded as i64).bind(ObjectiveStatus::Completed as i64).bind(ObjectiveStatus::Cancelled as i64)
+        .fetch_optional(&mut **tx).await?
+        .map(|row| question_row(&row))
+        .transpose()
+}
+
+/// A reported Objective status supersedes the owner's open question.
+pub(crate) async fn close_questions_in(
+    tx: &mut Transaction<'_, Any>,
+    objective_id: &str,
+    now: i64,
+) -> Result<()> {
+    sqlx::query("UPDATE supertag_v2_objective_questions SET closed_at_ms=$1 WHERE objective_id=$2 AND answer_task_id IS NULL AND closed_at_ms IS NULL")
+        .bind(now).bind(objective_id).execute(&mut **tx).await?;
+    Ok(())
+}
+
+/// What every later turn of the Session is told about the question it still waits on.
+fn open_question_note(question: &ObjectiveQuestion) -> String {
+    const SHOWN: usize = 2_000;
+    let mut text: String = question.text.chars().take(SHOWN).collect();
+    if question.text.chars().count() > SHOWN {
+        text.push_str(" [truncated]");
+    }
+    let since = question.published_at_ms.unwrap_or(question.asked_at_ms);
+    let since = limits::Timestamp::from_millis(since)
+        .map_or_else(|| since.to_string(), |at| at.to_string());
+    format!(
+        "Your question still waits for an answer (asked {since}): {text}\nIt stays open until it is answered, whatever else this Session hears. Asking again replaces it; in an Objective, report_objective closes it."
+    )
 }
 
 impl ControlPlane {

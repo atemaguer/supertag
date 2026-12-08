@@ -8,14 +8,16 @@ A deployment runs these roles:
 
 | Role | Reachability | State |
 | --- | --- | --- |
-| Control Plane | Public native gRPC with its own TLS certificate, container port 3434 | PostgreSQL, or SQLite on a volume at `/var/lib/supertag` |
+| Control Plane | Public native gRPC with its own TLS certificate, container port 3434; or, on Cloudflare and Modal, the tunnel behind the platform's TLS | PostgreSQL, or SQLite on a volume at `/var/lib/supertag` |
 | Gateway (optional) | No public listener: connects to the Control Plane as a client | Volume at `/var/lib/supertag`: the file credential vault and connector state |
 | Worker Hosts | Outbound only: each connects to the Control Plane | The host's own state directory |
 
-The Control Plane is the one public endpoint, for operators, Worker Hosts, and Gateways. It
-terminates TLS itself and speaks gRPC over HTTP/2, so a platform must pass raw TCP to it (TLS
-passthrough). A platform whose ingress terminates TLS and forwards only HTTP/1.1 reaches it
-through the [WebSocket tunnel](#websocket-tunnel-for-http-only-platforms) instead.
+The Control Plane is the one public endpoint, for operators, Worker Hosts, and Gateways. Under
+Compose it terminates TLS itself and speaks gRPC over HTTP/2, so the platform must pass raw TCP
+to it (TLS passthrough). A platform whose ingress terminates TLS with a public certificate and
+forwards only HTTP/1.1 reaches it through the
+[WebSocket tunnel](#websocket-tunnel-for-http-only-platforms) instead, with the Control Plane in
+`SUPERTAG_TLS_MODE=platform`.
 
 Inside, the Control Plane is a stateless API tier in front of the state owner and its controllers,
 in one process. The API tier stores no files: Session checkpoints stay on the Worker Host that
@@ -30,9 +32,10 @@ The Gateway runs collaboration surfaces: Slack, GitHub, Linear, Lark, and Micros
 reply delivery, and operator notifications. Deploy it only when you use a surface or notification.
 It runs only the connectors its flags name. Its webhook listeners are loopback only, so put a
 reverse proxy for them in the same container or host; Lark, Slack in Socket Mode, and webhook
-notifications connect outbound and need none. Cloudflare and Modal route no inbound
-traffic to the Gateway, so there it serves only those outbound connectors. Its own gRPC listener
-serves only `supertag test notification`, on loopback inside its container. It holds no operator credential.
+notifications connect outbound and need none. Cloudflare and Modal route no webhooks to the
+Gateway, so there it serves only those outbound connectors, and clients at the deployment's URL
+plus `/gateway` (see [One container](#one-container-cloudflare-and-modal)). It holds no operator
+credential.
 
 Every caller authenticates with its own credential, and the Control Plane checks each call
 against one table of roles. The deployment's Gateway is `gateway:local`: setup gives the Control
@@ -47,11 +50,13 @@ Gateway named `local`.
 | Platform | Definitions | Public Control Plane path | Gateway to Control Plane |
 | --- | --- | --- | --- |
 | Docker Compose | [`../compose.native.yaml`](../compose.native.yaml), [`../compose.native.postgres.yaml`](../compose.native.postgres.yaml), [`../compose.native.ingress.yaml`](../compose.native.ingress.yaml) | Published port on the Control Plane only | Internal Compose network, `control-plane:3434` |
-| Cloudflare | [`../cloudflare/`](../cloudflare/README.md): Worker, Wrangler configuration, container image | Worker forwarding the tunnel to one Container on port 8080 | Same container, `127.0.0.1:3434` |
-| Modal | [`../modal/app.py`](../modal/app.py), deployed by `supertag deploy` | Web endpoint forwarding the tunnel to port 8080 | Same container, `127.0.0.1:3434` |
+| Cloudflare | [`../cloudflare/`](../cloudflare/README.md): Worker, Wrangler configuration, container image | Worker forwarding the tunnel to one Container on port 8080 | Same container, `http://127.0.0.1:3434` |
+| Modal | [`../modal/app.py`](../modal/app.py), deployed by `supertag deploy` | Web endpoint forwarding the tunnel to port 8080 | Same container, `http://127.0.0.1:3434` |
 
-Cloudflare and Modal forward only HTTP, so their Control Plane serves the
-[WebSocket tunnel](#websocket-tunnel-for-http-only-platforms) and keeps native gRPC on loopback.
+Cloudflare and Modal end TLS at their edge with a public certificate and forward only HTTP, so
+their Control Plane runs in `SUPERTAG_TLS_MODE=platform`, serves the
+[WebSocket tunnel](#websocket-tunnel-for-http-only-platforms), and keeps native gRPC on loopback.
+Clients and Worker Hosts use the platform's `https://` URL with no CA file.
 Cloudflare and Modal give a deployment one container with no network to another, so the optional
 Gateway runs beside the Control Plane in it (see [One container](#one-container-cloudflare-and-modal)).
 
@@ -95,8 +100,8 @@ generates the Gateway's credential and the operator token unless `SUPERTAG_GATEW
 `SUPERTAG_OPERATOR_TOKEN` is set. Without a terminal, or
 with `--non-interactive`, a missing value fails instead of prompting.
 
-`verify deployment` connects to the public Control Plane: an `https://` URL for native gRPC, or a
-`wss://` URL behind an HTTP-only platform. It checks gRPC health, that an
+`verify deployment` connects to the public Control Plane's `https://` URL, natively or through
+the tunnel. It checks gRPC health, that an
 anonymous operator request and an invalid Worker Host credential are refused, and that the
 operator token works. Readiness means at least one Worker Host is ready; `--require-ready` makes
 that required. It registers no Worker Host and runs no Task.
@@ -112,7 +117,10 @@ To check a deployed Gateway's notification destinations, run `supertag test noti
 
 ## TLS files
 
-Every container reads its TLS files from `/run/supertag-tls`:
+These apply to Compose, where the services serve SuperTag's own TLS. On Cloudflare and Modal the
+platform's edge holds the certificate, and the services take no TLS files.
+
+Every Compose container reads its TLS files from `/run/supertag-tls`:
 
 | File | Control Plane | Gateway |
 | --- | --- | --- |
@@ -132,17 +140,10 @@ the health check in an override file.
 Every platform except Compose uses the image target `hosted` of
 [`../docker/rust-service.Dockerfile`](../docker/rust-service.Dockerfile). Its
 [entrypoint](../docker/rust-hosted-entrypoint.sh) starts as root, gives the root-owned volume to
-UID 10001, writes each `SUPERTAG_<NAME>_PEM` secret to the file above, and then runs the service
-as UID 10001 with no capabilities. A start command may name the entrypoint itself: platforms
-differ in whether their start command replaces the image entrypoint, and the entrypoint skips its
-own path when it receives it. Set these secrets per role:
-
-| Secret | Control Plane | Gateway |
-| --- | --- | --- |
-| `SUPERTAG_TLS_CERT_PEM`, `SUPERTAG_TLS_KEY_PEM` | Required | Not used |
-| `SUPERTAG_TLS_CLIENT_CA_PEM` | Optional | Not used |
-| `SUPERTAG_SERVER_CA_PEM` | Optional | When the Control Plane's CA is private |
-| `SUPERTAG_CLIENT_CERT_PEM`, `SUPERTAG_CLIENT_KEY_PEM` | Optional | When the Control Plane requires client certificates |
+UID 10001, and then runs the service as UID 10001 with no capabilities, in
+`SUPERTAG_TLS_MODE=platform`. A start command may name the entrypoint itself: platforms differ in
+whether their start command replaces the image entrypoint, and the entrypoint skips its own path
+when it receives it.
 
 ### Build the hosted image
 
@@ -172,17 +173,16 @@ the same way from the same directory, naming that target in place of `hosted`.
 
 ### Issue certificates from your own CA
 
-A platform hostname such as `*.workers.dev` or `*.modal.run` cannot get a
-publicly trusted certificate for SuperTag's inner TLS, so issue it from a CA you keep offline, and
-give that CA to every client as `SUPERTAG_SERVER_CA_FILE`. If you also require client
-certificates, the same CA can issue them.
+For a Compose host name without a publicly trusted certificate, issue one from a CA you keep
+offline, and give that CA to every client as `SUPERTAG_SERVER_CA_FILE`. If you also require
+client certificates, the same CA can issue them.
 
 ```sh
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
   -subj "/CN=SuperTag deployment CA" -addext basicConstraints=critical,CA:TRUE \
   -addext keyUsage=critical,keyCertSign,cRLSign -keyout ca.key -out ca.pem
-# The public host, plus IP 127.0.0.1 on Cloudflare and Modal, where a Gateway dials loopback.
-printf 'subjectAltName=DNS:HOST,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > server.ext
+# The public host, plus control-plane, where the Compose Gateway and health probe dial.
+printf 'subjectAltName=DNS:HOST,DNS:control-plane\nextendedKeyUsage=serverAuth\n' > server.ext
 openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=control-plane \
   -keyout server.key -out server.csr
 openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 365 \
@@ -195,10 +195,10 @@ openssl x509 -req -in gateway.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days
   -extfile client.ext -out gateway.pem
 ```
 
-Then `server.pem` and `server.key` become `SUPERTAG_TLS_CERT_PEM` and `SUPERTAG_TLS_KEY_PEM`,
-and `ca.pem` becomes the Gateway's `SUPERTAG_SERVER_CA_PEM`. To require client certificates,
-`ca.pem` also becomes `SUPERTAG_TLS_CLIENT_CA_PEM`, and `gateway.pem` and `gateway.key` become the
-Gateway's `SUPERTAG_CLIENT_CERT_PEM` and `SUPERTAG_CLIENT_KEY_PEM`.
+Then `server.pem`, `server.key`, and `ca.pem` (as `server-ca.pem`) go in the Control Plane's TLS
+directory, and `ca.pem` (as `server-ca.pem`) in the Gateway's. To require client certificates,
+`ca.pem` also becomes the Control Plane's `client-ca.pem`, and `gateway.pem` and `gateway.key`
+the Gateway's `client.pem` and `client.key`.
 
 ## Docker Compose
 
@@ -254,7 +254,7 @@ disk, so the services read credentials from Worker secrets, or from Vault. See t
 ## Modal
 
 [`../modal/app.py`](../modal/app.py) runs one always-on, non-preemptible container behind a
-labelled web endpoint, which gives the stable URL `wss://WORKSPACE--LABEL.modal.run`. A Modal
+labelled web endpoint, which gives the stable URL `https://WORKSPACE--LABEL.modal.run`. A Modal
 Volume at `/var/lib/supertag` holds the Gateway's connector state. The services read credentials
 from Modal secrets, or from Vault. PostgreSQL is external. See the
 [Modal guide](../../docs/guides/deploy-modal.md).
@@ -264,17 +264,19 @@ from Modal secrets, or from Vault. PostgreSQL is external. See the
 With the Gateway turned on (`SUPERTAG_GATEWAY=on` in Wrangler's `vars`, or
 `SUPERTAG_MODAL_GATEWAY=on` at deploy), the command is
 `supertag-hosted-entrypoint pair 0.0.0.0:8080 GATEWAY_FLAG...`, with the Gateway's connector flags
-from `SUPERTAG_GATEWAY_FLAGS` or `SUPERTAG_MODAL_GATEWAY_FLAGS`; both platforms refuse the Gateway
-without one. [`rust-hosted-pair.sh`](../docker/rust-hosted-pair.sh) starts the Control Plane,
-waits until it answers health checks, then starts the Gateway against `https://127.0.0.1:3434`
-as `gateway:local` with those flags. The container receives both roles' settings:
-`control-plane.env`, `gateway.env`, the PEM values, and the connector settings. The pair gives the
-Gateway none of the database URL, the operator token, the bootstrap credentials, or the Control
-Plane's TLS settings, and the Control Plane neither the Gateway's credential nor the surface
+from `SUPERTAG_GATEWAY_FLAGS` or `SUPERTAG_MODAL_GATEWAY_FLAGS`. Without any, the Gateway runs no
+connector and serves only clients, at `/gateway`. [`rust-hosted-pair.sh`](../docker/rust-hosted-pair.sh) starts the Control Plane,
+waits until it answers health checks, then starts the Gateway against `http://127.0.0.1:3434`
+as `gateway:local` with those flags. Both run in `SUPERTAG_TLS_MODE=platform`. The Control Plane
+runs with `--websocket-forward /gateway=127.0.0.1:3437` and the Gateway with
+`--websocket-listen 127.0.0.1:3437`, so clients reach the Gateway at the deployment's URL plus
+`/gateway`; the Control Plane passes those connections on unopened. The container receives both
+roles' settings: `control-plane.env`, `gateway.env`, and the connector settings. The pair gives the
+Gateway none of the database URL, the operator token, or the bootstrap credentials, and the
+Control Plane neither the Gateway's credential nor the surface
 settings (`SUPERTAG_LARK_*`,
 `SUPERTAG_NOTIFY_SECRET_*`, and the other surfaces' prefixes). Both run as UID 10001 in one
-container, though, so either could read the other's files, including the TLS key: they share one
-trust boundary.
+container, though, so either could read the other's files: they share one trust boundary.
 
 When either service exits, the pair stops the other and exits non-zero, and the container ends:
 on Cloudflare, tini is the container's first process and exits with it, and the next request or
@@ -292,37 +294,46 @@ so every call works as it does natively. With `--websocket-listen`, the service 
 tunnel listener's address on the line after its gRPC address. Native gRPC on `--listen` is
 unchanged.
 
-Clients choose the tunnel by URL scheme: give a `wss://HOST[:PORT][/PATH]` URL instead of
-`https://` wherever a Control Plane URL is expected. That covers operator commands,
-`host enroll`, `worklet`, a host's `control-plane` in `supertag.yaml`, `health`,
-`verify deployment`, `connect` and the saved Control Planes it writes, the desktop app,
-and the Gateway's `--control-plane`. Saved Control Planes keep the tunnel URL's path,
-which may not contain `.` or `..` segments or backslashes. The desktop app trusts only the system
-roots, so its Control Plane needs a publicly trusted certificate.
+Clients need no setting for the tunnel: every `https://HOST[:PORT][/PATH]` URL first tries a
+WebSocket upgrade there, and otherwise speaks native gRPC to its origin. That covers operator
+commands, `host enroll`, `worklet`, a host's `control-plane` in `supertag.yaml`, `health`,
+`verify deployment`, `connect` and the saved Control Planes it writes, and the Gateway's
+`--control-plane`. Saved Control Planes keep the URL's path, which may not contain `.` or `..`
+segments or backslashes.
+
+A tunnel runs one of two subprotocols, which the service picks:
+
+| Subprotocol | Service | Inside the tunnel |
+| --- | --- | --- |
+| `supertag.tls` | Holds a certificate (`SUPERTAG_TLS_CERT_FILE`) | SuperTag's own TLS, end to end, so the proxy sees only ciphertext |
+| `supertag.plain` | Runs in `SUPERTAG_TLS_MODE=platform` | gRPC directly; the platform's TLS protects the connection |
 
 The tunnel listener also answers one plain HTTP request, `GET /healthz` with no `Upgrade` or
 `Origin` header, with `200 ok`, for a platform's HTTP health check. It reports only that the
 listener accepts connections. Every other request must be a WebSocket upgrade, and an upgrade on
 `/healthz` is an ordinary tunnel.
 
+A Control Plane started with `--websocket-forward PATH=ADDRESS` (which needs `--websocket-listen`)
+passes every request for exactly `PATH` on its tunnel listener, byte for byte, to `ADDRESS`, such
+as `/gateway=127.0.0.1:3437` for a Gateway's own `--websocket-listen`. It reads only the request
+head and never opens the connection, which `ADDRESS` serves. A request from a browser (one
+with an `Origin` header) is refused there too, and a target that does not answer within 10 seconds
+gets the client a `502`. Every other path, `/healthz` included, works as before.
+
 Security does not depend on the platform's proxy:
 
-- The proxy terminates the outer `wss://` TLS with its own certificate. Clients check it against
-  the system roots and, when set, `SUPERTAG_SERVER_CA_FILE` or a saved Control Plane's server CA file.
-- SuperTag's own TLS runs end to end inside the tunnel. The service's `SUPERTAG_TLS_*` settings
-  apply to tunnelled connections exactly as to native ones, including required client
-  certificates, so the proxy sees only ciphertext. The service certificate must name the host in
-  the `wss://` URL.
-- A `wss://` target never falls back to cleartext: if the inner TLS cannot complete, or the
-  service refuses the client certificate, the connection fails.
-- `ws://` is cleartext and, like `http://`, allowed only for a loopback IP address. A service
-  without TLS accepts tunnels only on a loopback address.
+- The proxy terminates the outer TLS with its own certificate. Clients check it against the
+  system roots and, when set, `SUPERTAG_SERVER_CA_FILE` or a saved Control Plane's server CA file.
+- With `supertag.tls`, the service's `SUPERTAG_TLS_*` settings apply to tunnelled connections
+  exactly as to native ones, including required client certificates. The service certificate
+  must name the host in the URL.
+- A client configured with a server CA file refuses `supertag.plain`, so a proxy cannot
+  downgrade it. No client accepts `supertag.plain` over a cleartext connection except on
+  loopback.
+- `http://` is cleartext and allowed only for a loopback IP address. A service without TLS or
+  `SUPERTAG_TLS_MODE=platform` accepts tunnels only on a loopback address.
 - The listener refuses any upgrade that carries an `Origin` header, so a web page open in a
   browser cannot reach a service through the tunnel. SuperTag's clients never send one.
-
-A platform-owned hostname such as `*.workers.dev` or `*.modal.run` cannot get a publicly
-trusted certificate for SuperTag's inner TLS, so issue the service certificate from your own CA
-for that hostname and give every client that CA in `SUPERTAG_SERVER_CA_FILE`.
 
 Both ends send a WebSocket ping every 20 seconds, which keeps an idle tunnel open through proxies
 that close idle connections (about 100 seconds on Cloudflare), and both treat a peer that has sent
@@ -336,8 +347,8 @@ retry as they do with native gRPC. Opening a tunnel may take up to 30 seconds, r
 A client on a network that allows outbound traffic only through an HTTP proxy names it in
 `HTTPS_PROXY` (or `https_proxy`) as `http://[USER:PASSWORD@]HOST[:PORT]`. Operator commands,
 `host enroll`, `worklet`, `health`, and the Gateway's Control Plane connection then reach
-`https://` and `wss://` URLs through the proxy's `CONNECT`, so SuperTag's TLS, and the outer TLS
-of a tunnel, run end to end through it. `NO_PROXY` (or `no_proxy`) lists hosts reached directly:
+`https://` URLs through the proxy's `CONNECT`, so SuperTag's TLS, and the outer TLS of a tunnel,
+run end to end through it. `NO_PROXY` (or `no_proxy`) lists hosts reached directly:
 `*`, an IP address, or a domain, which also covers its subdomains. Loopback addresses never use
 the proxy. A proxy that refuses `CONNECT` fails the connection; nothing falls back to a direct
 connection. Only `http://` proxy URLs are supported; any other proxy URL fails only the

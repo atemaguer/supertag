@@ -60,6 +60,7 @@ enum Kind {
     SurfaceLocation,
     Objective,
     Schedule,
+    Trigger,
 }
 
 #[derive(Deserialize)]
@@ -161,6 +162,9 @@ struct TagSpec {
     /// The Volume that keeps the Tag's work. Omitted keeps the current value; an empty string
     /// removes it.
     volume: Option<String>,
+    /// The Tag's Sponsor: the User accountable for it. Omitted keeps the current value; an empty
+    /// string removes it.
+    sponsor: Option<String>,
     /// The name clients show. Omitted keeps the current value; a new Tag shows its ID.
     display_name: Option<String>,
 }
@@ -178,7 +182,16 @@ struct StartRateSpec {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct TeamSpec {
     name: Option<String>,
+    /// The member Tags, by ID. Omitted keeps the current members.
     members: Option<Vec<String>>,
+    /// The member Users, by name. Omitted keeps the current ones.
+    member_users: Option<Vec<String>>,
+    /// The lead: `user:NAME`, or `tag:ID` for one of the member Tags. Omitted keeps the current
+    /// lead; an empty string removes it.
+    lead: Option<String>,
+    /// The ID of the Team above this one. Omitted keeps the current one; an empty string moves
+    /// the Team to the top.
+    parent: Option<String>,
     /// Declared limits replace all three; an omitted one keeps its default.
     wake_limits: Option<WakeLimitsSpec>,
 }
@@ -200,6 +213,35 @@ struct ScheduleSpec {
     every: String,
     time_zone: Option<String>,
     note: String,
+}
+
+/// A Trigger: another system wakes a Tag by posting a signed event to the Gateway.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct TriggerSpec {
+    tag: String,
+    /// The Session every event continues; omitted, each event starts a new one.
+    session: Option<String>,
+    secret: TriggerSecretSpec,
+    dedupe: Option<String>,
+    prompt: String,
+    filter: Option<String>,
+    #[serde(default = "enabled")]
+    enabled: bool,
+}
+
+fn enabled() -> bool {
+    true
+}
+
+/// Where the Gateway reads the shared secret: `{file: PATH}`, a file on the Gateway's machine (a
+/// relative path is read from the manifest's directory), or `{credential: NAME}`, the `secret`
+/// field of a credential in the Gateway's credential store.
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum TriggerSecretSpec {
+    File(PathBuf),
+    Credential(String),
 }
 
 #[derive(Deserialize)]
@@ -228,6 +270,7 @@ enum Resource {
     SurfaceLocation(SurfaceLocation),
     Objective(ObjectiveSpec),
     Schedule(ScheduleSpec),
+    Trigger(TriggerSpec),
 }
 
 struct Manifest {
@@ -274,7 +317,9 @@ fn same_identity(identity: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn manifest(value: Value, source: &str) -> Result<Manifest> {
+/// One manifest. `directory` is where a relative path in it is read from: the manifest file's
+/// directory, or the working directory for standard input and inline entries.
+fn manifest(value: Value, source: &str, directory: Option<&Path>) -> Result<Manifest> {
     let Envelope {
         api_version,
         kind,
@@ -395,6 +440,20 @@ fn manifest(value: Value, source: &str) -> Result<Manifest> {
         }
         Kind::Objective => Resource::Objective(typed(spec, kind)?),
         Kind::Schedule => Resource::Schedule(typed(spec, kind)?),
+        Kind::Trigger => {
+            let mut value: TriggerSpec = typed(spec, kind)?;
+            if let TriggerSecretSpec::File(file) = &mut value.secret
+                && file.is_relative()
+            {
+                let absolute = match directory {
+                    Some(directory) => directory.join(&*file),
+                    None => std::path::absolute(&*file)?,
+                };
+                // Without `.` steps, so the stored path reads as written.
+                *file = absolute.components().collect();
+            }
+            Resource::Trigger(value)
+        }
     };
     Ok(Manifest {
         kind,
@@ -494,8 +553,8 @@ fn load(sources: Vec<ProvisionSource>, provision: bool) -> Result<Vec<Manifest>>
         },
     };
     ensure!(sources.len() <= MAX_MANIFESTS, "too many manifest inputs");
-    let mut add = |value, source: String| -> Result<()> {
-        let item = manifest(value, &source).with_context(|| source)?;
+    let mut add = |value, source: String, directory: Option<&Path>| -> Result<()> {
+        let item = manifest(value, &source, directory).with_context(|| source)?;
         ensure!(
             seen.insert((item.kind, item.name.clone())),
             "duplicate {:?}/{} in {}",
@@ -517,10 +576,14 @@ fn load(sources: Vec<ProvisionSource>, provision: bool) -> Result<Vec<Manifest>>
                     "manifest input exceeds the total size limit"
                 );
                 remaining -= len;
-                add(value, format!("provision entry {}", index + 1))?;
+                add(value, format!("provision entry {}", index + 1), None)?;
                 continue;
             }
         };
+        let directory = (path != Path::new("-"))
+            .then(|| std::path::absolute(&path))
+            .transpose()?
+            .and_then(|path| path.parent().map(Path::to_path_buf));
         let bytes = read(&path, remaining, provision)
             .with_context(|| format!("read {}", path.display()))?;
         remaining -= bytes.len();
@@ -541,6 +604,7 @@ fn load(sources: Vec<ProvisionSource>, provision: bool) -> Result<Vec<Manifest>>
                         index + 1,
                         entry + 1
                     ),
+                    directory.as_deref(),
                 )?;
             }
         }
@@ -548,7 +612,32 @@ fn load(sources: Vec<ProvisionSource>, provision: bool) -> Result<Vec<Manifest>>
     if manifests.is_empty() {
         bail!("no resource manifests found");
     }
-    manifests.sort_by(|a, b| (a.kind, &a.name).cmp(&(b.kind, &b.name)));
+    // A Team is written after the Team it sits under.
+    let parents: std::collections::BTreeMap<String, String> = manifests
+        .iter()
+        .filter_map(|manifest| match &manifest.resource {
+            Resource::Team(TeamSpec {
+                parent: Some(parent),
+                ..
+            }) if !parent.is_empty() => Some((manifest.name.clone(), parent.clone())),
+            _ => None,
+        })
+        .collect();
+    let level = |manifest: &Manifest| {
+        let mut level = 0;
+        let mut team = &manifest.name;
+        // The server refuses a deeper tree, and a cycle.
+        while manifest.kind == Kind::Team
+            && level < 3
+            && let Some(parent) = parents.get(team)
+        {
+            level += 1;
+            team = parent;
+        }
+        level
+    };
+    manifests
+        .sort_by_cached_key(|manifest| (manifest.kind, level(manifest), manifest.name.clone()));
     Ok(manifests)
 }
 
@@ -660,6 +749,7 @@ mod tests {
         manifest(
             json!({"apiVersion": "supertag/v1", "kind": kind, "metadata": {"name": "n"}, "spec": spec}),
             "test",
+            None,
         )
     }
 
@@ -670,6 +760,11 @@ mod tests {
                 "Role",
                 json!({"roleId": "n", "purpose": "p", "permissionSets": ["a"], "contextSets": ["b"],
                        "execution": {"models": ["m"]}}),
+            ),
+            (
+                "Role",
+                json!({"purpose": "p", "success": "s", "responsibilities":
+                       ["plain", {"text": "t", "standing": true}, {"id": "k", "text": "u"}]}),
             ),
             (
                 "PermissionSet",
@@ -693,6 +788,16 @@ mod tests {
             ),
             ("Objective", json!({"ownerTagId": "t", "outcome": "o"})),
             ("Tag", json!({"execution": {"models": ["m"]}})),
+            (
+                "Trigger",
+                json!({"tag": "t", "secret": {"file": "/s"}, "prompt": "p {{event}}",
+                       "dedupe": "$.id", "filter": "$.a == \"b\"", "session": "ci",
+                       "enabled": false}),
+            ),
+            (
+                "Trigger",
+                json!({"tag": "t", "secret": {"credential": "trigger/ci"}, "prompt": "p"}),
+            ),
         ];
         for (kind, spec) in accepted {
             parse(kind, spec).unwrap_or_else(|error| panic!("{kind}: {error:#}"));
@@ -701,6 +806,10 @@ mod tests {
             ("Role", json!({"purpose": "p", "permission_set_ids": ["a"]})),
             ("Role", json!({"purpose": "p", "permissionSetIds": ["a"]})),
             ("Role", json!({"purpose": "p", "context_set_ids": ["a"]})),
+            (
+                "Role",
+                json!({"purpose": "p", "responsibilities": [{"text": "t", "recurring": true}]}),
+            ),
             ("PermissionSet", json!({"set_id": "n"})),
             (
                 "PermissionSet",
@@ -720,10 +829,37 @@ mod tests {
                        "scope": {"provider": "slack", "channelId": "C"}, "enabled": true}),
             ),
             ("Objective", json!({"ownerTag": "t", "outcome": "o"})),
+            (
+                "Trigger",
+                json!({"tag": "t", "secret": "/s", "prompt": "p"}),
+            ),
+            (
+                "Trigger",
+                json!({"tag": "t", "secret": {"file": "/s"}, "prompt": "p", "secretFile": "/s"}),
+            ),
+            (
+                "Trigger",
+                json!({"tag": "t", "secret": {"file": "/s", "credential": "c"}, "prompt": "p"}),
+            ),
+            ("Trigger", json!({"tag": "t", "secret": {}, "prompt": "p"})),
         ];
         for (kind, spec) in refused {
             assert!(parse(kind, spec.clone()).is_err(), "{kind} accepted {spec}");
         }
+    }
+
+    #[test]
+    fn a_trigger_reads_a_relative_secret_file_from_the_manifest_directory() {
+        let spec = json!({"tag": "t", "secret": {"file": "./ci.secret"}, "prompt": "p"});
+        let value = json!({"apiVersion": "supertag/v1", "kind": "Trigger", "metadata": {"name": "ci"}, "spec": spec});
+        let manifest = manifest(value, "test", Some(Path::new("/etc/supertag"))).unwrap();
+        let Resource::Trigger(trigger) = manifest.resource else {
+            panic!("not a Trigger");
+        };
+        assert!(
+            matches!(&trigger.secret, TriggerSecretSpec::File(file) if file == Path::new("/etc/supertag/ci.secret"))
+        );
+        assert!(trigger.enabled);
     }
 
     #[test]

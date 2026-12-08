@@ -59,8 +59,10 @@ pub struct PutArgs {
     /// Bare operator ID eligible to approve a direct message.
     #[arg(long, requires = "require_mailbox_approval")]
     mailbox_approver: Vec<String>,
-    /// Logical local or configured GitHub repository binding.
-    #[arg(long)]
+    /// The Workspace to work in, or a folder such as . or ../site: the local services add its
+    /// git repository as a Workspace first when they don't have it, and the Tag follows the
+    /// branch checked out there unless --workspace-ref or --workspace-base says otherwise.
+    #[arg(long = "workspace", value_name = "WORKSPACE|PATH")]
     workspace_id: Option<String>,
     /// Full local Git base commit every Session starts from. Omit for a remote Workspace.
     #[arg(long, requires = "workspace_id", conflicts_with = "workspace_ref")]
@@ -110,6 +112,40 @@ pub struct PutArgs {
     /// cannot be written. Omit to keep it as it is; a new Tag has none.
     #[arg(long, value_name = "VOLUME", value_parser = parse_volume)]
     volume: Option<String>,
+    /// The Tag's Sponsor: the User accountable for it, who may decide its approval requests and
+    /// receives the questions it asks. none removes it. Refused for a personal Tag, whose owner
+    /// is its Sponsor. Omit to keep it as it is; a new Tag has none.
+    #[arg(long, value_name = "USER", value_parser = parse_sponsor)]
+    sponsor: Option<String>,
+    /// The Tag's home Team, by ID or name: the one of its Teams whose Workstream it posts to and
+    /// whose lead answers for it. A Tag in one Team needs none named. none removes the name.
+    /// Omit to keep it as it is.
+    #[arg(long, value_name = "TEAM", value_parser = parse_home_team)]
+    home_team: Option<String>,
+}
+
+/// A Team's ID or name, or `none`, which removes the Tag's named home Team.
+fn parse_home_team(value: &str) -> Result<String, String> {
+    let value = value.trim();
+    if value.eq_ignore_ascii_case("none") {
+        return Ok(String::new());
+    }
+    if value.is_empty() {
+        return Err("name a Team, or none".into());
+    }
+    Ok(value.to_owned())
+}
+
+/// A User's name, or `none`, which removes the Tag's Sponsor.
+fn parse_sponsor(value: &str) -> Result<String, String> {
+    let value = value.trim();
+    if value.eq_ignore_ascii_case("none") {
+        return Ok(String::new());
+    }
+    if value.is_empty() {
+        return Err("name a User, or none".into());
+    }
+    Ok(value.to_owned())
 }
 
 /// A Volume ID, or `none`, which removes the Tag's Volume.
@@ -188,6 +224,30 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
     let command = match command {
         // tag update edits local configuration first and connects on its own.
         TagCommand::Update(args) => return crate::surface_setup::update_tag(*args).await,
+        TagCommand::Put(mut args) => {
+            if let Some(folder) = args.workspace_id.clone().filter(|value| is_folder(value)) {
+                if connection.gateway.is_some()
+                    || std::env::var_os("SUPERTAG_GATEWAY_URL").is_some()
+                {
+                    anyhow::bail!(
+                        "--workspace names a folder only for this machine's local services; on a Gateway, name a Workspace its Worker Hosts serve"
+                    );
+                }
+                let (workspace, start) = crate::local_workspaces::ensure(
+                    connection.state_directory.clone(),
+                    PathBuf::from(folder),
+                )
+                .await?;
+                args.workspace_id = Some(workspace);
+                if args.workspace_base.is_none() && args.workspace_ref.is_none() {
+                    match start {
+                        crate::init::Start::Branch(branch) => args.workspace_ref = Some(branch),
+                        crate::init::Start::Commit(commit) => args.workspace_base = Some(commit),
+                    }
+                }
+            }
+            TagCommand::Put(args)
+        }
         command => command,
     };
     let (channel, token) = connect_operator(connection).await?;
@@ -218,6 +278,8 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                 memory,
                 start_rate,
                 volume,
+                sponsor,
+                home_team,
             } = *args;
             let mounts = workspace_mounts
                 .as_deref()
@@ -276,6 +338,8 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                         ),
                         start_rate,
                         volume,
+                        sponsor,
+                        home_team,
                     },
                     &token,
                 )?)
@@ -291,6 +355,8 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                 "memory": tag.memory,
                 "start_rate": tag.start_rate.as_ref().map(start_rate_text),
                 "volume": (!tag.volume.is_empty()).then_some(&tag.volume),
+                "sponsor": (!tag.sponsor.is_empty()).then_some(&tag.sponsor),
+                "home_team": (!tag.home_team.is_empty()).then_some(&tag.home_team),
             })
         }
         TagCommand::Retire { tag_id, dry_run } => {
@@ -342,9 +408,24 @@ pub(crate) async fn list(connection: Connection, args: ListArgs) -> Result<Value
     }))
 }
 
+/// Whether `--workspace` names a folder rather than a Workspace: Workspace IDs have no slash.
+fn is_folder(value: &str) -> bool {
+    value == "." || value == ".." || value.contains(['/', '\\'])
+}
+
 #[cfg(test)]
 mod start_rate_tests {
     use super::*;
+
+    #[test]
+    fn a_workspace_id_with_a_slash_or_dots_is_a_folder() {
+        for folder in [".", "..", "./site", "../site", "/work/site", "site/"] {
+            assert!(is_folder(folder), "{folder}");
+        }
+        for workspace in ["site", "site-2", "handbook"] {
+            assert!(!is_folder(workspace), "{workspace}");
+        }
+    }
 
     #[test]
     fn start_rates_parse_as_starts_per_period() {

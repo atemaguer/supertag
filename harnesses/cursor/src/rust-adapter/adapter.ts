@@ -18,6 +18,7 @@ import {
   startTaskMcpHttp,
   TaskEventKind,
   TaskState,
+  TRACE_DIRECTORY,
   TURN_GUIDANCE,
   tagPortfolio,
   withObjectiveReport,
@@ -34,6 +35,7 @@ import {
   capturePortableCursorSessionState,
   restorePortableCursorSessionState,
 } from "../portable-session-state.js";
+import { leaveTrace } from "../trace.js";
 import { createCheckpoint, restoreCheckpoint } from "./checkpoint.js";
 import { createWorkspace, validateActions } from "./workspace.js";
 
@@ -115,6 +117,8 @@ export async function runAdapter(
   let outcome: CursorOutcome;
   // Every credential this Attempt holds, so a failure detail can be reported without them.
   const secrets = [bootstrap.token];
+  // Where the Worker asked for this Task Attempt's trace, if it keeps one.
+  const traceDirectory = process.env[TRACE_DIRECTORY] || undefined;
   try {
     cancellation.throwIfAborted();
     if ((task.attemptExecution?.remoteFileWorkspace ?? false) !== run.remoteWorkspace)
@@ -301,6 +305,7 @@ export async function runAdapter(
             ...toolPolicy,
             toolInputs: [],
             splitTools: executor.tools,
+            ...(traceDirectory ? { traceDirectory } : {}),
           },
           runtime,
           cancellation,
@@ -414,6 +419,23 @@ export async function runAdapter(
           ? `Cursor ${phase} failed: ${detail}`
           : `Cursor ${phase} failed.`,
     };
+  }
+  if (traceDirectory) {
+    // The runner has stopped, whatever the outcome, and left each SDK event it received. A
+    // turn never fails because its trace could not be left.
+    try {
+      leaveTrace(traceDirectory, {
+        attempt: {
+          tagId: task.tagId,
+          sessionId: task.sessionId,
+          taskId: task.taskId,
+          attemptId: run.attemptId,
+        },
+        redact: (value) => safeText(value, secrets),
+      });
+    } catch {
+      process.stderr.write("Cursor adapter left no normalized trace of this turn\n");
+    }
   }
   if (outcome.succeeded) cancellation.throwIfAborted();
   await receipt(() => client.complete(outcome, options()));

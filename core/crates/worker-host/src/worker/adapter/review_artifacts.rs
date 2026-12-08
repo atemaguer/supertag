@@ -171,6 +171,7 @@ mod tests {
             attempt_token: "host-token".into(),
             harness: supertag_protocol::v2::HarnessKind::Unspecified,
             assignment: Assignment {
+                trace_store: None,
                 native_memory: None,
                 task: Some(Task {
                     task_id: "review-task".into(),
@@ -265,6 +266,8 @@ mod tests {
             secrets: std::sync::Arc::default(),
             text: Default::default(),
             memory_watch: None,
+            protocol_minor: 0,
+            tool_authority: Default::default(),
         }
     }
 

@@ -29,6 +29,18 @@ describe("Cloudflare tunnel Worker", () => {
     expect(out.headers.get("Sec-WebSocket-Key")).toBe("dGhlIHNhbXBsZSBub25jZQ==");
   });
 
+  it("forwards the Gateway's /gateway tunnel to the container's one listener", () => {
+    const request = new Request("https://supertag.example.workers.dev/gateway", {
+      headers: { Upgrade: "websocket", Connection: "Upgrade", "cf-container-target-port": "3437" },
+    });
+    const forwarded = forwardable(request);
+    expect(forwarded).toBeInstanceOf(Request);
+    const out = forwarded as Request;
+    // The path survives, so the Control Plane splices it to the Gateway inside the container.
+    expect(new URL(out.url).pathname).toBe("/gateway");
+    expect(out.headers.has("cf-container-target-port")).toBe(false);
+  });
+
   it("removes a client's container port selection", () => {
     const forwarded = forwardable(
       new Request("https://supertag.example.workers.dev/", {
@@ -57,10 +69,10 @@ describe("Cloudflare tunnel Worker", () => {
     }
   });
 
-  it("passes only deployment, TLS PEM, and outbound connector settings into the container", () => {
+  it("passes only deployment and outbound connector settings into the container", () => {
     const environment = containerEnvironment({
       SUPERTAG_DATABASE_URL: "postgresql://user:secret@db.example.com/supertag",
-      SUPERTAG_TLS_CERT_PEM: "-----BEGIN CERTIFICATE-----",
+      SUPERTAG_TLS_CERT_PEM: "the platform ends TLS",
       SUPERTAG_LARK_APP_ID: "cli_app",
       SUPERTAG_NOTIFY_SECRET_OPS: "hook-secret",
       SUPERTAG_LARK_: "no name",
@@ -80,7 +92,6 @@ describe("Cloudflare tunnel Worker", () => {
     });
     expect(environment).toEqual({
       SUPERTAG_DATABASE_URL: "postgresql://user:secret@db.example.com/supertag",
-      SUPERTAG_TLS_CERT_PEM: "-----BEGIN CERTIFICATE-----",
       SUPERTAG_LARK_APP_ID: "cli_app",
       SUPERTAG_SLACK_APP_TOKEN: "xapp-socket-mode",
       SUPERTAG_NOTIFY_SECRET_OPS: "hook-secret",
@@ -89,7 +100,7 @@ describe("Cloudflare tunnel Worker", () => {
       SUPERTAG_GATEWAY_CREDENTIALS_2: "c2VjcmV0cw",
       SUPERTAG_CONTROL_PLANE_CREDENTIALS: "d29ya3NwYWNl",
     });
-    expect(CONTAINER_KEYS).not.toContain("SUPERTAG_TLS_CERT_FILE");
+    expect(CONTAINER_KEYS.filter((key) => key.includes("TLS"))).toEqual([]);
   });
 
   it("runs the Control Plane alone unless SUPERTAG_GATEWAY is on, then the Gateway's flags", () => {
@@ -110,7 +121,8 @@ describe("Cloudflare tunnel Worker", () => {
       "--notify",
       "webhook:https://h.example/x#ops",
     ]);
-    expect(() => containerCommand({ SUPERTAG_GATEWAY: "on" })).toThrow(/enable a connector/u);
+    // A Gateway with no connector serves clients at /gateway.
+    expect(containerCommand({ SUPERTAG_GATEWAY: "on" })).toEqual(PAIR_COMMAND);
     expect(() =>
       containerCommand({ SUPERTAG_GATEWAY: "off", SUPERTAG_GATEWAY_FLAGS: "--notify desktop" }),
     ).toThrow(/needs SUPERTAG_GATEWAY/u);

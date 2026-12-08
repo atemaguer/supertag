@@ -574,6 +574,8 @@ async fn put_builder(credentials: &Credentials, control_plane: &str) -> Result<(
             memory: None,
             start_rate: None,
             volume: None,
+            sponsor: None,
+            ..Default::default()
         })?)
         .await?;
     Ok(())

@@ -966,6 +966,7 @@ async fn env_file_credentials_reach_only_the_services_and_harnesses_that_need_th
         "NO_PROXY",
         "PATH",
         "SUPERTAG_LOCAL_SERVICE_LIFELINE",
+        "SUPERTAG_LOCAL_SERVICE_LOCK",
     ];
     let expected = |extra: &[&'static str]| {
         let mut names = base.iter().chain(extra).copied().collect::<Vec<_>>();
@@ -1130,6 +1131,8 @@ async fn env_file_credentials_reach_only_the_services_and_harnesses_that_need_th
         "SUPERTAG_ADAPTER_STATE_DIRECTORY",
         // A path, no secret: the adapter denies the Task's commands the host's state.
         "SUPERTAG_HOST_STATE_DIRECTORY",
+        // A path, no secret: where the adapter leaves the Task Attempt's trace.
+        "SUPERTAG_TRACE_DIRECTORY",
         "SUPERTAG_WORKSPACE_DIRECTORY",
         "TMPDIR",
     ]);
@@ -1681,7 +1684,15 @@ async fn shared_host_runs_harnesses_concurrently(database: String) -> Result<()>
     let (worklet, command) = shared.worklet()?;
     if let Some(environment) = host_environment(worklet)? {
         let mut names = names(&environment);
-        names.retain(|name| !["HOME", "PATH", "SUPERTAG_LOCAL_SERVICE_LIFELINE"].contains(name));
+        names.retain(|name| {
+            ![
+                "HOME",
+                "PATH",
+                "SUPERTAG_LOCAL_SERVICE_LIFELINE",
+                "SUPERTAG_LOCAL_SERVICE_LOCK",
+            ]
+            .contains(name)
+        });
         assert_eq!(names, Vec::<&str>::new(), "{command}");
     }
     assert!(command.contains("--harness-set"), "{command}");
@@ -2127,6 +2138,55 @@ async fn a_host_that_cannot_record_presence_keeps_running_and_is_not_called_fenc
     Ok(())
 }
 
+/// The Control Plane's database refuses connections for a while, as when a hosted database runs
+/// out of quota: the Worklet retries under the same registration and is ready again after.
+async fn a_storage_outage_does_not_fence_the_host(database: String) -> Result<()> {
+    use sqlx::{Connection, Executor};
+    let central = Central::start(&database)?;
+    let token = central.operator.clone();
+    let mut operator = client(&central.public).await?;
+    let mut shared = SharedHost::start(&central, 1).await?;
+    host_until(&mut operator, &token, |status| {
+        status.phase() == HostPhase::Ready
+    })
+    .await?;
+    let (worklet, _) = shared.worklet()?;
+    // PostgreSQL refuses to close the database a session is connected to, so administer it
+    // from the cluster's maintenance database.
+    let mut url = url::Url::parse(&database)?;
+    let name = url.path().trim_start_matches('/').to_owned();
+    url.set_path("/postgres");
+    let mut admin = sqlx::PgConnection::connect(url.as_str()).await?;
+    admin
+        .execute(format!("ALTER DATABASE \"{name}\" ALLOW_CONNECTIONS false").as_str())
+        .await?;
+    // Outlast several presence reports, each refused for want of storage.
+    let outage = std::time::Instant::now();
+    while outage.elapsed() < Duration::from_secs(15) {
+        sqlx::query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1")
+            .bind(&name)
+            .execute(&mut admin)
+            .await?;
+        sleep(Duration::from_millis(500)).await;
+    }
+    admin
+        .execute(format!("ALTER DATABASE \"{name}\" ALLOW_CONNECTIONS true").as_str())
+        .await?;
+    admin.close().await?;
+    // The same Worklet reports again and the host is ready.
+    host_until(&mut operator, &token, |status| {
+        status.phase() == HostPhase::Ready
+    })
+    .await?;
+    assert_eq!(shared.worklet()?.0, worklet);
+    assert!(shared.supervisor.child.try_wait()?.is_none());
+    let host_log = fs::read_to_string(shared.state.join("logs/hosts/shared.log"))?;
+    assert!(!host_log.contains("is no longer current"), "{host_log}");
+    assert!(!host_log.contains("Stopped for good"), "{host_log}");
+    shared.supervisor.stop().await?;
+    Ok(())
+}
+
 async fn shared_host_slots_use_separate_workspace_checkouts(database: String) -> Result<()> {
     let central = Central::start(&database)?;
     let token = central.operator.clone();
@@ -2340,7 +2400,7 @@ async fn stranded_slot_attempts_are_fenced_on_restart(database: String) -> Resul
     Ok(())
 }
 
-/// `tests/concurrency-request.test.ts`: `supertag up` with only a host's `concurrency` changed
+/// `supertag up` with only a host's `concurrency` changed
 /// resizes its Worklet's pool in place. Running work continues, the Worklet, the registration,
 /// and its generation stay, and a lowered slot finishes its Attempt before it retires.
 async fn concurrency_changes_without_a_restart(database: String) -> Result<()> {
@@ -2479,7 +2539,7 @@ async fn concurrency_changes_without_a_restart(database: String) -> Result<()> {
     shared.supervisor.stop().await?;
     // A request no supervisor applied does not resize the next one away from its file.
     fs::write(
-        shared.state.join("concurrency-request.json"),
+        shared.state.join("services-request.json"),
         serde_json::to_vec(&serde_json::json!({
             "fingerprint": "stale",
             "hosts": {"shared": 4}
@@ -2492,7 +2552,7 @@ async fn concurrency_changes_without_a_restart(database: String) -> Result<()> {
     })
     .await?;
     assert_eq!(again.generation, ready.generation);
-    assert!(!shared.state.join("concurrency-request.json").exists());
+    assert!(!shared.state.join("services-request.json").exists());
     sleep(Duration::from_millis(500)).await;
     assert_eq!(host(&mut operator, &token, "shared").await?.capacity, 1);
     let status: Value = serde_json::from_slice(&fs::read(shared.state.join("supervisor.json"))?)?;
@@ -2540,6 +2600,85 @@ async fn a_host_service_serves_a_remote_workspace(database: String) -> Result<()
         "{log}"
     );
     supervisor.stop().await
+}
+
+/// `tag put --workspace .` names the local host's Workspace for the folder's repository, and the
+/// Tag follows the branch checked out there.
+async fn tag_put_names_a_workspace_by_its_folder(database: String) -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let state = temp.path().join("state");
+    fs::create_dir(&state)?;
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o700))?;
+    let file = state.join("supertag.yaml");
+    let source = temp.path().join("app");
+    fs::create_dir(&source)?;
+    git(&source, &["init", "-q", "-b", "trunk"])?;
+    git(&source, &["commit", "-q", "--allow-empty", "-m", "start"])?;
+    let (section, secrets) = if database.starts_with("postgres") {
+        database_password::config(&database, temp.path())?
+    } else {
+        (Value::Null, serde_json::json!({}))
+    };
+    yaml(
+        &file,
+        &serde_json::json!({"version":1,"secrets":secrets,"services":{
+            "control-plane":{"type":"control-plane","ports":["127.0.0.1:0"],"database":section},
+            "shared":{"type":"host","adapter":ADAPTER,"concurrency":1,"workspaces":{"app":source}}
+        }}),
+    )?;
+    let mut supervisor = Process::spawn(&state, Some(&file), &[])?;
+    let endpoint = supervisor.ready()?;
+    let credential = token(&state)?;
+    let put = reaped(Command::new(BIN))
+        .current_dir(&source)
+        .args([
+            "tag",
+            "put",
+            "builder",
+            "--instructions",
+            "Build",
+            "--workspace",
+            ".",
+        ])
+        .arg("--state-directory")
+        .arg(&state)
+        .env_clear()
+        .env("HOME", temp.path())
+        .env("PATH", "/usr/bin:/bin")
+        .output()?;
+    ensure!(
+        put.status.success(),
+        "{}",
+        String::from_utf8_lossy(&put.stderr)
+    );
+    let mut operator = client(&endpoint).await?;
+    let tag = operator
+        .get_tag(authenticated_request(
+            GetTagRequest {
+                tag_id: "builder".into(),
+            },
+            &credential,
+            None,
+        )?)
+        .await?
+        .into_inner();
+    let workspace = tag.workspace.context("Tag has no Workspace")?;
+    assert_eq!(
+        (workspace.workspace_id.as_str(), workspace.base_ref.as_str()),
+        ("app", "trunk")
+    );
+    supervisor.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sqlite_tag_put_names_a_workspace_by_its_folder() -> Result<()> {
+    with_database(false, tag_put_names_a_workspace_by_its_folder).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an isolated PostgreSQL server via SUPERTAG_RUST_TEST_POSTGRES_URL_FILE"]
+async fn postgres_tag_put_names_a_workspace_by_its_folder() -> Result<()> {
+    with_database(true, tag_put_names_a_workspace_by_its_folder).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2636,6 +2775,12 @@ async fn postgres_a_client_stream_through_the_gateway_does_not_hold_up_shutdown(
         a_client_stream_through_the_gateway_does_not_hold_up_shutdown,
     )
     .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an isolated PostgreSQL server via SUPERTAG_RUST_TEST_POSTGRES_URL_FILE"]
+async fn postgres_a_storage_outage_does_not_fence_the_host() -> Result<()> {
+    with_database(true, a_storage_outage_does_not_fence_the_host).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
