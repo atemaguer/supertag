@@ -489,10 +489,19 @@ run only when the Tag lists them with `--workspace-mcp`.
 The Worklet reads both catalogs when it starts, and again within a second of an edit: a changed
 catalog file, or a Skill directory added to or removed from a directory catalog. Edits take effect
 for new Task Attempts, without a restart. SIGHUP (`kill -HUP PID`) forces a reload at once, as a
-supervisor sends SIGUSR1 to change its concurrency. When every catalog passes its checks, the
-Worklet uses them for each Task Attempt that starts from then on. A Task Attempt already running
-keeps the catalogs it started with. When a file fails its checks, the Worklet prints the error once,
-keeps the catalogs it runs, and keeps running. SIGHUP exists on Linux and macOS only.
+supervisor sends SIGUSR1 to change its concurrency. The Worklet uses the catalogs it read for each
+Task Attempt that starts from then on. A Task Attempt already running keeps the catalogs it started
+with. SIGHUP exists on Linux and macOS only.
+
+The two catalogs fail differently:
+
+| What fails | At start | At a reload |
+| --- | --- | --- |
+| One MCP server's checks | The server is left out, with a warning naming it and why; the rest are offered | The same |
+| The MCP catalog file can't be read as a catalog | The Worklet starts with no MCP servers and a warning | The Worklet prints the error once and keeps the MCP servers it runs |
+| The Skill catalog's checks | The Worklet does not start | The Worklet prints the error once and keeps both catalogs it runs |
+
+A Task that needs an MCP server left out waits for a host that offers it.
 
 The Worklet starts each catalog server when it starts and keeps it running for every Tag on the
 host. It starts a failed server again, and stops them all when it stops; see

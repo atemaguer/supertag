@@ -68,9 +68,21 @@ runs, and prints a line when a server stops and when it runs again.
 To change the catalog, edit the file; you don't restart the host. The Worklet notices the edit
 within a second, and Task Attempts that start afterwards use the new catalog. SIGHUP, such as
 `kill -HUP PID` with the Worklet's process ID, forces a reload at once. A Task Attempt already
-running keeps its tool list, but loses the calls of a server the reload removed or changed. When
-the new file fails its checks, the Worklet prints why once and keeps the catalog it runs. SIGHUP
+running keeps its tool list, but loses the calls of a server the reload removed or changed. SIGHUP
 exists on Linux and macOS only.
+
+One bad server does not take the host down. At start and at each reload, the Worklet leaves out
+each server that fails its checks and offers the rest. It prints one warning per server left out,
+naming it and why:
+
+```text
+The Worker Host does not offer MCP server slack: env must map variable names to Worker Host variables not named SUPERTAG_*
+```
+
+Tasks that need a server left out wait for a host that offers it. Fix the entry and save the file;
+the next reload offers it. A file that can't be read as a catalog, such as one with broken JSON,
+starts the host without MCP servers. At a reload, the Worklet prints why once and keeps the
+servers it runs.
 
 A server that is down holds up nothing else. The host still starts, and Tasks that do not need the
 server run. A Task Attempt that needs it asks for a start right away and waits for that one start.
@@ -85,7 +97,8 @@ Because Tags share a server, they share what the server itself remembers between
 an open browser page. Give Tags that must not share such state separate Worker Hosts.
 
 The Worklet signs in to an `"oauth": true` server when it starts. A login the server refuses
-lapses then, and Tasks that need the server wait for `supertag mcp login NAME`.
+lapses then, and Tasks that need the server wait for `supertag mcp login NAME`. A server this host
+never logged in to is left out, with a warning that names the command.
 
 A Worklet that was killed can leave stdio servers running. The next Worklet of that host stops
 them before it starts its own.

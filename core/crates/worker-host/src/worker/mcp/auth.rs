@@ -1107,7 +1107,7 @@ mod tests {
             .iter()
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
             .collect();
-        McpCatalog::parse(
+        McpCatalog::checked(
             json!({"version":1,"servers":[server]})
                 .to_string()
                 .as_bytes(),

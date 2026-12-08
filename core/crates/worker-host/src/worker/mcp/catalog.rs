@@ -36,6 +36,16 @@ pub struct McpCatalog {
     pub(super) logins: Option<McpLoginStore>,
     /// What the catalog was read from, which the Worklet hands each Worker it starts.
     source: Option<std::sync::Arc<McpSource>>,
+    /// Each server left out because it failed its checks, with why.
+    skipped: Vec<SkippedServer>,
+}
+
+/// A catalog server the Worker Host does not offer because it failed its checks. The reason
+/// names variables and files, never their values.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkippedServer {
+    pub name: String,
+    pub reason: String,
 }
 
 /// A catalog as its Worklet read it: the file's bytes and the values of the Worker Host
@@ -92,30 +102,66 @@ pub(super) struct StdioServer {
     pub(super) sandboxed: bool,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+/// A catalog's servers, each with its preset expanded.
 pub(super) struct Config {
-    version: u32,
     pub(super) servers: Vec<ServerConfig>,
 }
 
 /// Parses only the catalog's shape, resolving nothing, for `supertag mcp list` and login.
 pub(super) fn read_config(path: &Path) -> Result<Config> {
-    decode(&read_private(path)?)
+    let servers = decode(&read_private(path)?)?
+        .into_iter()
+        .map(|(_, server)| server)
+        .collect::<Result<_>>()?;
+    Ok(Config { servers })
 }
 
-/// Decodes a catalog and expands each server's `preset` to its official URL and mapping.
-fn decode(bytes: &[u8]) -> Result<Config> {
-    let mut config: Config =
+/// Decodes a catalog: each server, named as well as it can be, with its preset expanded to the
+/// official URL and mapping, or why it is not a valid server. One bad entry fails only that
+/// server; a file that is not a catalog fails as a whole.
+fn decode(bytes: &[u8]) -> Result<Vec<(String, Result<ServerConfig>)>> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Raw {
+        version: u32,
+        servers: Vec<serde_json::Value>,
+    }
+    let raw: Raw =
         serde_json::from_slice(bytes).map_err(|_| anyhow::anyhow!("invalid MCP catalog format"))?;
     ensure!(
-        config.version == 1 && config.servers.len() <= mcp::MAX_SERVERS,
+        raw.version == 1 && raw.servers.len() <= mcp::MAX_SERVERS,
         "unsupported MCP catalog version or size"
     );
-    for server in &mut config.servers {
-        apply_preset(server)?;
-    }
-    Ok(config)
+    Ok(raw
+        .servers
+        .into_iter()
+        .enumerate()
+        .map(|(index, value)| {
+            let name = value
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .map_or_else(|| format!("#{}", index + 1), str::to_owned);
+            let server = serde_json::from_value::<ServerConfig>(value)
+                .map_err(|error| {
+                    // A wrong-typed value may be a credential pasted in place of a variable
+                    // name, so only messages that name a field, never a value, are kept.
+                    let error = error.to_string();
+                    let detail = if error.starts_with("unknown field")
+                        || error.starts_with("missing field")
+                    {
+                        error
+                    } else {
+                        "a field has a value of the wrong type".to_owned()
+                    };
+                    anyhow::anyhow!("MCP server {name}: not a valid server entry: {detail}")
+                })
+                .and_then(|mut server| {
+                    apply_preset(&mut server)?;
+                    Ok(server)
+                });
+            (name, server)
+        })
+        .collect())
 }
 
 /// The official servers SuperTag knows. An HTTP preset fixes
@@ -497,8 +543,10 @@ impl McpCatalog {
     }
 
     /// Loads the catalog. Servers with `"oauth": true` take their tokens from `logins`, the
-    /// store `supertag mcp login` writes. A server this host never logged in to refuses the start; one whose login lapsed is advertised as needing a
-    /// new login, so Tasks that need it wait.
+    /// store `supertag mcp login` writes. A server whose login lapsed is advertised as needing
+    /// a new login, so Tasks that need it wait. A server that fails its checks, including one
+    /// this host never logged in to, is left out and listed in [`Self::skipped`]; only a file
+    /// that cannot be read as a catalog is an error.
     pub fn load(path: Option<&Path>, logins: Option<McpLoginStore>) -> Result<Self> {
         let Some(path) = path else {
             return Ok(Self::default());
@@ -514,14 +562,14 @@ impl McpCatalog {
             bytes,
             variables: read.into_inner(),
         }));
-        catalog.with_logins(logins)
+        Ok(catalog.with_logins(logins))
     }
 
     /// The catalog its Worklet read, for a Worker.
     pub(crate) fn received(source: McpSource, logins: Option<McpLoginStore>) -> Result<Self> {
         let mut catalog = Self::parse(&source.bytes, |name| source.variables.get(name).cloned())?;
         catalog.source = Some(std::sync::Arc::new(source));
-        catalog.with_logins(logins)
+        Ok(catalog.with_logins(logins))
     }
 
     /// What the catalog was read from, if it was read from a file.
@@ -529,25 +577,74 @@ impl McpCatalog {
         self.source.as_deref().cloned()
     }
 
-    fn with_logins(mut self, logins: Option<McpLoginStore>) -> Result<Self> {
-        let catalog = &mut self;
-        for server in catalog.servers.values() {
-            if let Transport::Http(http) = &server.transport
-                && http.oauth
-            {
-                let store = logins.as_ref().ok_or_else(|| {
-                    anyhow::anyhow!("MCP server {} needs an MCP login store", http.name)
-                })?;
-                if let Err(error) = store.check(&http.name, http.endpoint.as_str())
-                    && store.state(&http.name, http.endpoint.as_str(), super::oauth::now_ms())
-                        == super::oauth::McpLoginState::Missing
-                {
-                    return Err(error);
+    /// The servers left out because they failed their checks, in catalog order.
+    pub fn skipped(&self) -> &[SkippedServer] {
+        &self.skipped
+    }
+
+    /// Leaves out each `"oauth": true` server this host never logged in to.
+    fn with_logins(mut self, logins: Option<McpLoginStore>) -> Self {
+        let refused: Vec<(String, String)> = self
+            .servers
+            .values()
+            .filter_map(|server| match &server.transport {
+                Transport::Http(http) if http.oauth => {
+                    let Some(store) = logins.as_ref() else {
+                        return Some((
+                            http.name.clone(),
+                            "its login needs an MCP login store, and this host has none".to_owned(),
+                        ));
+                    };
+                    match store.check(&http.name, http.endpoint.as_str()) {
+                        Err(_)
+                            if store.state(
+                                &http.name,
+                                http.endpoint.as_str(),
+                                super::oauth::now_ms(),
+                            ) == super::oauth::McpLoginState::Missing =>
+                        {
+                            Some((
+                                http.name.clone(),
+                                format!(
+                                    "this host never logged in to it; run {}",
+                                    super::oauth::login_command(&http.name)
+                                ),
+                            ))
+                        }
+                        _ => None,
+                    }
                 }
-            }
+                _ => None,
+            })
+            .collect();
+        for (name, reason) in refused {
+            self.servers.remove(&name);
+            self.skip(name, reason);
         }
-        catalog.logins = logins;
-        Ok(self)
+        self.logins = logins;
+        self
+    }
+
+    /// Records `name` as left out, `reason` saying why without repeating the name.
+    fn skip(&mut self, name: String, reason: String) {
+        let reason = reason
+            .strip_prefix(&format!("MCP server {name}: "))
+            .or_else(|| reason.strip_prefix(&format!("MCP server {name} ")))
+            .map_or_else(|| reason.clone(), str::to_owned);
+        self.skipped.push(SkippedServer { name, reason });
+    }
+
+    /// [`Self::parse`], failing on the first server left out, for tests of a server's checks.
+    #[cfg(test)]
+    pub(super) fn checked(
+        bytes: &[u8],
+        environment: impl Fn(&str) -> Option<String>,
+    ) -> Result<Self> {
+        let catalog = Self::parse(bytes, environment)?;
+        if let Some(skipped) = catalog.skipped.first() {
+            anyhow::bail!("MCP server {}: {}", skipped.name, skipped.reason);
+        }
+        Ok(catalog)
     }
 
     /// OAuth servers without a current login on this host: never logged in, logged in for
@@ -581,164 +678,60 @@ impl McpCatalog {
         advertised
     }
 
+    /// Parses a catalog. A server that fails its checks is left out and listed in
+    /// [`Self::skipped`]; only bytes that are not a catalog are an error.
     pub(super) fn parse(
         bytes: &[u8],
         environment: impl Fn(&str) -> Option<String>,
     ) -> Result<Self> {
-        let config = decode(bytes)?;
         let mut catalog = Self::default();
         let mut secrets = BTreeSet::new();
-        for server in config.servers {
-            ensure!(
-                mcp::server_name(&server.name),
-                "invalid or reserved MCP server name"
-            );
-            let transport = match (&server.url, &server.command) {
-                (Some(url), None) => {
-                    ensure!(
-                        server.env.is_empty(),
-                        "MCP server {}: env is for stdio servers; an HTTP server uses headerEnv",
-                        server.name
-                    );
-                    Transport::Http(http_server(&server, url, &environment, &mut secrets)?)
-                }
-                (None, Some(command)) => {
-                    ensure!(
-                        server.header_env.is_empty()
-                            && server.header_file.is_empty()
-                            && !server.auth().any(),
-                        "MCP server {}: a stdio server has no HTTP authentication; pass its credentials in env",
-                        server.name
-                    );
-                    Transport::Stdio(stdio_server(&server, command, &environment, &mut secrets)?)
-                }
-                _ => anyhow::bail!(
-                    "MCP server {} needs exactly one of url (HTTP) or command (stdio)",
-                    server.name
+        for (name, server) in decode(bytes)? {
+            // A server left out may have read credentials too; they stay redacted.
+            let server =
+                server.and_then(|server| catalog_server(server, &environment, &mut secrets));
+            match server {
+                Err(error) => catalog.skip(name, format!("{error:#}")),
+                Ok(_) if catalog.servers.contains_key(&name) => catalog.skip(
+                    name,
+                    "duplicate MCP server name; the first server with this name is offered".into(),
                 ),
-            };
-            let auth_identity = server.auth().identity(&environment);
-            let resources: BTreeMap<_, Vec<McpResourceRule>> = server
-                .resources
-                .tools
-                .into_iter()
-                .map(|(name, rules)| (name, rules.into_iter().map(Into::into).collect()))
-                .collect();
-            ensure!(
-                resources.len() <= mcp::MAX_TOOLS
-                    && resources.iter().all(|(tool, rules)| {
-                        mcp::tool_name(tool)
-                            && !rules.is_empty()
-                            && rules.len() <= 16
-                            && rules.iter().all(mcp::valid_resource_rule)
-                    }),
-                "invalid MCP tool resource mapping"
-            );
-            let bindings: Vec<_> = resources
-                .iter()
-                .map(|(tool, rules)| McpResourceBinding {
-                    tool: tool.clone(),
-                    rules: rules.clone(),
-                })
-                .collect();
-            let mut identity = Sha256::new();
-            match &transport {
-                Transport::Http(http) => {
-                    identity.update(b"supertag-mcp-provider-binding-v1\0");
-                    let headers_by_name: BTreeMap<_, _> = http
-                        .headers
-                        .iter()
-                        .map(|(name, value)| (name.as_str(), value.as_bytes()))
-                        .collect();
-                    identity.update(serde_json::to_vec(&(
-                        http.endpoint.as_str(),
-                        headers_by_name,
-                    ))?);
-                    // A file is read at each use, so the binding names the file, not a value.
-                    if !http.header_files.is_empty() {
-                        identity.update(b"\0header-files\0");
-                        let files: BTreeMap<_, _> = http
-                            .header_files
-                            .iter()
-                            .map(|(name, file)| (name.as_str(), file.path()))
-                            .collect();
-                        identity.update(serde_json::to_vec(&files)?);
-                    }
-                    // A login's tokens rotate; the binding names the login, not a token.
-                    if http.oauth {
-                        identity.update(b"\0oauth-login\0");
-                        identity.update(server.name.as_bytes());
-                    }
-                    // A minted form's binding names its settings and credential digests.
-                    if http.minted.is_some() {
-                        identity.update(b"\0minted-auth\0");
-                        identity.update(serde_json::to_vec(&auth_identity)?);
-                    }
-                }
-                Transport::Stdio(stdio) => {
-                    identity.update(b"supertag-mcp-stdio-provider-binding-v1\0");
-                    identity.update(serde_json::to_vec(&(&stdio.command, &stdio.env))?);
-                    if !stdio.env_files.is_empty() {
-                        identity.update(b"\0env-files\0");
-                        let files: BTreeMap<_, _> = stdio
-                            .env_files
-                            .iter()
-                            .map(|(name, file)| (name, file.path()))
-                            .collect();
-                        identity.update(serde_json::to_vec(&files)?);
-                    }
+                Ok(server) => {
+                    catalog.servers.insert(name, server);
                 }
             }
-            for binding in &bindings {
-                let mut frame = Vec::new();
-                binding.encode_length_delimited(&mut frame)?;
-                identity.update(frame);
-            }
-            let capability = McpServerCapability {
-                name: server.name.clone(),
-                mapped_tools: resources.keys().cloned().collect(),
-                provider_binding: Some(format!("{:x}", identity.finalize())),
-                resource_bindings: bindings,
-            };
-            ensure!(
-                catalog
-                    .servers
-                    .insert(
-                        server.name,
-                        Server {
-                            transport,
-                            resources,
-                            capability,
-                        }
-                    )
-                    .is_none(),
-                "duplicate MCP server name"
-            );
         }
         catalog.secrets = secrets.into_iter().collect();
         catalog
             .secrets
             .sort_unstable_by_key(|value| std::cmp::Reverse(value.len()));
         let private = |value: &str| catalog.secrets.iter().any(|secret| value.contains(secret));
-        ensure!(
-            catalog
-                .servers
-                .values()
-                .flat_map(|server| server.resources.values().flatten())
-                .all(|rule| !private(&rule.prefix)
-                    && !private(&rule.separator)
-                    && !rule
-                        .components
-                        .iter()
-                        .flat_map(|component| &component.arguments)
-                        .any(|path| private(path))
-                    && rule
-                        .when
-                        .as_ref()
-                        .is_none_or(|condition| !private(&condition.argument)
-                            && !private(&condition.equals))),
-            "MCP resource mappings must not contain provider credentials"
-        );
+        let leaking: Vec<String> = catalog
+            .servers
+            .iter()
+            .filter(|(_, server)| {
+                server.resources.values().flatten().any(|rule| {
+                    private(&rule.prefix)
+                        || private(&rule.separator)
+                        || rule
+                            .components
+                            .iter()
+                            .flat_map(|component| &component.arguments)
+                            .any(|path| private(path))
+                        || rule.when.as_ref().is_some_and(|condition| {
+                            private(&condition.argument) || private(&condition.equals)
+                        })
+                })
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in leaking {
+            catalog.servers.remove(&name);
+            catalog.skip(
+                name,
+                "MCP resource mappings must not contain provider credentials".into(),
+            );
+        }
         Ok(catalog)
     }
 
@@ -748,6 +741,131 @@ impl McpCatalog {
             .map(|server| server.capability.clone())
             .collect()
     }
+}
+
+/// One catalog server, checked and resolved from `environment`, adding the credentials it reads
+/// to `secrets`.
+fn catalog_server(
+    server: ServerConfig,
+    environment: &impl Fn(&str) -> Option<String>,
+    secrets: &mut BTreeSet<String>,
+) -> Result<Server> {
+    ensure!(
+        mcp::server_name(&server.name),
+        "invalid or reserved MCP server name"
+    );
+    let transport = match (&server.url, &server.command) {
+        (Some(url), None) => {
+            ensure!(
+                server.env.is_empty(),
+                "MCP server {}: env is for stdio servers; an HTTP server uses headerEnv",
+                server.name
+            );
+            Transport::Http(http_server(&server, url, environment, secrets)?)
+        }
+        (None, Some(command)) => {
+            ensure!(
+                server.header_env.is_empty()
+                    && server.header_file.is_empty()
+                    && !server.auth().any(),
+                "MCP server {}: a stdio server has no HTTP authentication; pass its credentials in env",
+                server.name
+            );
+            Transport::Stdio(stdio_server(&server, command, environment, secrets)?)
+        }
+        _ => anyhow::bail!(
+            "MCP server {} needs exactly one of url (HTTP) or command (stdio)",
+            server.name
+        ),
+    };
+    let auth_identity = server.auth().identity(environment);
+    let resources: BTreeMap<_, Vec<McpResourceRule>> = server
+        .resources
+        .tools
+        .into_iter()
+        .map(|(name, rules)| (name, rules.into_iter().map(Into::into).collect()))
+        .collect();
+    ensure!(
+        resources.len() <= mcp::MAX_TOOLS
+            && resources.iter().all(|(tool, rules)| {
+                mcp::tool_name(tool)
+                    && !rules.is_empty()
+                    && rules.len() <= 16
+                    && rules.iter().all(mcp::valid_resource_rule)
+            }),
+        "invalid MCP tool resource mapping"
+    );
+    let bindings: Vec<_> = resources
+        .iter()
+        .map(|(tool, rules)| McpResourceBinding {
+            tool: tool.clone(),
+            rules: rules.clone(),
+        })
+        .collect();
+    let mut identity = Sha256::new();
+    match &transport {
+        Transport::Http(http) => {
+            identity.update(b"supertag-mcp-provider-binding-v1\0");
+            let headers_by_name: BTreeMap<_, _> = http
+                .headers
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_bytes()))
+                .collect();
+            identity.update(serde_json::to_vec(&(
+                http.endpoint.as_str(),
+                headers_by_name,
+            ))?);
+            // A file is read at each use, so the binding names the file, not a value.
+            if !http.header_files.is_empty() {
+                identity.update(b"\0header-files\0");
+                let files: BTreeMap<_, _> = http
+                    .header_files
+                    .iter()
+                    .map(|(name, file)| (name.as_str(), file.path()))
+                    .collect();
+                identity.update(serde_json::to_vec(&files)?);
+            }
+            // A login's tokens rotate; the binding names the login, not a token.
+            if http.oauth {
+                identity.update(b"\0oauth-login\0");
+                identity.update(server.name.as_bytes());
+            }
+            // A minted form's binding names its settings and credential digests.
+            if http.minted.is_some() {
+                identity.update(b"\0minted-auth\0");
+                identity.update(serde_json::to_vec(&auth_identity)?);
+            }
+        }
+        Transport::Stdio(stdio) => {
+            identity.update(b"supertag-mcp-stdio-provider-binding-v1\0");
+            identity.update(serde_json::to_vec(&(&stdio.command, &stdio.env))?);
+            if !stdio.env_files.is_empty() {
+                identity.update(b"\0env-files\0");
+                let files: BTreeMap<_, _> = stdio
+                    .env_files
+                    .iter()
+                    .map(|(name, file)| (name, file.path()))
+                    .collect();
+                identity.update(serde_json::to_vec(&files)?);
+            }
+        }
+    }
+    for binding in &bindings {
+        let mut frame = Vec::new();
+        binding.encode_length_delimited(&mut frame)?;
+        identity.update(frame);
+    }
+    let capability = McpServerCapability {
+        name: server.name.clone(),
+        mapped_tools: resources.keys().cloned().collect(),
+        provider_binding: Some(format!("{:x}", identity.finalize())),
+        resource_bindings: bindings,
+    };
+    Ok(Server {
+        transport,
+        resources,
+        capability,
+    })
 }
 
 fn http_server(
@@ -1134,10 +1252,10 @@ mod tests {
         }]});
         let environment =
             |name: &str| (name == "CATALOG_AUTH").then(|| "Bearer fixture-secret".into());
-        let parse = |value: &Value| McpCatalog::parse(value.to_string().as_bytes(), environment);
+        let parse = |value: &Value| McpCatalog::checked(value.to_string().as_bytes(), environment);
         let catalog = parse(&valid).unwrap();
         assert_eq!(catalog.capabilities()[0].name, "catalog");
-        let changed = McpCatalog::parse(valid.to_string().as_bytes(), |_| {
+        let changed = McpCatalog::checked(valid.to_string().as_bytes(), |_| {
             Some("Bearer another-fixture-secret".into())
         })
         .unwrap();
@@ -1184,7 +1302,7 @@ mod tests {
         }]});
         let environment =
             |name: &str| (name == "ACME_DB_TOKEN").then(|| " stdio-secret-value-7f3a\n".into());
-        let parse = |value: &Value| McpCatalog::parse(value.to_string().as_bytes(), environment);
+        let parse = |value: &Value| McpCatalog::checked(value.to_string().as_bytes(), environment);
         let catalog = parse(&valid).unwrap();
         let Transport::Stdio(server) = &catalog.servers["db"].transport else {
             panic!("stdio server expected");
@@ -1197,7 +1315,7 @@ mod tests {
                 .iter()
                 .any(|secret| secret == "stdio-secret-value-7f3a")
         );
-        let changed = McpCatalog::parse(valid.to_string().as_bytes(), |_| {
+        let changed = McpCatalog::checked(valid.to_string().as_bytes(), |_| {
             Some("another-secret-value".into())
         })
         .unwrap();
@@ -1232,7 +1350,7 @@ mod tests {
             path
         };
         let parse = |source: Value| {
-            McpCatalog::parse(
+            McpCatalog::checked(
                 json!({"version":1,"servers":[
                     {"name":"db","command":["db-mcp"],"env":{"DB_TOKEN":source}}
                 ]})
@@ -1365,7 +1483,7 @@ mod tests {
             "LARK_APP_ID" | "LARK_APP_SECRET" => Some(format!("{name}-fixture-value")),
             _ => None,
         };
-        let catalog = McpCatalog::parse(
+        let catalog = McpCatalog::checked(
             json!({"version":1,"servers":[
                 {"name":"github","preset":"github","headerEnv":{"Authorization":"GITHUB_MCP_AUTH"}},
                 {"name":"slack","preset":"slack"},
@@ -1521,7 +1639,7 @@ mod tests {
                 "a stdio server has no HTTP authentication",
             ),
         ] {
-            let error = McpCatalog::parse(
+            let error = McpCatalog::checked(
                 json!({"version":1,"servers":[server]})
                     .to_string()
                     .as_bytes(),
@@ -1545,12 +1663,16 @@ mod tests {
         .unwrap();
         fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
         let store = McpLoginStore::new(root.path().join("mcp-logins"));
-        assert!(McpCatalog::load(Some(&file), None).is_err());
-        // A host that never logged in refuses to start, naming the command.
-        let error = McpCatalog::load(Some(&file), Some(store.clone()))
-            .err()
-            .unwrap()
-            .to_string();
+        let skipped = |catalog: McpCatalog| {
+            assert!(catalog.capabilities().is_empty());
+            catalog.skipped()[0].clone()
+        };
+        assert_eq!(
+            skipped(McpCatalog::load(Some(&file), None).unwrap()).name,
+            "docs"
+        );
+        // A host that never logged in leaves the server out, naming the command.
+        let error = skipped(McpCatalog::load(Some(&file), Some(store.clone())).unwrap()).reason;
         assert!(error.contains("supertag mcp login docs"), "{error}");
         store
             .store(
@@ -1598,7 +1720,8 @@ mod tests {
         assert_eq!(entries[0].auth, "oauth login");
         let header = json!({"version":1,"servers":[{"name":"docs","url":"https://docs.example.test/mcp","oauth":true,"headerEnv":{"Authorization":"DOCS_AUTH"}}]});
         assert!(
-            McpCatalog::parse(header.to_string().as_bytes(), |_| Some("Bearer x".into())).is_err()
+            McpCatalog::checked(header.to_string().as_bytes(), |_| Some("Bearer x".into()))
+                .is_err()
         );
     }
 
@@ -1660,5 +1783,86 @@ mod tests {
         let link = root.path().join("link.json");
         std::os::unix::fs::symlink(&file, &link).unwrap();
         assert!(McpCatalog::load(Some(&link), None).is_err());
+    }
+
+    /// One server that fails its checks is left out, with why; the others are offered. Only
+    /// bytes that are not a catalog fail as a whole.
+    #[test]
+    fn a_server_that_fails_its_checks_is_skipped_and_the_rest_are_kept() {
+        let environment = |name: &str| {
+            matches!(name, "SUPERTAG_MCP_SLACK_TOKEN" | "DB_TOKEN" | "LEAKED")
+                .then(|| "Bearer pasted-secret-value-91".to_owned())
+        };
+        let catalog = McpCatalog::parse(
+            json!({"version":1,"servers":[
+                {"name":"slack","command":["slack-mcp"],"env":{"SLACK_TOKEN":"SUPERTAG_MCP_SLACK_TOKEN"}},
+                {"name":"db","command":["db-mcp"],"env":{"TOKEN":"DB_TOKEN"}},
+                {"name":"typo","url":"https://typo.example.test/mcp","headerEnvs":{}},
+                {"name":"pasted","url":"https://pasted.example.test/mcp","headerEnv":"Bearer pasted-secret-value-91"},
+                {"name":"jira","preset":"jira"},
+                {"url":"https://unnamed.example.test/mcp"},
+                {"name":"db","url":"https://db.example.test/mcp"},
+                {"name":"leaky","url":"https://leaky.example.test/mcp",
+                    "headerEnv":{"Authorization":"LEAKED"},
+                    "resources":{"tools":{"read":[{"prefix":"pasted-secret-value-91","components":[{"arguments":["id"]}]}]}}},
+                {"name":"docs","url":"https://docs.example.test/mcp"}
+            ]})
+            .to_string()
+            .as_bytes(),
+            environment,
+        )
+        .unwrap();
+        let offered: Vec<_> = catalog
+            .capabilities()
+            .into_iter()
+            .map(|server| server.name)
+            .collect();
+        assert_eq!(offered, ["db", "docs"]);
+        let skipped: BTreeMap<_, _> = catalog
+            .skipped()
+            .iter()
+            .map(|server| (server.name.as_str(), server.reason.as_str()))
+            .collect();
+        assert_eq!(
+            skipped.keys().copied().collect::<Vec<_>>(),
+            ["#6", "db", "jira", "leaky", "pasted", "slack", "typo"]
+        );
+        assert!(skipped["slack"].contains("not named SUPERTAG_*"));
+        assert!(skipped["typo"].contains("unknown field `headerEnvs`"));
+        assert!(skipped["jira"].starts_with("preset must be"));
+        assert!(skipped["db"].starts_with("duplicate MCP server name"));
+        assert!(skipped["#6"].contains("missing field `name`"));
+        assert!(skipped["leaky"].contains("must not contain provider credentials"));
+        // A reason never repeats a value, even one pasted in place of a variable name.
+        assert!(
+            catalog
+                .skipped()
+                .iter()
+                .all(|server| !server.reason.contains("pasted-secret-value-91")),
+            "{:?}",
+            catalog.skipped()
+        );
+        // A Worker parsing the same catalog leaves out the same servers.
+        let again = McpCatalog::parse(
+            json!({"version":1,"servers":[
+                {"name":"slack","command":["slack-mcp"],"env":{"SLACK_TOKEN":"SUPERTAG_MCP_SLACK_TOKEN"}}
+            ]})
+            .to_string()
+            .as_bytes(),
+            environment,
+        )
+        .unwrap();
+        assert!(again.capabilities().is_empty());
+        assert_eq!(again.skipped()[0].name, "slack");
+        for unreadable in [
+            "{\"version\": 1, \"servers\": [".to_owned(),
+            json!({"version":2,"servers":[]}).to_string(),
+            json!({"version":1,"servers":[],"extra":true}).to_string(),
+        ] {
+            assert!(
+                McpCatalog::parse(unreadable.as_bytes(), |_| None).is_err(),
+                "{unreadable}"
+            );
+        }
     }
 }

@@ -678,7 +678,7 @@ mod tests {
 
     impl Fixture {
         fn start(directory: tempfile::TempDir, servers: Value) -> Self {
-            let catalog = McpCatalog::parse(
+            let catalog = McpCatalog::checked(
                 json!({"version":1, "servers":servers})
                     .to_string()
                     .as_bytes(),
@@ -1171,7 +1171,7 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
     async fn a_restarted_host_stops_the_servers_a_killed_worklet_left() {
         let directory = tempfile::tempdir().unwrap();
         let child = directory.path().join("child.pid");
-        let catalog = McpCatalog::parse(
+        let catalog = McpCatalog::checked(
             json!({"version":1, "servers":[
                 {"name":"left", "command":["/bin/sh", "-c", STUBBORN, "server", child]}
             ]})
@@ -1326,7 +1326,7 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
             server("changed", &changed),
             server("removed", &removed),
         ]);
-        let after = McpCatalog::parse(
+        let after = McpCatalog::checked(
             json!({"version":1, "servers":[
                 server("kept", &kept),
                 server("changed", &argument("changed-again")),

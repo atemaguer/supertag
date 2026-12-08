@@ -296,7 +296,8 @@ forces a reload at once. A file that fails its checks leaves the old catalog in 
 ## Optional: MCP servers
 
 `--mcp-catalog` names an owner-only JSON catalog of MCP servers that the Worklet offers Claude
-Code Tasks. A Task sees a catalog tool only when its Permission Sets grant it. See
+Code Tasks. A Task sees a catalog tool only when its Permission Sets grant it. A server that fails
+its checks is left out with a warning in the host's output, and the host still starts. See
 [MCP tools for GitHub, Slack, Linear, Teams, and Lark](../surfaces/worker-tools.md).
 
 ## Keep artifacts on Worker Hosts

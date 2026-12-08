@@ -119,9 +119,11 @@ The optional resources.tools object maps each tool name to a list of rules, for 
 
 A preset names an official HTTP server instead of a url, with its URL and resource mapping: {"name":"github","preset":"github","headerEnv":{"Authorization":"GITHUB_MCP_AUTH"}}. Presets are github, slack, linear, and teams; teams also needs "tenantId", the Microsoft Entra tenant ID or domain. The lark preset is a stdio server that runs lark-mcp, from the @larksuiteoapi/lark-mcp npm package, on the Worker Host's PATH: {"name":"lark","preset":"lark","env":{"APP_ID":"LARK_APP_ID","APP_SECRET":"LARK_APP_SECRET"}}.
 
-A file path is absolute or starts with ~/. The file must be a regular file, not a symbolic link, owned by the Worker Host's user and not readable or writable by group or others, holding one value (a private key or refresh token JSON may span lines). The Worklet reads it at start, so a missing file stops it, and the Worker reads it again at each use, so a replaced file takes effect without a restart.
+A file path is absolute or starts with ~/. The file must be a regular file, not a symbolic link, owned by the Worker Host's user and not readable or writable by group or others, holding one value (a private key or refresh token JSON may span lines). The Worklet reads it at start, so a missing file leaves its server out, and the Worker reads it again at each use, so a replaced file takes effect without a restart.
 
-Edits take effect without a restart: the Worklet reads the catalog again when it changes, and SIGHUP forces a reload. It starts added servers, stops removed ones, starts changed ones again, and uses the catalog for the Task Attempts that start afterwards. A catalog that fails its checks leaves the one in use.
+Edits take effect without a restart: the Worklet reads the catalog again when it changes, and SIGHUP forces a reload. It starts added servers, stops removed ones, starts changed ones again, and uses the catalog for the Task Attempts that start afterwards.
+
+A server that fails its checks, such as one that names a SUPERTAG_* variable, is left out, at start and at each reload, and the Worklet prints a warning naming it and why; the other servers are offered. A file that cannot be read as a catalog starts the host without MCP servers, and at a reload leaves the servers in use.
 
 Catalog entries expose tools only when the Task's accepted Permission Sets grant them. Calls requiring approval appear in the operator Inbox. Endpoints must use HTTPS or literal loopback HTTP."#
     )]
@@ -191,21 +193,12 @@ struct CatalogFiles {
 }
 
 impl CatalogFiles {
-    /// The harness's Skill catalog, and its MCP catalog, read and checked now.
-    fn load(
-        &self,
-    ) -> Result<(
-        supertag_worker_host::context::ContextCatalog,
-        supertag_worker_host::McpCatalog,
-    )> {
+    /// The harness's Skill catalog, read and checked now.
+    fn load_skills(&self) -> Result<supertag_worker_host::context::ContextCatalog> {
         use supertag_worker_host::context::{ContextCatalog, harness_loads_skills};
-        let mcp = supertag_worker_host::McpCatalog::load(
-            self.mcp.as_deref(),
-            supertag_worker_host::McpLoginStore::default_location().ok(),
-        )?;
         // A harness that loads Skills gets the configured catalog, the Task's repository Skills,
         // and those of the user this host runs as.
-        let skills = if harness_loads_skills(self.harness) {
+        Ok(if harness_loads_skills(self.harness) {
             ContextCatalog::load(
                 self.skills.as_deref(),
                 std::env::var_os("HOME")
@@ -215,33 +208,77 @@ impl CatalogFiles {
             )?
         } else {
             ContextCatalog::without_skills()
-        };
-        Ok((skills, mcp))
+        })
+    }
+}
+
+/// Reads the MCP catalog at `path`, at start and at each reload alike. A server that fails its
+/// checks is left out and the others are offered. A file that cannot be read as a catalog leaves
+/// `running` in use: the servers of the catalog read before, or none at start. Each returned
+/// warning says what was left out and why.
+fn load_mcp_catalog(
+    path: Option<&std::path::Path>,
+    running: Option<&supertag_worker_host::McpCatalog>,
+) -> (supertag_worker_host::McpCatalog, Vec<String>) {
+    let logins = supertag_worker_host::McpLoginStore::default_location().ok();
+    match supertag_worker_host::McpCatalog::load(path, logins) {
+        Ok(catalog) => {
+            let warnings = catalog
+                .skipped()
+                .iter()
+                .map(|server| {
+                    format!(
+                        "The Worker Host does not offer MCP server {}: {}",
+                        server.name, server.reason
+                    )
+                })
+                .collect();
+            (catalog, warnings)
+        }
+        Err(error) => {
+            let (catalog, keeps) = match running {
+                Some(running) => (running.clone(), "keeps the MCP servers it runs"),
+                None => (Default::default(), "offers no MCP servers"),
+            };
+            (
+                catalog,
+                vec![format!(
+                    "The MCP catalog could not be read, and the Worker Host {keeps}: {error:#}"
+                )],
+            )
+        }
     }
 }
 
 /// Reads every harness's catalogs: one Skill catalog each, and the one MCP catalog the host's
-/// Claude Code harness takes.
-fn load_catalogs(files: &[CatalogFiles]) -> Result<supertag_worker_host::HostCatalogs> {
+/// Claude Code harness takes, with [`load_mcp_catalog`]'s warnings. A Skill catalog that fails
+/// its checks is an error.
+fn load_catalogs(
+    files: &[CatalogFiles],
+    running: Option<&supertag_worker_host::McpCatalog>,
+) -> Result<(supertag_worker_host::HostCatalogs, Vec<String>)> {
     let mut catalogs = supertag_worker_host::HostCatalogs::default();
     for harness in files {
-        let (skills, mcp) = harness.load()?;
-        catalogs.skills.push(skills);
-        if harness.mcp.is_some() {
-            catalogs.mcp = mcp;
-        }
+        catalogs.skills.push(harness.load_skills()?);
     }
-    Ok(catalogs)
+    let (mcp, warnings) = match files.iter().find_map(|harness| harness.mcp.as_deref()) {
+        Some(path) => load_mcp_catalog(Some(path), running),
+        None => (Default::default(), vec![]),
+    };
+    catalogs.mcp = mcp;
+    Ok((catalogs, warnings))
 }
 
-/// Reads the catalogs again and, only when every one passes its checks, hands them to the
-/// Worklet.
+/// Reads the catalogs again and hands them to the Worklet, unless a Skill catalog fails its
+/// checks. Returns the MCP catalog's warnings.
 fn reload_catalogs(
     files: &[CatalogFiles],
     worklet: &tokio::sync::watch::Sender<supertag_worker_host::HostCatalogs>,
-) -> Result<()> {
-    worklet.send_replace(load_catalogs(files)?);
-    Ok(())
+) -> Result<Vec<String>> {
+    let running = worklet.borrow().mcp.clone();
+    let (catalogs, warnings) = load_catalogs(files, Some(&running))?;
+    worklet.send_replace(catalogs);
+    Ok(warnings)
 }
 
 /// How often the Worklet looks for an edited catalog.
@@ -293,7 +330,7 @@ impl CatalogWatch {
         &mut self,
         forced: bool,
         worklet: &tokio::sync::watch::Sender<supertag_worker_host::HostCatalogs>,
-    ) -> Option<Result<()>> {
+    ) -> Option<Result<Vec<String>>> {
         let now = catalog_stamp(&self.files);
         if !forced && now == self.seen {
             return None;
@@ -712,7 +749,13 @@ pub(crate) async fn run_worklet(args: WorkerHostArgs) -> Result<()> {
         shared.context("a Worker Host runs at least one harness")?;
     // Stamped before the first read, so an edit made while it reads is read again.
     let mut watch = CatalogWatch::new(catalog_files);
-    let (reload, catalogs) = tokio::sync::watch::channel(load_catalogs(&watch.files)?);
+    // An MCP server that fails its checks is left out, and a catalog file that cannot be read
+    // starts the host without MCP servers: neither stops the Worklet.
+    let (loaded, warnings) = load_catalogs(&watch.files, None)?;
+    for warning in warnings {
+        supertag_protocol::terminal_text::warn(&warning);
+    }
+    let (reload, catalogs) = tokio::sync::watch::channel(loaded);
     let disk_space =
         supertag_worker_host::environment::DiskSpaceSource::Directory(state_directory.clone());
     // Test builds never hold a real sleep assertion unless a test supplies a fake one.
@@ -761,8 +804,9 @@ pub(crate) async fn run_worklet(args: WorkerHostArgs) -> Result<()> {
         }
     });
     // An edited catalog file is read again within a second, and SIGHUP reads them all again
-    // at once. The Worklet runs catalogs that pass their checks for the Task Attempts that
-    // start from then on; one that fails them leaves the ones it runs in place.
+    // at once. The Worklet runs the new catalogs for the Task Attempts that start from then on,
+    // leaving out MCP servers that fail their checks as it does at start. A Skill catalog that
+    // fails its checks, or an MCP catalog file that cannot be read, leaves the ones it runs.
     let mut reloading = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
     let reloader = tokio::spawn(async move {
         let mut tick = tokio::time::interval(CATALOG_CHECK);
@@ -777,7 +821,12 @@ pub(crate) async fn run_worklet(args: WorkerHostArgs) -> Result<()> {
             };
             match watch.check(forced, &reload) {
                 None => {}
-                Some(Ok(())) => outln!("Reloaded the host catalogs."),
+                Some(Ok(warnings)) => {
+                    for warning in warnings {
+                        supertag_protocol::terminal_text::warn(&warning);
+                    }
+                    outln!("Reloaded the host catalogs.");
+                }
                 Some(Err(error)) => supertag_protocol::terminal_text::warn(&format!(
                     "The host catalogs were not reloaded, and the Worker Host keeps the ones it runs: {error:#}"
                 )),
@@ -833,8 +882,9 @@ mod tests {
             .collect()
     }
 
-    /// A reload hands the Worklet catalogs that pass their checks, and keeps the ones it runs
-    /// when either file fails them.
+    /// A reload hands the Worklet the catalogs it read, leaving out MCP servers that fail their
+    /// checks. An MCP catalog file that cannot be read keeps the MCP servers it runs; a Skill
+    /// catalog that fails its checks keeps both catalogs.
     #[test]
     fn a_reload_swaps_valid_catalogs_and_keeps_the_running_ones_otherwise() {
         let directory = tempfile::tempdir().unwrap();
@@ -854,16 +904,22 @@ mod tests {
             skills: Some(skills.clone()),
             mcp: Some(mcp.clone()),
         }];
-        let (worklet, _) = tokio::sync::watch::channel(load_catalogs(&files).unwrap());
+        let (loaded, warnings) = load_catalogs(&files, None).unwrap();
+        assert!(warnings.is_empty());
+        let (worklet, _) = tokio::sync::watch::channel(loaded);
         assert_eq!(servers(&worklet), ["one"]);
         assert_eq!(worklet.borrow().skills.len(), 1);
 
         write_private(&mcp, &catalog(&["one", "two"]));
-        reload_catalogs(&files, &worklet).unwrap();
+        assert!(reload_catalogs(&files, &worklet).unwrap().is_empty());
         assert_eq!(servers(&worklet), ["one", "two"]);
 
         write_private(&mcp, "{\"version\": 1, \"servers\": [");
-        assert!(reload_catalogs(&files, &worklet).is_err());
+        let warnings = reload_catalogs(&files, &worklet).unwrap();
+        assert!(
+            warnings[0].contains("keeps the MCP servers it runs"),
+            "{warnings:?}"
+        );
         assert_eq!(servers(&worklet), ["one", "two"]);
 
         // A Skill catalog that fails its checks keeps both catalogs, even a valid MCP one.
@@ -896,28 +952,84 @@ mod tests {
             skills: Some(skills.clone()),
             mcp: Some(mcp.clone()),
         }]);
-        let (worklet, _) = tokio::sync::watch::channel(load_catalogs(&watch.files).unwrap());
+        let (worklet, _) =
+            tokio::sync::watch::channel(load_catalogs(&watch.files, None).unwrap().0);
         assert!(watch.check(false, &worklet).is_none());
+        let warned = |checked: Option<Result<Vec<String>>>| match checked {
+            Some(Ok(warnings)) => !warnings.is_empty(),
+            other => panic!("expected a reload, got {:?}", other.map(|r| r.is_ok())),
+        };
 
         write_private(&mcp, &catalog("second"));
-        assert!(matches!(watch.check(false, &worklet), Some(Ok(()))));
+        assert!(!warned(watch.check(false, &worklet)));
         assert_eq!(servers(&worklet), ["second"]);
         assert!(watch.check(false, &worklet).is_none());
 
         write_private(&mcp, "{\"version\": 1, \"servers\": [");
-        assert!(matches!(watch.check(false, &worklet), Some(Err(_))));
+        assert!(warned(watch.check(false, &worklet)));
         assert!(watch.check(false, &worklet).is_none());
         assert_eq!(servers(&worklet), ["second"]);
         // SIGHUP tries it again even though nothing changed.
-        assert!(matches!(watch.check(true, &worklet), Some(Err(_))));
+        assert!(warned(watch.check(true, &worklet)));
 
         write_private(&mcp, &catalog("third"));
-        assert!(matches!(watch.check(false, &worklet), Some(Ok(()))));
+        assert!(!warned(watch.check(false, &worklet)));
         assert_eq!(servers(&worklet), ["third"]);
 
         // A new Skill in the directory catalog is noticed too.
         std::fs::create_dir(skills.join("review")).unwrap();
-        assert!(matches!(watch.check(false, &worklet), Some(Ok(()))));
+        assert!(!warned(watch.check(false, &worklet)));
         assert!(watch.check(false, &worklet).is_none());
+    }
+
+    /// One MCP server that fails its checks, such as one that reads a reserved SUPERTAG_*
+    /// variable, is left out with a warning naming it, at start and at a reload alike; the other
+    /// servers are offered. A catalog file that cannot be read at start offers none, and the
+    /// Worklet still starts.
+    #[test]
+    fn an_invalid_mcp_server_is_skipped_at_start_and_at_reload() {
+        let directory = tempfile::tempdir().unwrap();
+        let mcp = directory.path().join("mcp.json");
+        let catalog = serde_json::json!({"version": 1, "servers": [
+            {"name": "slack", "command": ["slack-mcp"],
+                "env": {"SLACK_TOKEN": "SUPERTAG_MCP_SLACK_TOKEN"}},
+            {"name": "db", "command": ["/bin/cat"]}
+        ]})
+        .to_string();
+        let files = [CatalogFiles {
+            harness: HarnessKind::ClaudeCode,
+            skills: None,
+            mcp: Some(mcp.clone()),
+        }];
+
+        write_private(&mcp, "not a catalog");
+        let (loaded, warnings) = load_catalogs(&files, None).unwrap();
+        assert!(loaded.mcp.capabilities().is_empty());
+        assert!(
+            warnings[0].contains("offers no MCP servers"),
+            "{warnings:?}"
+        );
+        let (worklet, _) = tokio::sync::watch::channel(loaded);
+
+        write_private(&mcp, &catalog);
+        let (started, at_start) = load_catalogs(&files, None).unwrap();
+        let at_reload = reload_catalogs(&files, &worklet).unwrap();
+        assert_eq!(at_start, at_reload);
+        assert_eq!(at_start.len(), 1);
+        assert!(
+            at_start[0].starts_with("The Worker Host does not offer MCP server slack: ")
+                && at_start[0].contains("SUPERTAG_*"),
+            "{at_start:?}"
+        );
+        assert_eq!(servers(&worklet), ["db"]);
+        assert_eq!(
+            started
+                .mcp
+                .capabilities()
+                .into_iter()
+                .map(|server| server.name)
+                .collect::<Vec<_>>(),
+            ["db"]
+        );
     }
 }

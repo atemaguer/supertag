@@ -15,6 +15,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- One MCP catalog server that fails its checks no longer stops the Worker Host. Since 0.3.34 a server such as one that named a `SUPERTAG_*` variable kept the Worklet from starting. The Worklet now leaves out each server that fails its checks, prints a warning naming it and why, and offers the rest, at start and at each reload alike. A catalog file that cannot be read starts the host without MCP servers. A server this host never logged in to is left out the same way.
 - A normalized trace over 768 KiB is now stored. The Worker sent it as several segments, which every trace store refuses, so a long turn kept only its raw records.
 
 ## [0.3.34] - 2026-12-08

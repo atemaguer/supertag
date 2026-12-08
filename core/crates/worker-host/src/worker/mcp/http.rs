@@ -531,7 +531,7 @@ mod tests {
             "name":"catalog", "url":format!("http://{provider_address}/mcp"),
             "headerEnv":{"Authorization":"CATALOG_AUTH"}
         }]});
-        let catalog = McpCatalog::parse(config.to_string().as_bytes(), |_| {
+        let catalog = McpCatalog::checked(config.to_string().as_bytes(), |_| {
             Some("Bearer fixture-secret".into())
         })
         .unwrap();
@@ -613,7 +613,7 @@ mod tests {
         write("api-key-value-one\n");
         let config = json!({"version":1,"servers":[{"name":"docs","url":url,"oauth":true,
             "headerFile":{"X-Api-Key":key}}]});
-        let catalog = McpCatalog::parse(config.to_string().as_bytes(), |_| None).unwrap();
+        let catalog = McpCatalog::checked(config.to_string().as_bytes(), |_| None).unwrap();
         let crate::worker::mcp::catalog::Transport::Http(server) =
             catalog.servers["docs"].transport.clone()
         else {
@@ -692,7 +692,7 @@ mod tests {
             )
             .unwrap();
         let config = json!({"version":1,"servers":[{"name":"docs","url":url,"oauth":true}]});
-        let catalog = McpCatalog::parse(config.to_string().as_bytes(), |_| None).unwrap();
+        let catalog = McpCatalog::checked(config.to_string().as_bytes(), |_| None).unwrap();
         let crate::worker::mcp::catalog::Transport::Http(server) =
             catalog.servers["docs"].transport.clone()
         else {
