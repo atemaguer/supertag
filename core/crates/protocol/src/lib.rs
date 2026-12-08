@@ -386,26 +386,21 @@ pub fn harness_name(kind: v2::HarnessKind) -> Option<&'static str> {
     }
 }
 
-/// Why a Tag cannot move from harness `from` to `to`, or `None` when they are the same. A Tag
-/// keeps the harness it was created with.
+/// Why a Tag cannot move from harness `from` to `to`, or `None` when it may. A Tag keeps the
+/// harness it was created with; one created without a harness may choose its first one, even after
+/// it has run, as it may have run on any lane.
 pub fn harness_change_refusal(
     tag_id: &str,
     from: v2::HarnessKind,
     to: v2::HarnessKind,
 ) -> Option<String> {
-    if from == to {
-        return None;
-    }
-    let from = harness_name(from).map_or_else(
-        || "names no harness".to_owned(),
-        |name| format!("runs on {name}"),
-    );
+    let from = harness_name(from).filter(|_| from != to)?;
     let to = harness_name(to).map_or_else(
         || "with no harness".to_owned(),
         |name| format!("for {name}"),
     );
     Some(format!(
-        "Tag {tag_id} {from}, and a Tag keeps its harness. Create a new Tag {to}"
+        "Tag {tag_id} runs on {from}, and a Tag keeps its harness. Create a new Tag {to}"
     ))
 }
 

@@ -160,14 +160,21 @@ async fn placement_contract(url: &str) {
     let clock = Arc::new(AtomicI64::new(NOW));
     let store = open(url, &clock).await;
     for tag in ["trainer", "researcher", "elsewhere"] {
-        store.put_tag(tag, "Train models", vec![]).await.unwrap();
+        store
+            .put_tag(tag, "Train models", vec!["files:read".into()])
+            .await
+            .unwrap();
     }
 
     // runsOn is normalized, validated, preserved by PutTag, and readable on the Tag.
     let tag = runs_on(&store, "trainer", &["MacOS", "gpu", "macos"]).await;
     assert_eq!(tag.runs_on, ["gpu", "macos"]);
     let tag = store
-        .put_tag("trainer", "Train models carefully", vec![])
+        .put_tag(
+            "trainer",
+            "Train models carefully",
+            vec!["files:read".into()],
+        )
         .await
         .unwrap();
     assert_eq!(tag.runs_on, ["gpu", "macos"]);
@@ -404,7 +411,10 @@ async fn ephemeral_contract(url: &str) {
     let store = open(url, &clock).await;
     // The Control Plane starts watching ephemeral hosts.
     assert!(store.sweep_ephemeral_hosts().await.unwrap().is_empty());
-    store.put_tag("builder", "Build", vec![]).await.unwrap();
+    store
+        .put_tag("builder", "Build", vec!["files:read".into()])
+        .await
+        .unwrap();
     let ci = key(&store, "ci", &["builder"], &["linux-ci"], true).await;
     let laptop_key = key(&store, "laptop", &["builder"], &[], false).await;
     let runner = join(&store, &ci, "runner").await;
@@ -482,7 +492,10 @@ async fn ephemeral_contract(url: &str) {
 async fn capacity_wait_contract(url: &str) {
     let clock = Arc::new(AtomicI64::new(NOW));
     let store = open(url, &clock).await;
-    store.put_tag("builder", "Build", vec![]).await.unwrap();
+    store
+        .put_tag("builder", "Build", vec!["files:read".into()])
+        .await
+        .unwrap();
     let laptop_key = key(&store, "laptop", &["builder"], &[], false).await;
     let laptop = join(&store, &laptop_key, "laptop").await;
     report(&store, &laptop, 1, &[]).await;
@@ -531,7 +544,10 @@ async fn removed_host_cancelled_attempt_contract(url: &str) {
     let clock = Arc::new(AtomicI64::new(NOW));
     let store = open(url, &clock).await;
     assert!(store.sweep_ephemeral_hosts().await.unwrap().is_empty());
-    store.put_tag("builder", "Build", vec![]).await.unwrap();
+    store
+        .put_tag("builder", "Build", vec!["files:read".into()])
+        .await
+        .unwrap();
     let ci = key(&store, "ci", &["builder"], &[], true).await;
     let worker = join(&store, &ci, "worker").await;
     report(&store, &worker, 1, &[]).await;
@@ -607,7 +623,10 @@ async fn removed_host_unrepeatable_attempt_contract(url: &str) {
 async fn host_id_suffix_contract(url: &str) {
     let clock = Arc::new(AtomicI64::new(NOW));
     let store = open(url, &clock).await;
-    store.put_tag("builder", "Build", vec![]).await.unwrap();
+    store
+        .put_tag("builder", "Build", vec!["files:read".into()])
+        .await
+        .unwrap();
     let fleet = key(&store, "fleet", &["builder"], &[], false).await;
     let enroll = |key: &[u8], host: &str, operation: &str, token: &str| {
         let request = host_join(host, operation, &digest(token));
@@ -719,7 +738,10 @@ async fn ephemeral_restart_contract(url: &str) {
     let clock = Arc::new(AtomicI64::new(NOW));
     let store = open(url, &clock).await;
     assert!(store.sweep_ephemeral_hosts().await.unwrap().is_empty());
-    store.put_tag("builder", "Build", vec![]).await.unwrap();
+    store
+        .put_tag("builder", "Build", vec!["files:read".into()])
+        .await
+        .unwrap();
     let ci = key(&store, "ci", &["builder"], &[], true).await;
     let runner = join(&store, &ci, "runner").await;
     let silent = join(&store, &ci, "silent").await;
@@ -770,7 +792,10 @@ async fn auth_key_lifecycle_contract(url: &str) {
     const NINETY_DAYS: u64 = 90 * 24 * HOUR;
     let clock = Arc::new(AtomicI64::new(NOW));
     let store = open(url, &clock).await;
-    store.put_tag("builder", "Build", vec![]).await.unwrap();
+    store
+        .put_tag("builder", "Build", vec!["files:read".into()])
+        .await
+        .unwrap();
 
     // Lifetimes are capped: one hour for a one-time key, 90 days for a reusable key.
     for request in [
@@ -881,7 +906,10 @@ async fn auth_key_names_and_host_credentials_contract(url: &str) {
     const HOUR: i64 = 3_600_000;
     let clock = Arc::new(AtomicI64::new(NOW));
     let store = open(url, &clock).await;
-    store.put_tag("builder", "Build", vec![]).await.unwrap();
+    store
+        .put_tag("builder", "Build", vec!["files:read".into()])
+        .await
+        .unwrap();
 
     // Names are validated, and never reused: not after revocation, expiry or use.
     let mut invalid = create("invalid", true, 0);
@@ -1139,7 +1167,10 @@ async fn store_key(store: &Store, name: &str) -> Vec<u8> {
 async fn restarted_host_labels_contract(url: &str) {
     let clock = Arc::new(AtomicI64::new(NOW));
     let store = open(url, &clock).await;
-    store.put_tag("trainer", "Train", vec![]).await.unwrap();
+    store
+        .put_tag("trainer", "Train", vec!["files:read".into()])
+        .await
+        .unwrap();
     runs_on(&store, "trainer", &["tpu"]).await;
     let pool = key(&store, "pool", &["trainer"], &[], false).await;
     let first = join(&store, &pool, "tpu-host").await;

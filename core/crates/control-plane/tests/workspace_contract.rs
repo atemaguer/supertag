@@ -301,20 +301,6 @@ async fn exercise(url: &str) {
         .await
         .unwrap();
 
-    // A Tag keeps its harness: its Sessions never move to another one.
-    assert!(matches!(
-        store
-            .put_tag_configured(
-                "engineer",
-                "Select another harness",
-                vec![],
-                None,
-                HarnessKind::ClaudeCode,
-            )
-            .await,
-        Err(StoreError::FailedPrecondition(reason)) if reason.contains("keeps its harness")
-    ));
-
     store.put_tag("engineer", "Updated", vec![]).await.unwrap();
     assert!(matches!(
         submit(&store, "engineering").await,

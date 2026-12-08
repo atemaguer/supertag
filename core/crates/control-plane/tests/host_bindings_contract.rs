@@ -53,10 +53,16 @@ async fn submit(store: &Store, tag: &str, session: &str) -> String {
         .task_id
 }
 
-/// The Tag of the Task the host claims, if any.
+/// The Tag of the Task the host's Claude Code lane claims, if any: these Tags may not read files,
+/// so a Codex lane leaves their Tasks.
 async fn claimed(store: &Store, host: &HostAuthority) -> Option<String> {
     store
-        .claim_task_for_host(host, &Uuid::new_v4().to_string(), &[], HarnessKind::Codex)
+        .claim_task_for_host(
+            host,
+            &Uuid::new_v4().to_string(),
+            &[],
+            HarnessKind::ClaudeCode,
+        )
         .await
         .unwrap()
         .map(|assignment| assignment.task.unwrap().tag_id)

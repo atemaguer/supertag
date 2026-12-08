@@ -330,7 +330,11 @@ async fn durable_delivery(url: &str) {
     // reach it.
     settle(&store, &clock).await;
     store
-        .put_tag("recipient", "Changed after acceptance", vec![])
+        .put_tag(
+            "recipient",
+            "Changed after acceptance",
+            vec!["files:read".into()],
+        )
         .await
         .unwrap();
     let first = claim(&store, &clock, &recipient).await;
@@ -553,7 +557,10 @@ async fn bounded_batches_and_hops(url: &str) {
     let clock = Arc::new(AtomicI64::new(NOW + 3_600_000));
     let store = open_at(url, &clock).await;
     for id in ["batch-sender", "batch-recipient"] {
-        store.put_tag(id, "Process mail", vec![]).await.unwrap();
+        store
+            .put_tag(id, "Process mail", vec!["files:read".into()])
+            .await
+            .unwrap();
     }
     store
         .create_team(

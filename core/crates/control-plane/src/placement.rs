@@ -371,7 +371,25 @@ fn waiting_for_capacity(
 }
 
 pub(crate) fn unsupported_by_harness(task: &Task) -> Option<(String, String)> {
-    let harness = task.harness_kind();
+    unsupported_by(task, task.harness_kind())
+}
+
+/// What keeps a lane of `harness` from running `task`, a Task that names no harness, as
+/// `(requirement, summary)`. Such a Task runs on any lane whose harness can run it, so a lane whose
+/// adapter would refuse it leaves it to another. A Task that names its harness meets that
+/// harness's own refusal when it runs.
+pub(crate) fn unsupported_by_lane(task: &Task, lane: HarnessKind) -> Option<(String, String)> {
+    if task.harness_kind() != HarnessKind::Unspecified {
+        return None;
+    }
+    unsupported_by(task, lane).or_else(|| {
+        supertag_protocol::native_tools::file_access_refusal(lane, &task.allowed_actions)
+            .map(|reason| ("runtime-actions".into(), reason.into()))
+    })
+}
+
+/// What keeps `harness` from running `task` on any host, as `(requirement, summary)`.
+fn unsupported_by(task: &Task, harness: HarnessKind) -> Option<(String, String)> {
     if let Some(reason) = task
         .execution_limits
         .as_ref()
@@ -661,11 +679,15 @@ impl Store {
                 profiles.push((status.harness_kind(), status.execution_profile.as_ref()));
             }
             let default = HarnessExecutionProfile::default();
+            // A Task without a harness runs on any lane whose harness can run it.
+            let any = task.harness_kind() == HarnessKind::Unspecified;
             let host_lanes: Vec<Option<(String, String)>> = profiles
                 .into_iter()
-                .filter(|(harness, _)| *harness == task.harness_kind())
+                .filter(|(harness, _)| any || *harness == task.harness_kind())
                 .map(|(harness, profile)| {
-                    crate::store::lane_requirement(&task, harness, profile.unwrap_or(&default))
+                    unsupported_by_lane(&task, harness).or_else(|| {
+                        crate::store::lane_requirement(&task, harness, profile.unwrap_or(&default))
+                    })
                 })
                 .collect();
             // A host whose every lane for the harness is blocked reports the first reason.
@@ -750,7 +772,18 @@ impl Store {
             .all(Option::is_some)
             .then(|| lanes.first().cloned().flatten())
         {
-            requirement
+            // A Task without a harness waits for a lane whose harness can run it.
+            if task.harness_kind() == HarnessKind::Unspecified {
+                let (requirement, reason) = requirement;
+                (
+                    requirement,
+                    format!(
+                        "Waiting: no eligible Worker Host runs a harness that can run this Task. {reason}"
+                    ),
+                )
+            } else {
+                requirement
+            }
         } else if let Some((rate, next)) = held {
             (
                 "start-rate".to_owned(),
@@ -814,12 +847,19 @@ pub(crate) async fn ready_for_in(
     }
     let status = crate::store::host_status_in(tx, host_id, now).await?;
     let harness = task.harness_kind();
+    // A Task without a harness runs on a lane whose harness can run it.
+    let runs = |lane: HarnessKind| {
+        if harness == HarnessKind::Unspecified {
+            unsupported_by_lane(task, lane).is_none()
+        } else {
+            lane == harness
+        }
+    };
     let serves = status
         .harnesses
         .iter()
-        .any(|lane| harness == HarnessKind::Unspecified || lane.harness_kind() == harness)
-        || (status.harnesses.is_empty()
-            && (harness == HarnessKind::Unspecified || status.harness_kind() == harness));
+        .any(|lane| runs(lane.harness_kind()))
+        || (status.harnesses.is_empty() && runs(status.harness_kind()));
     Ok(status.phase() == HostPhase::Ready && serves)
 }
 

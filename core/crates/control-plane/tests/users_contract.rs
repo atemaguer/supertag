@@ -45,7 +45,10 @@ async fn support_host(store: &Store, id: &str) -> HostAuthority {
 
 async fn exercise(url: &str) {
     let store = Store::open(url).await.unwrap();
-    store.put_tag("release-bot", "Ship", vec![]).await.unwrap();
+    store
+        .put_tag("release-bot", "Ship", vec!["files:read".into()])
+        .await
+        .unwrap();
     // What every personal Tag may do is the operator's `personal` Role.
     store
         .put_role(
@@ -718,8 +721,20 @@ async fn exercise(url: &str) {
         "user:casey"
     );
     submit("bob", "after-removal").await;
+    // Bob's Tag names no harness and may not read files, so a Claude Code lane runs it.
+    let casey_box = host_authority("casey-box").await;
     assert_eq!(
-        claimed(host_authority("casey-box").await).await.as_deref(),
+        store
+            .claim_task_for_host(
+                &casey_box,
+                &Uuid::new_v4().to_string(),
+                &[],
+                HarnessKind::ClaudeCode,
+            )
+            .await
+            .unwrap()
+            .map(|assignment| assignment.task.unwrap().tag_id)
+            .as_deref(),
         Some("bob")
     );
     // Removing him again changes nothing, and his name is never reused.

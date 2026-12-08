@@ -671,6 +671,7 @@ impl ClaimScope {
             })
             && supports_execution_limits(self.harness, task)
             && supports_runtime_actions(self.harness, task)
+            && crate::placement::unsupported_by_lane(task, self.harness).is_none()
             && crate::context::task_supported(task, self.contracts())
             && crate::inputs::can_claim_in(transaction, task, accepted_order).await?
             && crate::objectives::objective_task_can_start_in(transaction, task, now).await?

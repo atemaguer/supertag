@@ -825,17 +825,10 @@ impl Store {
                 .bind(tag_id)
                 .fetch_optional(&mut **transaction)
                 .await?;
-        // A Tag that names no harness and has never run may choose its first one, as a User's
-        // personal Tag does once its owner picks a harness. After that it keeps its harness.
-        let unchosen = prior_harness == Some(HarnessKind::Unspecified as i64)
-            && sqlx::query_scalar::<_, String>(
-                "SELECT task_id FROM supertag_v2_tasks WHERE tag_id=$1 LIMIT 1",
-            )
-            .bind(tag_id)
-            .fetch_optional(&mut **transaction)
-            .await?
-            .is_none();
-        if let Some(reason) = prior_harness.filter(|_| !unchosen).and_then(|prior| {
+        // A Tag that names no harness may choose its first one, as a User's personal Tag does
+        // once its owner picks a harness, even after it has run: a checkpoint from another
+        // harness is skipped for the Session recap. After that it keeps its harness.
+        if let Some(reason) = prior_harness.and_then(|prior| {
             supertag_protocol::harness_change_refusal(
                 tag_id,
                 HarnessKind::try_from(prior as i32).unwrap_or_default(),
@@ -2371,9 +2364,15 @@ async fn insert_task_options(
     if let Some(previous) = sqlx::query("SELECT workspace_id,workspace_base_commit,workspace_base_ref,workspace_remote,workspace_merge_commit,workspace_mounts,workspace_mcp_servers,harness_kind,policy_snapshot FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2 ORDER BY accepted_order LIMIT 1")
         .bind(tag_id).bind(session_id).fetch_optional(&mut **transaction).await? {
         // A Session keeps one harness. A Tag keeps its harness, so only a Role naming the
-        // harness of a Tag that names none can change it.
-        let prior_harness = HarnessKind::try_from(previous.try_get::<i64, _>("harness_kind")? as i32)
-            .unwrap_or_default();
+        // harness of a Tag that names none can change it. A Session begun without a harness
+        // keeps the first one its Tag names later.
+        let mut prior_harness = previous.try_get::<i64, _>("harness_kind")?;
+        if prior_harness == HarnessKind::Unspecified as i64 {
+            prior_harness = sqlx::query_scalar("SELECT harness_kind FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2 AND harness_kind<>0 ORDER BY accepted_order LIMIT 1")
+                .bind(tag_id).bind(session_id).fetch_optional(&mut **transaction).await?
+                .unwrap_or(accepted.policy.harness_kind as i64);
+        }
+        let prior_harness = HarnessKind::try_from(prior_harness as i32).unwrap_or_default();
         if prior_harness as i32 != accepted.policy.harness_kind {
             return Err(StoreError::FailedPrecondition(format!(
                 "this Session runs on {}, and a Session keeps its harness; restore the Tag's Role or start another Session",

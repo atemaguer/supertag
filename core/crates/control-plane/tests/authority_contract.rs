@@ -383,8 +383,9 @@ async fn authority_contract(url: &str) {
     let waiting_host = support::register_host(&store, "waiting").await;
     let intruder_host = support::register_host(&store, "intruder").await;
 
+    // The Tag names no harness and may read files, so a Codex lane may run it too.
     store
-        .put_tag("reviewer", "Check the patch", vec![])
+        .put_tag("reviewer", "Check the patch", vec!["files:read".into()])
         .await
         .unwrap();
     route_execution_limits(&store).await;

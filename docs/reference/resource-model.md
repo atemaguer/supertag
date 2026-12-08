@@ -371,8 +371,9 @@ a User's name must not be taken by a Tag already.
 | Another User | Nothing: their devices don't see it |
 | An operator | Everything, including its Roles, Permission Sets, placement, and retiring it |
 
-The owner picks the harness once, before the Tag first runs; after that the Tag keeps it, like
-every Tag. A personal Tag runs on the owner's own Worker Hosts, the ones enrolled with their invite
+Until the owner picks a harness, each of the Tag's Tasks runs on a host lane whose harness can run
+it under the Tag's permissions: Codex, for one, runs only a Tag that may read files. The owner picks
+the harness once, even after the Tag has run; after that the Tag keeps it, like every Tag. A personal Tag runs on the owner's own Worker Hosts, the ones enrolled with their invite
 key, or on a shared Worker Host an operator binds to it by name: `supertag host bind HOST --tag alice`
 for an enrolled host, or `supertag auth-key create NAME --role host --tag alice` for a new one. A host enrolled with `--all-tags` runs shared Tags only, and a
 User's own host runs only their Tags.
@@ -666,7 +667,8 @@ already holds conflicting Roles accepts no Task until you resolve it, and `super
 shows the conflict under `execution`. A Role's models apply only to its own harness: a Tag on
 another harness does not inherit them, so they meet no other harness's models.
 A Tag keeps the harness it was created with; changing `harness` on an existing Tag is refused, so
-create a new Tag for another harness. A work Session may name another harness with
+create a new Tag for another harness. A Tag created without a harness may choose its first one
+later. A work Session may name another harness with
 `start_session`; see [work Sessions](../concepts/tasks.md#other-sessions).
 `supertag describe tag` prints the resulting range under `execution`.
 
