@@ -66,11 +66,24 @@ pub(crate) struct Closed {
     pub(crate) stored: bool,
 }
 
+/// The normalized trace as it is stored, read once when the Attempt ended.
+struct Normalized {
+    step_count: u32,
+    schema_version: String,
+    /// The next segment's number.
+    segment: u32,
+    /// Segments not yet stored, oldest first.
+    waiting: VecDeque<Vec<u8>>,
+}
+
 pub(crate) struct Shipper {
     directory: PathBuf,
     pipeline: Arc<Pipeline>,
     store: Box<dyn TraceStore>,
     files: BTreeMap<String, Progress>,
+    /// `None` until the last pass reads it; then the adapter's normalized trace, if it left a
+    /// valid one.
+    normalized: Option<Option<Normalized>>,
     stored: bool,
 }
 
@@ -146,6 +159,7 @@ impl Shipper {
             pipeline: Arc::new(pipeline),
             store,
             files: BTreeMap::new(),
+            normalized: None,
             stored: false,
         }
     }
@@ -219,34 +233,54 @@ impl Shipper {
     }
 
     /// The last pass, once the harness has stopped: what is left of the raw files, then the
-    /// normalized trace, when the adapter left a valid one.
-    pub(crate) async fn close(mut self) -> (Closed, Result<(), Status>) {
-        let mut closed = Closed::default();
-        let shipped = async {
-            self.ship(true).await?;
+    /// normalized trace, when the adapter left a valid one. After a failure it may be called
+    /// again: it stores only what is not stored yet.
+    pub(crate) async fn close(&mut self) -> (Closed, Result<(), Status>) {
+        let shipped = self.last_pass().await;
+        let mut closed = Closed {
+            stored: self.stored,
+            ..Default::default()
+        };
+        if let (Ok(()), Some(Some(normalized))) = (&shipped, &self.normalized) {
+            closed.normalized = true;
+            closed.schema_version.clone_from(&normalized.schema_version);
+            closed.step_count = normalized.step_count;
+        }
+        (closed, shipped)
+    }
+
+    async fn last_pass(&mut self) -> Result<(), Status> {
+        self.ship(true).await?;
+        if self.normalized.is_none() {
             let path = self.directory.join(NORMALIZED);
             let pipeline = self.pipeline.clone();
-            let Some((document, steps, schema_version)) =
-                tokio::task::spawn_blocking(move || normalized(&path, &pipeline))
-                    .await
-                    .map_err(|_| Status::internal("the normalized trace could not be read"))?
-            else {
-                return Ok(());
-            };
-            for (segment, bytes) in document.chunks(MAX_SEGMENT_BYTES).enumerate() {
-                self.store
-                    .put(&super::object(NORMALIZED, segment as u32, bytes), bytes)
-                    .await?;
-                self.stored = true;
-            }
-            closed.normalized = true;
-            closed.schema_version = schema_version;
-            closed.step_count = steps;
-            Ok(())
+            let read = tokio::task::spawn_blocking(move || normalized(&path, &pipeline))
+                .await
+                .map_err(|_| Status::internal("the normalized trace could not be read"))?;
+            self.normalized = Some(read.map(|(document, step_count, schema_version)| {
+                Normalized {
+                    step_count,
+                    schema_version,
+                    segment: 0,
+                    waiting: document
+                        .chunks(MAX_SEGMENT_BYTES)
+                        .map(<[u8]>::to_vec)
+                        .collect(),
+                }
+            }));
         }
-        .await;
-        closed.stored = self.stored;
-        (closed, shipped)
+        let Some(Some(normalized)) = &mut self.normalized else {
+            return Ok(());
+        };
+        while let Some(bytes) = normalized.waiting.front() {
+            self.store
+                .put(&super::object(NORMALIZED, normalized.segment, bytes), bytes)
+                .await?;
+            self.stored = true;
+            normalized.waiting.pop_front();
+            normalized.segment += 1;
+        }
+        Ok(())
     }
 }
 
@@ -507,7 +541,7 @@ mod tests {
         });
         let directory = tempfile::tempdir().unwrap();
         let store = Memory::default();
-        let shipper_one = shipper(directory.path(), &store);
+        let mut shipper_one = shipper(directory.path(), &store);
         std::fs::write(directory.path().join(NORMALIZED), trace.to_string()).unwrap();
         let (closed, shipped) = shipper_one.close().await;
         shipped.unwrap();
@@ -536,12 +570,64 @@ mod tests {
         ] {
             let directory = tempfile::tempdir().unwrap();
             let store = Memory::default();
-            let shipper = shipper(directory.path(), &store);
+            let mut shipper = shipper(directory.path(), &store);
             std::fs::write(directory.path().join(NORMALIZED), invalid).unwrap();
             let (closed, shipped) = shipper.close().await;
             shipped.unwrap();
             assert_eq!(closed, Closed::default());
             assert!(store.objects.lock().unwrap().is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn a_last_pass_that_failed_is_repeated_and_stores_only_what_is_left() {
+        let trace = json!({
+            "schema_version": "ATIF-v1.8",
+            "agent": {"name": "fixture", "version": "1"},
+            "steps": [{"step_id": 1, "source": "user", "message": "hello"}],
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let store = Memory::default();
+        let mut shipper = shipper(directory.path(), &store);
+        append(
+            &directory.path().join("raw/main.jsonl"),
+            "{\"n\":1}\n{\"n\":2}\n",
+        );
+        std::fs::write(directory.path().join(NORMALIZED), trace.to_string()).unwrap();
+
+        // The store is away for the raw records: nothing is stored, and nothing is claimed.
+        *store.failures.lock().unwrap() = 1;
+        let (closed, shipped) = shipper.close().await;
+        assert_eq!(shipped.unwrap_err().code(), tonic::Code::Unavailable);
+        assert_eq!(closed, Closed::default());
+
+        // It answers for the raw records and is away again for the normalized trace.
+        shipper.ship(true).await.unwrap();
+        *store.failures.lock().unwrap() = 1;
+        let (closed, shipped) = shipper.close().await;
+        assert_eq!(shipped.unwrap_err().code(), tonic::Code::Unavailable);
+        assert_eq!(
+            closed,
+            Closed {
+                stored: true,
+                ..Default::default()
+            }
+        );
+        assert_eq!(store.file("raw/main.jsonl"), "{\"n\":1}\n{\"n\":2}\n");
+
+        // The third try stores the normalized trace, and the raw records once.
+        let (closed, shipped) = shipper.close().await;
+        shipped.unwrap();
+        assert_eq!(
+            closed,
+            Closed {
+                normalized: true,
+                schema_version: "ATIF-v1.8".into(),
+                step_count: 1,
+                stored: true,
+            }
+        );
+        assert_eq!(store.segments("raw/main.jsonl"), 1);
+        assert_eq!(store.segments(NORMALIZED), 1);
     }
 }

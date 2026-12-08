@@ -29,6 +29,24 @@ use crate::{
 
 /// How long the last shipment may take once the harness has stopped.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(150);
+/// How long the last shipment is tried again while the store does not answer. It ends before
+/// [`CLOSE_TIMEOUT`], so that what was stored is still recorded as the turn's trace.
+const CLOSE_RETRY_FOR: Duration = Duration::from_secs(120);
+/// The wait before the last shipment's second try; each later wait is twice the one before,
+/// up to [`CLOSE_RETRY_WAIT_MAX`].
+const CLOSE_RETRY_WAIT: Duration = Duration::from_secs(2);
+const CLOSE_RETRY_WAIT_MAX: Duration = Duration::from_secs(16);
+
+/// Waits before the last shipment's next try and says whether there is one: `error` is one
+/// another try may not meet, and the wait ends before `until`.
+async fn try_again(error: &Status, wait: &mut Duration, until: tokio::time::Instant) -> bool {
+    if !crate::retryable(error) || tokio::time::Instant::now() + *wait >= until {
+        return false;
+    }
+    tokio::time::sleep(*wait).await;
+    *wait = (*wait * 2).min(CLOSE_RETRY_WAIT_MAX);
+    true
+}
 
 /// The Control Plane's record of the trace, as the Worker of the Attempt it belongs to: it
 /// records segments under the Attempt's lease, and reads or deletes nothing.
@@ -173,23 +191,32 @@ impl Trace {
                     }
                 }
             }
-            let (closed, shipped) = shipper.close().await;
-            if let Err(error) = shipped {
-                crate::failures::note("The turn's trace could not be stored whole", &error);
-            }
+            // The store may be slow to answer just now: a last shipment that fails is tried
+            // again, and stores only what is not stored yet.
+            let until = tokio::time::Instant::now() + CLOSE_RETRY_FOR;
+            let mut wait = CLOSE_RETRY_WAIT;
+            let closed = loop {
+                let (closed, shipped) = shipper.close().await;
+                let Err(error) = shipped else { break closed };
+                if !try_again(&error, &mut wait, until).await {
+                    crate::failures::note("The turn's trace could not be stored whole", &error);
+                    break closed;
+                }
+            };
             if !closed.stored {
                 return;
             }
-            if let Err(error) = transfers
-                .close_trace(CloseTraceRequest {
-                    attempt: Some(attempt),
-                    normalized: closed.normalized,
-                    schema_version: closed.schema_version,
-                    step_count: closed.step_count,
-                })
-                .await
-            {
-                crate::failures::note("The turn's trace could not be closed", &error);
+            let close = CloseTraceRequest {
+                attempt: Some(attempt),
+                normalized: closed.normalized,
+                schema_version: closed.schema_version,
+                step_count: closed.step_count,
+            };
+            while let Err(error) = transfers.close_trace(close.clone()).await {
+                if !try_again(&error, &mut wait, until).await {
+                    crate::failures::note("The turn's trace could not be closed", &error);
+                    break;
+                }
             }
         });
         Some(Self {
@@ -218,5 +245,34 @@ impl Trace {
             );
         }
         let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn the_last_shipment_is_tried_again_only_while_another_try_may_help_and_time_is_left() {
+        let started = tokio::time::Instant::now();
+        let until = started + CLOSE_RETRY_FOR;
+        let mut wait = CLOSE_RETRY_WAIT;
+        // The store refused: no wait, and no other try.
+        assert!(!try_again(&Status::invalid_argument("refused"), &mut wait, until).await);
+        assert_eq!(started.elapsed(), Duration::ZERO);
+        // The Control Plane's call timed out: each wait is twice the last, up to the longest.
+        let timed_out = Status::cancelled("Timeout expired");
+        let mut waits = vec![];
+        while try_again(&timed_out, &mut wait, until).await {
+            waits.push(wait);
+        }
+        assert_eq!(
+            waits[..4],
+            [4, 8, 16, 16].map(Duration::from_secs),
+            "{waits:?}"
+        );
+        // It stops before the time the shipment has, with a wait to spare.
+        assert!(started.elapsed() < CLOSE_RETRY_FOR);
+        assert!(started.elapsed() + CLOSE_RETRY_WAIT_MAX >= CLOSE_RETRY_FOR);
     }
 }

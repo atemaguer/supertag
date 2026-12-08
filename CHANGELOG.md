@@ -23,6 +23,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- A turn that ends while the trace store is slow to answer no longer loses the end of its trace. The Worker gave up after one failed upload and stored no normalized trace; it now tries again for up to two minutes and stores only what is missing.
 - `supertag deploy` now repoints the Gateway it saved for this CLI, keeping its credential, when a redeploy moves the deployment's URL, as from `wss://` to `https://`. Before, it only warned that the name belonged to another URL.
 - Codex Tasks now store a trace, and a Codex Tag's native memory now reaches its turns. The Codex adapter read only a fixed list of variables from its Worker, and the list left out the trace directory and the memory working copy, so both were silently skipped.
 

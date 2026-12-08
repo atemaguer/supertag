@@ -164,7 +164,7 @@ setting changes.
 | Each Task Attempt has its own trace | A Task that ran again has one trace per Task Attempt; none replaces another |
 | A segment is written once | The same bytes again are accepted; other bytes under the same name and number are refused |
 | Only a live lease writes | A Worker whose Task Attempt finished, or whose host lost its lease, stores nothing more |
-| A trace never fails a turn | When a segment cannot be stored, the turn goes on, the next pass tries again, and the Worker Host's log says why |
+| A trace never fails a turn | When a segment cannot be stored, the turn goes on, the next pass tries again, and the Worker Host's log says why. When the turn ends, the Worker keeps trying for up to two minutes while the store does not answer. After that the trace holds what was stored, and the log says it is not whole |
 | Traces are kept | Nothing deletes a trace on its own yet |
 
 #### Read a trace
