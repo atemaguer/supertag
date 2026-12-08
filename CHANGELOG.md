@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- Stored traces can be searched by their words. `supertag task search "words"` finds the steps of any turn for an operator, and the `search_traces` tool lets a Tag's turn search the traces `read_trace` already lets it read. The Worker sends bounded, redacted text of each step to a full-text index in the Control Plane's database (SQLite FTS5 or a PostgreSQL GIN index), whichever store holds the trace. Traces stored before this release are not indexed. It adds migration 0148, the `trace-search` capability and protocol 0.1.2.
+
 ### Fixed
 
 - A normalized trace over 768 KiB is now stored. The Worker sent it as several segments, which every trace store refuses, so a long turn kept only its raw records.
