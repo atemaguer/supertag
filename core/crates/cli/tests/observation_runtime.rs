@@ -323,6 +323,9 @@ async fn exercise(database_url: &str) -> Result<()> {
             "Builder",
             "--instructions",
             "Build carefully",
+            // A Codex lane claims a Tag that names no harness only when Codex can run it.
+            "--allow",
+            "files:read",
         ],
         token,
     )
@@ -825,7 +828,10 @@ async fn exercise(database_url: &str) -> Result<()> {
     // describe adds what grants each permission and the composed execution settings.
     let mut tag_json = tag_json;
     let described = tag_json.as_object_mut().context("describe tag JSON")?;
-    assert_eq!(described.remove("permissions"), Some(serde_json::json!([])));
+    assert_eq!(
+        described.remove("permissions"),
+        Some(serde_json::json!([{"granted_by": ["Tag"], "permission": "files:read"}]))
+    );
     assert_eq!(described.remove("execution"), Some(Value::Null));
     assert_eq!(
         tag_json,
