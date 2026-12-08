@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.34] - 2026-12-08
+
 ### Added
 
 - A Role reads like a job description: `spec.responsibilities` lists its ongoing duties in order and `spec.success` says what success looks like, and the Tag reads both on every Task with the purpose and its instructions, now under "How you work". A responsibility marked `standing: true` gives each Tag that holds the Role one ongoing Objective for it, opened when the Tag gets the Role and cancelled, not deleted, when it loses the Role or the responsibility; an `id` keeps the Objective through rewording. `supertag get role` shows both fields, behind the `role-responsibilities` capability and protocol 0.1.1.
@@ -2394,7 +2396,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.33...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.34...HEAD
+[0.3.34]: https://github.com/atemaguer/supertag/compare/v0.3.33...v0.3.34
 [0.3.33]: https://github.com/atemaguer/supertag/compare/v0.3.32...v0.3.33
 [0.3.32]: https://github.com/atemaguer/supertag/compare/v0.3.31...v0.3.32
 [0.3.31]: https://github.com/atemaguer/supertag/compare/v0.3.30...v0.3.31
