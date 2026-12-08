@@ -70,10 +70,9 @@ pub(crate) struct Closed {
 struct Normalized {
     step_count: u32,
     schema_version: String,
-    /// The next segment's number.
-    segment: u32,
-    /// Segments not yet stored, oldest first.
-    waiting: VecDeque<Vec<u8>>,
+    /// The whole document: a store takes it as one object, however it sends it.
+    document: Vec<u8>,
+    stored: bool,
 }
 
 pub(crate) struct Shipper {
@@ -257,28 +256,25 @@ impl Shipper {
             let read = tokio::task::spawn_blocking(move || normalized(&path, &pipeline))
                 .await
                 .map_err(|_| Status::internal("the normalized trace could not be read"))?;
-            self.normalized = Some(read.map(|(document, step_count, schema_version)| {
-                Normalized {
+            self.normalized = Some(
+                read.map(|(document, step_count, schema_version)| Normalized {
                     step_count,
                     schema_version,
-                    segment: 0,
-                    waiting: document
-                        .chunks(MAX_SEGMENT_BYTES)
-                        .map(<[u8]>::to_vec)
-                        .collect(),
-                }
-            }));
+                    document,
+                    stored: false,
+                }),
+            );
         }
         let Some(Some(normalized)) = &mut self.normalized else {
             return Ok(());
         };
-        while let Some(bytes) = normalized.waiting.front() {
+        if !normalized.stored {
+            let document = &normalized.document;
             self.store
-                .put(&super::object(NORMALIZED, normalized.segment, bytes), bytes)
+                .put(&super::object(NORMALIZED, 0, document), document)
                 .await?;
             self.stored = true;
-            normalized.waiting.pop_front();
-            normalized.segment += 1;
+            normalized.stored = true;
         }
         Ok(())
     }
@@ -315,12 +311,15 @@ fn normalized(path: &Path, pipeline: &Pipeline) -> Option<(Vec<u8>, u32, String)
         }
     };
     let schema_version = document["schema_version"].as_str()?.to_owned();
-    let stored = pipeline.record(document);
-    Some((
-        serde_json::to_vec(&stored).ok()?,
-        steps as u32,
-        schema_version,
-    ))
+    let stored = serde_json::to_vec(&pipeline.record(document)).ok()?;
+    if stored.len() > supertag_protocol::traces::MAX_NORMALIZED_BYTES {
+        crate::failures::note(
+            "The normalized trace is not kept",
+            &format!("it is {} bytes, over the limit", stored.len()),
+        );
+        return None;
+    }
+    Some((stored, steps as u32, schema_version))
 }
 
 #[cfg(test)]
@@ -629,5 +628,33 @@ mod tests {
         );
         assert_eq!(store.segments("raw/main.jsonl"), 1);
         assert_eq!(store.segments(NORMALIZED), 1);
+    }
+
+    #[tokio::test]
+    async fn a_normalized_trace_longer_than_a_segment_is_stored_as_one_object() {
+        let steps = (1..=5)
+            .map(|step| json!({"step_id": step, "source": "agent", "message": "x".repeat(200 * 1024)}))
+            .collect::<Vec<_>>();
+        let trace = json!({
+            "schema_version": "ATIF-v1.8",
+            "agent": {"name": "fixture", "version": "1"},
+            "steps": steps,
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let store = Memory::default();
+        let mut shipper = shipper(directory.path(), &store);
+        std::fs::write(directory.path().join(NORMALIZED), trace.to_string()).unwrap();
+        let (closed, shipped) = shipper.close().await;
+        shipped.unwrap();
+        assert!(closed.normalized);
+        assert_eq!(closed.step_count, 5);
+        let objects = store.objects.lock().unwrap();
+        let (key, bytes) = objects.iter().next().unwrap();
+        assert_eq!((objects.len(), key), (1, &(NORMALIZED.to_owned(), 0)));
+        assert!(bytes.len() > MAX_SEGMENT_BYTES);
+        assert_eq!(
+            atif::validate(&serde_json::from_slice(bytes).unwrap()),
+            Ok(5)
+        );
     }
 }

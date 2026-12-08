@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Fixed
+
+- A normalized trace over 768 KiB is now stored. The Worker sent it as several segments, which every trace store refuses, so a long turn kept only its raw records.
+
 ## [0.3.34] - 2026-12-08
 
 ### Added
