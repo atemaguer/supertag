@@ -246,6 +246,8 @@ fn trace(row: &AnyRow, objects: Vec<TraceObject>) -> Result<TaskTrace> {
         step_count: row.try_get::<i64, _>("step_count")? as u32,
         created_at_ms: row.try_get("created_at_ms")?,
         closed_at_ms: row.try_get("closed_at_ms")?,
+        indexed_steps: row.try_get::<i64, _>("indexed_steps")? as u32,
+        index_partial: row.try_get::<i64, _>("index_partial")? != 0,
     })
 }
 
@@ -380,7 +382,11 @@ impl Store {
     /// Keeps the organization's traces in `store` from now on. A trace already begun stays in
     /// the store it began in.
     pub fn with_trace_store(mut self, store: TraceStore) -> Self {
-        self.trace_store = store;
+        // This Control Plane keeps a search index whichever store holds the traces.
+        self.trace_store = TraceStore {
+            search_index: true,
+            ..store
+        };
         self
     }
 
@@ -593,7 +599,12 @@ pub(crate) async fn delete_in(
             _ => {}
         }
     }
-    for table in ["supertag_v2_task_trace_objects", "supertag_v2_task_traces"] {
+    // The search index goes with the trace it points into.
+    for table in [
+        "supertag_v2_trace_steps",
+        "supertag_v2_task_trace_objects",
+        "supertag_v2_task_traces",
+    ] {
         sqlx::query(&format!("DELETE FROM {table} WHERE attempt_id=$1"))
             .bind(attempt_id)
             .execute(&mut **tx)

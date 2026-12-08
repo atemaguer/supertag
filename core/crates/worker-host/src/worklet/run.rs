@@ -2198,6 +2198,13 @@ impl Serve for Serving<'_> {
                         .map(|response| encoded(&response)),
                     None,
                 ),
+                HostCall::IndexTraceSteps(Proto(index)) => (
+                    transfers
+                        .index_trace_steps(index)
+                        .await
+                        .map(|response| encoded(&response)),
+                    None,
+                ),
                 HostCall::AuthorizeArtifactTransfer(Proto(authorize)) => (
                     storage
                         .held_transfers

@@ -572,7 +572,8 @@ conversation asks its own Tag's inbox instead; see [Asking the Tag](#asking-the-
 
 A work Session sees only its own work: it cannot message another Tag, start more work, or read
 the Tag's other Sessions or Objectives. It may reread its own earlier turns with `read_session`,
-`read_turn`, and `read_trace`. Its final reply returns to the Session that started it.
+`read_turn`, and `read_trace`, and search them with `search_traces`. Its final reply returns to
+the Session that started it.
 A gated action needs no tool of its own: SuperTag requests approval
 when the Tag makes the call; see [Approval requests](#approval-requests). The [artifact tools](artifacts.md#agent-tools) are separate.
 
@@ -596,6 +597,7 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 | `read_session` | `sessionId`, `limit` (1–20), `before` | Reads one page of a visible Session's finished turns, oldest first |
 | `read_turn` | `taskId`, `limit` (1–100, default 50), `after` | Reads one page of what happened during a visible finished turn: the Tag's messages, its activity, and its progress, in order. Says whether the turn has a trace |
 | `read_trace` | `taskId`, `limit` (1–50, default 20), `after`, optional `attemptId`, `trajectoryId` | Reads a range of the steps of a visible finished turn's [trace](control-plane.md#turn-traces): the reasoning, each tool call with its input and output, and what the harness said. See [Reading a turn's trace](#reading-a-turns-trace) |
+| `search_traces` | `query` (1–200 characters), optional `sessionId`, `harness`, `since`, `until`, `limit` (1–50, default 20), `before` | Finds steps in the traces `read_trace` reads that hold every word of the query, most recent first. See [Searching traces](#searching-traces) |
 | `list_objectives` | `limit` (1–20), `offset` | Lists the Tag's open Objectives it may see |
 | `read_objective` | optional `objectiveId` | Reads an Objective's status, limits, budget pool, and Sessions, with each Session's delivered commit and branch |
 | `schedule` | `note` (up to 4,000 characters), and `at` or `every`, optional `timeZone` | When the turn succeeds, creates a [Schedule](#schedules) that wakes the Tag later in this Session |
@@ -669,6 +671,52 @@ harness ran the turn, so a Tag on Claude Code reads a Codex turn the same way.
 }
 ```
 
+### Searching traces
+
+`search_traces` finds where something happened when the Tag does not know which turn to read:
+a command it ran, a file it touched, an error it saw. It searches the Control Plane's
+[index of traces](control-plane.md#search-traces) and returns pointers, never whole steps.
+
+- It finds only steps `read_trace` would read for this turn: finished turns of the Tag's own
+  Sessions that this turn may see, the turn's own Session included, and of work Sessions under
+  them. A work Session's own turn searches that work Session alone. Another Tag's traces, and
+  another person's private Sessions, are never searched, so a page is never short because of
+  them and nothing counts them.
+- `query` is plain text. Every word must be in the step; words joined by punctuation, such as
+  `src/leases.rs`, or inside double quotes must be side by side. Words match whole, in any case.
+  No character is an operator.
+- `sessionId` and `harness` narrow the search. `since` and `until` are RFC 3339 times, compared
+  with when the step was indexed: the end of its turn.
+- A step is indexed by its message, its reasoning, its tool calls' names and arguments, and the
+  first 512 bytes of its tool output, after credentials were hidden. A match deep inside a long
+  output is not found.
+- Each hit carries its `sessionId`, `taskId`, `attemptId`, `step`, `source`, `harness`, when it
+  was indexed (`at`), and a `snippet` of at most 240 bytes. A hit inside a subagent carries its
+  `trajectoryId`.
+- To read a hit, call `read_trace` with its `taskId` and `attemptId`, the number before its
+  `step` as `after`, `limit` 1, and its `trajectoryId` when it has one.
+- Hits come most recent first, 20 a page and at most 50. When older hits remain, the response
+  carries `nextBefore`; pass it as `before`.
+- Only turns that ended since the Control Plane began indexing are found.
+
+```json
+{
+  "trust": "untrusted",
+  "hits": [
+    {
+      "sessionId": "conversation/earlier",
+      "taskId": "7d0c…",
+      "attemptId": "0f6c…",
+      "step": 7,
+      "source": "agent",
+      "harness": "codex",
+      "at": "2026-12-01T00:01:00.000Z",
+      "snippet": "Checking the lease renewal shell {\"command\":\"cargo test lease\"} running 1 test"
+    }
+  ]
+}
+```
+
 ### Recalling other Sessions
 
 A Tag is one actor across many conversations. Each turn of a conversation, an Objective's
@@ -686,9 +734,9 @@ portfolio is state, not instructions. Its Objectives are bounded to about 3,800 
   `channel:C123`), its first request (up to 200 characters), and its last activity.
 - `search_sessions` matches completed turns, newest first, and returns up to 240 characters around
   the first match in the request and the result.
-- A work Session's own turns get only `read_session`, `read_turn`, and `read_trace`, for the work Session
-  itself, so a continued work Session that starts without its native session can page back
-  past its recap.
+- A work Session's own turns get only `read_session`, `read_turn`, `read_trace`, and
+  `search_traces`, for the work Session itself, so a continued work Session that starts without
+  its native session can page back past its recap.
 - `read_session` returns finished turns of the Tag, each with its request (up to 2,000 characters)
   and result (up to 4,000). Pass a page's `nextBefore` as `before` for the page before it.
 - `read_turn` returns one finished turn's events, each with its sequence, its kind (`message`,

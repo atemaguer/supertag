@@ -235,6 +235,22 @@ const schemas = {
     attemptId: tagId.optional(),
     trajectoryId: tagId.optional(),
   }),
+  search_traces: z.strictObject({
+    // At least one word: a letter or a digit.
+    query: nonblankText(200).regex(/[\p{L}\p{N}]/u),
+    sessionId: tagId.optional(),
+    harness: tagId.optional(),
+    since: z.iso
+      .datetime({ offset: true })
+      .optional()
+      .describe("An RFC 3339 time: only steps indexed at or after it."),
+    until: z.iso
+      .datetime({ offset: true })
+      .optional()
+      .describe("An RFC 3339 time: only steps indexed before it."),
+    limit: z.number().int().min(1).max(50).optional(),
+    before: z.number().int().positive().safe().optional(),
+  }),
   list_objectives: z.strictObject({ limit: sessionLimit, offset }),
   read_objective: z.strictObject({ objectiveId: tagId.optional() }),
   schedule: z
@@ -1760,6 +1776,51 @@ export function registerCoordinationTools(
           });
         } catch (error) {
           return failed("read_trace", error, "The trace could not be read.");
+        }
+      },
+    );
+    tools.push("search_traces");
+    server.registerTool(
+      "search_traces",
+      {
+        description: `Search the traces of finished turns of ${allReads ? "this Tag's Sessions you may see, this one included" : "this Work Session"} for steps that hold every word of the query: what a harness reasoned, its tool calls with their arguments, the start of each tool output, and what it said. Words match whole, in any case; words joined by punctuation or inside double quotes must be side by side. Hits are most recent first, each a pointer with a short snippet: read the step with read_trace, passing the hit's taskId and attemptId, the number before its step as after, limit 1, and its trajectoryId when it has one. Pass nextBefore as before for older hits. Only turns that ended since traces have been indexed are found. ${history}`,
+        inputSchema: schemas.search_traces,
+        _meta: meta,
+      },
+      async ({ query, sessionId, harness, since, until, limit, before }, tool) => {
+        try {
+          const time = (value: string | undefined) =>
+            value === undefined ? undefined : BigInt(Date.parse(value));
+          const found = await call(tool.signal, (config) =>
+            tagSessions.searchTraces(
+              {
+                query,
+                sessionId: sessionId ?? "",
+                harness: harness ?? "",
+                sinceMs: time(since),
+                untilMs: time(until),
+                limit: limit ?? 0,
+                ...(before === undefined ? {} : { before: BigInt(before) }),
+              },
+              config,
+            ),
+          );
+          return untrusted({
+            hits: found.hits.map((hit) => ({
+              sessionId: safeText(hit.sessionId),
+              taskId: safeText(hit.taskId),
+              attemptId: safeText(hit.attemptId),
+              ...(hit.trajectoryId ? { trajectoryId: safeText(hit.trajectoryId) } : {}),
+              step: hit.step,
+              source: safeText(hit.source),
+              ...(hit.harness ? { harness: safeText(hit.harness) } : {}),
+              at: at(hit.atMs),
+              snippet: safeText(hit.snippet),
+            })),
+            ...(found.nextBefore === undefined ? {} : { nextBefore: Number(found.nextBefore) }),
+          });
+        } catch (error) {
+          return failed("search_traces", error, "The traces could not be searched.");
         }
       },
     );

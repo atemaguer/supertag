@@ -27,6 +27,9 @@ service AttemptTagSessions {
   // or the object's key for a Volume, the holder and key for host storage. A turn is visible
   // exactly as it is to ReadTurn. Never the harness's own records. Since protocol 8.7.
   rpc FindTrace(FindTagTraceRequest) returns (FindTagTraceResponse);
+  // `search_traces`: indexed steps of the traces this turn may read with `read_trace`, and of
+  // no other: finished turns of its own Tag in Sessions it may see. Since protocol 0.1.2.
+  rpc SearchTraces(SearchTracesRequest) returns (SearchTracesResponse);
 }
 
 // Served by a Worker Host to its harness adapter. The Worker Host sets `attempt` from the
@@ -41,6 +44,8 @@ service HarnessTagSessions {
   // `read_trace`: a range of the steps of a visible finished turn's normalized trace. The Worker
   // Host finds the trace with AttemptTagSessions.FindTrace and reads it from the trace store.
   rpc ReadTrace(ReadTagTraceRequest) returns (ReadTagTraceResponse);
+  // `search_traces`: full-text search over the steps of the traces `read_trace` reads.
+  rpc SearchTraces(SearchTracesRequest) returns (SearchTracesResponse);
 }
 
 // Who sees a Session from the Tag's other Sessions.

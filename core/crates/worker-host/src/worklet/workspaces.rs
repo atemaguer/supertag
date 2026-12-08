@@ -1468,6 +1468,7 @@ mod tests {
         journal.save(&Entry::Finalizing {
             attempt: Attempt {
                 trace_store: None,
+                trace_search_index: false,
                 attempt_credential: String::new(),
                 native_memory: None,
                 task_id: "task".into(),

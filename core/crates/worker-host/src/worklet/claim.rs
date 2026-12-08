@@ -114,6 +114,10 @@ impl Attempt {
                 interrupted_attempts: redelivery.interrupted_attempts,
                 already_said: redelivery.already_said,
             }),
+            trace_search_index: assignment
+                .trace_store
+                .as_ref()
+                .is_some_and(|store| store.search_index),
             trace_store: assignment
                 .trace_store
                 .map(|store| (store.backend, store.volume_id)),

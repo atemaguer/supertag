@@ -75,6 +75,21 @@ impl attempt_tag_sessions_server::AttemptTagSessions for ApiTransfers {
             .await
     }
 
+    async fn search_traces(
+        &self,
+        request: Request<SearchTracesRequest>,
+    ) -> Result<Response<SearchTracesResponse>, Status> {
+        self.api()
+            .forward_attempt(request, |channel, request| async {
+                attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
+                    .max_decoding_message_size(MAX_MESSAGE_BYTES)
+                    .max_encoding_message_size(MAX_MESSAGE_BYTES)
+                    .search_traces(request)
+                    .await
+            })
+            .await
+    }
+
     async fn list_objectives(
         &self,
         request: Request<ListTagObjectivesRequest>,

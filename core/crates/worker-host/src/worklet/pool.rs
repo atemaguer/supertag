@@ -517,6 +517,7 @@ mod tests {
     fn attempt() -> crate::worklet::journal::Attempt {
         crate::worklet::journal::Attempt {
             trace_store: None,
+            trace_search_index: false,
             task_id: "task".into(),
             attempt_id: "attempt".into(),
             lease_token: "lease".into(),

@@ -273,6 +273,9 @@ service ArtifactVolumes {
   rpc GetTraceObject(GetTraceObjectRequest) returns (StoredTraceObject);
   // Deletes a Task Attempt's trace record and its stored segments. Operators only.
   rpc DeleteTrace(DeleteTraceRequest) returns (DeleteTraceResponse);
+  // Full-text search over the indexed steps of stored traces, most recently indexed first.
+  // Operators only. Since protocol 0.1.2.
+  rpc SearchTraces(SearchTracesRequest) returns (SearchTracesResponse);
 }
 // Internal metadata authority behind the API tier.
 service ArtifactVolumeDirectory {
@@ -292,6 +295,9 @@ service ArtifactVolumeDirectory {
   rpc GetTraceObject(GetTraceObjectRequest) returns (StoredTraceObject);
   // Deletes a Task Attempt's trace record and its stored segments. Operators only.
   rpc DeleteTrace(DeleteTraceRequest) returns (DeleteTraceResponse);
+  // Full-text search over the indexed steps of stored traces, most recently indexed first.
+  // Operators only. Since protocol 0.1.2.
+  rpc SearchTraces(SearchTracesRequest) returns (SearchTracesResponse);
 }
 message GetTraceObjectRequest {
   string attempt_id = 1;
@@ -325,6 +331,54 @@ message DeleteTraceResponse {
   // The record and its database segments are gone, and a Volume's objects are queued for
   // deletion. A host's files are its own to remove: these are their keys.
   repeated string host_keys = 1;
+}
+
+// A search of the trace index. `query` is 1 to 200 characters of plain text, matched as words
+// without regard to case: every word must be in the step. Words joined by punctuation, such as
+// `read_trace` or `src/main.rs`, and words inside double quotes match only side by side, in
+// that order. No character is an operator.
+message SearchTracesRequest {
+  string query = 1;
+  // Each filter narrows the search when set. A Tag's turn searches its own Tag: it leaves
+  // `tag_id` unset.
+  string tag_id = 2;
+  string session_id = 3;
+  // The harness whose turn the trace is of, such as `claude-code`.
+  string harness = 4;
+  // Steps indexed at or after `since_ms`, and before `until_ms`.
+  optional int64 since_ms = 5;
+  optional int64 until_ms = 6;
+  // At most 50 hits (default 20).
+  uint32 limit = 7;
+  // A previous response's `next_before`.
+  optional uint64 before = 8;
+}
+
+// One indexed step that matches: where it is, and a little of its text. `read_trace` or
+// `supertag task trace` reads the step itself.
+message TraceSearchHit {
+  string tag_id = 1;
+  string session_id = 2;
+  string task_id = 3;
+  string attempt_id = 4;
+  // Empty for the turn's own steps; otherwise the embedded subagent trajectory the step is in.
+  string trajectory_id = 5;
+  // The step's number in its trajectory, from 1.
+  uint32 step = 6;
+  // `system`, `user`, or `agent`.
+  string source = 7;
+  string harness = 8;
+  // When the step was indexed: the end of its turn.
+  int64 at_ms = 9;
+  // At most 240 bytes of the indexed text around the first matching word. Untrusted history.
+  string snippet = 10;
+}
+
+// Hits most recently indexed first, a turn's later steps before its earlier ones.
+message SearchTracesResponse {
+  repeated TraceSearchHit hits = 1;
+  // Set when older hits may remain: pass it as `before`.
+  optional uint64 next_before = 2;
 }
 
 message ArtifactVolume {

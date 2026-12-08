@@ -925,6 +925,17 @@ impl artifact_volume_directory_server::ArtifactVolumeDirectory for ControlPlane 
                 .await?,
         ))
     }
+    async fn search_traces(
+        &self,
+        request: Request<SearchTracesRequest>,
+    ) -> std::result::Result<Response<SearchTracesResponse>, Status> {
+        let principal = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .search_traces(&principal, request.get_ref())
+                .await?,
+        ))
+    }
     async fn grant_object(
         &self,
         request: Request<VolumeObjectGrantRequest>,

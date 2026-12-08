@@ -130,6 +130,7 @@ pub const CAPABILITIES: &[&str] = &[
     "report-turn-close",
     "role-responsibilities",
     "tag-sponsors",
+    "trace-search",
     "triggers",
     "work-session-discard",
 ];
@@ -139,7 +140,7 @@ pub const CAPABILITIES: &[&str] = &[
 /// The line the Control Plane writes to standard error as it starts migrating an existing database.
 pub const MIGRATING: &str = "Migrating the database schema from version";
 
-pub const SCHEMA_VERSION: i64 = 147;
+pub const SCHEMA_VERSION: i64 = 148;
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
@@ -414,6 +415,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0145_task_event_times.sql"),
                 include_str!("../migrations/sqlite/0146_triggers.sql"),
                 include_str!("../migrations/sqlite/0147_standing_objectives.sql"),
+                include_str!("../migrations/sqlite/0148_trace_search.sql"),
             ]
         } else {
             [
@@ -566,6 +568,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0145_task_event_times.sql"),
                 include_str!("../migrations/postgresql/0146_triggers.sql"),
                 include_str!("../migrations/postgresql/0147_standing_objectives.sql"),
+                include_str!("../migrations/postgresql/0148_trace_search.sql"),
             ]
         };
         if version < SCHEMA_VERSION {
@@ -615,6 +618,7 @@ impl Store {
             trace_store: supertag_protocol::v2::TraceStore {
                 backend: supertag_protocol::v2::TraceBackend::Database.into(),
                 volume_id: String::new(),
+                search_index: true,
             },
         })
     }

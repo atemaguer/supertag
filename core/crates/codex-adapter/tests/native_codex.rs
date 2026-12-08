@@ -49,6 +49,7 @@ use supertag_protocol::v2::{
     TagTraceSubagent, TagTurnTrace, TaskState,
     harness_tag_sessions_server::{HarnessTagSessions, HarnessTagSessionsServer},
 };
+use supertag_protocol::v2::{SearchTracesRequest, SearchTracesResponse, TraceSearchHit};
 use supertag_protocol::{
     MAX_CHECKPOINT_BYTES, MAX_MESSAGE_BYTES, matches_bearer,
     v2::{
@@ -799,6 +800,42 @@ impl HarnessTagSessions for HarnessFixture {
                 step_count: 2,
             }],
             unreadable: String::new(),
+        }))
+    }
+    async fn search_traces(
+        &self,
+        request: Request<SearchTracesRequest>,
+    ) -> Result<Response<SearchTracesResponse>, Status> {
+        self.authenticate(&request)?;
+        assert_eq!(
+            request.get_ref(),
+            &SearchTracesRequest {
+                query: "lease \"renewal race\"".into(),
+                harness: "claude-code".into(),
+                since_ms: Some(1_796_083_200_000),
+                limit: 5,
+                ..Default::default()
+            }
+        );
+        self.observed
+            .lock()
+            .await
+            .tag_session_calls
+            .push("search_traces");
+        Ok(Response::new(SearchTracesResponse {
+            hits: vec![TraceSearchHit {
+                tag_id: "docs".into(),
+                session_id: "conversation/earlier".into(),
+                task_id: "earlier-task".into(),
+                attempt_id: "earlier-attempt".into(),
+                trajectory_id: "subagents/agent-7".into(),
+                step: 2,
+                source: "agent".into(),
+                harness: "claude-code".into(),
+                at_ms: 1_796_083_260_000,
+                snippet: format!("tag-trace-search-receipt {KEY}"),
+            }],
+            next_before: Some(4096),
         }))
     }
     async fn list_objectives(
@@ -3564,7 +3601,7 @@ async fn native_tag_session_tools_read_and_carry_the_portfolio() -> Result<()> {
         // a fresh thread without them.
         assert_eq!(
             String::from_utf8_lossy(&saved.payload)
-                .contains(r#""tool_manifest":"none-v1+tag-sessions-v3""#),
+                .contains(r#""tool_manifest":"none-v1+tag-sessions-v4""#),
             read
         );
         if checkpoint.is_none() {
@@ -3578,6 +3615,7 @@ async fn native_tag_session_tools_read_and_carry_the_portfolio() -> Result<()> {
                 "read_session",
                 "read_turn",
                 "read_trace",
+                "search_traces",
                 "list_objectives",
                 "read_objective",
             ]
@@ -3599,6 +3637,8 @@ async fn native_tag_session_tools_read_and_carry_the_portfolio() -> Result<()> {
                 "earlier-attempt",
                 "tag-trace-receipt [REDACTED]",
                 "subagents/agent-7",
+                // search_traces returns pointers, each with a snippet.
+                "tag-trace-search-receipt [REDACTED]",
                 "tag-objectives-receipt",
                 "Keep docs current",
             ] {

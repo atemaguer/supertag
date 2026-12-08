@@ -375,6 +375,26 @@ impl Transfers {
             .into_inner())
     }
 
+    /// Records search index entries of a running Attempt's normalized trace.
+    pub(crate) async fn index_trace_steps(
+        &self,
+        request: IndexTraceStepsRequest,
+    ) -> Result<IndexTraceStepsResponse, Status> {
+        if let crate::worklet::HostSigner::Worklet(link) = &self.credential {
+            return link
+                .host_call(
+                    crate::local::HostCall::IndexTraceSteps(crate::local::Proto(request)),
+                    crate::local::Answer::of(),
+                )
+                .await;
+        }
+        Ok(self
+            .host()
+            .index_trace_steps(authorized(request, self.secret()?)?)
+            .await?
+            .into_inner())
+    }
+
     /// A short-lived Git grant for a remote Workspace, for a live Attempt of this host.
     pub(crate) async fn mint_git_access(
         &self,

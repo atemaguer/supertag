@@ -4176,7 +4176,7 @@ class HarnessCompleteResponse(_message.Message):
     def __init__(self) -> None: ...
 
 class TaskTrace(_message.Message):
-    __slots__ = ("attempt_id", "backend", "volume_id", "holder_host_id", "key_prefix", "harness", "normalized", "schema_version", "step_count", "created_at_ms", "closed_at_ms", "objects")
+    __slots__ = ("attempt_id", "backend", "volume_id", "holder_host_id", "key_prefix", "harness", "normalized", "schema_version", "step_count", "created_at_ms", "closed_at_ms", "objects", "indexed_steps", "index_partial")
     ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
     BACKEND_FIELD_NUMBER: _ClassVar[int]
     VOLUME_ID_FIELD_NUMBER: _ClassVar[int]
@@ -4189,6 +4189,8 @@ class TaskTrace(_message.Message):
     CREATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     CLOSED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     OBJECTS_FIELD_NUMBER: _ClassVar[int]
+    INDEXED_STEPS_FIELD_NUMBER: _ClassVar[int]
+    INDEX_PARTIAL_FIELD_NUMBER: _ClassVar[int]
     attempt_id: str
     backend: TraceBackend
     volume_id: str
@@ -4201,15 +4203,19 @@ class TaskTrace(_message.Message):
     created_at_ms: int
     closed_at_ms: int
     objects: _containers.RepeatedCompositeFieldContainer[TraceObject]
-    def __init__(self, attempt_id: _Optional[str] = ..., backend: _Optional[_Union[TraceBackend, str]] = ..., volume_id: _Optional[str] = ..., holder_host_id: _Optional[str] = ..., key_prefix: _Optional[str] = ..., harness: _Optional[str] = ..., normalized: _Optional[bool] = ..., schema_version: _Optional[str] = ..., step_count: _Optional[int] = ..., created_at_ms: _Optional[int] = ..., closed_at_ms: _Optional[int] = ..., objects: _Optional[_Iterable[_Union[TraceObject, _Mapping]]] = ...) -> None: ...
+    indexed_steps: int
+    index_partial: bool
+    def __init__(self, attempt_id: _Optional[str] = ..., backend: _Optional[_Union[TraceBackend, str]] = ..., volume_id: _Optional[str] = ..., holder_host_id: _Optional[str] = ..., key_prefix: _Optional[str] = ..., harness: _Optional[str] = ..., normalized: _Optional[bool] = ..., schema_version: _Optional[str] = ..., step_count: _Optional[int] = ..., created_at_ms: _Optional[int] = ..., closed_at_ms: _Optional[int] = ..., objects: _Optional[_Iterable[_Union[TraceObject, _Mapping]]] = ..., indexed_steps: _Optional[int] = ..., index_partial: _Optional[bool] = ...) -> None: ...
 
 class TraceStore(_message.Message):
-    __slots__ = ("backend", "volume_id")
+    __slots__ = ("backend", "volume_id", "search_index")
     BACKEND_FIELD_NUMBER: _ClassVar[int]
     VOLUME_ID_FIELD_NUMBER: _ClassVar[int]
+    SEARCH_INDEX_FIELD_NUMBER: _ClassVar[int]
     backend: TraceBackend
     volume_id: str
-    def __init__(self, backend: _Optional[_Union[TraceBackend, str]] = ..., volume_id: _Optional[str] = ...) -> None: ...
+    search_index: bool
+    def __init__(self, backend: _Optional[_Union[TraceBackend, str]] = ..., volume_id: _Optional[str] = ..., search_index: _Optional[bool] = ...) -> None: ...
 
 class TraceObject(_message.Message):
     __slots__ = ("name", "segment", "byte_length", "sha256")
@@ -4256,6 +4262,34 @@ class CloseTraceRequest(_message.Message):
     def __init__(self, attempt: _Optional[_Union[InspectAttemptRequest, _Mapping]] = ..., normalized: _Optional[bool] = ..., schema_version: _Optional[str] = ..., step_count: _Optional[int] = ...) -> None: ...
 
 class CloseTraceResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class TraceIndexStep(_message.Message):
+    __slots__ = ("trajectory_id", "step", "source", "text", "output")
+    TRAJECTORY_ID_FIELD_NUMBER: _ClassVar[int]
+    STEP_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    OUTPUT_FIELD_NUMBER: _ClassVar[int]
+    trajectory_id: str
+    step: int
+    source: str
+    text: str
+    output: str
+    def __init__(self, trajectory_id: _Optional[str] = ..., step: _Optional[int] = ..., source: _Optional[str] = ..., text: _Optional[str] = ..., output: _Optional[str] = ...) -> None: ...
+
+class IndexTraceStepsRequest(_message.Message):
+    __slots__ = ("attempt", "steps", "partial")
+    ATTEMPT_FIELD_NUMBER: _ClassVar[int]
+    STEPS_FIELD_NUMBER: _ClassVar[int]
+    PARTIAL_FIELD_NUMBER: _ClassVar[int]
+    attempt: InspectAttemptRequest
+    steps: _containers.RepeatedCompositeFieldContainer[TraceIndexStep]
+    partial: bool
+    def __init__(self, attempt: _Optional[_Union[InspectAttemptRequest, _Mapping]] = ..., steps: _Optional[_Iterable[_Union[TraceIndexStep, _Mapping]]] = ..., partial: _Optional[bool] = ...) -> None: ...
+
+class IndexTraceStepsResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 

@@ -75,6 +75,7 @@ if root.joinpath("tag-sessions-mode").exists():
         ("read_turn", {"taskId": "earlier-task", "after": 2}),
         ("read_trace", {"taskId": "earlier-task", "limit": 51}),
         ("read_trace", {"taskId": "earlier-task", "after": 6, "limit": 1}),
+        ("search_traces", {"query": "lease \"renewal race\"", "harness": "claude-code", "since": "2026-12-01T00:00:00Z", "limit": 5}),
         ("list_objectives", {}),
         ("read_objective", {"objectiveId": "docs"}),
     ])

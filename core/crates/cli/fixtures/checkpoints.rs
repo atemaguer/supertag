@@ -9,15 +9,17 @@
 //! normalized trace or completes.
 //!
 //! A prompt `read trace TASK [AFTER [LIMIT]]` reads an earlier turn's trace as a Tag's
-//! `read_trace` tool does, and its result is what came back.
+//! `read_trace` tool does, and its result is what came back. A prompt `search traces QUERY`
+//! searches the Tag's traces as its `search_traces` tool does, then reads the step its first
+//! hit names; its result is the hits and that step.
 use anyhow::Result;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use supertag_protocol::{
     authenticated_request,
     v2::{
-        AdapterBootstrap, HarnessRun, ReadTagTraceRequest, ReadTagTurnRequest, SessionCheckpoint,
-        Task, harness_tag_sessions_client::HarnessTagSessionsClient,
+        AdapterBootstrap, HarnessRun, ReadTagTraceRequest, ReadTagTurnRequest, SearchTracesRequest,
+        SessionCheckpoint, Task, harness_tag_sessions_client::HarnessTagSessionsClient,
     },
 };
 
@@ -123,6 +125,73 @@ pub async fn read_trace(bootstrap: &AdapterBootstrap, task: &Task) -> Result<Opt
                 }
                 Err(status) => json!({"refused": status.message()}),
             },
+        })
+        .to_string(),
+    ))
+}
+
+/// What `search_traces` finds for the prompt's query, and the step its first hit names as
+/// `read_trace` returns it; a refusal is its reason.
+pub async fn search_traces(bootstrap: &AdapterBootstrap, task: &Task) -> Result<Option<String>> {
+    let Some(query) = task.prompt.strip_prefix("search traces ") else {
+        return Ok(None);
+    };
+    let token = bootstrap.token.as_str();
+    let mut client = HarnessTagSessionsClient::connect(bootstrap.endpoint.clone())
+        .await?
+        .max_decoding_message_size(supertag_protocol::MAX_MESSAGE_BYTES);
+    let found = match client
+        .search_traces(authenticated_request(
+            SearchTracesRequest {
+                query: query.to_owned(),
+                ..Default::default()
+            },
+            token,
+            None,
+        )?)
+        .await
+    {
+        Ok(found) => found.into_inner(),
+        Err(status) => return Ok(Some(json!({"refused": status.message()}).to_string())),
+    };
+    let read = match found.hits.first() {
+        Some(hit) => {
+            let read = client
+                .read_trace(authenticated_request(
+                    ReadTagTraceRequest {
+                        task_id: hit.task_id.clone(),
+                        attempt_id: hit.attempt_id.clone(),
+                        after: hit.step - 1,
+                        limit: 1,
+                        trajectory_id: hit.trajectory_id.clone(),
+                    },
+                    token,
+                    None,
+                )?)
+                .await;
+            match read {
+                Ok(page) => json!({
+                    "steps": page.into_inner().steps.iter().map(|step| serde_json::from_str::<Value>(step).map(brief)).collect::<Result<Vec<_>, _>>()?,
+                }),
+                Err(status) => json!({"refused": status.message()}),
+            }
+        }
+        None => Value::Null,
+    };
+    Ok(Some(
+        json!({
+            "hits": found.hits.iter().map(|hit| json!({
+                "sessionId": hit.session_id,
+                "taskId": hit.task_id,
+                "attemptId": hit.attempt_id,
+                "trajectoryId": hit.trajectory_id,
+                "step": hit.step,
+                "source": hit.source,
+                "harness": hit.harness,
+                "snippet": hit.snippet,
+            })).collect::<Vec<_>>(),
+            "nextBefore": found.next_before,
+            "read": read,
         })
         .to_string(),
     ))

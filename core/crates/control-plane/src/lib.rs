@@ -60,6 +60,7 @@ mod task_artifact_inputs;
 mod task_files;
 mod task_times;
 mod teams;
+mod trace_search;
 mod traces;
 mod triggers;
 mod usage;
@@ -889,6 +890,18 @@ impl worker_host_server::WorkerHost for ControlPlane {
         let host = self.host_authority(&request)?;
         Ok(Response::new(
             self.store.close_trace(&host, &request.into_inner()).await?,
+        ))
+    }
+
+    async fn index_trace_steps(
+        &self,
+        request: Request<IndexTraceStepsRequest>,
+    ) -> Result<Response<IndexTraceStepsResponse>, Status> {
+        let host = self.host_authority(&request)?;
+        Ok(Response::new(
+            self.store
+                .index_trace_steps(&host, &request.into_inner())
+                .await?,
         ))
     }
 

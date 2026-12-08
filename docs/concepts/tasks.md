@@ -90,7 +90,9 @@ both as the harness's own records and in one common format, so a turn that fails
 native state still has its trace. By default traces go in the Control Plane's database; an
 operator can keep them on a Volume or on Worker Hosts instead, and prints one with
 `supertag task trace`. A Tag reads the trace of a turn it may see with `read_trace`, whichever
-harness ran that turn. See [Turn traces](../reference/control-plane.md#turn-traces).
+harness ran that turn. SuperTag also indexes each trace's steps for search, so an operator finds
+a step with `supertag task search`, and a Tag with `search_traces`. See
+[Turn traces](../reference/control-plane.md#turn-traces).
 
 The recap covers a first turn, lost state, and a turn that failed for a reason other than its
 spending limit. SuperTag also drops a Session's native state on purpose, so the next turn starts
@@ -191,8 +193,8 @@ While an answer is due, the Objective is waiting, not idle.
 
 A work Session sees only its own work. It doesn't get the Tag's open Objectives, and it can't
 read the Tag's other Sessions or Objectives. Its own history comes from its native session, and
-it can reread its own earlier turns with `read_session`, `read_turn`, and `read_trace`, so the Tag's
-instruction has to carry everything else it needs. Information passes between work
+it can reread its own earlier turns with `read_session`, `read_turn`, and `read_trace`, and
+search them with `search_traces`, so the Tag's instruction has to carry everything else it needs. Information passes between work
 Sessions only through the conversation.
 
 Nothing a work Session writes is posted while it works; the only thing posted mid-run is

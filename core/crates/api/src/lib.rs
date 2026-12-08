@@ -1089,6 +1089,16 @@ impl WorkerHost for Api {
         .await
     }
 
+    async fn index_trace_steps(
+        &self,
+        request: Request<IndexTraceStepsRequest>,
+    ) -> Result<Response<IndexTraceStepsResponse>, Status> {
+        self.forward_host(request, true, |channel, request| async {
+            worker_host_client(channel).index_trace_steps(request).await
+        })
+        .await
+    }
+
     async fn commit_checkpoint(
         &self,
         request: Request<CommitCheckpointRequest>,

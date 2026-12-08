@@ -83,6 +83,35 @@ pub enum TaskCommand {
         #[arg(long, value_name = "DIRECTORY")]
         host_storage: Option<PathBuf>,
     },
+    /// Search the stored traces for steps that hold every word: what a harness reasoned, its
+    /// tool calls, the start of each tool output, and what it said. Prints pointers, newest
+    /// first, each with a snippet; `task trace` prints the trace a hit names. Operators only.
+    Search {
+        /// Words to find, matched whole in any case. Words joined by punctuation, or inside
+        /// double quotes, must be side by side.
+        query: String,
+        /// Only this Tag's traces.
+        #[arg(long)]
+        tag: Option<String>,
+        /// Only this Session's traces.
+        #[arg(long)]
+        session: Option<String>,
+        /// Only traces of this harness, such as claude-code.
+        #[arg(long)]
+        harness: Option<String>,
+        /// Only steps indexed at or after this RFC 3339 time or UTC date.
+        #[arg(long)]
+        since: Option<String>,
+        /// Only steps indexed before this RFC 3339 time or UTC date.
+        #[arg(long)]
+        until: Option<String>,
+        /// Most hits to return, up to 50.
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+        /// Continue from the next_before the previous page returned.
+        #[arg(long)]
+        before: Option<u64>,
+    },
     /// Read native token usage recorded for a Task Attempt.
     Usage {
         task_id: String,
@@ -198,6 +227,33 @@ pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
             raw,
             host_storage,
         } => crate::traces::print(connection, task_id, attempt, raw, host_storage).await?,
+        TaskCommand::Search {
+            query,
+            tag,
+            session,
+            harness,
+            since,
+            until,
+            limit,
+            before,
+        } => {
+            let time = |flag: &str, value: Option<String>| {
+                value
+                    .map(|value| crate::traces::time_ms(flag, &value))
+                    .transpose()
+            };
+            let search = supertag_protocol::v2::SearchTracesRequest {
+                query,
+                tag_id: tag.unwrap_or_default(),
+                session_id: session.unwrap_or_default(),
+                harness: harness.unwrap_or_default(),
+                since_ms: time("--since", since)?,
+                until_ms: time("--until", until)?,
+                limit,
+                before,
+            };
+            crate::traces::search(connection, search).await?;
+        }
         TaskCommand::Events { task_id, after } => {
             let (mut operator, token) = crate::operator(connection).await?;
             // The Control Plane returns a page at a time; read until a page comes back empty.

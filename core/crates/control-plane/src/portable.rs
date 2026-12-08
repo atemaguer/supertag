@@ -26,6 +26,10 @@ use crate::store::SCHEMA_VERSION;
 const FORMAT: &str = "supertag-export";
 const FORMAT_VERSION: i64 = 1;
 const SCHEMA_TABLE: &str = "supertag_v2_schema";
+/// SQLite's full-text index of traces: an FTS5 table and the tables FTS5 keeps behind it. It
+/// is derived from `supertag_v2_trace_steps`, which is copied, and PostgreSQL has an index in
+/// its place, so an export leaves it out and an import builds it again.
+const SQLITE_TRACE_SEARCH: &str = "supertag_v2_trace_search";
 /// A batch's bound parameters, under SQLite's 32,766 and PostgreSQL's 65,535.
 const MAX_PARAMETERS: usize = 30_000;
 /// A batch's approximate size, since Session snapshots run to megabytes.
@@ -165,7 +169,12 @@ impl Database {
             .await?,
         };
         let mut tables = Vec::new();
-        for name in names.into_iter().filter(|name| name != SCHEMA_TABLE) {
+        for name in names.into_iter().filter(|name| {
+            name != SCHEMA_TABLE
+                && name
+                    .strip_prefix(SQLITE_TRACE_SEARCH)
+                    .is_none_or(|rest| !rest.is_empty() && !rest.starts_with('_'))
+        }) {
             ensure!(
                 name.starts_with("supertag_v2_"),
                 "the database holds a table SuperTag does not own: {name}"
@@ -668,6 +677,12 @@ pub async fn import(
         database.execute(sql).await?;
     }
     if let Database::Sqlite(connection) = &mut database {
+        // The trace index was not copied, and its triggers were off while the rows went in.
+        sqlx::raw_sql(&format!(
+            "INSERT INTO {SQLITE_TRACE_SEARCH} ({SQLITE_TRACE_SEARCH}) VALUES ('rebuild')"
+        ))
+        .execute(&mut *connection)
+        .await?;
         let broken: Vec<(String,)> =
             sqlx::query_as("SELECT \"table\" FROM pragma_foreign_key_check")
                 .fetch_all(&mut *connection)

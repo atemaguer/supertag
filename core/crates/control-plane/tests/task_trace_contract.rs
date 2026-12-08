@@ -253,6 +253,8 @@ async fn exercise(url: &str) {
             created_at_ms: open.created_at_ms,
             closed_at_ms: None,
             objects: vec![object(RAW, 0, FIRST), object(RAW, 1, SECOND)],
+            indexed_steps: 0,
+            index_partial: false,
         }
     );
     let stored = store

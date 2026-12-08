@@ -1,6 +1,7 @@
-//! Task Attempt traces for operators: what `describe task` shows of each, and `task trace`,
-//! which prints one. A trace is read through the trace store (`supertag_worker_host::traces`),
-//! so the command is the same wherever the organization keeps traces.
+//! Task Attempt traces for operators: what `describe task` shows of each, `task trace`, which
+//! prints one, and `task search`, which finds steps in them. A trace is read through the trace
+//! store (`supertag_worker_host::traces`), so the command is the same wherever the organization
+//! keeps traces; the search index is the Control Plane's.
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, bail};
@@ -12,8 +13,9 @@ use supertag_protocol::{
     traces::{NORMALIZED, describe_store},
     v2::{
         DeleteTraceRequest, DeleteTraceResponse, GetTaskRequest, GetTraceObjectRequest,
-        StoredTraceObject, TaskTrace, TraceBackend, TraceObject, VolumeObjectGrant,
-        artifact_volumes_client::ArtifactVolumesClient, operator_client::OperatorClient,
+        SearchTracesRequest, SearchTracesResponse, StoredTraceObject, TaskTrace, TraceBackend,
+        TraceObject, VolumeObjectGrant, artifact_volumes_client::ArtifactVolumesClient,
+        operator_client::OperatorClient,
     },
 };
 use supertag_worker_host::traces::{Catalog, Place, TraceStore};
@@ -46,7 +48,63 @@ pub(crate) fn describe(trace: &TaskTrace) -> Value {
         "step_count": trace.normalized.then_some(trace.step_count),
         "created_at_ms": trace.created_at_ms,
         "closed_at_ms": trace.closed_at_ms,
+        "indexed_steps": trace.indexed_steps,
+        "index_partial": trace.index_partial,
     })
+}
+
+/// A `--since` or `--until` value: an RFC 3339 time, or a UTC date, which is its first moment.
+pub(crate) fn time_ms(flag: &str, value: &str) -> Result<i64> {
+    let value = value.trim();
+    if let Ok(time) = chrono::DateTime::parse_from_rfc3339(value) {
+        return Ok(time.timestamp_millis());
+    }
+    chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        .ok()
+        .and_then(|date| date.and_hms_opt(0, 0, 0))
+        .map(|time| time.and_utc().timestamp_millis())
+        .with_context(|| {
+            format!("{flag} must be an RFC 3339 time, such as 2026-12-08T09:00:00Z, or a date")
+        })
+}
+
+/// What `task search` prints: each hit as a pointer to its step with a snippet, and where the
+/// next page starts.
+fn found(response: &SearchTracesResponse) -> Value {
+    json!({
+        "hits": response.hits.iter().map(|hit| json!({
+            "tag_id": hit.tag_id,
+            "session_id": hit.session_id,
+            "task_id": hit.task_id,
+            "attempt_id": hit.attempt_id,
+            "trajectory_id": (!hit.trajectory_id.is_empty()).then_some(&hit.trajectory_id),
+            "step": hit.step,
+            "source": hit.source,
+            "harness": (!hit.harness.is_empty()).then_some(&hit.harness),
+            "at_ms": hit.at_ms,
+            "snippet": hit.snippet,
+        })).collect::<Vec<_>>(),
+        "next_before": response.next_before,
+    })
+}
+
+/// `supertag task search`: the indexed steps of stored traces that match, newest first.
+pub(crate) async fn search(connection: Connection, search: SearchTracesRequest) -> Result<()> {
+    let (channel, token) = crate::connect_operator(connection).await?;
+    let response = ArtifactVolumesClient::new(channel)
+        .max_decoding_message_size(MAX_MESSAGE_BYTES)
+        .max_encoding_message_size(MAX_MESSAGE_BYTES)
+        .search_traces(request(search, &token)?)
+        .await
+        .map_err(|error| match error.code() {
+            tonic::Code::Unimplemented => anyhow::anyhow!(
+                "this Control Plane keeps no search index of traces: it is older than this CLI (see `supertag get server`)"
+            ),
+            _ => error.into(),
+        })?
+        .into_inner();
+    crate::terminal::print_json(&found(&response))?;
+    Ok(())
 }
 
 /// The Control Plane's record of one Attempt's trace, as an operator: it reads and deletes, and
@@ -244,6 +302,54 @@ mod tests {
     }
 
     #[test]
+    fn a_search_prints_pointers_with_snippets_and_takes_times_or_dates() {
+        let response = SearchTracesResponse {
+            hits: vec![supertag_protocol::v2::TraceSearchHit {
+                tag_id: "lead".into(),
+                session_id: "conversation/1".into(),
+                task_id: "task-1".into(),
+                attempt_id: "attempt-1".into(),
+                trajectory_id: String::new(),
+                step: 7,
+                source: "agent".into(),
+                harness: "codex".into(),
+                at_ms: 1_796_083_260_000,
+                snippet: "Renewing the lease before the sweep".into(),
+            }],
+            next_before: Some(8192),
+        };
+        assert_eq!(
+            found(&response),
+            json!({
+                "hits": [{
+                    "tag_id": "lead",
+                    "session_id": "conversation/1",
+                    "task_id": "task-1",
+                    "attempt_id": "attempt-1",
+                    "trajectory_id": null,
+                    "step": 7,
+                    "source": "agent",
+                    "harness": "codex",
+                    "at_ms": 1_796_083_260_000_i64,
+                    "snippet": "Renewing the lease before the sweep",
+                }],
+                "next_before": 8192,
+            })
+        );
+        assert_eq!(
+            time_ms("--since", "2026-12-01T00:00:00Z").unwrap(),
+            1_796_083_200_000
+        );
+        assert_eq!(time_ms("--since", "2026-12-01").unwrap(), 1_796_083_200_000);
+        assert!(
+            time_ms("--until", "yesterday")
+                .unwrap_err()
+                .to_string()
+                .contains("--until must be")
+        );
+    }
+
+    #[test]
     fn describe_task_shows_where_a_trace_is_kept_and_how_much_never_its_content() {
         let object = |name: &str, segment: u32, byte_length: u64| TraceObject {
             name: name.into(),
@@ -262,6 +368,8 @@ mod tests {
             step_count: 9,
             created_at_ms: 1_700_000_000_000,
             closed_at_ms: Some(1_700_000_060_000),
+            indexed_steps: 9,
+            index_partial: true,
             objects: vec![
                 object("raw/main.jsonl", 0, 700),
                 object("raw/main.jsonl", 1, 300),
@@ -285,6 +393,8 @@ mod tests {
                 "step_count": 9,
                 "created_at_ms": 1_700_000_000_000_i64,
                 "closed_at_ms": 1_700_000_060_000_i64,
+                "indexed_steps": 9,
+                "index_partial": true,
             })
         );
         // The database store has no holder or key, and a crashed adapter leaves raw records only.

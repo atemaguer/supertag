@@ -47,6 +47,9 @@ pub(crate) struct Attempt {
     /// a Volume, its ID. Unset when the Control Plane names none.
     #[serde(default)]
     pub trace_store: Option<(i32, String)>,
+    /// Whether the Control Plane keeps a search index of traces, as the claim said.
+    #[serde(default)]
+    pub trace_search_index: bool,
 }
 
 /// One Attempt is the same Attempt whichever credential its latest start returned: a replayed
@@ -65,6 +68,7 @@ impl PartialEq for Attempt {
             volume,
             redelivery,
             trace_store,
+            trace_search_index,
         } = self;
         *task_id == other.task_id
             && *attempt_id == other.attempt_id
@@ -76,6 +80,7 @@ impl PartialEq for Attempt {
             && *volume == other.volume
             && *redelivery == other.redelivery
             && *trace_store == other.trace_store
+            && *trace_search_index == other.trace_search_index
     }
 }
 
@@ -1317,6 +1322,7 @@ mod tests {
         let journal = Journal::open(state.path())?;
         let attempt = |id: &str| Attempt {
             trace_store: None,
+            trace_search_index: false,
             attempt_credential: String::new(),
             native_memory: None,
             task_id: "task".into(),
@@ -1376,6 +1382,7 @@ mod tests {
         let state = tempfile::tempdir()?;
         let attempt = Attempt {
             trace_store: None,
+            trace_search_index: false,
             attempt_credential: String::new(),
             native_memory: None,
             task_id: "task".into(),
@@ -1543,6 +1550,7 @@ mod tests {
         journal.save(&Entry::Executing {
             attempt: Attempt {
                 trace_store: None,
+                trace_search_index: false,
                 attempt_credential: String::new(),
                 native_memory: None,
                 task_id: "task".into(),

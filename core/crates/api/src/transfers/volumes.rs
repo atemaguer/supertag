@@ -376,6 +376,16 @@ impl artifact_volumes_server::ArtifactVolumes for ApiTransfers {
             })
             .await
     }
+    async fn search_traces(
+        &self,
+        request: Request<SearchTracesRequest>,
+    ) -> Result<Response<SearchTracesResponse>, Status> {
+        self.api
+            .forward(request, |channel, request| async move {
+                client(channel).search_traces(request).await
+            })
+            .await
+    }
     async fn get_copy(
         &self,
         request: Request<GetArtifactVolumeCopyRequest>,

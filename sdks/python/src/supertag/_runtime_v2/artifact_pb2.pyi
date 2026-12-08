@@ -397,6 +397,58 @@ class DeleteTraceResponse(_message.Message):
     host_keys: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, host_keys: _Optional[_Iterable[str]] = ...) -> None: ...
 
+class SearchTracesRequest(_message.Message):
+    __slots__ = ("query", "tag_id", "session_id", "harness", "since_ms", "until_ms", "limit", "before")
+    QUERY_FIELD_NUMBER: _ClassVar[int]
+    TAG_ID_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    HARNESS_FIELD_NUMBER: _ClassVar[int]
+    SINCE_MS_FIELD_NUMBER: _ClassVar[int]
+    UNTIL_MS_FIELD_NUMBER: _ClassVar[int]
+    LIMIT_FIELD_NUMBER: _ClassVar[int]
+    BEFORE_FIELD_NUMBER: _ClassVar[int]
+    query: str
+    tag_id: str
+    session_id: str
+    harness: str
+    since_ms: int
+    until_ms: int
+    limit: int
+    before: int
+    def __init__(self, query: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., harness: _Optional[str] = ..., since_ms: _Optional[int] = ..., until_ms: _Optional[int] = ..., limit: _Optional[int] = ..., before: _Optional[int] = ...) -> None: ...
+
+class TraceSearchHit(_message.Message):
+    __slots__ = ("tag_id", "session_id", "task_id", "attempt_id", "trajectory_id", "step", "source", "harness", "at_ms", "snippet")
+    TAG_ID_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
+    TRAJECTORY_ID_FIELD_NUMBER: _ClassVar[int]
+    STEP_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    HARNESS_FIELD_NUMBER: _ClassVar[int]
+    AT_MS_FIELD_NUMBER: _ClassVar[int]
+    SNIPPET_FIELD_NUMBER: _ClassVar[int]
+    tag_id: str
+    session_id: str
+    task_id: str
+    attempt_id: str
+    trajectory_id: str
+    step: int
+    source: str
+    harness: str
+    at_ms: int
+    snippet: str
+    def __init__(self, tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., trajectory_id: _Optional[str] = ..., step: _Optional[int] = ..., source: _Optional[str] = ..., harness: _Optional[str] = ..., at_ms: _Optional[int] = ..., snippet: _Optional[str] = ...) -> None: ...
+
+class SearchTracesResponse(_message.Message):
+    __slots__ = ("hits", "next_before")
+    HITS_FIELD_NUMBER: _ClassVar[int]
+    NEXT_BEFORE_FIELD_NUMBER: _ClassVar[int]
+    hits: _containers.RepeatedCompositeFieldContainer[TraceSearchHit]
+    next_before: int
+    def __init__(self, hits: _Optional[_Iterable[_Union[TraceSearchHit, _Mapping]]] = ..., next_before: _Optional[int] = ...) -> None: ...
+
 class ArtifactVolume(_message.Message):
     __slots__ = ("volume_id", "source", "revision")
     VOLUME_ID_FIELD_NUMBER: _ClassVar[int]

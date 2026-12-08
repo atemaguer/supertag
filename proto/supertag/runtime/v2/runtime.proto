@@ -972,6 +972,12 @@ service WorkerHost {
   // Records that the Attempt's Worker finished shipping its trace, and what the normalized form
   // holds. Since protocol 8.7.
   rpc CloseTrace(CloseTraceRequest) returns (CloseTraceResponse);
+  // Records the search index entries of steps of a running Attempt's normalized trace, which its
+  // Worker derives after redaction, whichever store holds the trace. Sent in the last pass
+  // before CloseTrace, at most 128 steps a call, and only when the assignment's
+  // `trace_store.search_index` is set. Idempotent by Attempt, trajectory, and step: a step
+  // already indexed is left as it is. Since protocol 0.1.2.
+  rpc IndexTraceSteps(IndexTraceStepsRequest) returns (IndexTraceStepsResponse);
   // The restarted host of an interrupted Attempt proves every process it recorded for the
   // Attempt has stopped. Records a failed Attempt whose outcome stays unknown; never a retry.
   rpc ReclaimAttempt(ReclaimAttemptRequest) returns (AttemptResolution);
@@ -3547,6 +3553,11 @@ message TaskTrace {
   optional int64 closed_at_ms = 11;
   // Every stored object, by name and then segment number.
   repeated TraceObject objects = 12;
+  // How many steps of the normalized trace the search index holds, and whether it holds only
+  // the first of them: a trace over 2,000 steps or 1 MiB of index text is indexed in part.
+  // Zero for a trace stored before the index, or by a Worker Host that sends none.
+  uint32 indexed_steps = 13;
+  bool index_partial = 14;
 }
 
 enum TraceBackend {
@@ -3563,6 +3574,9 @@ enum TraceBackend {
 message TraceStore {
   TraceBackend backend = 1;
   string volume_id = 2;
+  // Whether this Control Plane keeps a search index of traces. A Worker sends
+  // WorkerHost.IndexTraceSteps only when it is set. Since protocol 0.1.2.
+  bool search_index = 3;
 }
 
 // One object of a trace. A raw record file is shipped as it grows, so it is a run of segments,
@@ -3601,6 +3615,32 @@ message CloseTraceRequest {
 }
 
 message CloseTraceResponse {}
+
+// What the search index keeps of one step of a normalized trace. A hit names the step; its
+// reader fetches the step itself from the trace.
+message TraceIndexStep {
+  // Empty for the trace's own trajectory; otherwise the `trajectory_id` of the embedded
+  // subagent trajectory the step belongs to, at most 128 bytes.
+  string trajectory_id = 1;
+  // The step's `step_id`, from 1.
+  uint32 step = 2;
+  // `system`, `user`, or `agent`.
+  string source = 3;
+  // The step's message, reasoning, and tool call names and arguments: at most 4 KiB.
+  string text = 4;
+  // The start of the step's tool output: at most 512 bytes.
+  string output = 5;
+}
+
+message IndexTraceStepsRequest {
+  InspectAttemptRequest attempt = 1;
+  // At most 128. A trace holds at most 2,000 indexed steps and 1 MiB of index text.
+  repeated TraceIndexStep steps = 2;
+  // The trace holds more steps than its index: only the first are indexed.
+  bool partial = 3;
+}
+
+message IndexTraceStepsResponse {}
 
 enum ObjectiveStatus {
   OBJECTIVE_STATUS_UNSPECIFIED = 0;

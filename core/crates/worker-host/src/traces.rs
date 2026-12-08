@@ -25,6 +25,7 @@ use tonic::Status;
 
 use crate::worklet::volume_objects::{self, HostVolumes, ObjectGrant};
 
+pub(crate) mod index;
 pub(crate) mod pipeline;
 pub(crate) mod read;
 pub(crate) mod ship;

@@ -4,7 +4,9 @@
 //! texts cut; and an operator prints them with `supertag task trace`. A turn keeps its trace
 //! when its checkpoint is too big to keep, and its harness's records when its adapter dies. A
 //! later turn of the same Tag reads an earlier turn's trace by step range, as `read_trace` does,
-//! from the Worker Host it runs on.
+//! from the Worker Host it runs on. The Worker also sends the Control Plane the search index
+//! entries of the stored trace, whichever store holds it: an operator finds a step with
+//! `supertag task search`, and a later turn finds it as `search_traces` does and reads it.
 #![cfg(feature = "test-fixtures")]
 
 #[path = "../../../test-support/prerequisites.rs"]
@@ -332,6 +334,147 @@ async fn assert_read_trace(deployment: &mut Deployment, state: &Path, task: &Tas
     Ok(())
 }
 
+/// The trace of the fixture adapter's turn `task` is found by what it holds after redaction,
+/// by an operator and then by a later turn of the Tag on the Worker Host in `state`, which
+/// reads the step it found. `words` are in the turn's prompt and in no other turn's.
+async fn assert_search(
+    deployment: &mut Deployment,
+    state: &Path,
+    task: &Task,
+    words: &str,
+) -> Result<()> {
+    let search = |query: &str| {
+        let (deployment, query) = (&*deployment, query.to_owned());
+        async move {
+            let printed = deployment
+                .printed(&["task", "search", &query, "--tag", "keeper"])
+                .await?;
+            anyhow::Ok(serde_json::from_str::<Value>(&printed)?)
+        }
+    };
+    // Both of the turn's steps hold the prompt's words: its later step comes first.
+    let found = search(words).await?;
+    let hits = found["hits"].as_array().context("hits")?;
+    assert_eq!(hits.len(), 2, "{found}");
+    assert_eq!(found["next_before"], Value::Null);
+    assert_eq!(
+        hits[0],
+        json!({
+            "tag_id": "keeper",
+            "session_id": "long-running",
+            "task_id": task.task_id,
+            "attempt_id": task.attempt_id(),
+            "trajectory_id": null,
+            "step": 2,
+            "source": "agent",
+            "harness": null,
+            "at_ms": hits[0]["at_ms"],
+            "snippet": hits[0]["snippet"],
+        })
+    );
+    assert_eq!(
+        (&hits[1]["step"], &hits[1]["source"]),
+        (&json!(1), &json!("user"))
+    );
+    // A snippet is what the index holds: the step's message, its reasoning, its tool call,
+    // and the start of its output, with the credentials already hidden.
+    let snippet = hits[0]["snippet"].as_str().context("snippet")?;
+    assert!(
+        snippet.starts_with(&format!(
+            "Noted: {} The notes are in the repository. shell {{\"command\":\"git clone https://[REDACTED]@example.test/notes.git\"}} token [REDACTED]",
+            task.prompt
+        )) && snippet.len() <= 240,
+        "{snippet}"
+    );
+    // The tool call's arguments and the start of the tool's output are searchable, and what
+    // redaction removed is not: the index was made from the trace as it is stored.
+    for (query, finds) in [
+        ("\"clone https REDACTED example.test\"", true),
+        ("\"token REDACTED\"", true),
+        ("hunter2-fixture", false),
+        ("hunter2", false),
+        ("\"https fixture\"", false),
+    ] {
+        let found = search(query).await?;
+        let found = found["hits"].as_array().context("hits")?;
+        assert_eq!(
+            found.iter().any(|hit| hit["task_id"] == task.task_id),
+            finds,
+            "{query}: {found:?}"
+        );
+    }
+    let narrowed = deployment
+        .printed(&[
+            "task",
+            "search",
+            words,
+            "--session",
+            "another",
+            "--since",
+            "2026-01-01",
+            "--limit",
+            "1",
+        ])
+        .await?;
+    assert_eq!(
+        serde_json::from_str::<Value>(&narrowed)?,
+        json!({"hits": [], "next_before": null})
+    );
+    let refused = deployment.cli(&["task", "search", "* ( ) :"]).await?;
+    assert!(
+        !refused.status.success()
+            && String::from_utf8_lossy(&refused.stderr).contains("at least one word")
+    );
+    let described: Value = serde_json::from_str(
+        &deployment
+            .printed(&["describe", "task", &task.task_id, "--output", "json"])
+            .await?,
+    )?;
+    assert_eq!(
+        (
+            &described["traces"][0]["indexed_steps"],
+            &described["traces"][0]["index_partial"]
+        ),
+        (&json!(2), &json!(false))
+    );
+
+    // A later turn of the Tag searches for the same words and reads the step its first hit
+    // names. Its own trace is not found: its turn is not finished.
+    let searching = deployment
+        .turn(state, &format!("search traces {words}"))
+        .await?;
+    ensure!(
+        searching.state() == TaskState::Succeeded,
+        "{:?}",
+        searching.result
+    );
+    let found: Value = serde_json::from_str(searching.result())?;
+    assert_eq!(found["nextBefore"], Value::Null, "{found}");
+    assert_eq!(
+        found["hits"]
+            .as_array()
+            .context("hits")?
+            .iter()
+            .map(|hit| (hit["taskId"].as_str(), hit["step"].as_u64()))
+            .collect::<Vec<_>>(),
+        [
+            (Some(task.task_id.as_str()), Some(2)),
+            (Some(task.task_id.as_str()), Some(1)),
+        ],
+        "{found}"
+    );
+    assert_eq!(found["hits"][0]["attemptId"], task.attempt_id());
+    let steps = found["read"]["steps"].as_array().context("the step read")?;
+    assert_eq!(steps.len(), 1, "{found}");
+    assert_eq!(steps[0]["step_id"], 2);
+    assert_eq!(steps[0]["message"], format!("Noted: {}", task.prompt));
+    assert_eq!(
+        steps[0]["tool_calls"][0]["arguments"]["command"],
+        "git clone https://[REDACTED]@example.test/notes.git"
+    );
+    Ok(())
+}
+
 database_tests! {
     #[tokio::test]
     a_turn_keeps_its_trace_whatever_became_of_its_checkpoint_or_its_adapter;
@@ -383,6 +526,8 @@ async fn a_turn_keeps_its_trace_whatever_became_of_its_checkpoint_or_its_adapter
     assert!(!described.to_string().contains("example.test"));
     // The trace directory is the Worker's scratch: nothing of it is left on the host.
     assert!(!host.join("traces").join(slow.attempt_id()).exists());
+    // An operator and a later turn of the Tag find it by what it holds.
+    assert_search(&mut deployment, &host, &slow, "release slowly").await?;
     // A later turn of the Tag reads it by step range, from the database store.
     assert_read_trace(&mut deployment, &host, &slow).await?;
     // A turn that is not the Tag's to see, as one that does not exist, has no trace to read.
@@ -500,6 +645,9 @@ async fn traces_kept_on_the_worker_host_are_read_where_the_host_is() -> Result<(
         &["--host-storage", storage.to_str().context("storage path")?],
     )
     .await?;
+    // The Control Plane never saw the trace, and its index finds it all the same: the Worker
+    // sent the entries.
+    assert_search(&mut deployment, &host, &task, "plan the release").await?;
     // A later turn of the Tag on the holder host reads it; on another Worker Host it is told
     // which host holds the trace, and that it cannot be read from there.
     assert_read_trace(&mut deployment, &host, &task).await?;

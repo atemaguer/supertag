@@ -13,9 +13,9 @@ use std::{
 use supertag_protocol::{
     traces,
     v2::{
-        CloseTraceRequest, DeleteTraceResponse, InspectAttemptRequest, PutTraceObjectRequest,
-        StoredTraceObject, TraceObject, VolumeAccess, VolumeObjectGrant, VolumeObjectGrantRequest,
-        VolumeObjectPurpose,
+        CloseTraceRequest, DeleteTraceResponse, IndexTraceStepsRequest, InspectAttemptRequest,
+        PutTraceObjectRequest, StoredTraceObject, TraceIndexStep, TraceObject, VolumeAccess,
+        VolumeObjectGrant, VolumeObjectGrantRequest, VolumeObjectPurpose,
     },
 };
 use tokio_util::sync::CancellationToken;
@@ -107,6 +107,27 @@ impl Catalog for AttemptCatalog {
     }
 }
 
+/// The Control Plane's search index, as the Worker of the Attempt whose trace it indexes: it
+/// sends entries under the Attempt's lease.
+struct AttemptIndex {
+    transfers: Transfers,
+    attempt: InspectAttemptRequest,
+}
+
+#[tonic::async_trait]
+impl ship::Index for AttemptIndex {
+    async fn put(&self, steps: Vec<TraceIndexStep>, partial: bool) -> Result<(), Status> {
+        self.transfers
+            .index_trace_steps(IndexTraceStepsRequest {
+                attempt: Some(self.attempt.clone()),
+                steps,
+                partial,
+            })
+            .await
+            .map(|_| ())
+    }
+}
+
 /// A running Attempt's trace: its directory, and the task shipping it.
 pub(super) struct Trace {
     directory: PathBuf,
@@ -130,6 +151,7 @@ impl Trace {
             .trace_store
             .clone()
             .filter(|_| bridge.protocol_minor >= traces::MINOR)?;
+        let indexed = store.search_index;
         let task = bridge.assignment.task.as_ref()?;
         let attempt = bridge.attempt();
         let directory = state.join("traces").join(&attempt.attempt_id);
@@ -171,6 +193,13 @@ impl Trace {
             Pipeline::new(Arc::new(move |text: &str| redact.redact(text))),
             store,
         );
+        // A Control Plane that keeps no search index says nothing of one, and gets no entries.
+        if indexed {
+            shipper = shipper.with_index(Box::new(AttemptIndex {
+                transfers: bridge.storage.transfers.clone(),
+                attempt: attempt.clone(),
+            }));
+        }
         let stop = CancellationToken::new();
         let (stopped, transfers) = (stop.clone(), bridge.storage.transfers.clone());
         let shipping = tokio::spawn(async move {
@@ -199,7 +228,14 @@ impl Trace {
                 let (closed, shipped) = shipper.close().await;
                 let Err(error) = shipped else { break closed };
                 if !try_again(&error, &mut wait, until).await {
-                    crate::failures::note("The turn's trace could not be stored whole", &error);
+                    crate::failures::note(
+                        if shipper.index_waiting() {
+                            "The turn's trace is stored, but could not be indexed for search"
+                        } else {
+                            "The turn's trace could not be stored whole"
+                        },
+                        &error,
+                    );
                     break closed;
                 }
             };

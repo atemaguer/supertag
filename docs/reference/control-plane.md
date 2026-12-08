@@ -155,8 +155,9 @@ only a Worker Host that maps the Volume can store a trace; a turn on another hos
 
 Whatever the store, the Control Plane keeps one record per Task Attempt: the store, each
 object's name, size, and SHA-256, whether the normalized form exists, its format version and
-step count, and when the trace began and closed. A trace stays in the store it began in when the
-setting changes.
+step count, when the trace began and closed, and how many of its steps the
+[search index](#search-traces) holds. A trace stays in the store it began in when the setting
+changes.
 
 | Rule | When |
 | --- | --- |
@@ -166,6 +167,7 @@ setting changes.
 | Only a live lease writes | A Worker whose Task Attempt finished, or whose host lost its lease, stores nothing more |
 | A trace never fails a turn | When a segment cannot be stored, the turn goes on, the next pass tries again, and the Worker Host's log says why. When the turn ends, the Worker keeps trying for up to two minutes while the store does not answer. After that the trace holds what was stored, and the log says it is not whole |
 | Traces are kept | Nothing deletes a trace on its own yet |
+| An index entry goes with its trace | Deleting a trace deletes what the search index holds of it |
 
 #### Read a trace
 
@@ -192,8 +194,90 @@ from its database, signs one read of an S3 Volume's object, or names the Worker 
 the files. It accepts the call only under the reading Task Attempt's live lease. No tool reads a
 trace for a person who is not an operator yet.
 
+#### Search traces
+
+The Control Plane keeps a full-text index of the steps of every normalized trace, in its own
+database, whichever store holds the traces. A search answers "which turn did this, and where?":
+it returns pointers to steps, each with a short snippet, and `supertag task trace` or
+`read_trace` then reads the step itself.
+
+```sh
+supertag task search "lease renewal"                  # every word, anywhere in a step
+supertag task search '"renewal races the sweep"'      # these words side by side
+supertag task search src/leases.rs --tag reviewer --since 2026-12-01
+```
+
+The Control Plane never reads a trace to index it. When a turn ends, its Worker derives the
+entries from the normalized trace it just stored, after redaction, and sends them in the same
+last pass, under the Task Attempt's live lease. So the index holds nothing redaction removed,
+and it works the same for traces on a Volume or on Worker Hosts. Only the normalized form is
+indexed: a trace with raw records alone has no entries.
+
+| The index keeps | Bound |
+| --- | --- |
+| A step's message, reasoning, and tool call names and arguments | 4 KiB a step, together |
+| A step's tool output | Its first 512 bytes |
+| Steps of one trace, its subagents' after its own | The first 2,000 |
+| Index text of one trace | 1 MiB |
+
+A trace past the last two bounds is indexed in part: `describe task` shows its `indexed_steps`
+and `index_partial`. For a turn of 60 steps, the index text is about a fifth of the normalized
+trace's size. The Worker sends at most 128 steps a call, and a call repeated after a failure
+changes nothing.
+
+A query is plain text of up to 200 characters, and no character in it is an operator:
+
+| Query | Finds steps that hold |
+| --- | --- |
+| `lease renewal` | Both words, anywhere in the step |
+| `"lease renewal"` | The two words side by side, in that order |
+| `read_trace`, `src/leases.rs` | The words that punctuation joins, side by side |
+| `LEASE`, `lease*`, `lease AND renewal` | The word `lease`; the word `lease`; the words `lease`, `and`, and `renewal` |
+
+Words match whole, in any case, and accents count. A word is a run of letters and digits.
+SQLite matches with FTS5, and PostgreSQL with a `simple` text search index, which has no
+stemming and no stop words.
+
+`--tag`, `--session`, `--harness`, `--since`, and `--until` narrow a search; the two times are
+RFC 3339 times or UTC dates, compared with when the step was indexed, which is the end of its
+turn. Hits come most recently indexed first, a turn's later steps before its earlier ones,
+20 a page and at most 50 with `--limit`. Each hit names its Tag, Session, Task, Task Attempt,
+step, source, harness, and time, with a snippet of at most 240 bytes around the first matching
+word. When older hits remain, the output's `next_before` is the value to pass as `--before`.
+
+```json
+{
+  "hits": [
+    {
+      "tag_id": "reviewer",
+      "session_id": "conversation/earlier",
+      "task_id": "7d0c…",
+      "attempt_id": "0f6c…",
+      "trajectory_id": null,
+      "step": 7,
+      "source": "agent",
+      "harness": "codex",
+      "at_ms": 1796083260000,
+      "snippet": "Checking the lease renewal shell {\"command\":\"cargo test lease\"} running 1 test"
+    }
+  ],
+  "next_before": null
+}
+```
+
+Operators search every trace. A Tag searches with its `search_traces` tool, and finds only the
+steps `read_trace` would let that turn read; see
+[Searching traces](coordination.md#searching-traces). No tool searches traces for a person who
+is not an operator yet.
+
+Only turns that end after a Control Plane has the index are searchable: traces stored before it
+are not indexed afterwards. A Worker Host from an earlier release sends no entries, so its
+traces are stored and readable but not found by a search.
+
 Traces need protocol 8.7 on the Worker Host and the Control Plane. The times of Tasks, Task
-Attempts, events, and Objectives need protocol 8.8 on the Control Plane.
+Attempts, events, and Objectives need protocol 8.8 on the Control Plane. The search index needs
+protocol 0.1.2 on both, and a Control Plane that has it reports the `trace-search`
+[capability](control-plane-api.md#server-information).
 
 The Gateway forwards client calls to the Control Plane, and a running Task Attempt's data calls
 under its Task Attempt credential when the Control Plane names it as the data endpoint

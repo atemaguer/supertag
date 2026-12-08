@@ -24,6 +24,62 @@ pub const MAX_NORMALIZED_BYTES: usize = 32 * 1024 * 1024;
 /// The most segments one file has: 768 KiB each, so about 3 GiB.
 pub const MAX_SEGMENTS: u32 = 4096;
 
+/// The search index: a bounded full-text index of the normalized trace's steps, which the Worker
+/// derives after redaction and the Control Plane keeps in its database for every store. Both
+/// sides enforce these bounds.
+///
+/// The most bytes the index keeps of one step's message, reasoning, and tool call names and
+/// arguments together.
+pub const MAX_INDEX_TEXT_BYTES: usize = 4 * 1024;
+/// The most bytes the index keeps of one step's tool output.
+pub const MAX_INDEX_OUTPUT_BYTES: usize = 512;
+/// The most steps of one trace the index holds: the first ones, its subagents' after its own.
+pub const MAX_INDEXED_STEPS: u32 = 2_000;
+/// The most index text one trace has in all.
+pub const MAX_INDEX_BYTES: usize = 1024 * 1024;
+/// The most steps one `IndexTraceSteps` call carries: under 1 MiB at the per-step bounds.
+pub const MAX_INDEX_BATCH_STEPS: usize = 128;
+/// The longest subagent trajectory ID a step is indexed under.
+pub const MAX_INDEX_TRAJECTORY_BYTES: usize = 128;
+/// A search: its query's most characters, its hits by default and at most, and the most bytes
+/// of a hit's snippet.
+pub const MAX_SEARCH_QUERY_CHARS: usize = 200;
+pub const DEFAULT_SEARCH_HITS: u32 = 20;
+pub const MAX_SEARCH_HITS: u32 = 50;
+pub const MAX_SNIPPET_BYTES: usize = 240;
+
+/// The start of `text` within `limit` bytes, cut on a character boundary.
+pub fn cut(text: &str, limit: usize) -> &str {
+    let mut end = text.len().min(limit);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// Whether `step` is an index entry a Control Plane keeps: a step number from 1, a known
+/// source, text within its bounds and not empty, and no NUL, which PostgreSQL text cannot hold.
+pub fn valid_index_step(step: &crate::v2::TraceIndexStep) -> bool {
+    step.step >= 1
+        && matches!(step.source.as_str(), "system" | "user" | "agent")
+        && step.trajectory_id.len() <= MAX_INDEX_TRAJECTORY_BYTES
+        && !step.trajectory_id.chars().any(char::is_control)
+        && step.text.len() <= MAX_INDEX_TEXT_BYTES
+        && step.output.len() <= MAX_INDEX_OUTPUT_BYTES
+        && step.text.len() + step.output.len() > 0
+        && !step.text.contains('\0')
+        && !step.output.contains('\0')
+}
+
+/// The text the index keeps of `step`: its text, then its tool output on a line of its own.
+pub fn index_text(step: &crate::v2::TraceIndexStep) -> String {
+    match (step.text.is_empty(), step.output.is_empty()) {
+        (_, true) => step.text.clone(),
+        (true, false) => step.output.clone(),
+        (false, false) => format!("{}\n{}", step.text, step.output),
+    }
+}
+
 /// Whether `file` may name a raw record file: `NAME.jsonl`, of letters, digits, `.`, `-`, and
 /// `_`, starting with a letter or digit.
 pub fn valid_raw_file(file: &str) -> bool {
@@ -84,6 +140,8 @@ pub fn parse_store(setting: &str) -> Result<TraceStore, String> {
     let store = |backend: TraceBackend, volume: &str| TraceStore {
         backend: backend.into(),
         volume_id: volume.to_owned(),
+        // The Control Plane that assigns the store says whether it keeps a search index.
+        search_index: false,
     };
     match setting.split_once('=') {
         None if setting == "database" => Ok(store(TraceBackend::Database, "")),
@@ -176,6 +234,58 @@ mod tests {
             byte_length: MAX_NORMALIZED_BYTES as u64,
             ..object
         }));
+    }
+
+    #[test]
+    fn index_text_is_cut_on_a_character_and_an_entry_is_checked_against_its_bounds() {
+        assert_eq!(cut("héllo", 2), "h");
+        assert_eq!(cut("héllo", 3), "hé");
+        assert_eq!(cut("abc", 10), "abc");
+        let step = crate::v2::TraceIndexStep {
+            trajectory_id: String::new(),
+            step: 1,
+            source: "agent".into(),
+            text: "x".repeat(MAX_INDEX_TEXT_BYTES),
+            output: "y".repeat(MAX_INDEX_OUTPUT_BYTES),
+        };
+        assert!(valid_index_step(&step));
+        for bad in [
+            crate::v2::TraceIndexStep {
+                step: 0,
+                ..step.clone()
+            },
+            crate::v2::TraceIndexStep {
+                source: "tool".into(),
+                ..step.clone()
+            },
+            crate::v2::TraceIndexStep {
+                text: "x".repeat(MAX_INDEX_TEXT_BYTES + 1),
+                ..step.clone()
+            },
+            crate::v2::TraceIndexStep {
+                output: "y".repeat(MAX_INDEX_OUTPUT_BYTES + 1),
+                ..step.clone()
+            },
+            crate::v2::TraceIndexStep {
+                text: String::new(),
+                output: String::new(),
+                ..step.clone()
+            },
+            crate::v2::TraceIndexStep {
+                text: "a\0b".into(),
+                ..step.clone()
+            },
+            crate::v2::TraceIndexStep {
+                trajectory_id: "t".repeat(MAX_INDEX_TRAJECTORY_BYTES + 1),
+                ..step.clone()
+            },
+        ] {
+            assert!(!valid_index_step(&bad), "{bad:?}");
+        }
+        // A whole batch at the bounds fits one message.
+        let batch = MAX_INDEX_BATCH_STEPS
+            * (MAX_INDEX_TEXT_BYTES + MAX_INDEX_OUTPUT_BYTES + MAX_INDEX_TRAJECTORY_BYTES + 64);
+        assert!(batch < crate::MAX_MESSAGE_BYTES - 64 * 1024, "{batch}");
     }
 
     #[test]

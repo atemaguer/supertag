@@ -179,8 +179,8 @@ supertag describe task TASK_ID
   name first. The Worker ships the directory during the turn and when it ends, hides credentials,
   and cuts long texts; see [Turn traces](../reference/control-plane.md#turn-traces). It makes no
   call for this and needs none from you, so an adapter that crashes still leaves its raw records.
-  A Tag's `read_trace` tool reads only `trace.atif.json`, so a turn without one has no steps a
-  Tag can read.
+  A Tag's `read_trace` tool reads only `trace.atif.json`, and the search index is made from it
+  alone, so a turn without one has no steps a Tag can read or find.
 - When `Attach` brings no checkpoint, or one your agent cannot resume, start a fresh session with
   the `history` recap in its first message, marked as untrusted history. Never send the recap
   alongside a resumed session.

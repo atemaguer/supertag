@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 const ALICE: &str = "operator:alice";
 
-/// A Tag, a Worker Host, a conversation with a queued Task, and a Schedule: rows that triggers
-/// derive feeds from.
+/// A Tag, a Worker Host, a conversation with a queued Task, a Schedule, and an indexed step of
+/// a trace: rows that triggers derive feeds from, and one a full-text index is built from.
 async fn populate(url: &str) {
     let store = Store::open(url).await.unwrap();
     support::register_host(&store, "worker").await;
@@ -52,6 +52,16 @@ async fn populate(url: &str) {
         .await
         .unwrap();
     store.close().await;
+    sqlx::any::install_default_drivers();
+    let pool = sqlx::AnyPool::connect(url).await.unwrap();
+    sqlx::query(
+        "INSERT INTO supertag_v2_trace_steps (id,attempt_id,trajectory_id,step,task_id,tag_id,session_id,harness,source,indexed_at_ms,text)
+         VALUES (4096,'attempt-1','',2,'task-1','lead','session-1','codex','agent',1,'Checked the lease sweep')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
 }
 
 async fn export(url: &str) -> Vec<u8> {
@@ -126,6 +136,19 @@ async fn round_trip(from: &str, to: &str) {
         .unwrap()
         .schedules;
     assert!(schedules[0].next_due_at_ms.is_some(), "{schedules:?}");
+    // Its trace index is searched in the imported database's own way, which no file carried.
+    let found = store
+        .search_traces(
+            ALICE,
+            &SearchTracesRequest {
+                query: "\"lease sweep\"".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(found.hits.len(), 1, "{found:?}");
+    assert_eq!(found.hits[0].step, 2);
     store.close().await;
 }
 

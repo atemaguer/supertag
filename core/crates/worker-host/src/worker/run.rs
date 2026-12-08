@@ -754,6 +754,7 @@ impl Worker<'_> {
                 supertag_protocol::v2::TraceStore {
                     backend: *backend,
                     volume_id: volume.clone(),
+                    search_index: attempt.trace_search_index,
                 }
             }),
         };

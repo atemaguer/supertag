@@ -3242,6 +3242,7 @@ Commands:
   cancel           Cancel a Task
   events           Read a page of recorded Task events
   trace            Print the trace of a Task Attempt: what its harness reasoned, each tool call with its input and output, and what it said, as one ATIF document. Operators only
+  search           Search the stored traces for steps that hold every word: what a harness reasoned, its tool calls, the start of each tool output, and what it said. Prints pointers, newest first, each with a snippet; `task trace` prints the trace a hit names. Operators only
   usage            Read native token usage recorded for a Task Attempt
   input            Send a message to a running Task, with a queued fallback if it cannot take it
   resolve-attempt  Record an audited decision for a stopped, uncertain Task Attempt
@@ -3354,6 +3355,39 @@ Options:
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --host-storage <DIRECTORY>
           With traces kept on Worker Hosts: the artifact directory of the Worker Host that holds this one, on this machine. Default: the local services' host of that name
+  -h, --help
+          Print help
+```
+
+## `supertag task search`
+
+```text
+Search the stored traces for steps that hold every word: what a harness reasoned, its tool calls, the start of each tool output, and what it said. Prints pointers, newest first, each with a snippet; `task trace` prints the trace a hit names. Operators only
+
+Usage: supertag task search [OPTIONS] <QUERY>
+
+Arguments:
+  <QUERY>  Words to find, matched whole in any case. Words joined by punctuation, or inside double quotes, must be side by side
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --tag <TAG>
+          Only this Tag's traces
+      --session <SESSION>
+          Only this Session's traces
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --harness <HARNESS>
+          Only traces of this harness, such as claude-code
+      --since <SINCE>
+          Only steps indexed at or after this RFC 3339 time or UTC date
+      --until <UNTIL>
+          Only steps indexed before this RFC 3339 time or UTC date
+      --limit <LIMIT>
+          Most hits to return, up to 50 [default: 20]
+      --before <BEFORE>
+          Continue from the next_before the previous page returned
   -h, --help
           Print help
 ```

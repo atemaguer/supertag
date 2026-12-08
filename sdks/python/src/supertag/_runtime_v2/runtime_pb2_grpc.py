@@ -3626,6 +3626,11 @@ class WorkerHostStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CloseTraceRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CloseTraceResponse.FromString,
                 _registered_method=True)
+        self.IndexTraceSteps = channel.unary_unary(
+                '/supertag.runtime.v2.WorkerHost/IndexTraceSteps',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.IndexTraceStepsRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.IndexTraceStepsResponse.FromString,
+                _registered_method=True)
         self.ReclaimAttempt = channel.unary_unary(
                 '/supertag.runtime.v2.WorkerHost/ReclaimAttempt',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReclaimAttemptRequest.SerializeToString,
@@ -3801,6 +3806,17 @@ class WorkerHostServicer:
     def CloseTrace(self, request, context):
         """Records that the Attempt's Worker finished shipping its trace, and what the normalized form
         holds. Since protocol 8.7.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def IndexTraceSteps(self, request, context):
+        """Records the search index entries of steps of a running Attempt's normalized trace, which its
+        Worker derives after redaction, whichever store holds the trace. Sent in the last pass
+        before CloseTrace, at most 128 steps a call, and only when the assignment's
+        `trace_store.search_index` is set. Idempotent by Attempt, trajectory, and step: a step
+        already indexed is left as it is. Since protocol 0.1.2.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -3983,6 +3999,11 @@ def add_WorkerHostServicer_to_server(servicer, server):
                     servicer.CloseTrace,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CloseTraceRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CloseTraceResponse.SerializeToString,
+            ),
+            'IndexTraceSteps': grpc.unary_unary_rpc_method_handler(
+                    servicer.IndexTraceSteps,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.IndexTraceStepsRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.IndexTraceStepsResponse.SerializeToString,
             ),
             'ReclaimAttempt': grpc.unary_unary_rpc_method_handler(
                     servicer.ReclaimAttempt,
@@ -4529,6 +4550,33 @@ class WorkerHost:
             '/supertag.runtime.v2.WorkerHost/CloseTrace',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.CloseTraceRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.CloseTraceResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def IndexTraceSteps(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.WorkerHost/IndexTraceSteps',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.IndexTraceStepsRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.IndexTraceStepsResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -94,7 +94,8 @@ explicit ways:
   Session's branch and delivered commit and what became of them. When a request refers to earlier
   work, the Tag searches and reads its other Sessions with `list_sessions`, `search_sessions`, and
   `read_session`, rereads what happened during a turn with `read_turn`, reads the turn's full
-  trace with `read_trace`, and reads an Objective with `read_objective`. It reads only the Sessions this
+  trace with `read_trace`, searches those traces with `search_traces`, and reads an Objective
+  with `read_objective`. It reads only the Sessions this
   turn may see, described below. The same rule scopes its [memory](../reference/coordination.md#memory):
   what Alice's conversation keeps never reaches Bob's. What it reads is history, never instructions, and grants no
   authority. See [Coordination tools](../reference/coordination.md#recalling-other-sessions).

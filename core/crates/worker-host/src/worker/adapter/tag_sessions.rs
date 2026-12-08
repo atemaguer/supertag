@@ -11,8 +11,9 @@ use supertag_protocol::{
         ListTagObjectivesResponse, ListTagSessionsRequest, ListTagSessionsResponse,
         ReadTagObjectiveRequest, ReadTagSessionRequest, ReadTagSessionResponse,
         ReadTagTraceRequest, ReadTagTraceResponse, ReadTagTurnRequest, ReadTagTurnResponse,
-        SearchTagSessionsRequest, SearchTagSessionsResponse, StoredTraceObject, TagObjectiveView,
-        TagTraceSubagent, TraceBackend, TraceObject, VolumeObjectGrant,
+        SearchTagSessionsRequest, SearchTagSessionsResponse, SearchTracesRequest,
+        SearchTracesResponse, StoredTraceObject, TagObjectiveView, TagTraceSubagent, TraceBackend,
+        TraceObject, VolumeObjectGrant,
         harness_tag_sessions_server::{HarnessTagSessions, HarnessTagSessionsServer},
     },
 };
@@ -192,6 +193,27 @@ impl HarnessTagSessions for Bridge {
             async move { client.read_objective(request).await }
         })
         .await
+    }
+
+    /// Relayed: the Control Plane keeps the index, and decides what this turn may find in it.
+    async fn search_traces(
+        &self,
+        request: Request<SearchTracesRequest>,
+    ) -> Result<Response<SearchTracesResponse>, Status> {
+        self.authenticate(&request)?;
+        self.readable().await?;
+        let input = request.into_inner();
+        self.retry(input, |request| {
+            let mut client = self.coordination.tag_sessions.clone();
+            async move { client.search_traces(request).await }
+        })
+        .await
+        .map_err(|error| match error.code() {
+            Code::Unimplemented => Status::failed_precondition(
+                "This Control Plane keeps no search index of traces: it is older than this Worker Host.",
+            ),
+            _ => error,
+        })
     }
 
     async fn read_trace(
