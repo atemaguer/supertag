@@ -1,8 +1,8 @@
 //! Triggers: another system wakes a Tag by posting a signed JSON event to a Gateway.
 //!
-//! The Gateway checks the event's HMAC-SHA256 signature with the secret in the Trigger's
-//! `secret_file`, a path on its own machine, and delivers the event here. The database never holds
-//! the secret. Each delivery is recorded; an accepted one queues an ordinary Task in the Tag's
+//! The Gateway checks the event's HMAC-SHA256 signature with the secret `secret_file` names, a
+//! file on its own machine or a credential in its credential store, and delivers the event here.
+//! The database holds only that reference, never the secret. Each delivery is recorded; an accepted one queues an ordinary Task in the Tag's
 //! Session through the Session input queue, as a surface event does, so the queue, the Objective's
 //! limits, and the Tag's own Permission Sets all apply. A Trigger grants nothing.
 use serde_json::Value;
@@ -17,7 +17,6 @@ use crate::{
 };
 
 const PROMPT_MAX_CHARS: usize = 4_000;
-const SECRET_FILE_MAX_BYTES: usize = 4_096;
 const EXPRESSION_MAX_BYTES: usize = 512;
 /// How long an accepted event's dedupe ID makes a later one a duplicate, and how long any delivery
 /// is kept.
@@ -181,12 +180,9 @@ fn validate(input: &PutTriggerRequest) -> Result<PutTriggerRequest> {
         }
     }
     let secret_file = input.secret_file.trim();
-    if !secret_file.starts_with('/')
-        || secret_file.len() > SECRET_FILE_MAX_BYTES
-        || secret_file.chars().any(char::is_control)
-    {
+    if supertag_protocol::TriggerSecret::parse(secret_file).is_none() {
         return Err(invalid(
-            "secret_file must be an absolute path on the Gateway's machine",
+            "secret_file must be an absolute path on the Gateway's machine or credential:NAME, a credential in the Gateway's credential store",
         ));
     }
     let dedupe = optional(&input.dedupe).map(str::to_owned);
@@ -702,6 +698,12 @@ mod tests {
         };
         let checked = validate(&good).unwrap();
         assert_eq!(checked.session_id, None);
+        let mut credential = good.clone();
+        credential.secret_file = "credential:trigger/ci".into();
+        assert_eq!(
+            validate(&credential).unwrap().secret_file,
+            "credential:trigger/ci"
+        );
         assert_eq!(checked.prompt, "CI failed: {{event}}");
         let refuse = |change: fn(&mut PutTriggerRequest)| {
             let mut input = good.clone();
@@ -710,6 +712,8 @@ mod tests {
         };
         refuse(|input| input.trigger_id = "CI".into());
         refuse(|input| input.secret_file = "ci.secret".into());
+        refuse(|input| input.secret_file = "credential:".into());
+        refuse(|input| input.secret_file = "credential:trigger ci".into());
         refuse(|input| input.dedupe = Some("id".into()));
         refuse(|input| input.filter = Some("$.a == b".into()));
         refuse(|input| input.prompt = "{{event}} {{event}}".into());

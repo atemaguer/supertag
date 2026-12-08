@@ -1,8 +1,8 @@
 //! The Trigger endpoint: `POST <gateway>/triggers/<id>`, where another system wakes a Tag.
 //!
 //! The Gateway reads the Trigger from the Control Plane, checks the body's HMAC-SHA256 in
-//! `X-SuperTag-Signature` (`sha256=` and hex) against the secret in the Trigger's secret file on
-//! this machine, and delivers the event. The Control Plane records it, applies the filter and
+//! `X-SuperTag-Signature` (`sha256=` and hex) against the Trigger's secret, from a file on this
+//! machine or a credential in the Gateway's credential store, and delivers the event. The Control Plane records it, applies the filter and
 //! deduplication, and queues the Tag's turn; the Gateway answers `202 Accepted` as soon as it is
 //! recorded. The secret never leaves this machine.
 //!
@@ -15,13 +15,15 @@ use std::{
     time::Duration,
 };
 
+use anyhow::Context as _;
 use bytes::Bytes;
 use hmac::{Hmac, Mac};
 use http::{HeaderMap, Method, StatusCode, Version};
 use http_body_util::BodyExt;
 use sha2::Sha256;
+use supertag_credential_vault::CredentialVault;
 use supertag_protocol::{
-    MAX_MESSAGE_BYTES, MAX_TRIGGER_EVENT_BYTES, TRIGGER_SIGNATURE_HEADER,
+    MAX_MESSAGE_BYTES, MAX_TRIGGER_EVENT_BYTES, TRIGGER_SIGNATURE_HEADER, TriggerSecret,
     negotiation::ProtocolChannel,
     v2::{
         DeliverTriggerEventRequest, GetTriggerRequest, Trigger, TriggerDeliveryOutcome,
@@ -32,7 +34,7 @@ use tonic::{Code, body::Body};
 use tower_layer::Layer;
 use tower_service::Service;
 
-/// The largest secret file the Gateway reads.
+/// The largest secret the Gateway reads.
 const MAX_SECRET_BYTES: u64 = 4096;
 /// The shortest secret it accepts, after surrounding whitespace.
 const MIN_SECRET_BYTES: usize = 16;
@@ -83,9 +85,21 @@ fn verify(headers: &HeaderMap, body: &[u8], secret: &[u8]) -> bool {
     mac.verify_slice(&bytes).is_ok()
 }
 
-/// Reads a Trigger's secret: a regular file of at most 4 KB whose content, without surrounding
+/// Reads a Trigger's secret from where `reference` names it (see [`TriggerSecret`]): a file on
+/// this machine, or a credential in the credential store this process's environment selects.
+pub async fn read_secret(reference: &str) -> anyhow::Result<Vec<u8>> {
+    match TriggerSecret::parse(reference) {
+        Some(TriggerSecret::File(path)) => read_secret_file(path).await,
+        Some(TriggerSecret::Credential(name)) => {
+            credential_secret(&CredentialVault::from_process_environment()?, name).await
+        }
+        None => anyhow::bail!("the Trigger names neither a secret file nor a credential"),
+    }
+}
+
+/// Reads a secret file: a regular file of at most 4 KB whose content, without surrounding
 /// whitespace, is at least 16 bytes.
-pub async fn read_secret(path: &str) -> anyhow::Result<Vec<u8>> {
+pub async fn read_secret_file(path: &str) -> anyhow::Result<Vec<u8>> {
     use tokio::io::AsyncReadExt as _;
     let file = tokio::fs::File::open(path).await?;
     anyhow::ensure!(
@@ -96,9 +110,31 @@ pub async fn read_secret(path: &str) -> anyhow::Result<Vec<u8>> {
     file.take(MAX_SECRET_BYTES + 1)
         .read_to_end(&mut bytes)
         .await?;
+    checked_secret(&bytes)
+}
+
+/// Reads the `secret` field of the credential `name` in `vault`, held to the same limits as a
+/// secret file.
+pub async fn credential_secret(vault: &CredentialVault, name: &str) -> anyhow::Result<Vec<u8>> {
+    let credential = vault
+        .resolve(name)
+        .await?
+        .with_context(|| format!("the credential store holds no credential {name}"))?;
+    let secret = credential
+        .get(TriggerSecret::CREDENTIAL_FIELD)
+        .with_context(|| {
+            format!(
+                "credential {name} has no {} field",
+                TriggerSecret::CREDENTIAL_FIELD
+            )
+        })?;
+    checked_secret(secret.as_bytes())
+}
+
+fn checked_secret(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
     anyhow::ensure!(
         bytes.len() as u64 <= MAX_SECRET_BYTES,
-        "the Trigger secret file is larger than 4 KB"
+        "the Trigger secret is larger than 4 KB"
     );
     let secret = bytes.trim_ascii().to_vec();
     anyhow::ensure!(
@@ -173,7 +209,7 @@ impl TriggerIngress {
             Err(error) => {
                 // terminal-safe: control characters are removed from the path and the error.
                 eprintln!(
-                    "Trigger {id} refused an event: its secret file {} could not be read: {error}",
+                    "Trigger {id} refused an event: its secret {} could not be read: {error}",
                     crate::sanitized(&trigger.secret_file),
                     error = crate::sanitized(&error.to_string()),
                 );
@@ -287,6 +323,8 @@ where
 
 #[cfg(test)]
 mod tests {
+    use supertag_credential_vault::{CredentialValue, FileCredentialVault};
+
     use super::*;
 
     #[test]
@@ -357,5 +395,35 @@ mod tests {
                 .await
                 .is_err()
         );
+        assert!(read_secret("secret").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn secrets_are_read_from_a_credential() {
+        let directory = tempfile::tempdir().unwrap();
+        let vault = CredentialVault::File(FileCredentialVault::new(
+            directory.path().join("gateway-credentials.json"),
+        ));
+        let store = |id: &str, field: &str, value: &str| {
+            let value = CredentialValue::from([(field.to_owned(), value.to_owned())]);
+            let (vault, id) = (&vault, id.to_owned());
+            async move { vault.store(&id, &value).await.unwrap() }
+        };
+        store("trigger/ci", "secret", " 0123456789abcdef\n").await;
+        assert_eq!(
+            credential_secret(&vault, "trigger/ci").await.unwrap(),
+            b"0123456789abcdef"
+        );
+        let missing = credential_secret(&vault, "trigger/other")
+            .await
+            .unwrap_err();
+        assert!(missing.to_string().contains("no credential trigger/other"));
+        store("trigger/short", "secret", "short").await;
+        assert!(credential_secret(&vault, "trigger/short").await.is_err());
+        store("trigger/field", "token", "0123456789abcdef").await;
+        let unnamed = credential_secret(&vault, "trigger/field")
+            .await
+            .unwrap_err();
+        assert!(unnamed.to_string().contains("no secret field"), "{unnamed}");
     }
 }

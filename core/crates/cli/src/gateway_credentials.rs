@@ -37,7 +37,7 @@ pub enum GatewayCredentialCommand {
 }
 
 #[derive(clap::Args)]
-pub struct Deployment {
+pub(crate) struct Deployment {
     /// Use the private credential file of the deployment this supertag-deploy.yaml describes,
     /// which `supertag deploy secret push` uploads, instead of the configured vault.
     #[arg(long, value_name = "FILE")]
@@ -46,7 +46,7 @@ pub struct Deployment {
 
 impl Deployment {
     /// The vault to change, and the credential file when it is a deployment's.
-    fn vault(self) -> Result<(CredentialVault, Option<PathBuf>)> {
+    pub(crate) fn vault(self) -> Result<(CredentialVault, Option<PathBuf>)> {
         Ok(match self.config {
             Some(config) => {
                 let file = crate::deploy::credential_file(&config)?;

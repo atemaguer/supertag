@@ -3744,7 +3744,7 @@ Test a Trigger with a signed event, or list its recent deliveries. Declare Trigg
 Usage: supertag trigger [OPTIONS] <COMMAND>
 
 Commands:
-  test        Post an event to a Trigger as another system would: sign the body with the Trigger's secret file on this machine and send it to the Gateway's Trigger endpoint. An accepted event wakes the Tag
+  test        Post an event to a Trigger as another system would: sign the body with the Trigger's secret and send it to the Gateway's Trigger endpoint. An accepted event wakes the Tag. The secret is read on this machine: its secret file, or its credential in the credential store this machine's environment selects, as the Gateway's own
   deliveries  List a Trigger's recent deliveries, newest first: accepted, filtered, duplicate, or with a bad signature, from the last 7 days
   help        Print this message or the help of the given subcommand(s)
 
@@ -3760,7 +3760,7 @@ Options:
 ## `supertag trigger test`
 
 ```text
-Post an event to a Trigger as another system would: sign the body with the Trigger's secret file on this machine and send it to the Gateway's Trigger endpoint. An accepted event wakes the Tag
+Post an event to a Trigger as another system would: sign the body with the Trigger's secret and send it to the Gateway's Trigger endpoint. An accepted event wakes the Tag. The secret is read on this machine: its secret file, or its credential in the credential store this machine's environment selects, as the Gateway's own
 
 Usage: supertag trigger test [OPTIONS] --body <FILE> <TRIGGER_ID>
 
@@ -3772,6 +3772,8 @@ Options:
           A file holding the JSON event to post, at most 64 KB
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --config <FILE>
+          Use the private credential file of the deployment this supertag-deploy.yaml describes, which `supertag deploy secret push` uploads, instead of the configured vault
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
   -h, --help

@@ -11,11 +11,11 @@ use supertag_control_plane::{
     validate_manifest_objective, validate_manifest_workspace,
 };
 use supertag_protocol::negotiation::ProtocolChannel;
-use supertag_protocol::{MAX_MESSAGE_BYTES, v2::*};
+use supertag_protocol::{MAX_MESSAGE_BYTES, TriggerSecret, v2::*};
 use tonic::{Code, Response, Status};
 use uuid::Uuid;
 
-use super::{Kind, MAX_REFERENCES, Manifest, Resource, valid_name};
+use super::{Kind, MAX_REFERENCES, Manifest, Resource, TriggerSecretSpec, valid_name};
 use crate::request;
 
 pub(super) struct Catalog<'a> {
@@ -976,12 +976,15 @@ impl<'a> Catalog<'a> {
                         .filter(|value| !value.is_empty())
                         .map(str::to_owned)
                 };
-                let secret_file = spec
-                    .secret
-                    .file
-                    .to_str()
-                    .context("the Trigger secret file path must be UTF-8")?
-                    .to_owned();
+                let secret_file = match &spec.secret {
+                    TriggerSecretSpec::File(file) => file
+                        .to_str()
+                        .context("the Trigger secret file path must be UTF-8")?
+                        .to_owned(),
+                    TriggerSecretSpec::Credential(name) => {
+                        TriggerSecret::Credential(name).reference()
+                    }
+                };
                 let desired = PutTriggerRequest {
                     trigger_id: name.into(),
                     tag_id: spec.tag,
@@ -1006,7 +1009,7 @@ impl<'a> Catalog<'a> {
                         text(&desired.session_id),
                     ),
                     field(
-                        "spec.secret.file",
+                        "spec.secret",
                         old.map(|v| v.secret_file.as_bytes().to_vec()),
                         desired.secret_file.as_bytes().to_vec(),
                     ),

@@ -1209,8 +1209,10 @@ async fn verify(
     .with_context(|| format!("verifying {} with {source}", endpoint.url))
 }
 
-/// Saves the deployment as a Gateway for this CLI, as `supertag connect` does. Returns its
-/// name, or `None` when the name is taken by another URL.
+/// Saves the deployment as a Gateway for this CLI, as `supertag connect` does. A name saved
+/// with this deployment's Operator Token is deploy's own: when a redeploy moved the endpoint, it
+/// is repointed at the new URL, as `supertag connect --keep-credential` does. Returns the name,
+/// or `None` when it is saved for another URL with another credential.
 fn save_gateway(
     target: &dyn Target,
     endpoint: &Endpoint,
@@ -1218,6 +1220,10 @@ fn save_gateway(
     ca_file: Option<PathBuf>,
 ) -> Option<String> {
     let name = target.name();
+    let saving = match profiles::saved_credential(&name) {
+        Ok(saved) if saved == token => profiles::Saving::Repoint,
+        _ => profiles::Saving::Replace,
+    };
     let saved = profiles::save(
         &profiles::NewGateway {
             name: name.clone(),
@@ -1227,7 +1233,7 @@ fn save_gateway(
             client_cert_file: None,
             client_key_file: None,
         },
-        profiles::Saving::Replace,
+        saving,
     );
     match saved {
         Ok(_) => Some(name),

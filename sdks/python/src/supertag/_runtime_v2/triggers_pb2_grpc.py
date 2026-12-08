@@ -29,8 +29,8 @@ class TriggersStub:
     """A Trigger lets another system wake a Tag: it posts a signed JSON event to
     `POST <gateway>/triggers/<id>`, and the Control Plane queues an ordinary turn for the Tag with
     the Trigger's prompt. The Gateway checks the signature with the Trigger's secret, which stays
-    in a file on the Gateway's machine; the Control Plane keeps only the file's path. The turn runs
-    with the Tag's own Permission Sets: a Trigger grants nothing.
+    in a file on the Gateway's machine or in its credential store; the Control Plane keeps only
+    where it is. The turn runs with the Tag's own Permission Sets: a Trigger grants nothing.
 
     Operators only, except Get and Deliver, which Gateways call for each event.
     """
@@ -77,8 +77,8 @@ class TriggersServicer:
     """A Trigger lets another system wake a Tag: it posts a signed JSON event to
     `POST <gateway>/triggers/<id>`, and the Control Plane queues an ordinary turn for the Tag with
     the Trigger's prompt. The Gateway checks the signature with the Trigger's secret, which stays
-    in a file on the Gateway's machine; the Control Plane keeps only the file's path. The turn runs
-    with the Tag's own Permission Sets: a Trigger grants nothing.
+    in a file on the Gateway's machine or in its credential store; the Control Plane keeps only
+    where it is. The turn runs with the Tag's own Permission Sets: a Trigger grants nothing.
 
     Operators only, except Get and Deliver, which Gateways call for each event.
     """
@@ -170,8 +170,8 @@ class Triggers:
     """A Trigger lets another system wake a Tag: it posts a signed JSON event to
     `POST <gateway>/triggers/<id>`, and the Control Plane queues an ordinary turn for the Tag with
     the Trigger's prompt. The Gateway checks the signature with the Trigger's secret, which stays
-    in a file on the Gateway's machine; the Control Plane keeps only the file's path. The turn runs
-    with the Tag's own Permission Sets: a Trigger grants nothing.
+    in a file on the Gateway's machine or in its credential store; the Control Plane keeps only
+    where it is. The turn runs with the Tag's own Permission Sets: a Trigger grants nothing.
 
     Operators only, except Get and Deliver, which Gateways call for each event.
     """

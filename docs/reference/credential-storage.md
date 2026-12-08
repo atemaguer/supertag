@@ -93,6 +93,11 @@ an entry. A rotated secret takes effect when the Gateway restarts. A hosted Gate
 reads the vault from its environment; see
 [Environment credential vault](#environment-credential-vault).
 
+A [Trigger](resource-model.md#declared-triggers) declared with `secret: {credential: NAME}` keeps
+its shared secret in the `secret` field of the credential `NAME`, such as `trigger/ci-failures`.
+The Gateway reads it for each event, so the local file vault takes a change at once; a hosted
+Gateway takes it after `supertag deploy secret push` and a deploy.
+
 The vault never reaches the Control Plane, the CLI after setup, or a Worker Host. In a local
 deployment the file vault sits beside the other local state; any process that can read the file
 can read it, so it is not an operating-system isolation boundary.

@@ -122,6 +122,48 @@ pub const MAX_TRIGGER_EVENT_BYTES: usize = 64 * 1024;
 /// The header that carries a Trigger event's signature: `sha256=` and the hex HMAC-SHA256 of the
 /// body under the Trigger's secret.
 pub const TRIGGER_SIGNATURE_HEADER: &str = "x-supertag-signature";
+
+/// Where a Trigger's secret is, as `Trigger.secret_file` names it: an absolute path on the
+/// Gateway's machine, or `credential:NAME`, the credential `NAME` in the Gateway's credential
+/// store, whose `secret` field holds it. Either way the secret itself never reaches the Control
+/// Plane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TriggerSecret<'a> {
+    File(&'a str),
+    Credential(&'a str),
+}
+
+impl<'a> TriggerSecret<'a> {
+    /// How `secret_file` names a credential.
+    pub const CREDENTIAL_PREFIX: &'static str = "credential:";
+    /// The credential field that holds the secret.
+    pub const CREDENTIAL_FIELD: &'static str = "secret";
+
+    /// Reads a reference, or `None` when it is neither form. A credential name follows the
+    /// credential store's rule: 3 to 201 ASCII letters, digits, `/`, `_`, and `-`, starting with
+    /// a letter or digit, such as `trigger/ci`.
+    pub fn parse(value: &'a str) -> Option<Self> {
+        if let Some(name) = value.strip_prefix(Self::CREDENTIAL_PREFIX) {
+            let bytes = name.as_bytes();
+            return ((3..=201).contains(&bytes.len())
+                && bytes[0].is_ascii_alphanumeric()
+                && bytes
+                    .iter()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"/_-".contains(byte)))
+            .then_some(Self::Credential(name));
+        }
+        (value.starts_with('/') && value.len() <= 4096 && !value.chars().any(char::is_control))
+            .then_some(Self::File(value))
+    }
+
+    /// The reference as `secret_file` carries it.
+    pub fn reference(self) -> String {
+        match self {
+            Self::File(path) => path.to_owned(),
+            Self::Credential(name) => format!("{}{name}", Self::CREDENTIAL_PREFIX),
+        }
+    }
+}
 /// The variable naming a Codex Attempt's executor socket on a remote Workspace: Codex runs its
 /// commands and file operations in the sandbox through it.
 /// The start of a Tag's reserved Sessions for its daily memory reviews: `memory:TAG` for its
@@ -494,6 +536,32 @@ pub fn validate_workspace_delivery(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod trigger_secret_tests {
+    use super::TriggerSecret;
+
+    #[test]
+    fn a_trigger_secret_is_a_file_or_a_credential() {
+        let file = TriggerSecret::parse("/etc/supertag/ci.secret");
+        assert_eq!(file, Some(TriggerSecret::File("/etc/supertag/ci.secret")));
+        let credential = TriggerSecret::parse("credential:trigger/ci");
+        assert_eq!(credential, Some(TriggerSecret::Credential("trigger/ci")));
+        assert_eq!(credential.unwrap().reference(), "credential:trigger/ci");
+        for refused in [
+            "",
+            "ci.secret",
+            "/etc/ci\n.secret",
+            "credential:",
+            "credential:ab",
+            "credential:/ci",
+            "credential:trigger ci",
+            "credential:../ci",
+        ] {
+            assert_eq!(TriggerSecret::parse(refused), None, "{refused:?}");
+        }
+    }
 }
 
 #[cfg(test)]

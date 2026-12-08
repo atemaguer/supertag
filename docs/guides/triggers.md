@@ -29,8 +29,9 @@ CI system ── POST /triggers/ci-failures ──▶ Gateway ──▶ Control 
                                             signature     records, queues
 ```
 
-1. The Gateway checks the body's signature against the Trigger's secret, a file on the Gateway's
-   machine. The secret never reaches the Control Plane's database.
+1. The Gateway checks the body's signature against the Trigger's secret, which it reads from a
+   file on its machine or from its credential store. The secret never reaches the Control
+   Plane's database.
 2. The Control Plane drops an event that does not match the Trigger's filter, or that repeats an
    event ID it accepted in the last 7 days.
 3. It records the delivery and queues a turn in the Tag's Session. The Gateway answers
@@ -58,6 +59,23 @@ chmod 600 ~/.supertag/ci-trigger.secret
 
 Give the same value to the other system, in its own secret store.
 
+A hosted Gateway has no machine you can put a file on. Keep the secret in the Gateway's
+credential store instead, in the `secret` field of a credential such as `trigger/ci-failures`:
+
+```sh
+secret=$(openssl rand -hex 32)
+printf '{"secret":"%s"}' "$secret" \
+  | supertag gateway credential store trigger/ci-failures --config supertag-deploy.yaml
+supertag deploy secret push
+supertag deploy
+```
+
+`--config` names the deployment's configuration, as in
+[Change a credential](deploy-modal.md#change-a-credential). The services read credentials when
+they start, so push and deploy again after every change. For the local Gateway, leave out
+`--config` and the last two commands: it reads its credential store for each event. Give
+`$secret` to the other system as well.
+
 ## 2. Declare the Trigger
 
 Save the Trigger as `ci-trigger.yaml` beside the secret:
@@ -76,7 +94,8 @@ spec:
     CI reported a failure on main. Find the cause and report it in #eng: {{event}}
 ```
 
-Apply it:
+With the secret in the credential store, write `secret: {credential: trigger/ci-failures}`
+instead. Apply it:
 
 ```sh
 supertag apply -f ci-trigger.yaml
@@ -89,7 +108,9 @@ lists every field.
 ## 3. Test it
 
 Post a sample event as the other system would. `supertag trigger test` signs the body with the
-Trigger's secret file and posts it to the Gateway:
+Trigger's secret and posts it to the Gateway. It reads the secret on your machine: the secret
+file, or the credential from the credential store your environment selects. For a hosted
+deployment's credential, add `--config supertag-deploy.yaml`.
 
 ```sh
 echo '{"id": "run-1", "branch": "main", "conclusion": "failure"}' > event.json
@@ -132,7 +153,7 @@ run to the local one. The Gateway answers:
 | `401` | The signature does not match. The delivery is recorded as `bad_signature`. |
 | `404` | No Trigger has this ID, or it is disabled. |
 | `413` | The body is larger than 64 KB. |
-| `503` | The Gateway cannot read the Trigger's secret file. |
+| `503` | The Gateway cannot read the Trigger's secret file or credential. |
 
 ## Filters and deduplication
 

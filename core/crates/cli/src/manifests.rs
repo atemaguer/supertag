@@ -222,7 +222,7 @@ struct TriggerSpec {
     tag: String,
     /// The Session every event continues; omitted, each event starts a new one.
     session: Option<String>,
-    secret: SecretFileSpec,
+    secret: TriggerSecretSpec,
     dedupe: Option<String>,
     prompt: String,
     filter: Option<String>,
@@ -234,12 +234,14 @@ fn enabled() -> bool {
     true
 }
 
-/// `{file: PATH}`: the shared secret's file on the Gateway's machine. A relative path is read
-/// from the manifest's directory.
+/// Where the Gateway reads the shared secret: `{file: PATH}`, a file on the Gateway's machine (a
+/// relative path is read from the manifest's directory), or `{credential: NAME}`, the `secret`
+/// field of a credential in the Gateway's credential store.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SecretFileSpec {
-    file: PathBuf,
+#[serde(rename_all = "lowercase")]
+enum TriggerSecretSpec {
+    File(PathBuf),
+    Credential(String),
 }
 
 #[derive(Deserialize)]
@@ -440,13 +442,15 @@ fn manifest(value: Value, source: &str, directory: Option<&Path>) -> Result<Mani
         Kind::Schedule => Resource::Schedule(typed(spec, kind)?),
         Kind::Trigger => {
             let mut value: TriggerSpec = typed(spec, kind)?;
-            if value.secret.file.is_relative() {
-                let file = match directory {
-                    Some(directory) => directory.join(&value.secret.file),
-                    None => std::path::absolute(&value.secret.file)?,
+            if let TriggerSecretSpec::File(file) = &mut value.secret
+                && file.is_relative()
+            {
+                let absolute = match directory {
+                    Some(directory) => directory.join(&*file),
+                    None => std::path::absolute(&*file)?,
                 };
                 // Without `.` steps, so the stored path reads as written.
-                value.secret.file = file.components().collect();
+                *file = absolute.components().collect();
             }
             Resource::Trigger(value)
         }
@@ -790,6 +794,10 @@ mod tests {
                        "dedupe": "$.id", "filter": "$.a == \"b\"", "session": "ci",
                        "enabled": false}),
             ),
+            (
+                "Trigger",
+                json!({"tag": "t", "secret": {"credential": "trigger/ci"}, "prompt": "p"}),
+            ),
         ];
         for (kind, spec) in accepted {
             parse(kind, spec).unwrap_or_else(|error| panic!("{kind}: {error:#}"));
@@ -829,6 +837,11 @@ mod tests {
                 "Trigger",
                 json!({"tag": "t", "secret": {"file": "/s"}, "prompt": "p", "secretFile": "/s"}),
             ),
+            (
+                "Trigger",
+                json!({"tag": "t", "secret": {"file": "/s", "credential": "c"}, "prompt": "p"}),
+            ),
+            ("Trigger", json!({"tag": "t", "secret": {}, "prompt": "p"})),
         ];
         for (kind, spec) in refused {
             assert!(parse(kind, spec.clone()).is_err(), "{kind} accepted {spec}");
@@ -843,7 +856,9 @@ mod tests {
         let Resource::Trigger(trigger) = manifest.resource else {
             panic!("not a Trigger");
         };
-        assert_eq!(trigger.secret.file, Path::new("/etc/supertag/ci.secret"));
+        assert!(
+            matches!(&trigger.secret, TriggerSecretSpec::File(file) if file == Path::new("/etc/supertag/ci.secret"))
+        );
         assert!(trigger.enabled);
     }
 

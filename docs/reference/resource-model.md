@@ -1060,7 +1060,9 @@ spec:
 | `metadata.name` | The Trigger ID: 1 to 63 lowercase letters, digits, and hyphens. |
 | `spec.tag` | Required. The ID of the Tag it wakes. |
 | `spec.session` | The Session ID every event continues. Omitted: each event starts a new Session. |
-| `spec.secret.file` | Required. The file on the Gateway's machine that holds the shared secret, at least 16 bytes. A relative path is read from the manifest's directory. The Control Plane stores the path, never the secret. |
+| `spec.secret` | Required. Where the Gateway reads the shared secret, at least 16 bytes, for each event: exactly one of `{file: PATH}` or `{credential: NAME}`. The Control Plane stores where the secret is, never the secret. |
+| `spec.secret.file` | A file on the Gateway's machine. A relative path is read from the manifest's directory. |
+| `spec.secret.credential` | A credential in the Gateway's credential store, such as `trigger/ci-failures`, whose `secret` field holds the secret. Store it with `supertag gateway credential store NAME`; a hosted deployment reads it after `supertag deploy secret push` and a deploy. |
 | `spec.dedupe` | A JSON path to the source's event ID, such as `$.id`. An event whose ID an accepted event carried in the last 7 days is a duplicate. Omitted: no deduplication. |
 | `spec.filter` | `$.path == VALUE`, `$.path != VALUE`, or `$.path` (the field exists). VALUE is a JSON string, number, `true`, `false`, or `null`; a missing field differs from every value. Omitted: every event matches. |
 | `spec.prompt` | Required. What the Tag is asked, up to 4,000 characters. `{{event}}`, at most once, becomes the event's JSON, marked as untrusted data. |

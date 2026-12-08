@@ -36,7 +36,8 @@ export type Trigger = Message<"supertag.runtime.v2.Trigger"> & {
   sessionId?: string | undefined;
 
   /**
-   * The absolute path, on the Gateway's machine, of the file that holds the shared secret.
+   * Where the Gateway reads the shared secret: the absolute path of a file on its machine, or
+   * `credential:NAME`, the `secret` field of the credential NAME in its credential store.
    *
    * @generated from field: string secret_file = 4;
    */
@@ -100,7 +101,8 @@ export const TriggerSchema: GenMessage<Trigger> = /*@__PURE__*/
 
 /**
  * `trigger_id` is 1 to 63 lowercase letters, digits, and hyphens. `secret_file` is an absolute
- * path. `prompt` holds at most 4,000 characters.
+ * path or `credential:NAME`, where NAME is 3 to 201 letters, digits, `/`, `_`, and `-`, starting
+ * with a letter or digit. `prompt` holds at most 4,000 characters.
  *
  * @generated from message supertag.runtime.v2.PutTriggerRequest
  */
@@ -372,8 +374,8 @@ export const TriggerDeliveryOutcomeSchema: GenEnum<TriggerDeliveryOutcome> = /*@
  * A Trigger lets another system wake a Tag: it posts a signed JSON event to
  * `POST <gateway>/triggers/<id>`, and the Control Plane queues an ordinary turn for the Tag with
  * the Trigger's prompt. The Gateway checks the signature with the Trigger's secret, which stays
- * in a file on the Gateway's machine; the Control Plane keeps only the file's path. The turn runs
- * with the Tag's own Permission Sets: a Trigger grants nothing.
+ * in a file on the Gateway's machine or in its credential store; the Control Plane keeps only
+ * where it is. The turn runs with the Tag's own Permission Sets: a Trigger grants nothing.
  *
  * Operators only, except Get and Deliver, which Gateways call for each event.
  *

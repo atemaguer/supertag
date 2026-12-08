@@ -8,7 +8,7 @@ use clap::{Args, Subcommand};
 use serde_json::{Value, json};
 use supertag_protocol::negotiation::ProtocolChannel;
 use supertag_protocol::{
-    MAX_MESSAGE_BYTES, MAX_TRIGGER_EVENT_BYTES, TRIGGER_SIGNATURE_HEADER,
+    MAX_MESSAGE_BYTES, MAX_TRIGGER_EVENT_BYTES, TRIGGER_SIGNATURE_HEADER, TriggerSecret,
     v2::{
         GetTriggerRequest, ListTriggerDeliveriesRequest, ListTriggersRequest, Trigger,
         TriggerDelivery, triggers_client::TriggersClient,
@@ -20,14 +20,18 @@ use crate::{Connection, connect_operator, request};
 #[derive(Subcommand)]
 pub enum TriggerCommand {
     /// Post an event to a Trigger as another system would: sign the body with the Trigger's
-    /// secret file on this machine and send it to the Gateway's Trigger endpoint. An accepted
-    /// event wakes the Tag.
+    /// secret and send it to the Gateway's Trigger endpoint. An accepted event wakes the Tag. The
+    /// secret is read on this machine: its secret file, or its credential in the credential
+    /// store this machine's environment selects, as the Gateway's own.
     Test {
         /// Trigger ID.
         trigger_id: String,
         /// A file holding the JSON event to post, at most 64 KB.
         #[arg(long, value_name = "FILE")]
         body: PathBuf,
+        /// For a Trigger whose secret is a credential.
+        #[command(flatten)]
+        deployment: crate::gateway_credentials::Deployment,
     },
     /// List a Trigger's recent deliveries, newest first: accepted, filtered, duplicate, or with a
     /// bad signature, from the last 7 days.
@@ -61,7 +65,11 @@ pub(crate) fn client(channel: ProtocolChannel) -> TriggersClient<ProtocolChannel
 
 pub async fn run(connection: Connection, command: TriggerCommand) -> Result<()> {
     match command {
-        TriggerCommand::Test { trigger_id, body } => test(connection, trigger_id, body).await,
+        TriggerCommand::Test {
+            trigger_id,
+            body,
+            deployment,
+        } => test(connection, trigger_id, body, deployment).await,
         TriggerCommand::Deliveries { trigger_id } => {
             let (channel, token) = connect_operator(connection).await?;
             let listed = client(channel)
@@ -79,7 +87,12 @@ pub async fn run(connection: Connection, command: TriggerCommand) -> Result<()> 
     }
 }
 
-async fn test(connection: Connection, trigger_id: String, body: PathBuf) -> Result<()> {
+async fn test(
+    connection: Connection,
+    trigger_id: String,
+    body: PathBuf,
+    deployment: crate::gateway_credentials::Deployment,
+) -> Result<()> {
     let target = crate::resolve_target(connection)?;
     let channel =
         crate::network::operator_channel(&target.endpoint(Duration::from_secs(15)).await?).await?;
@@ -97,14 +110,30 @@ async fn test(connection: Connection, trigger_id: String, body: PathBuf) -> Resu
         body.len() <= MAX_TRIGGER_EVENT_BYTES,
         "a Trigger event holds at most 64 KB"
     );
-    let secret = supertag_gateway::triggers::read_secret(&trigger.secret_file)
-        .await
-        .with_context(|| {
-            format!(
-                "read the Trigger's secret file {}",
-                crate::terminal::text(&trigger.secret_file)
-            )
-        })?;
+    let secret = match TriggerSecret::parse(&trigger.secret_file) {
+        Some(TriggerSecret::File(path)) => supertag_gateway::triggers::read_secret_file(path)
+            .await
+            .with_context(|| {
+                format!(
+                    "read the Trigger's secret file {}",
+                    crate::terminal::text(path)
+                )
+            })?,
+        Some(TriggerSecret::Credential(name)) => {
+            let (vault, _) = deployment.vault()?;
+            supertag_gateway::triggers::credential_secret(&vault, name)
+                .await
+                .with_context(|| {
+                    format!(
+                        "read the Trigger's secret from credential {name} on this machine; store it with `supertag gateway credential store {name}`, or pass the deployment's --config"
+                    )
+                })?
+        }
+        None => anyhow::bail!(
+            "the Trigger names neither a secret file nor a credential: {}",
+            crate::terminal::text(&trigger.secret_file)
+        ),
+    };
     let url = format!("{}/triggers/{trigger_id}", target.url.trim_end_matches('/'));
     let mut http = reqwest::Client::builder().timeout(Duration::from_secs(15));
     let server_ca = target
@@ -185,12 +214,20 @@ fn at(ms: i64) -> Value {
     })
 }
 
+/// As a manifest declares it: `{"file": PATH}` or `{"credential": NAME}`.
+fn secret_json(reference: &str) -> Value {
+    match TriggerSecret::parse(reference) {
+        Some(TriggerSecret::Credential(name)) => json!({ "credential": name }),
+        _ => json!({ "file": reference }),
+    }
+}
+
 fn trigger_json(trigger: &Trigger) -> Value {
     json!({
         "trigger_id": trigger.trigger_id,
         "tag_id": trigger.tag_id,
         "session_id": trigger.session_id,
-        "secret_file": trigger.secret_file,
+        "secret": secret_json(&trigger.secret_file),
         "dedupe": trigger.dedupe,
         "prompt": trigger.prompt,
         "filter": trigger.filter,

@@ -1423,6 +1423,48 @@ async fn status_asks_the_target_what_it_runs(database: String) -> Result<()> {
         "{elsewhere}"
     );
 
+    // A redeploy that moves the endpoint repoints the connection deploy saved, keeping its
+    // credential, as `supertag connect --keep-credential` does.
+    let gateways = configuration(&home).join("gateways.json");
+    let saved = || -> Result<Value> {
+        let store: Value = serde_json::from_slice(&std::fs::read(&gateways)?)?;
+        store["gateways"]
+            .as_array()
+            .and_then(|saved| saved.iter().find(|gateway| gateway["name"] == "tags"))
+            .cloned()
+            .context("deploy saved the Gateway tags")
+    };
+    let first = saved()?;
+    assert_eq!(first["url"], "https://acme--tags.modal.run");
+    modal.host = None;
+    let redeploy = modal.command(&home, &repository, &["deploy", "--non-interactive"], &[]);
+    let (report, warnings) = modal.succeed(redeploy).await?;
+    assert!(
+        report.contains(&format!("The Control Plane is at {}", modal.url())),
+        "{report}"
+    );
+    assert!(!warnings.contains("Did not save"), "{warnings}");
+    let moved = saved()?;
+    assert_eq!(moved["url"], modal.url().as_str());
+    assert_eq!(moved["token"], first["token"]);
+    let hosts = modal.command(
+        &home,
+        &repository,
+        &["get", "hosts", "--gateway", "tags"],
+        &[],
+    );
+    modal.succeed(hosts).await?;
+    // And back to the host name the target reports, which down looks for.
+    modal.host = Some("acme--tags.modal.run".into());
+    let redeploy = modal.command(
+        &home,
+        &repository,
+        &["deploy", "--non-interactive"],
+        &through_proxy,
+    );
+    modal.succeed(redeploy).await?;
+    assert_eq!(saved()?, first);
+
     // `deploy down --dry-run` names what it would stop, remove, and keep, and changes nothing.
     let down = |modal: &Workspace, flags: &[&str]| {
         let mut args = vec!["deploy", "down"];
@@ -1431,7 +1473,6 @@ async fn status_asks_the_target_what_it_runs(database: String) -> Result<()> {
     };
     let secrets = modal.snapshot()?;
     let private = configuration(&home).join("deployments/tags");
-    let gateways = configuration(&home).join("gateways.json");
     assert!(std::fs::read_to_string(&gateways)?.contains("\"tags\""));
     modal.take_log()?;
     let (plan, _) = modal.succeed(down(&modal, &["--dry-run"])).await?;
