@@ -1,4 +1,4 @@
-//! `supertag user invite`, and the reads behind `supertag get user` and `describe user`.
+//! `supertag user invite` and `set-tags`, and the reads behind `supertag get user` and `describe user`.
 //!
 //! A User is a person, never a machine. One invite key joins all of a User's devices with
 //! `supertag connect`, and, with `supertag host enroll`, Worker Hosts that belong to them.
@@ -30,11 +30,26 @@ pub enum UserCommand {
         #[arg(long)]
         role: Option<String>,
         /// A shared Tag the User's devices may talk to. Repeat for more Tags.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "all_tags")]
         tag: Vec<String>,
+        /// Let the User's devices talk to every shared Tag, including Tags created later.
+        #[arg(long)]
+        all_tags: bool,
         /// Shorter or longer key lifetime. Default: 7 days; at most 90 days.
         #[arg(long)]
         expires_in_seconds: Option<u64>,
+    },
+    /// Replace the shared Tags a User's devices may talk to. Their personal Tags and the Tags they
+    /// sponsor stay theirs. With neither --tag nor --all-tags, they reach no shared Tag.
+    SetTags {
+        /// The User whose Tags change.
+        name: String,
+        /// A shared Tag the User's devices may talk to. Repeat for more Tags.
+        #[arg(long, conflicts_with = "all_tags")]
+        tag: Vec<String>,
+        /// Let the User's devices talk to every shared Tag, including Tags created later.
+        #[arg(long)]
+        all_tags: bool,
     },
     /// Remove a User: revoke every device, Worker Host, and invite key of theirs at once, and
     /// move their personal Tags, the Tags they sponsor, and unfinished Objectives to another
@@ -75,6 +90,7 @@ pub async fn run(connection: Connection, command: UserCommand) -> Result<()> {
             display_name,
             role,
             tag,
+            all_tags,
             expires_in_seconds,
         } => {
             let secret = new_secret(AUTH_KEY_SECRET_PREFIX);
@@ -92,6 +108,7 @@ pub async fn run(connection: Connection, command: UserCommand) -> Result<()> {
                             .context("invalid invite key lifetime")?,
                         role: role.unwrap_or_default(),
                         allowed_tag_ids: tag,
+                        all_tags,
                     },
                     &token,
                 )?)
@@ -117,6 +134,24 @@ pub async fn run(connection: Connection, command: UserCommand) -> Result<()> {
                     "On a machine that runs the User's Tag: supertag host enroll with the same key",
                 ],
             })
+        }
+        UserCommand::SetTags {
+            name,
+            tag,
+            all_tags,
+        } => {
+            let user = client(channel)
+                .set_user_tags(request(
+                    SetUserTagsRequest {
+                        name,
+                        allowed_tag_ids: tag,
+                        all_tags,
+                    },
+                    &token,
+                )?)
+                .await?
+                .into_inner();
+            json!({ "user": view(&user) })
         }
         UserCommand::Remove { name, transfer_to } => {
             let removed = client(channel)
@@ -149,6 +184,7 @@ pub fn view(user: &User) -> Value {
         "display_name": user.display_name,
         "role": user.role,
         "allowed_tag_ids": user.allowed_tag_ids,
+        "all_tags": user.all_tags,
         "created_at_ms": user.created_at_ms,
         "removed_at_ms": user.removed_at_ms,
         "transferred_to": user.transferred_to,

@@ -32,7 +32,7 @@ class RemoveUserResponse(_message.Message):
     def __init__(self, user: _Optional[_Union[User, _Mapping]] = ..., transferred_tag_ids: _Optional[_Iterable[str]] = ..., transferred_objective_ids: _Optional[_Iterable[str]] = ..., revoked_principals: _Optional[_Iterable[str]] = ..., sponsored_tag_ids: _Optional[_Iterable[str]] = ..., led_team_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class User(_message.Message):
-    __slots__ = ("name", "display_name", "created_at_ms", "role", "allowed_tag_ids", "removed_at_ms", "transferred_to")
+    __slots__ = ("name", "display_name", "created_at_ms", "role", "allowed_tag_ids", "removed_at_ms", "transferred_to", "all_tags")
     NAME_FIELD_NUMBER: _ClassVar[int]
     DISPLAY_NAME_FIELD_NUMBER: _ClassVar[int]
     CREATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
@@ -40,6 +40,7 @@ class User(_message.Message):
     ALLOWED_TAG_IDS_FIELD_NUMBER: _ClassVar[int]
     REMOVED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     TRANSFERRED_TO_FIELD_NUMBER: _ClassVar[int]
+    ALL_TAGS_FIELD_NUMBER: _ClassVar[int]
     name: str
     display_name: str
     created_at_ms: int
@@ -47,10 +48,21 @@ class User(_message.Message):
     allowed_tag_ids: _containers.RepeatedScalarFieldContainer[str]
     removed_at_ms: int
     transferred_to: str
-    def __init__(self, name: _Optional[str] = ..., display_name: _Optional[str] = ..., created_at_ms: _Optional[int] = ..., role: _Optional[str] = ..., allowed_tag_ids: _Optional[_Iterable[str]] = ..., removed_at_ms: _Optional[int] = ..., transferred_to: _Optional[str] = ...) -> None: ...
+    all_tags: bool
+    def __init__(self, name: _Optional[str] = ..., display_name: _Optional[str] = ..., created_at_ms: _Optional[int] = ..., role: _Optional[str] = ..., allowed_tag_ids: _Optional[_Iterable[str]] = ..., removed_at_ms: _Optional[int] = ..., transferred_to: _Optional[str] = ..., all_tags: _Optional[bool] = ...) -> None: ...
+
+class SetUserTagsRequest(_message.Message):
+    __slots__ = ("name", "allowed_tag_ids", "all_tags")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    ALLOWED_TAG_IDS_FIELD_NUMBER: _ClassVar[int]
+    ALL_TAGS_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    allowed_tag_ids: _containers.RepeatedScalarFieldContainer[str]
+    all_tags: bool
+    def __init__(self, name: _Optional[str] = ..., allowed_tag_ids: _Optional[_Iterable[str]] = ..., all_tags: _Optional[bool] = ...) -> None: ...
 
 class InviteUserRequest(_message.Message):
-    __slots__ = ("operation_id", "name", "display_name", "key_digest", "expires_in_ms", "role", "allowed_tag_ids")
+    __slots__ = ("operation_id", "name", "display_name", "key_digest", "expires_in_ms", "role", "allowed_tag_ids", "all_tags")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     DISPLAY_NAME_FIELD_NUMBER: _ClassVar[int]
@@ -58,6 +70,7 @@ class InviteUserRequest(_message.Message):
     EXPIRES_IN_MS_FIELD_NUMBER: _ClassVar[int]
     ROLE_FIELD_NUMBER: _ClassVar[int]
     ALLOWED_TAG_IDS_FIELD_NUMBER: _ClassVar[int]
+    ALL_TAGS_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     name: str
     display_name: str
@@ -65,7 +78,8 @@ class InviteUserRequest(_message.Message):
     expires_in_ms: int
     role: str
     allowed_tag_ids: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, operation_id: _Optional[str] = ..., name: _Optional[str] = ..., display_name: _Optional[str] = ..., key_digest: _Optional[bytes] = ..., expires_in_ms: _Optional[int] = ..., role: _Optional[str] = ..., allowed_tag_ids: _Optional[_Iterable[str]] = ...) -> None: ...
+    all_tags: bool
+    def __init__(self, operation_id: _Optional[str] = ..., name: _Optional[str] = ..., display_name: _Optional[str] = ..., key_digest: _Optional[bytes] = ..., expires_in_ms: _Optional[int] = ..., role: _Optional[str] = ..., allowed_tag_ids: _Optional[_Iterable[str]] = ..., all_tags: _Optional[bool] = ...) -> None: ...
 
 class InviteUserResponse(_message.Message):
     __slots__ = ("user", "auth_key")

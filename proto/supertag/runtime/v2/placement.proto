@@ -30,6 +30,8 @@ service Users {
   rpc GetUser(GetUserRequest) returns (User);
   // By name, removed Users included.
   rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
+  // Replaces the shared Tags a User's devices may talk to: the listed ones, or every shared Tag.
+  rpc SetUserTags(SetUserTagsRequest) returns (User);
   // Revokes every device, Worker Host, and invite key of the User at once, and moves their
   // personal Tags, the Tags they sponsor, the Teams they lead, and unfinished Objectives to
   // `transfer_to`. Refused
@@ -70,6 +72,16 @@ message User {
   optional int64 removed_at_ms = 6;
   // The User who took over what a removed User owned.
   string transferred_to = 7;
+  // Every shared Tag, including Tags created later, instead of `allowed_tag_ids`. Another User's
+  // personal Tag stays theirs alone.
+  bool all_tags = 8;
+}
+
+message SetUserTagsRequest {
+  string name = 1;
+  // At most 256 shared Tags, or none with `all_tags`.
+  repeated string allowed_tag_ids = 2;
+  bool all_tags = 3;
 }
 
 message InviteUserRequest {
@@ -85,6 +97,8 @@ message InviteUserRequest {
   string role = 6;
   // A new User only: shared Tags their devices may talk to.
   repeated string allowed_tag_ids = 7;
+  // A new User only: every shared Tag, instead of `allowed_tag_ids`.
+  bool all_tags = 8;
 }
 
 message InviteUserResponse {

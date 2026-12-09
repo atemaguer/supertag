@@ -51,6 +51,16 @@ impl Users for Api {
         .await
     }
 
+    async fn set_user_tags(
+        &self,
+        request: Request<SetUserTagsRequest>,
+    ) -> Result<Response<User>, Status> {
+        self.forward(request, |channel, request| async move {
+            UsersClient::new(channel).set_user_tags(request).await
+        })
+        .await
+    }
+
     async fn remove_user(
         &self,
         request: Request<RemoveUserRequest>,

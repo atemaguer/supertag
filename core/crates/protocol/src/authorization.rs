@@ -54,6 +54,8 @@ pub const TABLE: &[(&str, &str, u16)] = &[
     // A User writes their own personal Tag's instructions, harness, and Workspace.
     ("Operator", "PutTag", OC),
     ("Operator", "ListTags", OC),
+    // A User's device starts Tasks for its User, in its User's own Sessions.
+    ("Operator", "SubmitTask", OC),
     // The directory, cut to what the caller may see.
     ("Operator", "GetOrganization", OC),
     ("Operator", "GetTask", OC),
@@ -307,7 +309,7 @@ mod tests {
         assert_eq!(roles("OperatorAccess/ListAuditEntries"), ["operator"]);
         // A User writes only their own personal Tag; the Control Plane checks the owner.
         assert_eq!(roles("Operator/PutTag"), ["operator", "client"]);
-        assert_eq!(roles("Operator/SubmitTask"), ["operator"]);
+        assert_eq!(roles("Operator/SubmitTask"), ["operator", "client"]);
         assert_eq!(roles("Operator/ListHosts"), ["operator"]);
         assert_eq!(roles("Operator/GetTag"), ["operator", "client"]);
         assert_eq!(roles("Conversations/SendMessage"), ["operator", "client"]);

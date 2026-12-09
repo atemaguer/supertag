@@ -5,7 +5,8 @@
 use sqlx::{Any, Row, Transaction, any::AnyRow};
 use supertag_protocol::v2::{
     GetUserRequest, InviteUserRequest, InviteUserResponse, ListUsersRequest, ListUsersResponse,
-    ObjectiveStatus, PutTagRequest, RemoveUserRequest, RemoveUserResponse, User,
+    ObjectiveStatus, PutTagRequest, RemoveUserRequest, RemoveUserResponse, SetUserTagsRequest,
+    User,
 };
 
 use super::enrollments::{credential_digest, credential_unused_in, fingerprint, operator};
@@ -60,15 +61,7 @@ impl Store {
         if !input.role.is_empty() {
             super::resource_id("Role ID", &input.role)?;
         }
-        if input.allowed_tag_ids.len() > 256 {
-            return Err(invalid("an invite lists at most 256 shared Tags"));
-        }
-        let mut tags = input.allowed_tag_ids.clone();
-        for tag in &tags {
-            name("Tag ID", tag)?;
-        }
-        tags.sort_unstable();
-        tags.dedup();
+        let tags = shared_tags(&input.allowed_tag_ids, input.all_tags)?;
         let expires_in_ms = match input.expires_in_ms {
             0 => DEFAULT_INVITE_LIFETIME_MS,
             value => i64::try_from(value)
@@ -82,6 +75,7 @@ impl Store {
             &display,
             &input.role,
             &tags,
+            input.all_tags,
             expires_in_ms,
             &key,
         ))?;
@@ -123,9 +117,10 @@ impl Store {
                 if (!display.is_empty() && display != user.display_name)
                     || !input.role.is_empty()
                     || !tags.is_empty()
+                    || input.all_tags
                 {
                     return Err(StoreError::FailedPrecondition(format!(
-                        "User {} already exists; invite them again with no display name, Role or Tags to issue another key",
+                        "User {0} already exists; invite them again with no display name, Role or Tags to issue another key, and change their Tags with `supertag user set-tags {0}`",
                         user.name
                     )));
                 }
@@ -135,15 +130,7 @@ impl Store {
                 if display.is_empty() {
                     return Err(invalid("a new User needs a display name"));
                 }
-                for tag in &tags {
-                    crate::tags::require_active(&mut tx, tag).await?;
-                    // A User reaches shared Tags; another person's own Tag is theirs alone.
-                    if owner_in(&mut tx, tag).await?.is_some() {
-                        return Err(StoreError::FailedPrecondition(format!(
-                            "Tag {tag} is another User's personal Tag; list only shared Tags"
-                        )));
-                    }
-                }
+                require_shared_in(&mut tx, &tags).await?;
                 // The User's personal Tag takes their name, and Tag IDs are never reused.
                 let taken: Option<String> =
                     sqlx::query_scalar("SELECT tag_id FROM supertag_v2_tags WHERE tag_id=$1")
@@ -156,9 +143,9 @@ impl Store {
                         input.name
                     )));
                 }
-                sqlx::query("INSERT INTO supertag_v2_users (name,display_name,role,allowed_tag_ids,created_at_ms,created_by) VALUES ($1,$2,$3,$4,$5,$6)")
+                sqlx::query("INSERT INTO supertag_v2_users (name,display_name,role,allowed_tag_ids,all_tags,created_at_ms,created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)")
                     .bind(&input.name).bind(&display).bind(&input.role)
-                    .bind(serde_json::to_string(&tags)?).bind(now).bind(principal)
+                    .bind(serde_json::to_string(&tags)?).bind(i64::from(input.all_tags)).bind(now).bind(principal)
                     .execute(&mut *tx).await?;
                 personal_tag_in(&mut tx, (principal, now), &input.name, &input.role).await?;
                 user_in(&mut tx, &input.name)
@@ -393,6 +380,43 @@ impl Store {
         })
     }
 
+    /// Replaces the shared Tags a User's devices may talk to: the listed ones, or every shared Tag
+    /// with `all_tags`. Their personal Tags and the Tags they sponsor stay theirs either way. The
+    /// User's invite keys list the new Tags too, so a device that joins later checks those.
+    pub async fn set_user_tags(&self, principal: &str, input: &SetUserTagsRequest) -> Result<User> {
+        operator(principal)?;
+        user_name(&input.name)?;
+        let tags = shared_tags(&input.allowed_tag_ids, input.all_tags)?;
+        let (mut tx, _) = self.write().await?;
+        let user = user_in(&mut tx, &input.name)
+            .await?
+            .ok_or_else(|| StoreError::NotFound(format!("User {} was not found", input.name)))?;
+        if user.removed_at_ms.is_some() {
+            return Err(StoreError::FailedPrecondition(format!(
+                "User {} was removed",
+                user.name
+            )));
+        }
+        require_shared_in(&mut tx, &tags).await?;
+        let listed = serde_json::to_string(&tags)?;
+        sqlx::query("UPDATE supertag_v2_users SET allowed_tag_ids=$1,all_tags=$2 WHERE name=$3")
+            .bind(&listed)
+            .bind(i64::from(input.all_tags))
+            .bind(&input.name)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE supertag_v2_auth_keys SET allowed_tag_ids=$1 WHERE user_name=$2")
+            .bind(&listed)
+            .bind(&input.name)
+            .execute(&mut *tx)
+            .await?;
+        let user = user_in(&mut tx, &input.name)
+            .await?
+            .ok_or_else(|| StoreError::NotFound(format!("User {} was not found", input.name)))?;
+        tx.commit().await?;
+        Ok(user)
+    }
+
     pub async fn get_user(&self, principal: &str, input: &GetUserRequest) -> Result<User> {
         operator(principal)?;
         user_name(&input.name)?;
@@ -468,6 +492,39 @@ async fn personal_tag_in(
 /// The Role every personal Tag takes unless its User's invitation names another.
 pub(crate) const PERSONAL_ROLE: &str = "personal";
 
+/// The shared Tags a User is given, sorted and without repeats: at most 256, or none with
+/// `all_tags`.
+fn shared_tags(listed: &[String], all_tags: bool) -> Result<Vec<String>> {
+    if listed.len() > 256 {
+        return Err(invalid("a User lists at most 256 shared Tags"));
+    }
+    if all_tags && !listed.is_empty() {
+        return Err(invalid(
+            "a User reaches every shared Tag or the listed ones, not both",
+        ));
+    }
+    let mut tags = listed.to_vec();
+    for tag in &tags {
+        name("Tag ID", tag)?;
+    }
+    tags.sort_unstable();
+    tags.dedup();
+    Ok(tags)
+}
+
+/// Refuses a Tag that is retired, missing, or another person's own: a User reaches shared Tags.
+async fn require_shared_in(tx: &mut Transaction<'_, Any>, tags: &[String]) -> Result<()> {
+    for tag in tags {
+        crate::tags::require_active(tx, tag).await?;
+        if owner_in(tx, tag).await?.is_some() {
+            return Err(StoreError::FailedPrecondition(format!(
+                "Tag {tag} is another User's personal Tag; list only shared Tags"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// The User who owns a Tag, for a personal Tag.
 pub(crate) async fn owner_in(
     tx: &mut Transaction<'_, Any>,
@@ -524,5 +581,6 @@ fn user_row(row: &AnyRow) -> Result<User> {
         created_at_ms: row.try_get("created_at_ms")?,
         role: row.try_get("role")?,
         allowed_tag_ids: serde_json::from_str(&row.try_get::<String, _>("allowed_tag_ids")?)?,
+        all_tags: row.try_get::<i64, _>("all_tags")? == 1,
     })
 }

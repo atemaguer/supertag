@@ -213,7 +213,9 @@ class OperatorServicer:
         raise NotImplementedError('Method not implemented!')
 
     def SubmitTask(self, request, context):
-        """Missing associated documentation comment in .proto file."""
+        """An operator, or a User's device for its User: then only on a Tag the User may talk to, in a
+        new Session or one the User started, and the Task is the User's.
+        """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')

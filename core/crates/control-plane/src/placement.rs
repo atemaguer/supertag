@@ -970,6 +970,18 @@ impl users_server::Users for ControlPlane {
         ))
     }
 
+    async fn set_user_tags(
+        &self,
+        request: Request<SetUserTagsRequest>,
+    ) -> std::result::Result<Response<User>, Status> {
+        let principal = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .set_user_tags(&principal, request.get_ref())
+                .await?,
+        ))
+    }
+
     async fn remove_user(
         &self,
         request: Request<RemoveUserRequest>,

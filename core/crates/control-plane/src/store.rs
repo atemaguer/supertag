@@ -133,6 +133,8 @@ pub const CAPABILITIES: &[&str] = &[
     "tag-sponsors",
     "trace-search",
     "triggers",
+    "user-all-tags",
+    "user-submit-task",
     "work-session-discard",
     "workspace-references",
 ];
@@ -142,7 +144,7 @@ pub const CAPABILITIES: &[&str] = &[
 /// The line the Control Plane writes to standard error as it starts migrating an existing database.
 pub const MIGRATING: &str = "Migrating the database schema from version";
 
-pub const SCHEMA_VERSION: i64 = 150;
+pub const SCHEMA_VERSION: i64 = 151;
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
@@ -420,6 +422,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0148_trace_search.sql"),
                 include_str!("../migrations/sqlite/0149_tag_policy_sets.sql"),
                 include_str!("../migrations/sqlite/0150_workspace_references.sql"),
+                include_str!("../migrations/sqlite/0151_user_reach.sql"),
             ]
         } else {
             [
@@ -575,6 +578,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0148_trace_search.sql"),
                 include_str!("../migrations/postgresql/0149_tag_policy_sets.sql"),
                 include_str!("../migrations/postgresql/0150_workspace_references.sql"),
+                include_str!("../migrations/postgresql/0151_user_reach.sql"),
             ]
         };
         if version < SCHEMA_VERSION {
@@ -1021,6 +1025,15 @@ impl Store {
             let task = task_in(&mut transaction, &prior.try_get::<String, _>("task_id")?).await?;
             transaction.commit().await?;
             return Ok(task);
+        }
+        if principal.starts_with("user:") {
+            own_session_in(
+                &mut transaction,
+                principal,
+                &input.tag_id,
+                &input.session_id,
+            )
+            .await?;
         }
         crate::objectives::objective_admission_in(
             &mut transaction,
@@ -3130,6 +3143,59 @@ pub(crate) fn text(kind: &str, value: &str, maximum: usize) -> Result<()> {
         return Err(invalid(&format!("{kind} exceeds its size limit")));
     }
     Ok(())
+}
+
+/// Refuses a User's Task outside their own Sessions. A User starts a new Session, or continues
+/// one whose first Task they submitted; a Session the Tag keeps for itself (its inbox, an
+/// Objective's, a Work Session, a Trigger's, a collaboration surface thread) or someone else
+/// started is never theirs, nor is one whose first Task no one submitted.
+async fn own_session_in(
+    tx: &mut Transaction<'_, Any>,
+    user: &str,
+    tag: &str,
+    session: &str,
+) -> Result<()> {
+    let refused = || {
+        StoreError::FailedPrecondition(format!(
+            "Session {session} is not yours: a User's device starts Tasks only in a new Session or one its User started; choose another Session ID"
+        ))
+    };
+    // Every caller is refused conversation, inbox, and memory Sessions before this; these
+    // prefixes name Sessions a Tag opens for itself, which an operator may still submit to.
+    if crate::work_sessions::reserved_session(session)
+        || session.starts_with("trigger/")
+        || session.starts_with("surface-status:")
+    {
+        return Err(refused());
+    }
+    let objective: Option<String> = sqlx::query_scalar(
+        "SELECT objective_id FROM supertag_v2_objective_sessions WHERE tag_id=$1 AND session_id=$2",
+    )
+    .bind(tag)
+    .bind(session)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if objective.is_some() {
+        return Err(refused());
+    }
+    match crate::tag_sessions::audience_in(tx, tag, session).await? {
+        crate::tag_sessions::Audience::Private(Some(owner)) if owner == user => Ok(()),
+        crate::tag_sessions::Audience::Private(None) => {
+            let used: Option<String> = sqlx::query_scalar(
+                "SELECT task_id FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2 LIMIT 1",
+            )
+            .bind(tag)
+            .bind(session)
+            .fetch_optional(&mut **tx)
+            .await?;
+            if used.is_some() {
+                Err(refused())
+            } else {
+                Ok(())
+            }
+        }
+        _ => Err(refused()),
+    }
 }
 
 /// Whether `principal` is a person who owns their own work: a User (`user:NAME`), as every

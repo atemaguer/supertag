@@ -342,7 +342,7 @@ credential is refused on the next call and ends open streams within about a seco
 | --- | --- |
 | Admin operator | Everything an operator may, plus Operator Tokens |
 | Operator | Configuration, fleet, recovery, audit, Auth Keys and enrollments, and all work |
-| Client | Tags its Auth Key allows, Teams made only of those Tags, its own conversations and Objectives, and their Inbox items |
+| Client | The Tags its User may talk to, Teams made only of those Tags, its User's own conversations, Objectives, Sessions, and their Inbox items |
 | Worker Host | Registration, claims, leases, finishing, checkpoints, and transfers of the work its Worklet claims, for its current generation |
 | Task Attempt | The data calls of the one Task Attempt its credential names, while its lease lives: events, text, questions, usage, milestones, its network log, history and Context Item pins, and the `Attempt…` services. Never a lease operation |
 | Gateway | Connector and reply progress calls for the Surface Accounts that name it. With `--all-tags` on its key, also accounts no Surface Account names and the admin operator's notifications |
@@ -350,8 +350,10 @@ credential is refused on the next call and ends open streams within about a seco
 A client is a device, and it acts for its User. The User sees only the work they started, on any
 of their devices, never work without an owner, and never Worker Host status. Their Inbox lists the
 questions and limits of their own Objectives, never execution recovery or MCP logins, which are
-Worker Host work. They start work only through conversations and Objectives, and change only
-their own personal Tag's instructions, harness, model settings, Workspace, and display name. The
+Worker Host work. They start work through conversations, Objectives, and `SubmitTask` in a
+Session of their own: a new Session, or one whose first Task they submitted. Never a Session
+someone else started or one a Tag keeps for itself, such as its inbox, an Objective's, or a Work
+Session. They change only their own personal Tag's instructions, harness, model settings, Workspace, and display name. The
 Workspace may be one their own hosts map; pointing the Tag at a cataloged remote Workspace, or
 changing the Volumes it copies in, is an operator's grant. A Worker Host a User owns receives only
 short-lived minted git credentials, never a Workspace's stored token or key. They

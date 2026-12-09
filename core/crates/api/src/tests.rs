@@ -259,7 +259,9 @@ async fn the_authorization_layer_admits_each_role_only_where_the_table_allows() 
         ("OperatorAccess", "CreateOperatorToken", TOKEN, false),
         ("OperatorAccess", "CreateOperatorToken", CLIENT, false),
         ("Operator", "CreateAuthKey", CLIENT, false),
-        ("Operator", "SubmitTask", CLIENT, false),
+        // A User's device starts Tasks; the Control Plane keeps them to the User's own Sessions.
+        ("Operator", "SubmitTask", CLIENT, true),
+        ("Operator", "SubmitTask", HOST, false),
         ("Operator", "ListHosts", CLIENT, false),
         ("Operator", "BindHostTags", CLIENT, false),
         ("Operator", "BindHostTags", HOST, false),

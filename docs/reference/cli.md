@@ -2979,9 +2979,10 @@ Admit people as Users: one invite key joins all of a User's devices and Worker H
 Usage: supertag user [OPTIONS] <COMMAND>
 
 Commands:
-  invite  Admit a person as a User and print an invite key that joins all their devices and Worker Hosts. Invite an existing User again, with only their name, for another key
-  remove  Remove a User: revoke every device, Worker Host, and invite key of theirs at once, and move their personal Tags, the Tags they sponsor, and unfinished Objectives to another User. Refused while they own anything and --transfer-to names no one; a Tag they only sponsor then has no Sponsor. Their name is never reused
-  help    Print this message or the help of the given subcommand(s)
+  invite    Admit a person as a User and print an invite key that joins all their devices and Worker Hosts. Invite an existing User again, with only their name, for another key
+  set-tags  Replace the shared Tags a User's devices may talk to. Their personal Tags and the Tags they sponsor stay theirs. With neither --tag nor --all-tags, they reach no shared Tag
+  remove    Remove a User: revoke every device, Worker Host, and invite key of theirs at once, and move their personal Tags, the Tags they sponsor, and unfinished Objectives to another User. Refused while they own anything and --transfer-to names no one; a Tag they only sponsor then has no Sponsor. Their name is never reused
+  help      Print this message or the help of the given subcommand(s)
 
 Options:
       --gateway <URL|NAME>
@@ -3013,8 +3014,33 @@ Options:
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --tag <TAG>
           A shared Tag the User's devices may talk to. Repeat for more Tags
+      --all-tags
+          Let the User's devices talk to every shared Tag, including Tags created later
       --expires-in-seconds <EXPIRES_IN_SECONDS>
           Shorter or longer key lifetime. Default: 7 days; at most 90 days
+  -h, --help
+          Print help
+```
+
+## `supertag user set-tags`
+
+```text
+Replace the shared Tags a User's devices may talk to. Their personal Tags and the Tags they sponsor stay theirs. With neither --tag nor --all-tags, they reach no shared Tag
+
+Usage: supertag user set-tags [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  The User whose Tags change
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --tag <TAG>
+          A shared Tag the User's devices may talk to. Repeat for more Tags
+      --all-tags
+          Let the User's devices talk to every shared Tag, including Tags created later
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
   -h, --help
           Print help
 ```

@@ -540,11 +540,13 @@ impl operator_server::Operator for ControlPlane {
         &self,
         request: Request<SubmitTaskRequest>,
     ) -> Result<Response<Task>, Status> {
-        let principal = self.principal(&request, "operator:")?;
-        let task = self
-            .store
-            .submit_task(&principal, &request.into_inner())
+        // An operator, or a User's device for its User, on a Tag the User may talk to.
+        let principal = self.actor(&request)?;
+        let input = request.into_inner();
+        self.store
+            .ensure_client_tag(&principal, &input.tag_id)
             .await?;
+        let task = self.store.submit_task(&principal, &input).await?;
         supertag_protocol::crash_point("control-plane.submit", "after-commit");
         Ok(Response::new(task))
     }
@@ -1264,6 +1266,94 @@ mod tests {
         authenticated_request, v2::connector_server::Connector, v2::operator_server::Operator,
         v2::worker_host_server::WorkerHost,
     };
+
+    #[tokio::test]
+    async fn a_users_device_submits_tasks_as_its_user_on_the_tags_they_reach() {
+        let cp = ControlPlane::open(
+            "sqlite::memory:",
+            "private-key".into(),
+            "operator:local".into(),
+        )
+        .await
+        .unwrap();
+        for tag in ["design", "secret"] {
+            cp.store.put_tag(tag, "Work", vec![]).await.unwrap();
+        }
+        cp.store
+            .invite_user(
+                "operator:local",
+                &InviteUserRequest {
+                    operation_id: "invite".into(),
+                    name: "alice".into(),
+                    display_name: "Alice".into(),
+                    key_digest: vec![7; 32],
+                    allowed_tag_ids: vec!["design".into()],
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        fn device<T>(message: T, user: Option<&str>) -> Request<T> {
+            let mut request =
+                authenticated_request(message, "private-key", Some("client:phone")).unwrap();
+            if let Some(user) = user {
+                request.metadata_mut().insert(
+                    supertag_protocol::INTERNAL_USER_HEADER,
+                    user.parse().unwrap(),
+                );
+            }
+            request
+        }
+        let submit = |tag: &str, operation: &str| SubmitTaskRequest {
+            tag_id: tag.into(),
+            session_id: "playground".into(),
+            operation_id: operation.into(),
+            prompt: "Try this".into(),
+            ..Default::default()
+        };
+        let task = cp
+            .submit_task(device(submit("design", "first"), Some("alice")))
+            .await
+            .unwrap()
+            .into_inner();
+        // Her devices read it back; it is hers.
+        let read = cp
+            .get_task(device(
+                GetTaskRequest {
+                    task_id: task.task_id.clone(),
+                },
+                Some("alice"),
+            ))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(read.task_id, task.task_id);
+        // A Tag she does not reach looks missing, and a device that belongs to no User is refused.
+        assert_eq!(
+            cp.submit_task(device(submit("secret", "second"), Some("alice")))
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::NotFound
+        );
+        assert_eq!(
+            cp.submit_task(device(submit("design", "third"), None))
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::PermissionDenied
+        );
+        assert_eq!(
+            cp.submit_task(
+                authenticated_request(submit("design", "fourth"), "private-key", Some("host:h"))
+                    .unwrap()
+            )
+            .await
+            .unwrap_err()
+            .code(),
+            tonic::Code::PermissionDenied
+        );
+    }
 
     #[tokio::test]
     async fn private_api_requires_gateway_and_preserves_principal_class() {

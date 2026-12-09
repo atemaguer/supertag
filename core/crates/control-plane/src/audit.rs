@@ -150,6 +150,9 @@ fn rule(path: &str) -> Option<Rule> {
             "User",
             &value.name
         )),
+        ("Users", "SetUserTags") => rule!("user.set-tags", "User", SetUserTagsRequest, |value| {
+            named("User", &value.name)
+        }),
         ("Users", "RemoveUser") => rule!("user.remove", "User", RemoveUserRequest, |value| named(
             "User",
             &value.name

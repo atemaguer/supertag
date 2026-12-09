@@ -22,6 +22,8 @@ service Operator {
   rpc UnbindHostTags(UnbindHostTagsRequest) returns (WorkerHostStatus);
   rpc PutTag(PutTagRequest) returns (Tag);
   rpc ListTags(ListTagsRequest) returns (ListTagsResponse);
+  // An operator, or a User's device for its User: then only on a Tag the User may talk to, in a
+  // new Session or one the User started, and the Task is the User's.
   rpc SubmitTask(SubmitTaskRequest) returns (Task);
   rpc GetTask(GetTaskRequest) returns (Task);
   // The Tasks the caller may see, newest first, optionally of one Tag or Session.

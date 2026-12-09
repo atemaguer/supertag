@@ -270,7 +270,7 @@ without it:
 | Field | Meaning |
 | --- | --- |
 | `role` | `host` or `gateway`, or `client` for a User's invite key. It never changes. |
-| `allowed_tag_ids`, `all_tags` | Host keys: the Tags every joining host may run. An invite key: the shared Tags its User may talk to. `--all-tags` names every Tag. |
+| `allowed_tag_ids`, `all_tags` | Host keys: the Tags every joining host may run. An invite key: the shared Tags its User may talk to; `supertag user set-tags` changes them, and an invite key never has `all_tags`, which a User carries instead. `--all-tags` names every Tag. |
 | `user` | An invite key: the User whose devices and Worker Hosts it enrolls. |
 | `labels` | Host keys: labels granted to every host that joins. See [Worker Host labels](#worker-host-labels). |
 | `reusable` | `false` (default): the key enrolls one principal. `true`: it enrolls any number. |
@@ -332,6 +332,7 @@ supertag get user alice
 | `display_name` | The person's name as people read it. |
 | `role` | The Role their personal Tag takes; empty means the Control Plane's `personal` Role. |
 | `allowed_tag_ids` | Shared Tags their devices may talk to, beside their personal Tags and the Tags they are the named Sponsor of. |
+| `all_tags` | Their devices may talk to every shared Tag, including Tags created later, instead of `allowed_tag_ids`. Another User's personal Tag stays theirs alone. |
 
 The invite key is a reusable Auth Key, valid for 7 days unless `--expires-in-seconds` says
 otherwise (at most 90 days). `supertag connect` with it enrolls each of the User's devices as
@@ -340,6 +341,19 @@ device acts for the User as `user:NAME`: an approver entry, a conversation, an O
 created, and its Tasks belong to the User, while the audit log records the device that acted.
 Inviting an existing User with only their name issues another key; revoke a key with
 `supertag auth-key revoke NAME-invite-N`, and one device with `supertag client revoke NAME`.
+
+`supertag user invite NAME --all-tags` lets the User talk to every shared Tag, such as an
+administrator who tests any Tag as themselves. Change a User's shared Tags later with
+`supertag user set-tags`, which replaces them:
+
+```sh
+supertag user set-tags alice --tag release-bot --tag design
+supertag user set-tags alice --all-tags
+```
+
+A User's device can also start a Task itself, in a Session of the User's own: a new Session, or
+one whose first Task the User submitted. The Task is the User's, so any of their devices reads it,
+and no other User sees it.
 
 When someone leaves, remove them:
 

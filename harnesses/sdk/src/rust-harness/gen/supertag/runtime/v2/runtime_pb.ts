@@ -15214,6 +15214,9 @@ export const Operator: GenService<{
     output: typeof ListTagsResponseSchema;
   },
   /**
+   * An operator, or a User's device for its User: then only on a Tag the User may talk to, in a
+   * new Session or one the User started, and the Task is the User's.
+   *
    * @generated from rpc supertag.runtime.v2.Operator.SubmitTask
    */
   submitTask: {

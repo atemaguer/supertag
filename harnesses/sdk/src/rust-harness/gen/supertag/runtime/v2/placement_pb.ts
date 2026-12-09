@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file supertag/runtime/v2/placement.proto.
  */
 export const file_supertag_runtime_v2_placement: GenFile = /*@__PURE__*/
-  fileDesc("CiNzdXBlcnRhZy9ydW50aW1lL3YyL3BsYWNlbWVudC5wcm90bxITc3VwZXJ0YWcucnVudGltZS52MiI2ChFSZW1vdmVVc2VyUmVxdWVzdBIMCgRuYW1lGAEgASgJEhMKC3RyYW5zZmVyX3RvGAIgASgJIsoBChJSZW1vdmVVc2VyUmVzcG9uc2USJwoEdXNlchgBIAEoCzIZLnN1cGVydGFnLnJ1bnRpbWUudjIuVXNlchIbChN0cmFuc2ZlcnJlZF90YWdfaWRzGAIgAygJEiEKGXRyYW5zZmVycmVkX29iamVjdGl2ZV9pZHMYAyADKAkSGgoScmV2b2tlZF9wcmluY2lwYWxzGAQgAygJEhkKEXNwb25zb3JlZF90YWdfaWRzGAUgAygJEhQKDGxlZF90ZWFtX2lkcxgGIAMoCSKuAQoEVXNlchIMCgRuYW1lGAEgASgJEhQKDGRpc3BsYXlfbmFtZRgCIAEoCRIVCg1jcmVhdGVkX2F0X21zGAMgASgDEgwKBHJvbGUYBCABKAkSFwoPYWxsb3dlZF90YWdfaWRzGAUgAygJEhoKDXJlbW92ZWRfYXRfbXMYBiABKANIAIgBARIWCg50cmFuc2ZlcnJlZF90bxgHIAEoCUIQCg5fcmVtb3ZlZF9hdF9tcyKfAQoRSW52aXRlVXNlclJlcXVlc3QSFAoMb3BlcmF0aW9uX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSFAoMZGlzcGxheV9uYW1lGAMgASgJEhIKCmtleV9kaWdlc3QYBCABKAwSFQoNZXhwaXJlc19pbl9tcxgFIAEoBBIMCgRyb2xlGAYgASgJEhcKD2FsbG93ZWRfdGFnX2lkcxgHIAMoCSJtChJJbnZpdGVVc2VyUmVzcG9uc2USJwoEdXNlchgBIAEoCzIZLnN1cGVydGFnLnJ1bnRpbWUudjIuVXNlchIuCghhdXRoX2tleRgCIAEoCzIcLnN1cGVydGFnLnJ1bnRpbWUudjIuQXV0aEtleSIeCg5HZXRVc2VyUmVxdWVzdBIMCgRuYW1lGAEgASgJIjEKEExpc3RVc2Vyc1JlcXVlc3QSDQoFbGltaXQYASABKA0SDgoGY3Vyc29yGAIgASgJIlIKEUxpc3RVc2Vyc1Jlc3BvbnNlEigKBXVzZXJzGAEgAygLMhkuc3VwZXJ0YWcucnVudGltZS52Mi5Vc2VyEhMKC25leHRfY3Vyc29yGAIgASgJIiQKFFJldm9rZUF1dGhLZXlSZXF1ZXN0EgwKBG5hbWUYASABKAkiIQoRR2V0QXV0aEtleVJlcXVlc3QSDAoEbmFtZRgBIAEoCSI0ChNMaXN0QXV0aEtleXNSZXF1ZXN0Eg0KBWxpbWl0GAEgASgNEg4KBmN1cnNvchgCIAEoCSJcChRMaXN0QXV0aEtleXNSZXNwb25zZRIvCglhdXRoX2tleXMYASADKAsyHC5zdXBlcnRhZy5ydW50aW1lLnYyLkF1dGhLZXkSEwoLbmV4dF9jdXJzb3IYAiABKAkiewoNRW5yb2xsUmVxdWVzdBIwCgRyb2xlGAEgASgOMiIuc3VwZXJ0YWcucnVudGltZS52Mi5QcmluY2lwYWxSb2xlEgwKBG5hbWUYAiABKAkSFAoMb3BlcmF0aW9uX2lkGAMgASgJEhQKDHRva2VuX2RpZ2VzdBgEIAEoDCLEAgoKRW5yb2xsbWVudBIwCgRyb2xlGAEgASgOMiIuc3VwZXJ0YWcucnVudGltZS52Mi5QcmluY2lwYWxSb2xlEgwKBG5hbWUYAiABKAkSEQoJcHJpbmNpcGFsGAMgASgJEhUKDWF1dGhfa2V5X25hbWUYBCABKAkSFgoOZW5yb2xsZWRfYXRfbXMYBSABKAMSHAoPbGFzdF91c2VkX2F0X21zGAYgASgDSACIAQESGgoNcmV2b2tlZF9hdF9tcxgHIAEoA0gBiAEBEhsKE2NyZWRlbnRpYWxfcmV2aXNpb24YCCABKAQSFwoPYWxsb3dlZF90YWdfaWRzGAkgAygJEhAKCGFsbF90YWdzGAogASgIEgwKBHVzZXIYCyABKAlCEgoQX2xhc3RfdXNlZF9hdF9tc0IQCg5fcmV2b2tlZF9hdF9tcyIPCg1XaG9BbUlSZXF1ZXN0ImQKDldob0FtSVJlc3BvbnNlEjAKBHJvbGUYASABKA4yIi5zdXBlcnRhZy5ydW50aW1lLnYyLlByaW5jaXBhbFJvbGUSEQoJcHJpbmNpcGFsGAIgASgJEg0KBWFkbWluGAMgASgIIpUBChdSb3RhdGVDcmVkZW50aWFsUmVxdWVzdBIwCgRyb2xlGAEgASgOMiIuc3VwZXJ0YWcucnVudGltZS52Mi5QcmluY2lwYWxSb2xlEgwKBG5hbWUYAiABKAkSJAocZXhwZWN0ZWRfY3JlZGVudGlhbF9yZXZpc2lvbhgDIAEoBBIUCgx0b2tlbl9kaWdlc3QYBCABKAwiRAoSQ3JlZGVudGlhbFJvdGF0aW9uEhEKCXByaW5jaXBhbBgBIAEoCRIbChNjcmVkZW50aWFsX3JldmlzaW9uGAIgASgEIlYKFEdldEVucm9sbG1lbnRSZXF1ZXN0EjAKBHJvbGUYASABKA4yIi5zdXBlcnRhZy5ydW50aW1lLnYyLlByaW5jaXBhbFJvbGUSDAoEbmFtZRgCIAEoCSJpChZMaXN0RW5yb2xsbWVudHNSZXF1ZXN0EjAKBHJvbGUYASABKA4yIi5zdXBlcnRhZy5ydW50aW1lLnYyLlByaW5jaXBhbFJvbGUSDQoFbGltaXQYAiABKA0SDgoGY3Vyc29yGAMgASgJImQKF0xpc3RFbnJvbGxtZW50c1Jlc3BvbnNlEjQKC2Vucm9sbG1lbnRzGAEgAygLMh8uc3VwZXJ0YWcucnVudGltZS52Mi5FbnJvbGxtZW50EhMKC25leHRfY3Vyc29yGAIgASgJIlkKF1Jldm9rZUVucm9sbG1lbnRSZXF1ZXN0EjAKBHJvbGUYASABKA4yIi5zdXBlcnRhZy5ydW50aW1lLnYyLlByaW5jaXBhbFJvbGUSDAoEbmFtZRgCIAEoCSJiChhSZXNvbHZlQ3JlZGVudGlhbFJlcXVlc3QSFAoMdG9rZW5fZGlnZXN0GAEgASgMEjAKBGtpbmQYAiABKA4yIi5zdXBlcnRhZy5ydW50aW1lLnYyLlByaW5jaXBhbFJvbGUidgoSUmVzb2x2ZWRDcmVkZW50aWFsEjAKBHJvbGUYASABKA4yIi5zdXBlcnRhZy5ydW50aW1lLnYyLlByaW5jaXBhbFJvbGUSDAoEbmFtZRgCIAEoCRISCgpnZW5lcmF0aW9uGAMgASgEEgwKBHVzZXIYBCABKAkiNgoTU2V0VGFnUnVuc09uUmVxdWVzdBIOCgZ0YWdfaWQYASABKAkSDwoHcnVuc19vbhgCIAMoCSIvChxEaWFnbm9zZVRhc2tQbGFjZW1lbnRSZXF1ZXN0Eg8KB3Rhc2tfaWQYASABKAkirgEKDUhvc3RQbGFjZW1lbnQSDwoHaG9zdF9pZBgBIAEoCRItCgVwaGFzZRgCIAEoDjIeLnN1cGVydGFnLnJ1bnRpbWUudjIuSG9zdFBoYXNlEg4KBmxhYmVscxgDIAMoCRIWCg5taXNzaW5nX2xhYmVscxgEIAMoCRIQCghlbGlnaWJsZRgFIAEoCBITCgtyZXF1aXJlbWVudBgGIAEoCRIOCgZyZWFzb24YByABKAki8gEKFlRhc2tQbGFjZW1lbnREaWFnbm9zaXMSDwoHdGFza19pZBgBIAEoCRIOCgZ0YWdfaWQYAiABKAkSLQoFc3RhdGUYAyABKA4yHi5zdXBlcnRhZy5ydW50aW1lLnYyLlRhc2tTdGF0ZRIXCg9yZXF1aXJlZF9sYWJlbHMYBCADKAkSFgoObWlzc2luZ19sYWJlbHMYBSADKAkSEwoLcmVxdWlyZW1lbnQYBiABKAkSDwoHc3VtbWFyeRgHIAEoCRIxCgVob3N0cxgIIAMoCzIiLnN1cGVydGFnLnJ1bnRpbWUudjIuSG9zdFBsYWNlbWVudDLPAQoJUGxhY2VtZW50ElIKDFNldFRhZ1J1bnNPbhIoLnN1cGVydGFnLnJ1bnRpbWUudjIuU2V0VGFnUnVuc09uUmVxdWVzdBoYLnN1cGVydGFnLnJ1bnRpbWUudjIuVGFnEm4KDERpYWdub3NlVGFzaxIxLnN1cGVydGFnLnJ1bnRpbWUudjIuRGlhZ25vc2VUYXNrUGxhY2VtZW50UmVxdWVzdBorLnN1cGVydGFnLnJ1bnRpbWUudjIuVGFza1BsYWNlbWVudERpYWdub3NpczKdAgoIQXV0aEtleXMSWAoNUmV2b2tlQXV0aEtleRIpLnN1cGVydGFnLnJ1bnRpbWUudjIuUmV2b2tlQXV0aEtleVJlcXVlc3QaHC5zdXBlcnRhZy5ydW50aW1lLnYyLkF1dGhLZXkSYwoMTGlzdEF1dGhLZXlzEiguc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0QXV0aEtleXNSZXF1ZXN0Gikuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0QXV0aEtleXNSZXNwb25zZRJSCgpHZXRBdXRoS2V5EiYuc3VwZXJ0YWcucnVudGltZS52Mi5HZXRBdXRoS2V5UmVxdWVzdBocLnN1cGVydGFnLnJ1bnRpbWUudjIuQXV0aEtleTLsAgoFVXNlcnMSXQoKSW52aXRlVXNlchImLnN1cGVydGFnLnJ1bnRpbWUudjIuSW52aXRlVXNlclJlcXVlc3QaJy5zdXBlcnRhZy5ydW50aW1lLnYyLkludml0ZVVzZXJSZXNwb25zZRJJCgdHZXRVc2VyEiMuc3VwZXJ0YWcucnVudGltZS52Mi5HZXRVc2VyUmVxdWVzdBoZLnN1cGVydGFnLnJ1bnRpbWUudjIuVXNlchJaCglMaXN0VXNlcnMSJS5zdXBlcnRhZy5ydW50aW1lLnYyLkxpc3RVc2Vyc1JlcXVlc3QaJi5zdXBlcnRhZy5ydW50aW1lLnYyLkxpc3RVc2Vyc1Jlc3BvbnNlEl0KClJlbW92ZVVzZXISJi5zdXBlcnRhZy5ydW50aW1lLnYyLlJlbW92ZVVzZXJSZXF1ZXN0Gicuc3VwZXJ0YWcucnVudGltZS52Mi5SZW1vdmVVc2VyUmVzcG9uc2UyyAQKC0Vucm9sbG1lbnRzEk0KBkVucm9sbBIiLnN1cGVydGFnLnJ1bnRpbWUudjIuRW5yb2xsUmVxdWVzdBofLnN1cGVydGFnLnJ1bnRpbWUudjIuRW5yb2xsbWVudBJRCgZXaG9BbUkSIi5zdXBlcnRhZy5ydW50aW1lLnYyLldob0FtSVJlcXVlc3QaIy5zdXBlcnRhZy5ydW50aW1lLnYyLldob0FtSVJlc3BvbnNlEmkKEFJvdGF0ZUNyZWRlbnRpYWwSLC5zdXBlcnRhZy5ydW50aW1lLnYyLlJvdGF0ZUNyZWRlbnRpYWxSZXF1ZXN0Gicuc3VwZXJ0YWcucnVudGltZS52Mi5DcmVkZW50aWFsUm90YXRpb24SWwoNR2V0RW5yb2xsbWVudBIpLnN1cGVydGFnLnJ1bnRpbWUudjIuR2V0RW5yb2xsbWVudFJlcXVlc3QaHy5zdXBlcnRhZy5ydW50aW1lLnYyLkVucm9sbG1lbnQSbAoPTGlzdEVucm9sbG1lbnRzEisuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0RW5yb2xsbWVudHNSZXF1ZXN0Giwuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0RW5yb2xsbWVudHNSZXNwb25zZRJhChBSZXZva2VFbnJvbGxtZW50Eiwuc3VwZXJ0YWcucnVudGltZS52Mi5SZXZva2VFbnJvbGxtZW50UmVxdWVzdBofLnN1cGVydGFnLnJ1bnRpbWUudjIuRW5yb2xsbWVudDJ4ChNDcmVkZW50aWFsRGlyZWN0b3J5EmEKB1Jlc29sdmUSLS5zdXBlcnRhZy5ydW50aW1lLnYyLlJlc29sdmVDcmVkZW50aWFsUmVxdWVzdBonLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVzb2x2ZWRDcmVkZW50aWFsYgZwcm90bzM", [file_supertag_runtime_v2_runtime]);
+  fileDesc("CiNzdXBlcnRhZy9ydW50aW1lL3YyL3BsYWNlbWVudC5wcm90bxITc3VwZXJ0YWcucnVudGltZS52MiI2ChFSZW1vdmVVc2VyUmVxdWVzdBIMCgRuYW1lGAEgASgJEhMKC3RyYW5zZmVyX3RvGAIgASgJIsoBChJSZW1vdmVVc2VyUmVzcG9uc2USJwoEdXNlchgBIAEoCzIZLnN1cGVydGFnLnJ1bnRpbWUudjIuVXNlchIbChN0cmFuc2ZlcnJlZF90YWdfaWRzGAIgAygJEiEKGXRyYW5zZmVycmVkX29iamVjdGl2ZV9pZHMYAyADKAkSGgoScmV2b2tlZF9wcmluY2lwYWxzGAQgAygJEhkKEXNwb25zb3JlZF90YWdfaWRzGAUgAygJEhQKDGxlZF90ZWFtX2lkcxgGIAMoCSLAAQoEVXNlchIMCgRuYW1lGAEgASgJEhQKDGRpc3BsYXlfbmFtZRgCIAEoCRIVCg1jcmVhdGVkX2F0X21zGAMgASgDEgwKBHJvbGUYBCABKAkSFwoPYWxsb3dlZF90YWdfaWRzGAUgAygJEhoKDXJlbW92ZWRfYXRfbXMYBiABKANIAIgBARIWCg50cmFuc2ZlcnJlZF90bxgHIAEoCRIQCghhbGxfdGFncxgIIAEoCEIQCg5fcmVtb3ZlZF9hdF9tcyJNChJTZXRVc2VyVGFnc1JlcXVlc3QSDAoEbmFtZRgBIAEoCRIXCg9hbGxvd2VkX3RhZ19pZHMYAiADKAkSEAoIYWxsX3RhZ3MYAyABKAgisQEKEUludml0ZVVzZXJSZXF1ZXN0EhQKDG9wZXJhdGlvbl9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEhQKDGRpc3BsYXlfbmFtZRgDIAEoCRISCgprZXlfZGlnZXN0GAQgASgMEhUKDWV4cGlyZXNfaW5fbXMYBSABKAQSDAoEcm9sZRgGIAEoCRIXCg9hbGxvd2VkX3RhZ19pZHMYByADKAkSEAoIYWxsX3RhZ3MYCCABKAgibQoSSW52aXRlVXNlclJlc3BvbnNlEicKBHVzZXIYASABKAsyGS5zdXBlcnRhZy5ydW50aW1lLnYyLlVzZXISLgoIYXV0aF9rZXkYAiABKAsyHC5zdXBlcnRhZy5ydW50aW1lLnYyLkF1dGhLZXkiHgoOR2V0VXNlclJlcXVlc3QSDAoEbmFtZRgBIAEoCSIxChBMaXN0VXNlcnNSZXF1ZXN0Eg0KBWxpbWl0GAEgASgNEg4KBmN1cnNvchgCIAEoCSJSChFMaXN0VXNlcnNSZXNwb25zZRIoCgV1c2VycxgBIAMoCzIZLnN1cGVydGFnLnJ1bnRpbWUudjIuVXNlchITCgtuZXh0X2N1cnNvchgCIAEoCSIkChRSZXZva2VBdXRoS2V5UmVxdWVzdBIMCgRuYW1lGAEgASgJIiEKEUdldEF1dGhLZXlSZXF1ZXN0EgwKBG5hbWUYASABKAkiNAoTTGlzdEF1dGhLZXlzUmVxdWVzdBINCgVsaW1pdBgBIAEoDRIOCgZjdXJzb3IYAiABKAkiXAoUTGlzdEF1dGhLZXlzUmVzcG9uc2USLwoJYXV0aF9rZXlzGAEgAygLMhwuc3VwZXJ0YWcucnVudGltZS52Mi5BdXRoS2V5EhMKC25leHRfY3Vyc29yGAIgASgJInsKDUVucm9sbFJlcXVlc3QSMAoEcm9sZRgBIAEoDjIiLnN1cGVydGFnLnJ1bnRpbWUudjIuUHJpbmNpcGFsUm9sZRIMCgRuYW1lGAIgASgJEhQKDG9wZXJhdGlvbl9pZBgDIAEoCRIUCgx0b2tlbl9kaWdlc3QYBCABKAwixAIKCkVucm9sbG1lbnQSMAoEcm9sZRgBIAEoDjIiLnN1cGVydGFnLnJ1bnRpbWUudjIuUHJpbmNpcGFsUm9sZRIMCgRuYW1lGAIgASgJEhEKCXByaW5jaXBhbBgDIAEoCRIVCg1hdXRoX2tleV9uYW1lGAQgASgJEhYKDmVucm9sbGVkX2F0X21zGAUgASgDEhwKD2xhc3RfdXNlZF9hdF9tcxgGIAEoA0gAiAEBEhoKDXJldm9rZWRfYXRfbXMYByABKANIAYgBARIbChNjcmVkZW50aWFsX3JldmlzaW9uGAggASgEEhcKD2FsbG93ZWRfdGFnX2lkcxgJIAMoCRIQCghhbGxfdGFncxgKIAEoCBIMCgR1c2VyGAsgASgJQhIKEF9sYXN0X3VzZWRfYXRfbXNCEAoOX3Jldm9rZWRfYXRfbXMiDwoNV2hvQW1JUmVxdWVzdCJkCg5XaG9BbUlSZXNwb25zZRIwCgRyb2xlGAEgASgOMiIuc3VwZXJ0YWcucnVudGltZS52Mi5QcmluY2lwYWxSb2xlEhEKCXByaW5jaXBhbBgCIAEoCRINCgVhZG1pbhgDIAEoCCKVAQoXUm90YXRlQ3JlZGVudGlhbFJlcXVlc3QSMAoEcm9sZRgBIAEoDjIiLnN1cGVydGFnLnJ1bnRpbWUudjIuUHJpbmNpcGFsUm9sZRIMCgRuYW1lGAIgASgJEiQKHGV4cGVjdGVkX2NyZWRlbnRpYWxfcmV2aXNpb24YAyABKAQSFAoMdG9rZW5fZGlnZXN0GAQgASgMIkQKEkNyZWRlbnRpYWxSb3RhdGlvbhIRCglwcmluY2lwYWwYASABKAkSGwoTY3JlZGVudGlhbF9yZXZpc2lvbhgCIAEoBCJWChRHZXRFbnJvbGxtZW50UmVxdWVzdBIwCgRyb2xlGAEgASgOMiIuc3VwZXJ0YWcucnVudGltZS52Mi5QcmluY2lwYWxSb2xlEgwKBG5hbWUYAiABKAkiaQoWTGlzdEVucm9sbG1lbnRzUmVxdWVzdBIwCgRyb2xlGAEgASgOMiIuc3VwZXJ0YWcucnVudGltZS52Mi5QcmluY2lwYWxSb2xlEg0KBWxpbWl0GAIgASgNEg4KBmN1cnNvchgDIAEoCSJkChdMaXN0RW5yb2xsbWVudHNSZXNwb25zZRI0CgtlbnJvbGxtZW50cxgBIAMoCzIfLnN1cGVydGFnLnJ1bnRpbWUudjIuRW5yb2xsbWVudBITCgtuZXh0X2N1cnNvchgCIAEoCSJZChdSZXZva2VFbnJvbGxtZW50UmVxdWVzdBIwCgRyb2xlGAEgASgOMiIuc3VwZXJ0YWcucnVudGltZS52Mi5QcmluY2lwYWxSb2xlEgwKBG5hbWUYAiABKAkiYgoYUmVzb2x2ZUNyZWRlbnRpYWxSZXF1ZXN0EhQKDHRva2VuX2RpZ2VzdBgBIAEoDBIwCgRraW5kGAIgASgOMiIuc3VwZXJ0YWcucnVudGltZS52Mi5QcmluY2lwYWxSb2xlInYKElJlc29sdmVkQ3JlZGVudGlhbBIwCgRyb2xlGAEgASgOMiIuc3VwZXJ0YWcucnVudGltZS52Mi5QcmluY2lwYWxSb2xlEgwKBG5hbWUYAiABKAkSEgoKZ2VuZXJhdGlvbhgDIAEoBBIMCgR1c2VyGAQgASgJIjYKE1NldFRhZ1J1bnNPblJlcXVlc3QSDgoGdGFnX2lkGAEgASgJEg8KB3J1bnNfb24YAiADKAkiLwocRGlhZ25vc2VUYXNrUGxhY2VtZW50UmVxdWVzdBIPCgd0YXNrX2lkGAEgASgJIq4BCg1Ib3N0UGxhY2VtZW50Eg8KB2hvc3RfaWQYASABKAkSLQoFcGhhc2UYAiABKA4yHi5zdXBlcnRhZy5ydW50aW1lLnYyLkhvc3RQaGFzZRIOCgZsYWJlbHMYAyADKAkSFgoObWlzc2luZ19sYWJlbHMYBCADKAkSEAoIZWxpZ2libGUYBSABKAgSEwoLcmVxdWlyZW1lbnQYBiABKAkSDgoGcmVhc29uGAcgASgJIvIBChZUYXNrUGxhY2VtZW50RGlhZ25vc2lzEg8KB3Rhc2tfaWQYASABKAkSDgoGdGFnX2lkGAIgASgJEi0KBXN0YXRlGAMgASgOMh4uc3VwZXJ0YWcucnVudGltZS52Mi5UYXNrU3RhdGUSFwoPcmVxdWlyZWRfbGFiZWxzGAQgAygJEhYKDm1pc3NpbmdfbGFiZWxzGAUgAygJEhMKC3JlcXVpcmVtZW50GAYgASgJEg8KB3N1bW1hcnkYByABKAkSMQoFaG9zdHMYCCADKAsyIi5zdXBlcnRhZy5ydW50aW1lLnYyLkhvc3RQbGFjZW1lbnQyzwEKCVBsYWNlbWVudBJSCgxTZXRUYWdSdW5zT24SKC5zdXBlcnRhZy5ydW50aW1lLnYyLlNldFRhZ1J1bnNPblJlcXVlc3QaGC5zdXBlcnRhZy5ydW50aW1lLnYyLlRhZxJuCgxEaWFnbm9zZVRhc2sSMS5zdXBlcnRhZy5ydW50aW1lLnYyLkRpYWdub3NlVGFza1BsYWNlbWVudFJlcXVlc3QaKy5zdXBlcnRhZy5ydW50aW1lLnYyLlRhc2tQbGFjZW1lbnREaWFnbm9zaXMynQIKCEF1dGhLZXlzElgKDVJldm9rZUF1dGhLZXkSKS5zdXBlcnRhZy5ydW50aW1lLnYyLlJldm9rZUF1dGhLZXlSZXF1ZXN0Ghwuc3VwZXJ0YWcucnVudGltZS52Mi5BdXRoS2V5EmMKDExpc3RBdXRoS2V5cxIoLnN1cGVydGFnLnJ1bnRpbWUudjIuTGlzdEF1dGhLZXlzUmVxdWVzdBopLnN1cGVydGFnLnJ1bnRpbWUudjIuTGlzdEF1dGhLZXlzUmVzcG9uc2USUgoKR2V0QXV0aEtleRImLnN1cGVydGFnLnJ1bnRpbWUudjIuR2V0QXV0aEtleVJlcXVlc3QaHC5zdXBlcnRhZy5ydW50aW1lLnYyLkF1dGhLZXkyvwMKBVVzZXJzEl0KCkludml0ZVVzZXISJi5zdXBlcnRhZy5ydW50aW1lLnYyLkludml0ZVVzZXJSZXF1ZXN0Gicuc3VwZXJ0YWcucnVudGltZS52Mi5JbnZpdGVVc2VyUmVzcG9uc2USSQoHR2V0VXNlchIjLnN1cGVydGFnLnJ1bnRpbWUudjIuR2V0VXNlclJlcXVlc3QaGS5zdXBlcnRhZy5ydW50aW1lLnYyLlVzZXISWgoJTGlzdFVzZXJzEiUuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VXNlcnNSZXF1ZXN0GiYuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VXNlcnNSZXNwb25zZRJRCgtTZXRVc2VyVGFncxInLnN1cGVydGFnLnJ1bnRpbWUudjIuU2V0VXNlclRhZ3NSZXF1ZXN0Ghkuc3VwZXJ0YWcucnVudGltZS52Mi5Vc2VyEl0KClJlbW92ZVVzZXISJi5zdXBlcnRhZy5ydW50aW1lLnYyLlJlbW92ZVVzZXJSZXF1ZXN0Gicuc3VwZXJ0YWcucnVudGltZS52Mi5SZW1vdmVVc2VyUmVzcG9uc2UyyAQKC0Vucm9sbG1lbnRzEk0KBkVucm9sbBIiLnN1cGVydGFnLnJ1bnRpbWUudjIuRW5yb2xsUmVxdWVzdBofLnN1cGVydGFnLnJ1bnRpbWUudjIuRW5yb2xsbWVudBJRCgZXaG9BbUkSIi5zdXBlcnRhZy5ydW50aW1lLnYyLldob0FtSVJlcXVlc3QaIy5zdXBlcnRhZy5ydW50aW1lLnYyLldob0FtSVJlc3BvbnNlEmkKEFJvdGF0ZUNyZWRlbnRpYWwSLC5zdXBlcnRhZy5ydW50aW1lLnYyLlJvdGF0ZUNyZWRlbnRpYWxSZXF1ZXN0Gicuc3VwZXJ0YWcucnVudGltZS52Mi5DcmVkZW50aWFsUm90YXRpb24SWwoNR2V0RW5yb2xsbWVudBIpLnN1cGVydGFnLnJ1bnRpbWUudjIuR2V0RW5yb2xsbWVudFJlcXVlc3QaHy5zdXBlcnRhZy5ydW50aW1lLnYyLkVucm9sbG1lbnQSbAoPTGlzdEVucm9sbG1lbnRzEisuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0RW5yb2xsbWVudHNSZXF1ZXN0Giwuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0RW5yb2xsbWVudHNSZXNwb25zZRJhChBSZXZva2VFbnJvbGxtZW50Eiwuc3VwZXJ0YWcucnVudGltZS52Mi5SZXZva2VFbnJvbGxtZW50UmVxdWVzdBofLnN1cGVydGFnLnJ1bnRpbWUudjIuRW5yb2xsbWVudDJ4ChNDcmVkZW50aWFsRGlyZWN0b3J5EmEKB1Jlc29sdmUSLS5zdXBlcnRhZy5ydW50aW1lLnYyLlJlc29sdmVDcmVkZW50aWFsUmVxdWVzdBonLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVzb2x2ZWRDcmVkZW50aWFsYgZwcm90bzM", [file_supertag_runtime_v2_runtime]);
 
 /**
  * @generated from message supertag.runtime.v2.RemoveUserRequest
@@ -135,6 +135,14 @@ export type User = Message<"supertag.runtime.v2.User"> & {
    * @generated from field: string transferred_to = 7;
    */
   transferredTo: string;
+
+  /**
+   * Every shared Tag, including Tags created later, instead of `allowed_tag_ids`. Another User's
+   * personal Tag stays theirs alone.
+   *
+   * @generated from field: bool all_tags = 8;
+   */
+  allTags: boolean;
 };
 
 /**
@@ -143,6 +151,35 @@ export type User = Message<"supertag.runtime.v2.User"> & {
  */
 export const UserSchema: GenMessage<User> = /*@__PURE__*/
   messageDesc(file_supertag_runtime_v2_placement, 2);
+
+/**
+ * @generated from message supertag.runtime.v2.SetUserTagsRequest
+ */
+export type SetUserTagsRequest = Message<"supertag.runtime.v2.SetUserTagsRequest"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * At most 256 shared Tags, or none with `all_tags`.
+   *
+   * @generated from field: repeated string allowed_tag_ids = 2;
+   */
+  allowedTagIds: string[];
+
+  /**
+   * @generated from field: bool all_tags = 3;
+   */
+  allTags: boolean;
+};
+
+/**
+ * Describes the message supertag.runtime.v2.SetUserTagsRequest.
+ * Use `create(SetUserTagsRequestSchema)` to create a new message.
+ */
+export const SetUserTagsRequestSchema: GenMessage<SetUserTagsRequest> = /*@__PURE__*/
+  messageDesc(file_supertag_runtime_v2_placement, 3);
 
 /**
  * @generated from message supertag.runtime.v2.InviteUserRequest
@@ -192,6 +229,13 @@ export type InviteUserRequest = Message<"supertag.runtime.v2.InviteUserRequest">
    * @generated from field: repeated string allowed_tag_ids = 7;
    */
   allowedTagIds: string[];
+
+  /**
+   * A new User only: every shared Tag, instead of `allowed_tag_ids`.
+   *
+   * @generated from field: bool all_tags = 8;
+   */
+  allTags: boolean;
 };
 
 /**
@@ -199,7 +243,7 @@ export type InviteUserRequest = Message<"supertag.runtime.v2.InviteUserRequest">
  * Use `create(InviteUserRequestSchema)` to create a new message.
  */
 export const InviteUserRequestSchema: GenMessage<InviteUserRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 3);
+  messageDesc(file_supertag_runtime_v2_placement, 4);
 
 /**
  * @generated from message supertag.runtime.v2.InviteUserResponse
@@ -223,7 +267,7 @@ export type InviteUserResponse = Message<"supertag.runtime.v2.InviteUserResponse
  * Use `create(InviteUserResponseSchema)` to create a new message.
  */
 export const InviteUserResponseSchema: GenMessage<InviteUserResponse> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 4);
+  messageDesc(file_supertag_runtime_v2_placement, 5);
 
 /**
  * @generated from message supertag.runtime.v2.GetUserRequest
@@ -240,7 +284,7 @@ export type GetUserRequest = Message<"supertag.runtime.v2.GetUserRequest"> & {
  * Use `create(GetUserRequestSchema)` to create a new message.
  */
 export const GetUserRequestSchema: GenMessage<GetUserRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 5);
+  messageDesc(file_supertag_runtime_v2_placement, 6);
 
 /**
  * @generated from message supertag.runtime.v2.ListUsersRequest
@@ -266,7 +310,7 @@ export type ListUsersRequest = Message<"supertag.runtime.v2.ListUsersRequest"> &
  * Use `create(ListUsersRequestSchema)` to create a new message.
  */
 export const ListUsersRequestSchema: GenMessage<ListUsersRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 6);
+  messageDesc(file_supertag_runtime_v2_placement, 7);
 
 /**
  * @generated from message supertag.runtime.v2.ListUsersResponse
@@ -288,7 +332,7 @@ export type ListUsersResponse = Message<"supertag.runtime.v2.ListUsersResponse">
  * Use `create(ListUsersResponseSchema)` to create a new message.
  */
 export const ListUsersResponseSchema: GenMessage<ListUsersResponse> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 7);
+  messageDesc(file_supertag_runtime_v2_placement, 8);
 
 /**
  * @generated from message supertag.runtime.v2.RevokeAuthKeyRequest
@@ -305,7 +349,7 @@ export type RevokeAuthKeyRequest = Message<"supertag.runtime.v2.RevokeAuthKeyReq
  * Use `create(RevokeAuthKeyRequestSchema)` to create a new message.
  */
 export const RevokeAuthKeyRequestSchema: GenMessage<RevokeAuthKeyRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 8);
+  messageDesc(file_supertag_runtime_v2_placement, 9);
 
 /**
  * @generated from message supertag.runtime.v2.GetAuthKeyRequest
@@ -322,7 +366,7 @@ export type GetAuthKeyRequest = Message<"supertag.runtime.v2.GetAuthKeyRequest">
  * Use `create(GetAuthKeyRequestSchema)` to create a new message.
  */
 export const GetAuthKeyRequestSchema: GenMessage<GetAuthKeyRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 9);
+  messageDesc(file_supertag_runtime_v2_placement, 10);
 
 /**
  * @generated from message supertag.runtime.v2.ListAuthKeysRequest
@@ -348,7 +392,7 @@ export type ListAuthKeysRequest = Message<"supertag.runtime.v2.ListAuthKeysReque
  * Use `create(ListAuthKeysRequestSchema)` to create a new message.
  */
 export const ListAuthKeysRequestSchema: GenMessage<ListAuthKeysRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 10);
+  messageDesc(file_supertag_runtime_v2_placement, 11);
 
 /**
  * @generated from message supertag.runtime.v2.ListAuthKeysResponse
@@ -370,7 +414,7 @@ export type ListAuthKeysResponse = Message<"supertag.runtime.v2.ListAuthKeysResp
  * Use `create(ListAuthKeysResponseSchema)` to create a new message.
  */
 export const ListAuthKeysResponseSchema: GenMessage<ListAuthKeysResponse> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 11);
+  messageDesc(file_supertag_runtime_v2_placement, 12);
 
 /**
  * @generated from message supertag.runtime.v2.EnrollRequest
@@ -407,7 +451,7 @@ export type EnrollRequest = Message<"supertag.runtime.v2.EnrollRequest"> & {
  * Use `create(EnrollRequestSchema)` to create a new message.
  */
 export const EnrollRequestSchema: GenMessage<EnrollRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 12);
+  messageDesc(file_supertag_runtime_v2_placement, 13);
 
 /**
  * @generated from message supertag.runtime.v2.Enrollment
@@ -491,7 +535,7 @@ export type Enrollment = Message<"supertag.runtime.v2.Enrollment"> & {
  * Use `create(EnrollmentSchema)` to create a new message.
  */
 export const EnrollmentSchema: GenMessage<Enrollment> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 13);
+  messageDesc(file_supertag_runtime_v2_placement, 14);
 
 /**
  * @generated from message supertag.runtime.v2.WhoAmIRequest
@@ -504,7 +548,7 @@ export type WhoAmIRequest = Message<"supertag.runtime.v2.WhoAmIRequest"> & {
  * Use `create(WhoAmIRequestSchema)` to create a new message.
  */
 export const WhoAmIRequestSchema: GenMessage<WhoAmIRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 14);
+  messageDesc(file_supertag_runtime_v2_placement, 15);
 
 /**
  * @generated from message supertag.runtime.v2.WhoAmIResponse
@@ -535,7 +579,7 @@ export type WhoAmIResponse = Message<"supertag.runtime.v2.WhoAmIResponse"> & {
  * Use `create(WhoAmIResponseSchema)` to create a new message.
  */
 export const WhoAmIResponseSchema: GenMessage<WhoAmIResponse> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 15);
+  messageDesc(file_supertag_runtime_v2_placement, 16);
 
 /**
  * @generated from message supertag.runtime.v2.RotateCredentialRequest
@@ -573,7 +617,7 @@ export type RotateCredentialRequest = Message<"supertag.runtime.v2.RotateCredent
  * Use `create(RotateCredentialRequestSchema)` to create a new message.
  */
 export const RotateCredentialRequestSchema: GenMessage<RotateCredentialRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 16);
+  messageDesc(file_supertag_runtime_v2_placement, 17);
 
 /**
  * @generated from message supertag.runtime.v2.CredentialRotation
@@ -595,7 +639,7 @@ export type CredentialRotation = Message<"supertag.runtime.v2.CredentialRotation
  * Use `create(CredentialRotationSchema)` to create a new message.
  */
 export const CredentialRotationSchema: GenMessage<CredentialRotation> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 17);
+  messageDesc(file_supertag_runtime_v2_placement, 18);
 
 /**
  * @generated from message supertag.runtime.v2.GetEnrollmentRequest
@@ -617,7 +661,7 @@ export type GetEnrollmentRequest = Message<"supertag.runtime.v2.GetEnrollmentReq
  * Use `create(GetEnrollmentRequestSchema)` to create a new message.
  */
 export const GetEnrollmentRequestSchema: GenMessage<GetEnrollmentRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 18);
+  messageDesc(file_supertag_runtime_v2_placement, 19);
 
 /**
  * @generated from message supertag.runtime.v2.ListEnrollmentsRequest
@@ -650,7 +694,7 @@ export type ListEnrollmentsRequest = Message<"supertag.runtime.v2.ListEnrollment
  * Use `create(ListEnrollmentsRequestSchema)` to create a new message.
  */
 export const ListEnrollmentsRequestSchema: GenMessage<ListEnrollmentsRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 19);
+  messageDesc(file_supertag_runtime_v2_placement, 20);
 
 /**
  * @generated from message supertag.runtime.v2.ListEnrollmentsResponse
@@ -672,7 +716,7 @@ export type ListEnrollmentsResponse = Message<"supertag.runtime.v2.ListEnrollmen
  * Use `create(ListEnrollmentsResponseSchema)` to create a new message.
  */
 export const ListEnrollmentsResponseSchema: GenMessage<ListEnrollmentsResponse> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 20);
+  messageDesc(file_supertag_runtime_v2_placement, 21);
 
 /**
  * @generated from message supertag.runtime.v2.RevokeEnrollmentRequest
@@ -694,7 +738,7 @@ export type RevokeEnrollmentRequest = Message<"supertag.runtime.v2.RevokeEnrollm
  * Use `create(RevokeEnrollmentRequestSchema)` to create a new message.
  */
 export const RevokeEnrollmentRequestSchema: GenMessage<RevokeEnrollmentRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 21);
+  messageDesc(file_supertag_runtime_v2_placement, 22);
 
 /**
  * @generated from message supertag.runtime.v2.ResolveCredentialRequest
@@ -721,7 +765,7 @@ export type ResolveCredentialRequest = Message<"supertag.runtime.v2.ResolveCrede
  * Use `create(ResolveCredentialRequestSchema)` to create a new message.
  */
 export const ResolveCredentialRequestSchema: GenMessage<ResolveCredentialRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 22);
+  messageDesc(file_supertag_runtime_v2_placement, 23);
 
 /**
  * @generated from message supertag.runtime.v2.ResolvedCredential
@@ -759,7 +803,7 @@ export type ResolvedCredential = Message<"supertag.runtime.v2.ResolvedCredential
  * Use `create(ResolvedCredentialSchema)` to create a new message.
  */
 export const ResolvedCredentialSchema: GenMessage<ResolvedCredential> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 23);
+  messageDesc(file_supertag_runtime_v2_placement, 24);
 
 /**
  * @generated from message supertag.runtime.v2.SetTagRunsOnRequest
@@ -781,7 +825,7 @@ export type SetTagRunsOnRequest = Message<"supertag.runtime.v2.SetTagRunsOnReque
  * Use `create(SetTagRunsOnRequestSchema)` to create a new message.
  */
 export const SetTagRunsOnRequestSchema: GenMessage<SetTagRunsOnRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 24);
+  messageDesc(file_supertag_runtime_v2_placement, 25);
 
 /**
  * @generated from message supertag.runtime.v2.DiagnoseTaskPlacementRequest
@@ -798,7 +842,7 @@ export type DiagnoseTaskPlacementRequest = Message<"supertag.runtime.v2.Diagnose
  * Use `create(DiagnoseTaskPlacementRequestSchema)` to create a new message.
  */
 export const DiagnoseTaskPlacementRequestSchema: GenMessage<DiagnoseTaskPlacementRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 25);
+  messageDesc(file_supertag_runtime_v2_placement, 26);
 
 /**
  * @generated from message supertag.runtime.v2.HostPlacement
@@ -854,7 +898,7 @@ export type HostPlacement = Message<"supertag.runtime.v2.HostPlacement"> & {
  * Use `create(HostPlacementSchema)` to create a new message.
  */
 export const HostPlacementSchema: GenMessage<HostPlacement> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 26);
+  messageDesc(file_supertag_runtime_v2_placement, 27);
 
 /**
  * @generated from message supertag.runtime.v2.TaskPlacementDiagnosis
@@ -921,7 +965,7 @@ export type TaskPlacementDiagnosis = Message<"supertag.runtime.v2.TaskPlacementD
  * Use `create(TaskPlacementDiagnosisSchema)` to create a new message.
  */
 export const TaskPlacementDiagnosisSchema: GenMessage<TaskPlacementDiagnosis> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_placement, 27);
+  messageDesc(file_supertag_runtime_v2_placement, 28);
 
 /**
  * Worker Host placement. Labels narrow the hosts bound to a Tag; they never
@@ -1025,6 +1069,16 @@ export const Users: GenService<{
     methodKind: "unary";
     input: typeof ListUsersRequestSchema;
     output: typeof ListUsersResponseSchema;
+  },
+  /**
+   * Replaces the shared Tags a User's devices may talk to: the listed ones, or every shared Tag.
+   *
+   * @generated from rpc supertag.runtime.v2.Users.SetUserTags
+   */
+  setUserTags: {
+    methodKind: "unary";
+    input: typeof SetUserTagsRequestSchema;
+    output: typeof UserSchema;
   },
   /**
    * Revokes every device, Worker Host, and invite key of the User at once, and moves their

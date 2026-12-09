@@ -775,25 +775,29 @@ impl Store {
 
 /// The Tags a person may talk to: `None` for every Tag, and for every principal but a User or a
 /// client. A User reaches their own Tags, the Tags an operator named them Sponsor of, and the
-/// shared Tags their invitation lists.
+/// shared Tags their invitation lists, or every shared Tag with `all_tags`.
 pub(crate) async fn client_tags_in(
     transaction: &mut Transaction<'_, Any>,
     principal: &str,
 ) -> Result<Option<Vec<String>>> {
     if let Some(user) = principal.strip_prefix("user:") {
-        let tags: String =
-            sqlx::query_scalar("SELECT allowed_tag_ids FROM supertag_v2_users WHERE name=$1")
+        let row =
+            sqlx::query("SELECT allowed_tag_ids,all_tags FROM supertag_v2_users WHERE name=$1")
                 .bind(user)
                 .fetch_optional(&mut **transaction)
                 .await?
                 .ok_or(StoreError::PermissionDenied)?;
-        // Their own Tags, the Tags they answer for, and the shared Tags their invitation lists.
-        let mut tags: Vec<String> = serde_json::from_str(&tags)?;
+        // Their own Tags, the Tags they answer for, and the shared Tags their invitation lists, or
+        // every shared Tag. Another person's own Tag is never theirs.
+        let mut tags: Vec<String> =
+            serde_json::from_str(&row.try_get::<String, _>("allowed_tag_ids")?)?;
+        let every_shared = row.try_get::<i64, _>("all_tags")? == 1;
         tags.extend(
             sqlx::query_scalar::<_, String>(
-                "SELECT tag_id FROM supertag_v2_tags WHERE owner_user=$1 OR sponsor_user=$1",
+                "SELECT tag_id FROM supertag_v2_tags WHERE owner_user=$1 OR sponsor_user=$1 OR ($2=1 AND owner_user IS NULL)",
             )
             .bind(user)
+            .bind(i64::from(every_shared))
             .fetch_all(&mut **transaction)
             .await?,
         );

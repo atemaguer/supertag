@@ -343,6 +343,11 @@ class UsersStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.ListUsersRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.ListUsersResponse.FromString,
                 _registered_method=True)
+        self.SetUserTags = channel.unary_unary(
+                '/supertag.runtime.v2.Users/SetUserTags',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.SetUserTagsRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.User.FromString,
+                _registered_method=True)
         self.RemoveUser = channel.unary_unary(
                 '/supertag.runtime.v2.Users/RemoveUser',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.RemoveUserRequest.SerializeToString,
@@ -376,6 +381,13 @@ class UsersServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def SetUserTags(self, request, context):
+        """Replaces the shared Tags a User's devices may talk to: the listed ones, or every shared Tag.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def RemoveUser(self, request, context):
         """Revokes every device, Worker Host, and invite key of the User at once, and moves their
         personal Tags, the Tags they sponsor, the Teams they lead, and unfinished Objectives to
@@ -404,6 +416,11 @@ def add_UsersServicer_to_server(servicer, server):
                     servicer.ListUsers,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.ListUsersRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.ListUsersResponse.SerializeToString,
+            ),
+            'SetUserTags': grpc.unary_unary_rpc_method_handler(
+                    servicer.SetUserTags,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.SetUserTagsRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.User.SerializeToString,
             ),
             'RemoveUser': grpc.unary_unary_rpc_method_handler(
                     servicer.RemoveUser,
@@ -494,6 +511,33 @@ class Users:
             '/supertag.runtime.v2.Users/ListUsers',
             supertag_dot_runtime_dot_v2_dot_placement__pb2.ListUsersRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_placement__pb2.ListUsersResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SetUserTags(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Users/SetUserTags',
+            supertag_dot_runtime_dot_v2_dot_placement__pb2.SetUserTagsRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_placement__pb2.User.FromString,
             options,
             channel_credentials,
             insecure,
