@@ -12,7 +12,7 @@ within the pre-1.0 compatibility policy described in
 ### Added
 
 - A User can reach every shared Tag, including Tags created later: `supertag user invite NAME --all-tags`, and `supertag user set-tags NAME --tag TAG` or `--all-tags` replaces an existing User's shared Tags. Another User's personal Tag stays theirs alone. The API adds `InviteUserRequest.all_tags`, `User.all_tags`, and `Users.SetUserTags`, behind the `user-all-tags` capability.
-- A User's device can start a Task with `Operator.SubmitTask`, on a Tag its User reaches, in a new Session or one the User started; never another person's Session or one a Tag keeps for itself. The Task is the User's, so their devices read it back and no other User sees it. It adds the `user-submit-task` capability, migration 0151 and protocol 0.1.4.
+- A User's device can start a Task with `Operator.SubmitTask`, on a Tag its User reaches, in a Session named `user/NAME/ID` that is new or that the User started; operators still use any Session ID. The Task is the User's, so their devices read it back and no other User sees it. It adds the `user-submit-task` capability, migration 0151 and protocol 0.1.4.
 
 ### Fixed
 

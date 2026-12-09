@@ -97,7 +97,7 @@ table of roles:
 | --- | --- | --- |
 | The admin operator | The admin Operator Token | Every operator service, including `OperatorAccess` |
 | A named operator, `token:NAME` | An Operator Token | Every operator service except Operator Token management in `OperatorAccess` |
-| A User's device, `client:NAME` | The credential `supertag connect` saved from the User's invite key | Operator services, limited to the Tags the [User](resource-model.md#users) may talk to, acting for the User as `user:NAME`. `SubmitTask` works only in a new Session or one the User started, and the Task is the User's |
+| A User's device, `client:NAME` | The credential `supertag connect` saved from the User's invite key | Operator services, limited to the Tags the [User](resource-model.md#users) may talk to, acting for the User as `user:NAME`. `SubmitTask` works only in Sessions named `user/NAME/ID`, new or started by the User, and the Task is the User's |
 | A Worker Host's Worklet, `host:NAME` | Its host credential | `WorkerHost` registration, claims, leases, finishing, and checkpoints, and `HostLandings`, `VolumeObjects`, `Transfers`, `WorkspaceGitAccess`, and `ArtifactSources` |
 | A running Task Attempt's Worker | The Task Attempt credential `WorkerHost.StartTask` returned (`stat_…`) | That Task Attempt's data calls on `WorkerHost`, such as its events, text, questions, usage, network log, history, and Context Item pins, and the `Attempt…` services |
 | A Gateway, `gateway:NAME` | Its Gateway credential | `Connector`, `ReplyProgress`, and `OperatorNotifications` |
@@ -179,7 +179,7 @@ rather than guessing from a deployment's address or release. `supertag get serve
 | `trace-search` | A full-text index of turn traces: `ArtifactVolumes.SearchTraces` and a Tag's `search_traces` tool |
 | `triggers` | The `Triggers` service, and the Gateway's `POST /triggers/ID` endpoint |
 | `user-all-tags` | A User who may talk to every shared Tag: `InviteUserRequest.all_tags`, `User.all_tags`, and `Users.SetUserTags`, which replaces a User's shared Tags |
-| `user-submit-task` | `Operator.SubmitTask` from a User's device, in a Session of the User's own |
+| `user-submit-task` | `Operator.SubmitTask` from a User's device, in a Session named `user/NAME/ID` |
 | `work-session-discard` | Closing a Work Session without landing it |
 | `workspace-references` | Workspace references: `WorkspaceSpec.references`, claimed only by a host that sets `ClaimTaskRequest.workspace_references`, and read with `reference` in `DownloadWorkspaceSourceRequest` and `MintWorkspaceGitAccessRequest` |
 

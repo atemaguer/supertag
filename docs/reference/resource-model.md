@@ -351,8 +351,8 @@ supertag user set-tags alice --tag release-bot --tag design
 supertag user set-tags alice --all-tags
 ```
 
-A User's device can also start a Task itself, in a Session of the User's own: a new Session, or
-one whose first Task the User submitted. The Task is the User's, so any of their devices reads it,
+A User's device can also start a Task itself, in a Session named for the User, `user/NAME/ID`:
+a new one, or one whose first Task the User submitted. The Task is the User's, so any of their devices reads it,
 and no other User sees it.
 
 When someone leaves, remove them:

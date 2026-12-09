@@ -38,8 +38,9 @@ records behind the locations reported on a Tag; they are not public resources or
 A [User](resource-model.md#users) is a person, and each of their devices acts for them as
 `user:NAME`. A User talks to their own personal Tags, the Tags they sponsor, and the shared Tags
 an operator gives them: a list, or every shared Tag with `all_tags`. Another User's personal Tag
-is never theirs. A Task a User's device starts belongs to the User. It runs only in a Session of
-the User's own, and no other User sees it.
+is never theirs. A Task a User's device starts belongs to the User. It runs only in a Session
+named for the User, `user/NAME/ID`, that is new or that the User started, and no other User sees
+it. Operators may use any Session ID.
 
 ## Authorization snapshot
 

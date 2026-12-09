@@ -1306,7 +1306,7 @@ mod tests {
         }
         let submit = |tag: &str, operation: &str| SubmitTaskRequest {
             tag_id: tag.into(),
-            session_id: "playground".into(),
+            session_id: "user/alice/playground".into(),
             operation_id: operation.into(),
             prompt: "Try this".into(),
             ..Default::default()

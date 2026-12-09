@@ -3145,37 +3145,28 @@ pub(crate) fn text(kind: &str, value: &str, maximum: usize) -> Result<()> {
     Ok(())
 }
 
-/// Refuses a User's Task outside their own Sessions. A User starts a new Session, or continues
-/// one whose first Task they submitted; a Session the Tag keeps for itself (its inbox, an
-/// Objective's, a Work Session, a Trigger's, a collaboration surface thread) or someone else
-/// started is never theirs, nor is one whose first Task no one submitted.
+/// Refuses a User's Task outside their own Sessions. A User's Sessions are named
+/// `user/NAME/...`, so no Session a Tag, Schedule, Trigger, or collaboration surface names is
+/// ever theirs. Within that namespace, a User starts a new Session or continues one whose first
+/// Task they submitted; an operator's Session there stays the operator's.
 async fn own_session_in(
     tx: &mut Transaction<'_, Any>,
     user: &str,
     tag: &str,
     session: &str,
 ) -> Result<()> {
+    let name = user.strip_prefix("user:").unwrap_or(user);
     let refused = || {
         StoreError::FailedPrecondition(format!(
-            "Session {session} is not yours: a User's device starts Tasks only in a new Session or one its User started; choose another Session ID"
+            "Session {session} is not yours: a User's device starts Tasks only in a new Session named user/{name}/ID or one its User started there"
         ))
     };
-    // Every caller is refused conversation, inbox, and memory Sessions before this; these
-    // prefixes name Sessions a Tag opens for itself, which an operator may still submit to.
-    if crate::work_sessions::reserved_session(session)
-        || session.starts_with("trigger/")
-        || session.starts_with("surface-status:")
+    if session
+        .strip_prefix("user/")
+        .and_then(|rest| rest.strip_prefix(name))
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_none_or(str::is_empty)
     {
-        return Err(refused());
-    }
-    let objective: Option<String> = sqlx::query_scalar(
-        "SELECT objective_id FROM supertag_v2_objective_sessions WHERE tag_id=$1 AND session_id=$2",
-    )
-    .bind(tag)
-    .bind(session)
-    .fetch_optional(&mut **tx)
-    .await?;
-    if objective.is_some() {
         return Err(refused());
     }
     match crate::tag_sessions::audience_in(tx, tag, session).await? {

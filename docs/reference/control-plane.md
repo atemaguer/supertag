@@ -351,9 +351,8 @@ A client is a device, and it acts for its User. The User sees only the work they
 of their devices, never work without an owner, and never Worker Host status. Their Inbox lists the
 questions and limits of their own Objectives, never execution recovery or MCP logins, which are
 Worker Host work. They start work through conversations, Objectives, and `SubmitTask` in a
-Session of their own: a new Session, or one whose first Task they submitted. Never a Session
-someone else started or one a Tag keeps for itself, such as its inbox, an Objective's, or a Work
-Session. They change only their own personal Tag's instructions, harness, model settings, Workspace, and display name. The
+Session named for them, `user/NAME/ID`: a new one, or one whose first Task they submitted. Never
+a Session someone else started there, and never one outside it. They change only their own personal Tag's instructions, harness, model settings, Workspace, and display name. The
 Workspace may be one their own hosts map; pointing the Tag at a cataloged remote Workspace, or
 changing the Volumes it copies in, is an operator's grant. A Worker Host a User owns receives only
 short-lived minted git credentials, never a Workspace's stored token or key. They

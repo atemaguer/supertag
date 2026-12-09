@@ -177,7 +177,10 @@ async fn exercise(url: &str) {
 
     // A User's device starts a Task in a new Session: the Task is the User's, and no one else's.
     let task = store
-        .submit_task("user:alice", &submit("release-bot", "playground-1", "p1"))
+        .submit_task(
+            "user:alice",
+            &submit("release-bot", "user/alice/playground-1", "p1"),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -214,7 +217,10 @@ async fn exercise(url: &str) {
     // A retry returns the same Task.
     assert_eq!(
         store
-            .submit_task("user:alice", &submit("release-bot", "playground-1", "p1"))
+            .submit_task(
+                "user:alice",
+                &submit("release-bot", "user/alice/playground-1", "p1")
+            )
             .await
             .unwrap()
             .task_id,
@@ -222,22 +228,37 @@ async fn exercise(url: &str) {
     );
     // She continues her own Session.
     let next = store
-        .submit_task("user:alice", &submit("release-bot", "playground-1", "p2"))
+        .submit_task(
+            "user:alice",
+            &submit("release-bot", "user/alice/playground-1", "p2"),
+        )
         .await
         .unwrap();
     assert!(store.read_task("user:alice", &next.task_id).await.is_ok());
 
-    // Never a Session someone else started, nor one the Tag keeps for itself.
+    // Never a Session outside her namespace, user/alice/, nor one someone else started in it.
     store
         .submit_task(OPERATOR, &submit("release-bot", "ops", "o1"))
         .await
         .unwrap();
+    store
+        .submit_task(
+            OPERATOR,
+            &submit("release-bot", "user/alice/operators", "o3"),
+        )
+        .await
+        .unwrap();
     for (user, session) in [
         ("user:alice", "ops"),
-        ("user:root", "playground-1"),
+        ("user:alice", "scheduled-later"),
+        ("user:alice", "user/alice/operators"),
+        ("user:alice", "user/alice/"),
+        ("user:alice", "user/alice"),
+        ("user:alice", "user/alicea/x"),
+        ("user:alice", "user/root/x"),
+        ("user:root", "user/alice/playground-1"),
         ("user:alice", "work/x"),
         ("user:alice", "trigger/x"),
-        ("user:alice", "surface-status:x"),
     ] {
         assert!(
             matches!(
@@ -261,7 +282,10 @@ async fn exercise(url: &str) {
     }
     // An operator's Task in her Session stays the operators'.
     let operators = store
-        .submit_task(OPERATOR, &submit("release-bot", "playground-1", "o2"))
+        .submit_task(
+            OPERATOR,
+            &submit("release-bot", "user/alice/playground-1", "o2"),
+        )
         .await
         .unwrap();
     assert!(matches!(

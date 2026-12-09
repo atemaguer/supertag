@@ -1038,21 +1038,28 @@ mod roles {
                 )?)
                 .await,
         )?;
-        // A User's device starts Tasks only on the Tags its User reaches.
-        denied(
-            as_alice
+        // A User's device starts Tasks only on the Tags its User reaches (another looks missing),
+        // in Sessions named for its User.
+        for (tag, session, expected) in [
+            ("closed", "user/alice/s", Code::NotFound),
+            ("open", "s", Code::FailedPrecondition),
+        ] {
+            let refused = as_alice
                 .submit_task(call(
                     SubmitTaskRequest {
-                        tag_id: "closed".into(),
-                        session_id: "s".into(),
-                        operation_id: "s".into(),
+                        tag_id: tag.into(),
+                        session_id: session.into(),
+                        operation_id: format!("{tag}-{session}"),
                         prompt: "p".into(),
                         ..Default::default()
                     },
                     &alice,
                 )?)
-                .await,
-        )?;
+                .await
+                .err()
+                .context("the call was admitted")?;
+            ensure!(refused.code() == expected, "{tag} {session}: {refused:?}");
+        }
         denied(
             OperatorAccessClient::new(native.clone())
                 .create_operator_token(call(
