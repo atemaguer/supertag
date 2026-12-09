@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.36] - 2026-12-09
+
 ### Added
 
 - A Tag's Workspace can name up to eight other Workspaces its Tasks read, for teams without a monorepo: `supertag tag put TAG --workspace web --workspace-reference api`, or `spec.workspace.references` in a Tag manifest with an optional `path` and, for a local Workspace, `ref`. Each Task Attempt gets a read-only copy of each one's files, without `.git`, beside its checkout and never delivers it: a local reference at the commit its branch names on the Worker Host, a remote one at the commit its Session pinned. Tasks run only on hosts that map or can read every reference, not yet in a Modal sandbox or command sandbox. It adds migration 0150, the `workspace-references` capability and protocol 0.1.3.
@@ -2417,7 +2419,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.35...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.36...HEAD
+[0.3.36]: https://github.com/atemaguer/supertag/compare/v0.3.35...v0.3.36
 [0.3.35]: https://github.com/atemaguer/supertag/compare/v0.3.34...v0.3.35
 [0.3.34]: https://github.com/atemaguer/supertag/compare/v0.3.33...v0.3.34
 [0.3.33]: https://github.com/atemaguer/supertag/compare/v0.3.32...v0.3.33
