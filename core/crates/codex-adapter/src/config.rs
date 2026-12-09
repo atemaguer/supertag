@@ -248,10 +248,20 @@ impl Policy {
         );
         ensure!(
             !policy.network || policy.write,
-            "Codex web:fetch requires a writable disposable workspace in this adapter"
+            "Codex runs web:fetch only with files:write: grant the Tag files:write too, or take \
+             web:fetch away"
         );
         Ok(policy)
     }
+}
+
+/// Whether Codex runs commands only to read files: a Task with neither commands:execute nor
+/// files:write. Codex has no file-reading tool of its own and reads with commands, as in its
+/// read-only sandbox mode. Such a Task's commands run under the `supertag` profile from
+/// `:read-only`: they write nothing, reach no network (web:fetch requires files:write), and read
+/// none of the host's credentials.
+pub(crate) fn reads_with_commands(policy: &Policy) -> bool {
+    !policy.commands && !policy.write
 }
 
 /// The Worker Host user's home from the password database. The adapter gives Codex a private
@@ -295,9 +305,12 @@ pub(crate) fn user_home() -> Result<PathBuf> {
 /// 0.163.0 with gpt-6-sol, 2026-11-17: the allowed origin passed through the egress proxy, another
 /// origin got 403 from the managed proxy, a direct connection could not resolve, and code-mode
 /// JavaScript has no fetch).
+///
+/// A Task that only reads keeps code mode too: its profile enables no network at all, so the
+/// sandbox refuses every socket, code-mode commands included.
 pub(crate) fn code_mode_host(policy: &Policy) -> bool {
     // In a remote sandbox no Codex sandbox limits the network, so code mode always works there.
-    policy.commands && (policy.network || policy.remote)
+    policy.commands && (policy.network || policy.remote) || reads_with_commands(policy)
 }
 
 /// The consolidation model of every Codex turn but the Tag's daily review: no model, so Codex's
@@ -413,8 +426,9 @@ pub(crate) fn arguments(
         "features.code_mode_host={}",
         code_mode_host(policy)
     ));
-    configuration.push(format!("features.shell_tool={}", policy.commands));
-    configuration.push(format!("features.unified_exec={}", policy.commands));
+    let commands = policy.commands || reads_with_commands(policy);
+    configuration.push(format!("features.shell_tool={commands}"));
+    configuration.push(format!("features.unified_exec={commands}"));
     configuration.push(format!(
         "web_search=\"{}\"",
         // Provider-hosted search is egress outside a remote sandbox's relay.
@@ -439,10 +453,14 @@ pub(crate) fn arguments(
             ]
             .map(str::to_owned),
         );
-    } else if policy.commands || policy.write || policy.scope.is_some() {
-        // Every Task that writes, runs commands, or has a path scope uses SuperTag's own
-        // `supertag` permission profile, so its filesystem table (protected entries, Workspace
-        // copies, the path scope) applies whatever the network access.
+    } else {
+        ensure!(
+            !reads_with_commands(policy) || policy.writable_roots.is_empty(),
+            "Codex read-write Workspace copies require files:write"
+        );
+        // Every local Task uses SuperTag's own `supertag` permission profile, so its filesystem
+        // table (protected entries, Workspace copies, the path scope, the host's credentials)
+        // applies whatever the network access. A Task that only reads gets no network grant.
         // A path scope that narrows Workspace writes starts from `:read-only` and grants each
         // write path explicitly.
         configuration.push("default_permissions=\"supertag\"".into());
@@ -517,12 +535,6 @@ pub(crate) fn arguments(
             "permissions.supertag.filesystem={{ {} }}",
             entries.join(", ")
         ));
-    } else {
-        ensure!(
-            policy.writable_roots.is_empty(),
-            "Codex read-write Workspace copies require files:write"
-        );
-        configuration.push("sandbox_mode=\"read-only\"".into());
     }
     if let Some(egress) = policy.egress.as_ref().filter(|_| !policy.remote) {
         configuration.push(format!(
@@ -899,6 +911,57 @@ mod tests {
         Ok(())
     }
 
+    /// Codex has no file-reading tool, and every current model runs tools only through code mode,
+    /// so a Task with files:read alone reads with commands in code mode: under the `supertag`
+    /// profile from `:read-only`, with the host's credentials denied and no network grant.
+    #[test]
+    fn files_read_alone_reads_with_offline_read_only_commands() -> Result<()> {
+        let workspace = tempfile::tempdir()?;
+        let secret = tempfile::tempdir()?;
+        for granted in [&["files:read"][..], &["files:read", "web:search"]] {
+            let mut policy = Policy::from_actions(&actions(granted), false)?;
+            policy.denied = vec![secret.path().to_path_buf()];
+            assert!(reads_with_commands(&policy) && code_mode_host(&policy));
+            let args = arguments(workspace.path(), None, None, &policy)?;
+            for setting in [
+                "features.code_mode_host=true",
+                "features.shell_tool=true",
+                "features.unified_exec=true",
+                "default_permissions=\"supertag\"",
+                "permissions.supertag.extends=\":read-only\"",
+            ] {
+                assert!(args.contains(&setting.to_owned()), "{setting}");
+            }
+            assert!(!args.iter().any(|arg| arg.contains("network")
+                || arg.starts_with("sandbox_mode")
+                || arg.starts_with("shell_environment_policy")));
+            let table = grants(workspace.path(), &policy)?;
+            assert_eq!(table[secret.path().to_str().unwrap()], "deny");
+            assert!(
+                !table
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .any(|access| access == "write")
+            );
+        }
+        // Commands or writes take a Task out of this mode; web:fetch is refused without writes.
+        for granted in [
+            &["files:read", "commands:execute"][..],
+            &["files:read", "files:write"],
+        ] {
+            assert!(!reads_with_commands(&Policy::from_actions(
+                &actions(granted),
+                true
+            )?));
+        }
+        let refused = Policy::from_actions(&actions(&["files:read", "web:fetch"]), true)
+            .err()
+            .unwrap();
+        assert!(refused.to_string().contains("grant the Tag files:write"));
+        Ok(())
+    }
+
     /// On a remote Workspace the sandbox is the boundary: no Codex sandbox, no managed proxy, no
     /// provider-hosted search, and code mode without web:fetch.
     #[test]
@@ -1034,11 +1097,10 @@ mod tests {
         assert!(arguments(workspace.path(), None, None, &read_only).is_err());
         read_only.writable_roots.clear();
         let args = arguments(workspace.path(), None, None, &read_only)?;
-        assert!(args.contains(&"sandbox_mode=\"read-only\"".into()));
-        assert!(
-            !args
-                .iter()
-                .any(|arg| arg.starts_with("permissions.supertag.filesystem"))
+        assert!(args.contains(&"permissions.supertag.extends=\":read-only\"".into()));
+        assert_eq!(
+            thread_parameters(workspace.path(), &read_only, &args)?["config"]["permissions.supertag.filesystem"],
+            object(protected(workspace.path()), &[])
         );
         Ok(())
     }

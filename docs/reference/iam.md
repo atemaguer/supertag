@@ -361,8 +361,8 @@ Runtime actions are captured separately from collaboration surface resources in 
 
 | Runtime action | Claude Code | Codex | Cursor |
 | --- | --- | --- | --- |
-| `files:read` | enables `Read`, `Glob`, and `Grep` | read-only sandbox | read, grep, glob, ls, and MCP tools |
-| no write permission | removes `Write` and `Edit` | read-only sandbox | no edit tool |
+| `files:read` | enables `Read`, `Glob`, and `Grep` | without `files:write` or `commands:execute`, reads with commands in code mode, under the `supertag` permission profile from `:read-only`: no writes, no network | read, grep, glob, ls, and MCP tools |
+| no write permission | removes `Write` and `Edit` | the `supertag` permission profile from `:read-only` | no edit tool |
 | `files:write` | enables `Write` and `Edit` | Workspace writes in the `supertag` permission profile | adds edit |
 | `commands:execute` | enables `Bash` in Claude Code's own sandbox with [`sandbox-commands: [claude-code]`](supertag-yaml.md#sandboxed-claude-code-commands), or unsandboxed with `allow-unsandboxed-commands: [claude-code]`; with a local-vm or Modal Workspace, or one in your own provider's sandbox, adds the sandbox's command tool instead; otherwise a Claude Code host does not run the Task | enables shell and unified execution features, and lets commands use loopback sockets. A code-mode-only model, which is every current Codex model, runs commands only when the Task also has `web:fetch`; see [Codex commands and models](../operations/requirements.md#codex-commands-and-models) | adds shell only with `files:write`, and locally only with `allow-unsandboxed-commands: [cursor]`; with a local-vm or Modal Workspace, or one in your own provider's sandbox, commands run in the sandbox; otherwise the Task waits |
 | `web:fetch` | enables `WebFetch` | requires `files:write`; enables outbound network in the `supertag` permission profile, for commands too, limited to the Task's [network scope](#network-scopes) | not supported: the Task waits |
@@ -371,7 +371,10 @@ Runtime actions are captured separately from collaboration surface resources in 
 
 `files:write` or `commands:execute` also gives a Codex Task read access. A Codex Task with none of
 `files:read`, `files:write`, and `commands:execute` fails, because Codex reads the Workspace in
-every sandbox mode. A harness adapter that receives an action it cannot enforce fails the Task
+every sandbox mode. Codex has no file-reading tool of its own: a Task with `files:read` and
+neither `files:write` nor `commands:execute` reads with commands, as Codex's read-only mode does.
+Its commands write nothing, reach no network, and cannot read the Worker Host's credential
+folders; they read the Workspace and its references. The Task does not gain `commands:execute`. A harness adapter that receives an action it cannot enforce fails the Task
 Attempt before the harness starts.
 
 ### Cursor limits
@@ -389,7 +392,7 @@ may run commands, the Codex adapter therefore allows loopback and nothing more:
 
 | Admitted runtime actions | Files Codex may write | Network inside the sandbox |
 | --- | --- | --- |
-| neither `commands:execute` nor `web:fetch` | the workspace with `files:write`, otherwise none | none |
+| neither `commands:execute` nor `web:fetch` | the workspace with `files:write`, otherwise none (commands only read) | none |
 | `commands:execute` without `web:fetch` | the workspace with `files:write`, otherwise none | loopback only |
 | `files:write` and `web:fetch` | the workspace | outbound network |
 

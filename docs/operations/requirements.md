@@ -89,6 +89,10 @@ starts, naming the model. To let it run commands, do one of these:
   [network scope](../reference/iam.md#network-scopes); or
 - select a Codex model that is not code-mode-only in the Tag's or Role's `execution.models`.
 
+A Tag that only needs to read the Workspace needs neither: with `files:read` and without
+`files:write` and `commands:execute`, SuperTag starts code mode under a profile with no network
+and no writes, and Codex reads with read-only commands.
+
 SuperTag cannot tell a model's mode before the Task Attempt starts: Codex does not report it, so
 `supertag placement explain` cannot name it, and `supertag describe task` shows the failure as the
 Task's result. `allow-unsandboxed-commands` does not apply to Codex, which always runs commands in

@@ -2075,12 +2075,15 @@ async fn native_app_server_uses_exact_model_read_only_sandbox_scoped_env_and_red
     assert!(!args.iter().any(|value| value == "--ephemeral"));
     for setting in [
         "model=\"gpt-fixture-exact\"",
-        "sandbox_mode=\"read-only\"",
+        // Codex reads with commands, under SuperTag's profile from `:read-only`, with no
+        // network grant.
+        "default_permissions=\"supertag\"",
+        "permissions.supertag.extends=\":read-only\"",
         "approval_policy=\"never\"",
-        "features.shell_tool=false",
-        "features.unified_exec=false",
+        "features.shell_tool=true",
+        "features.unified_exec=true",
         "features.hooks=false",
-        "features.code_mode_host=false",
+        "features.code_mode_host=true",
         "features.code_mode.enabled=false",
         "features.code_mode.direct_only_tool_namespaces=[\"supertag\"]",
         "mcp_servers={}",
@@ -2093,6 +2096,7 @@ async fn native_app_server_uses_exact_model_read_only_sandbox_scoped_env_and_red
             "missing {setting}"
         );
     }
+    assert!(!args.iter().any(|value| value.contains("network")));
     assert!(
         !args
             .iter()
@@ -2225,8 +2229,8 @@ async fn code_mode_commands_run_only_with_web_fetch_and_fail_clearly_without_it(
             true,
             true,
         ),
-        // A Task without commands needs no command tool, so the warning is harmless.
-        (&["files:read"], false, true),
+        // A Task that only reads runs code mode under a profile without network.
+        (&["files:read"], true, true),
     ] {
         let fixture = NativeFixture::new(&successful("fixture answer"), "exit 0")?;
         std::fs::write(fixture.directory.path().join("code-mode-warning"), "")?;
@@ -2261,8 +2265,9 @@ async fn code_mode_commands_run_only_with_web_fetch_and_fail_clearly_without_it(
                 "Codex model gpt-fixture-exact needs Codex code mode to run commands, and \
                  SuperTag starts code mode only when the Task also has web:fetch, because \
                  code-mode commands can reach the network that the commands:execute sandbox \
-                 otherwise blocks. Grant the Tag web:fetch, or select a Codex model that is not \
-                 code-mode-only"
+                 otherwise blocks. Grant the Tag web:fetch and files:write, select a Codex model \
+                 that is not code-mode-only, or, to only read files, take commands:execute away \
+                 and keep files:read"
             );
         }
     }
@@ -2876,14 +2881,14 @@ async fn continuation_restores_native_history_in_a_new_home_and_reapplies_curren
         .find(|value| value["method"] == "thread/resume")
         .unwrap();
     assert_eq!(resumed["params"]["threadId"], "native-thread");
-    assert_eq!(resumed["params"]["sandbox"], "read-only");
+    assert!(resumed["params"].get("sandbox").is_none());
     assert_eq!(
-        resumed["params"]["config"]["features.code_mode_host"],
-        false
+        resumed["params"]["config"]["permissions.supertag.extends"],
+        ":read-only"
     );
-    assert!(args.iter().any(|arg| arg == "sandbox_mode=\"read-only\""));
-    assert!(args.iter().any(|arg| arg == "features.shell_tool=false"));
-    assert!(!args.iter().any(|arg| arg == "features.shell_tool=true"));
+    assert_eq!(resumed["params"]["config"]["features.code_mode_host"], true);
+    assert!(!args.iter().any(|arg| arg.starts_with("sandbox_mode")));
+    assert!(args.iter().any(|arg| arg == "features.shell_tool=true"));
     let restored = second.read("restored.jsonl")?;
     let records: Vec<Value> = restored
         .lines()
@@ -3104,11 +3109,10 @@ async fn native_objective_question_is_scoped_idempotent_and_leaves_with_its_auth
         "ask"
     );
     assert!(!fixture.read("env")?.contains(TOKEN));
-    assert!(
-        fixture
-            .read("args")?
-            .contains("features.code_mode_host=false")
-    );
+    // A Task that only reads runs code mode, and the supertag namespace stays directly callable.
+    let args = fixture.read("args")?;
+    assert!(args.contains("features.code_mode_host=true"));
+    assert!(args.contains("features.code_mode.direct_only_tool_namespaces=[\"supertag\"]"));
     let resumed = NativeFixture::new(&successful("Resumed with the answer"), "exit 0")?;
     let server = HarnessProcess::configured(
         &["files:read"],

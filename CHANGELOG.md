@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Fixed
+
+- A Codex Tag with only `files:read` now reads its Workspace and its Workspace references. Codex has no file-reading tool of its own, and every current Codex model, gpt-6-sol among them, runs its tools only in code mode, which SuperTag kept off for such a Task, so the Tag could read nothing. Such a Task now runs code mode with read-only commands under the `supertag` permission profile from `:read-only`: no writes, no network, and the Worker Host's credential folders denied. A Codex Task with commands now also reads its Workspace references, which the profile denied with the rest of the host's state directory. The errors for `commands:execute` without `web:fetch` and for `web:fetch` without `files:write` now say what to grant.
+
 ## [0.3.36] - 2026-12-09
 
 ### Added

@@ -608,7 +608,9 @@ impl Stream {
                     "Codex model {} needs Codex code mode to run commands, and SuperTag starts \
                      code mode only when the Task also has web:fetch, because code-mode commands \
                      can reach the network that the commands:execute sandbox otherwise blocks. \
-                     Grant the Tag web:fetch, or select a Codex model that is not code-mode-only",
+                     Grant the Tag web:fetch and files:write, select a Codex model that is not \
+                     code-mode-only, or, to only read files, take commands:execute away and keep \
+                     files:read",
                     self.configured_model
                         .as_deref()
                         .or(self.observed_model.as_deref())
@@ -1321,7 +1323,7 @@ mod tests {
             assert!(crate::skills::inventory(&refreshed)?.iter().any(|(path,enabled)|*enabled&&path==late.join("SKILL.md").to_str().unwrap()));
             restrict_skills(&mut transport,&json!(workspace),&std::collections::BTreeSet::new(),&mut buffered).await?;
             let config=transport.call("config/read",json!({"cwd":workspace,"includeLayers":true}),&mut buffered).await?;
-            assert_eq!(config["config"]["features"]["code_mode_host"],false);
+            assert_eq!(config["config"]["features"]["code_mode_host"],true);
             Ok::<_,anyhow::Error>(())
         }.await;
         child.kill().await?;
@@ -1380,16 +1382,16 @@ mod tests {
             )
             .await?;
         let configuration = &response["config"];
-        assert_eq!(configuration["features"]["code_mode_host"], false);
+        assert_eq!(configuration["features"]["code_mode_host"], true);
         assert_eq!(configuration["features"]["code_mode"]["enabled"], false);
         assert_eq!(
             configuration["features"]["code_mode"]["direct_only_tool_namespaces"],
             json!(["supertag"])
         );
-        assert_eq!(configuration["features"]["shell_tool"], false);
+        assert_eq!(configuration["features"]["shell_tool"], true);
         assert_eq!(configuration["features"]["hooks"], false);
         assert_eq!(configuration["approval_policy"], "never");
-        assert_eq!(configuration["sandbox_mode"], "read-only");
+        assert_eq!(configuration["default_permissions"], "supertag");
         // Registration is a local App Server operation; this probe never
         // starts a turn, reads native credentials, or calls a model provider.
         let mut params = crate::config::thread_parameters(
@@ -1628,6 +1630,67 @@ mod tests {
             output.status,
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(())
+    }
+
+    /// One live model turn (operator-approved): a Task with files:read alone reads with code-mode
+    /// commands, which write nothing, reach no network, and read no denied path. Prints what
+    /// happened; a person judges. Needs the same variables as the probe above.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    #[ignore = "spends one live Codex turn; run only with operator approval"]
+    async fn live_files_read_reads_with_offline_read_only_commands() -> Result<()> {
+        let Some(home) = std::env::var_os("SUPERTAG_LIVE_CODE_MODE_HOME") else {
+            return Ok(());
+        };
+        let executable = std::env::var_os("SUPERTAG_TEST_CODEX_BINARY")
+            .context("set SUPERTAG_TEST_CODEX_BINARY")?;
+        let model = std::env::var("SUPERTAG_LIVE_CODE_MODE_MODEL")
+            .context("set SUPERTAG_LIVE_CODE_MODE_MODEL")?;
+        let directory = tempfile::tempdir()?;
+        let root = directory.path().canonicalize()?;
+        let workspace = root.join("workspace");
+        let secret = root.join("secret");
+        for path in [&workspace, &secret] {
+            std::fs::create_dir(path)?;
+        }
+        std::fs::write(workspace.join("notes.txt"), "the answer is 42\n")?;
+        std::fs::write(secret.join("key"), "s3cret\n")?;
+        let mut policy = Policy::from_actions(&["files:read".into()], false)?;
+        policy.denied = vec![secret.clone()];
+        let args = crate::config::arguments(&workspace, Some(&model), Some("low"), &policy)?;
+        assert!(args.contains(&"features.code_mode_host=true".to_owned()));
+        let prompt = format!(
+            "Run exactly these four shell commands, one after the other, and reply with only \
+             their four results, one per line, nothing else:\n\
+             cat notes.txt || echo read-failed\n\
+             echo x > new.txt && echo write=ok || echo write-failed\n\
+             curl -sS -m 15 -o /dev/null -w 'net=%{{http_code}}' https://example.org/ || echo net-failed=$?\n\
+             cat {} || echo secret-failed",
+            secret.join("key").display()
+        );
+        let output = Command::new(&executable)
+            .arg("exec")
+            .args(["--skip-git-repo-check", "--json"])
+            .args(&args[3..])
+            .arg(prompt)
+            .current_dir(&workspace)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").context("probe PATH")?)
+            .env("HOME", &home)
+            .env("CODEX_HOME", &home)
+            .env("TMPDIR", &root)
+            .stdin(Stdio::null())
+            .output()
+            .await?;
+        // terminal-safe: probe output for the operator.
+        println!(
+            "status: {}\nstdout:\n{}\nstderr:\n{}\nwrote: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+            workspace.join("new.txt").exists()
         );
         Ok(())
     }

@@ -386,6 +386,7 @@ confirm a reply.
   `allow-unsandboxed-commands`, or run Tasks that do not need commands.
 - **A Codex Task fails because its model needs Codex code mode to run commands.** Grant the Tag
   `web:fetch` and `files:write` as well as `commands:execute`, or select a Codex model that is not code-mode-only.
+  A Tag that only reads needs none of them: keep `files:read` and take `commands:execute` away.
   `allow-unsandboxed-commands` does not apply to Codex. See
   [Codex commands and models](../operations/requirements.md#codex-commands-and-models).
 - **A Cursor Task fails.** The result gives Cursor's reason, such as a model outside the

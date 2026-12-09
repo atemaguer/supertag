@@ -112,7 +112,7 @@ stay. `supertag delete workspace NAME` refuses a Workspace a Tag still uses and 
 detach it from them first.
 
 A Codex Tag on a code-mode-only model, such as gpt-6-sol, also needs `web:fetch` to run commands;
-see [Codex commands and models](../operations/requirements.md#codex-commands-and-models).
+with only `files:read` it reads the Workspace and its references without either; see [Codex commands and models](../operations/requirements.md#codex-commands-and-models).
 
 ### Follow a branch instead of a commit
 

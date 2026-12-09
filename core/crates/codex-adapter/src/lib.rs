@@ -349,14 +349,15 @@ async fn execute(
         let extra: Vec<&std::path::Path> = std::iter::once(sign_in.as_path())
             .chain(host_state.as_deref())
             .collect();
-        // The checkout, the Git directories a linked worktree points to, its read-write copies,
-        // and the Codex home stay readable; the sign-in inside that home does not. A worktree's
-        // common Git directory often sits in the host's state directory too.
+        // The checkout, the Git directories a linked worktree points to, its Workspace copies and
+        // references, and the Codex home stay readable; the sign-in inside that home does not.
+        // A worktree's common Git directory, and the references, often sit in the host's state
+        // directory too.
         let git_directories = config::pointed_git_directories(&workspace)?;
         let kept: Vec<&std::path::Path> = [workspace.as_path(), authentication.home()]
             .into_iter()
             .chain(git_directories.iter().map(PathBuf::as_path))
-            .chain(policy.writable_roots.iter().map(PathBuf::as_path))
+            .chain(workspace_copies(task))
             .collect();
         policy.denied = config::denied_paths(&config::user_home()?, &extra, &kept);
     }
@@ -540,6 +541,25 @@ async fn execute(
         native_memory::copy_out(authentication.home(), directory, consolidate)?;
     }
     outcome.context("Codex execution timed out")?
+}
+
+/// The directories beside the checkout the Task reads: its Workspace copies and the Workspace
+/// references its Worker Host checked out. A reference without a destination was not checked out.
+fn workspace_copies(task: &Task) -> impl Iterator<Item = &std::path::Path> {
+    task.workspace.iter().flat_map(|workspace| {
+        workspace
+            .mounts
+            .iter()
+            .map(|mount| mount.destination.as_str())
+            .chain(
+                workspace
+                    .references
+                    .iter()
+                    .map(|reference| reference.destination.as_str()),
+            )
+            .filter(|destination| !destination.is_empty())
+            .map(std::path::Path::new)
+    })
 }
 
 fn execution_limits(limits: Option<&ExecutionLimits>) -> Result<Option<AppliedExecutionLimits>> {
@@ -730,4 +750,45 @@ fn egress(
         },
         narrowed: supertag_protocol::network_scope::narrows(scope),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use supertag_protocol::v2::{WorkspaceCopyMount, WorkspaceReference, WorkspaceSpec};
+
+    /// The Task's Workspace copies and checked-out references stay readable to its commands, even
+    /// though they sit in the host's state directory, which the profile otherwise denies.
+    #[test]
+    fn workspace_copies_and_references_stay_readable() {
+        let task = Task {
+            workspace: Some(WorkspaceSpec {
+                mounts: vec![WorkspaceCopyMount {
+                    destination: "/state/mounts/data".into(),
+                    read_write: true,
+                    ..Default::default()
+                }],
+                references: vec![
+                    WorkspaceReference {
+                        workspace_id: "api".into(),
+                        destination: "/state/referenced/a/api".into(),
+                        ..Default::default()
+                    },
+                    WorkspaceReference {
+                        workspace_id: "unmapped".into(),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            workspace_copies(&task).collect::<Vec<_>>(),
+            [
+                std::path::Path::new("/state/mounts/data"),
+                std::path::Path::new("/state/referenced/a/api")
+            ]
+        );
+    }
 }
