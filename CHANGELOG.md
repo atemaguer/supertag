@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.37] - 2026-12-09
+
 ### Added
 
 - A User can reach every shared Tag, including Tags created later: `supertag user invite NAME --all-tags`, and `supertag user set-tags NAME --tag TAG` or `--all-tags` replaces an existing User's shared Tags. Another User's personal Tag stays theirs alone. The API adds `InviteUserRequest.all_tags`, `User.all_tags`, and `Users.SetUserTags`, behind the `user-all-tags` capability.
@@ -2428,7 +2430,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.36...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.37...HEAD
+[0.3.37]: https://github.com/atemaguer/supertag/compare/v0.3.36...v0.3.37
 [0.3.36]: https://github.com/atemaguer/supertag/compare/v0.3.35...v0.3.36
 [0.3.35]: https://github.com/atemaguer/supertag/compare/v0.3.34...v0.3.35
 [0.3.34]: https://github.com/atemaguer/supertag/compare/v0.3.33...v0.3.34
