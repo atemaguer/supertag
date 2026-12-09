@@ -188,7 +188,7 @@ More Tag fields declare where its Tasks run, where the Tag works, and who may me
 | --- | --- | --- |
 | `spec.displayName` | text | The name clients show. Omitted keeps the current value; a new Tag shows its ID. See [Resource IDs](#resource-ids). |
 | `spec.runsOn` | label | Labels a bound Worker Host must carry to run the Tag's Tasks. See [Worker Host labels](#worker-host-labels). |
-| `spec.workspace` | `id`, `baseCommit` or `ref`, `mcp` | The Workspace the Tag's Tasks work in, the commit new Sessions start from or the local branch whose current commit they start from, and the `.mcp.json` servers they may use. See [Workspaces](#workspaces). |
+| `spec.workspace` | `id`, `baseCommit` or `ref`, `mcp`, `references` | The Workspace the Tag's Tasks work in, the commit new Sessions start from or the local branch whose current commit they start from, the `.mcp.json` servers they may use, and the other Workspaces they read. See [Workspaces](#workspaces). |
 | `spec.acceptsMessagesFrom` | Tag name | Mailbox grants where this Tag is the recipient |
 | `spec.lead` | `true` or `false` | Whether this is the Control Plane's **lead Tag**. Omitted keeps the current value. |
 | `spec.maxWorkSessions` | 1 to 1,024 | How many work Sessions the Tag may have open at once, 8 by default. Omitted keeps the current value. See [Open work Sessions](coordination.md#open-work-sessions). |
@@ -746,6 +746,15 @@ branch up again. See
 A remote Workspace omits both. `mcp` selects servers from the `.mcp.json` at the base commit. The Tag's Tasks run only on
 hosts that serve the Workspace. An Objective has no Workspace of its own: its turns work in the
 Workspaces of the Tags that run them.
+
+`references` lists up to eight other Workspaces the Tag's Tasks read, each as
+`{workspace, path, ref}`. Each Task Attempt gets a read-only copy of each one, without `.git`,
+outside its checkout, in a directory named after `path` or the Workspace ID; it is never
+delivered. A local reference reads the commit its `ref` names on the Worker Host, or the branch
+its repository has checked out. A remote one omits `ref`: each Session pins its commit when it
+begins. A Task runs only on hosts that map every local reference and read remote Workspaces.
+Only an operator changes references, and a remote Workspace a Tag references cannot be deleted.
+See [Read other repositories](../guides/workspaces.md#read-other-repositories).
 
 A local Workspace's `land` lives in its host service's `workspaces` entry in `supertag.yaml`; see
 [supertag.yaml](supertag-yaml.md).

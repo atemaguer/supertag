@@ -454,6 +454,45 @@ files back to the Volume, never deletions or links. A failed or cancelled Task A
 nothing. `supertag describe task ID` shows what was written: `complete`, `partial`, or `refused`.
 A Workspace Volume must stay outside artifact storage. See [Worker Host reference](../reference/worker.md#workspace-volumes).
 
+## Read other repositories
+
+A Tag works in one Workspace, but a change often needs another repository to read: the API a web
+app calls, or shared protocol definitions. Without a monorepo, give the Tag **Workspace
+references**: up to eight other Workspaces it reads. Each Task Attempt gets a read-only copy of
+each one beside its checkout.
+
+```sh
+supertag tag put web-dev --workspace web --workspace-reference api --workspace-reference protos
+```
+
+In a Tag manifest, a reference can also name the branch it reads and the directory it appears as:
+
+```yaml
+spec:
+  workspace:
+    id: web
+    ref: main
+    references:
+      - workspace: api
+        ref: main
+      - workspace: protos
+        path: proto
+```
+
+- Each reference is a Workspace already: one a Worker Host maps in `supertag.yaml`, or a remote
+  Workspace on a git server.
+- A local reference is read at the commit its `ref` names on the Worker Host, or without one at
+  the branch its repository has checked out. A remote reference is read at the commit its Session
+  pinned when the Session began, so every Task of a Session reads the same files.
+- The Task's instructions name where each one is: a directory named after its `path`, or its
+  Workspace ID. It holds the files only, with no `.git`. It is read-only and never delivered, so
+  the Task changes only its own Workspace.
+- The Tag's Tasks run on Worker Hosts that map every local reference and can read remote
+  Workspaces. `supertag placement explain TASK` names a reference no host offers.
+- One reference holds at most 2 GiB, and one Task Attempt's references 4 GiB together.
+- Only an operator adds or changes a Tag's references. A remote Workspace stays until no Tag
+  references it.
+
 ## Select repository Skills and MCP servers
 
 A Context Set can select **Skills**, reusable instruction packages, including the repository's
@@ -486,6 +525,7 @@ gets at most two replacements; after a third stop, the turn fails.
 | --- | --- |
 | Your checkout | Untouched. Deliveries arrive only as `supertag/session/...` branches |
 | Task checkouts | The Worker Host's state directory, one per Task Attempt |
+| Workspace references | The Worker Host's state directory, read-only, one copy per Task Attempt, removed when it ends |
 | Deliveries | Bundles and patches, kept on the Worker Host that ran the Task. The Control Plane relays none of them |
 | Landed changes | A remote Workspace's server, on `supertag/session/...` branches and the merge target |
 | Workspace Credentials | The credential vault of the machine that runs the Control Plane. A Worklet holds one only in memory, for a read the Control Plane granted; never in a harness or sandbox |
@@ -499,6 +539,8 @@ gets at most two replacements; after a third stop, the turn fails.
   Attempt fails when the repository's Git configuration changes while it runs.
 - Workspace Volumes arrive as copies only; a Tag with copies may not run commands or fetch from
   the web.
+- A Task reads its Workspace references but cannot change them: one Task delivers to one
+  repository. Tasks with references do not run in a Modal sandbox or a command sandbox yet.
 - Git LFS is refused with a clear error: keep large files in a Volume.
 - A submodule is an empty directory in a Task's checkout, and no delivery changes the commit it
   pins. `setup` cannot fill one: the Task's checkout starts with it empty again.

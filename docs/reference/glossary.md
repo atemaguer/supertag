@@ -176,6 +176,9 @@ whole system rather than another first-class resource.
   pinned checkout on a Worker Host, and its commits come back as a `supertag/session/...` branch.
   A remote Workspace keeps the repository on any git server. See
   [Work in a repository with Workspaces](../guides/workspaces.md).
+- <a id="workspace-reference"></a>**Workspace reference** — another Workspace a Tag's Tasks read beside their own.
+  Each Task Attempt gets a read-only copy of its files outside the checkout, and never delivers it.
+  See [Read other repositories](../guides/workspaces.md#read-other-repositories).
 - <a id="harness"></a>**harness** — the agent system a Task runs on, such as Codex, Claude Code, Cursor, OpenCode, or
   OpenAI Agents. See [Worker Hosts, Worklets, Workers, and harnesses](../concepts/workers.md).
 - <a id="harness-adapter"></a>**harness adapter** — the process a Worker starts for its Task Attempt to drive a

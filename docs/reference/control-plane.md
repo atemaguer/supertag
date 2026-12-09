@@ -285,7 +285,9 @@ traces are stored and readable but not found by a search.
 Traces need protocol 8.7 on the Worker Host and the Control Plane. The times of Tasks, Task
 Attempts, events, and Objectives need protocol 8.8 on the Control Plane. The search index needs
 protocol 0.1.2 on both, and a Control Plane that has it reports the `trace-search`
-[capability](control-plane-api.md#server-information).
+[capability](control-plane-api.md#server-information). Workspace references need protocol 0.1.3 on both: a Control
+Plane that has them reports the `workspace-references` capability, and a Worker Host from an
+earlier release never claims a Task that has them.
 
 The Gateway forwards client calls to the Control Plane, and a running Task Attempt's data calls
 under its Task Attempt credential when the Control Plane names it as the data endpoint

@@ -179,6 +179,7 @@ rather than guessing from a deployment's address or release. `supertag get serve
 | `trace-search` | A full-text index of turn traces: `ArtifactVolumes.SearchTraces` and a Tag's `search_traces` tool |
 | `triggers` | The `Triggers` service, and the Gateway's `POST /triggers/ID` endpoint |
 | `work-session-discard` | Closing a Work Session without landing it |
+| `workspace-references` | Workspace references: `WorkspaceSpec.references`, claimed only by a host that sets `ClaimTaskRequest.workspace_references`, and read with `reference` in `DownloadWorkspaceSourceRequest` and `MintWorkspaceGitAccessRequest` |
 
 ## Call it from your application
 

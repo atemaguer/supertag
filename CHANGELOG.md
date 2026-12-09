@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- A Tag's Workspace can name up to eight other Workspaces its Tasks read, for teams without a monorepo: `supertag tag put TAG --workspace web --workspace-reference api`, or `spec.workspace.references` in a Tag manifest with an optional `path` and, for a local Workspace, `ref`. Each Task Attempt gets a read-only copy of each one's files, without `.git`, beside its checkout and never delivers it: a local reference at the commit its branch names on the Worker Host, a remote one at the commit its Session pinned. Tasks run only on hosts that map or can read every reference, not yet in a Modal sandbox or command sandbox. It adds migration 0150, the `workspace-references` capability and protocol 0.1.3.
+
 ### Changed
 
 - Every commit a Task delivers ends with a `SuperTag-Task` trailer naming the Task, beside the requester's `Co-authored-by`, so a commit leads to the turn that made it and to its trace. A harness's own commit message keeps its trailers in the same block.
