@@ -844,7 +844,9 @@ impl<'a> Catalog<'a> {
                     )
                 })
             }
-            Resource::Tag(spec) => return self.plan_tag(spec, name, declarations, followups).await,
+            Resource::Tag(spec) => {
+                return self.plan_tag(*spec, name, declarations, followups).await;
+            }
             Resource::Team(spec) => return self.plan_team(spec, name, declarations).await,
             Resource::SurfaceLocation(mut value) => {
                 let prior = lookup(self.surfaces.get_surface_location(request(

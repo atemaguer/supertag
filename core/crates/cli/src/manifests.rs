@@ -284,7 +284,8 @@ enum Resource {
     ContextSet(ContextSet),
     PermissionSet(PermissionSet),
     Role(Role),
-    Tag(TagSpec),
+    // Boxed: a Tag's spec is far larger than any other kind's.
+    Tag(Box<TagSpec>),
     Team(TeamSpec),
     SurfaceLocation(SurfaceLocation),
     Objective(ObjectiveSpec),
@@ -448,7 +449,7 @@ fn manifest(value: Value, source: &str, directory: Option<&Path>) -> Result<Mani
         Kind::Tag => {
             let value: TagSpec = typed(spec, kind)?;
             display_name(value.display_name.as_deref())?;
-            Resource::Tag(value)
+            Resource::Tag(Box::new(value))
         }
         Kind::Team => Resource::Team(typed(spec, kind)?),
         Kind::SurfaceLocation => {
