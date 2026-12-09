@@ -10,7 +10,8 @@ if sys.argv[1:] == ["--version"]:
     print("codex-cli 0.163.0")
     sys.exit(0)
 assert sys.argv[1:4] == ["app-server", "--listen", "stdio://"]
-for flag in ['model="fixture-model"', 'sandbox_mode="read-only"', 'features.code_mode_host=false']:
+# A Task that only reads runs offline, read-only commands under SuperTag's profile from :read-only.
+for flag in ['model="fixture-model"', 'permissions.supertag.extends=":read-only"', 'features.code_mode_host=true']:
     assert flag in sys.argv
 for name in ["SUPERTAG_HOST_TOKEN", "SUPERTAG_OPERATOR_TOKEN", "SUPERTAG_GATEWAY_CREDENTIAL", "SUPERTAG_ADAPTER_STATE_DIRECTORY"]:
     assert not os.environ.get(name)
@@ -65,8 +66,9 @@ for line in sys.stdin:
         reply(request, {"effectiveEnabled": path not in disabled_skills})
     elif method in ("thread/start", "thread/resume"):
         assert request["params"]["approvalPolicy"] == "never"
-        assert request["params"]["sandbox"] == "read-only"
-        assert request["params"]["config"]["features.code_mode_host"] is False
+        assert "sandbox" not in request["params"]
+        assert request["params"]["config"]["features.code_mode_host"] is True
+        assert "write" not in request["params"]["config"]["permissions.supertag.filesystem"].values()
         assert request["params"]["cwd"] == str(Path.cwd())
         resumed = method == "thread/resume"
         if resumed:
