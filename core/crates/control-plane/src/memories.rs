@@ -448,7 +448,7 @@ fn review_prompt(since: Option<i64>, shared: bool, sessions: &[String]) -> Strin
         )
     };
     let mut text = format!(
-        "Memory review. Review your work {since} and keep {memory}, current. Read the Sessions below with read_session, and read_turn for detail; {readable}, and they are the record. Then, in your memory: correct what the Sessions contradict, merge duplicates, rewrite time-relative facts with their dates, keep only what you can't look up again (drop what the repository or the Sessions already record), and remove what no longer matters. Merge or drop the proposals listed below, if any. Don't contact anyone. Finish by calling stay_quiet with one line saying what you changed."
+        "Memory review. Review your work {since} and keep {memory}, current. Read the Sessions below with read_session, and read_turn for detail; {readable}, and they are the record. A turn's result often leaves out how you got there: where read_turn says a turn has a trace and the turn went wrong, was corrected, or took many steps, read those steps with read_trace, and use search_traces to find an error or a name across turns. Read only what you need. Then, in your memory: correct what the Sessions contradict, merge duplicates, rewrite time-relative facts with their dates, keep only what you can't look up again (drop what the repository or the Sessions already record), and remove what no longer matters. Merge or drop the proposals listed below, if any. Don't contact anyone. Finish by calling stay_quiet with one line saying what you changed."
     );
     if sessions.is_empty() {
         text.push_str("\nSessions: none listed; use list_sessions.");

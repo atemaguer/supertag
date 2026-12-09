@@ -885,7 +885,9 @@ store is still queued or running.
 The review turn lists the Sessions of its store with work since its last review: the shared review
 lists only shared Sessions, and a person's review only that person's own, never another person's
 or the shared ones, and it can read no others. The Tag rereads them with `read_session` and
-`read_turn` and keeps that store current with its harness's tools: it corrects what the Sessions
+`read_turn`. Its prompt tells it to read a turn's trace with `read_trace`, or search the traces
+with `search_traces`, where a turn went wrong, was corrected, or took many steps, since a turn's
+result often leaves out how the Tag got there. It keeps that store current with its harness's tools: it corrects what the Sessions
 contradict, merges duplicates, rewrites time-relative facts with their dates, and drops what the
 repository or the Sessions already record. Its Worker Host adds the proposals waiting in that store
 to the review's request, oldest first, up to 32 KiB of them, as state rather than instructions;

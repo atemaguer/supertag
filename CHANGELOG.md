@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Changed
+
+- The daily memory review is told to read a turn's trace, or search the traces, where a turn went wrong, was corrected, or took many steps, so what a Tag learned on the way reaches its memory and not only the turn's result.
+
 ## [0.3.35] - 2026-12-08
 
 ### Added
