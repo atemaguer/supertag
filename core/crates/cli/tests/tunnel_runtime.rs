@@ -1038,11 +1038,12 @@ mod roles {
                 )?)
                 .await,
         )?;
+        // A User's device starts Tasks only on the Tags its User reaches.
         denied(
             as_alice
                 .submit_task(call(
                     SubmitTaskRequest {
-                        tag_id: "open".into(),
+                        tag_id: "closed".into(),
                         session_id: "s".into(),
                         operation_id: "s".into(),
                         prompt: "p".into(),
