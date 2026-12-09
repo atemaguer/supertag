@@ -938,14 +938,14 @@ impl Workspace {
                 &checkout.path,
                 &checkout.start_commit,
                 &tree,
-                author,
+                (&checkout.task_id, author),
                 cancel,
             )
             .await
             {
                 Some(message) => message,
                 None => match &prior.request.title {
-                    None => commit_message(&request.summary, author),
+                    None => commit_message(&request.summary, &checkout.task_id, author),
                     Some(title) => {
                         let title = match title {
                             CommitTitle::Given(title) => Some(title.clone()),
@@ -960,8 +960,10 @@ impl Workspace {
                                 .flatten(),
                         };
                         match title {
-                            Some(title) => titled_message(&title, &request.summary, author),
-                            None => commit_message(&request.summary, author),
+                            Some(title) => {
+                                titled_message(&title, &request.summary, &checkout.task_id, author)
+                            }
+                            None => commit_message(&request.summary, &checkout.task_id, author),
                         }
                     }
                 },
@@ -1816,14 +1818,14 @@ fn delivery_excludes<T>(base_tree: &BTreeMap<String, T>) -> String {
 
 /// The commit message: the subject, the whole first sentence when the subject had to shorten
 /// it, and the requester as a `Co-authored-by` trailer.
-fn commit_message(summary: &str, author: Option<&CommitAuthor>) -> String {
+fn commit_message(summary: &str, task: &str, author: Option<&CommitAuthor>) -> String {
     let line = summary_line(summary);
     let subject = commit_subject(summary);
     let mut message = subject.clone();
     if subject != line {
         message.push_str(&format!("\n\n{line}"));
     }
-    with_co_author(message, author)
+    with_trailers(message, task, author)
 }
 
 /// The most characters of a result a titled commit's body keeps.
@@ -1831,7 +1833,7 @@ const BODY_CHARS: usize = 4_000;
 
 /// A commit titled `title`, with the result as its body and the requester as a
 /// `Co-authored-by` trailer.
-fn titled_message(title: &str, summary: &str, author: Option<&CommitAuthor>) -> String {
+fn titled_message(title: &str, summary: &str, task: &str, author: Option<&CommitAuthor>) -> String {
     let title: String = title
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -1857,7 +1859,7 @@ fn titled_message(title: &str, summary: &str, author: Option<&CommitAuthor>) -> 
         }
         message.push_str(&format!("\n\n{kept}"));
     }
-    with_co_author(message, author)
+    with_trailers(message, task, author)
 }
 
 /// The message the harness gave its own commit, when the checkout's `HEAD` is a new commit
@@ -1867,7 +1869,7 @@ async fn own_message(
     checkout: &Path,
     start: &str,
     tree: &str,
-    author: Option<&CommitAuthor>,
+    (task, author): (&str, Option<&CommitAuthor>),
     cancel: &CancellationToken,
 ) -> Option<String> {
     let repository = git::Repository::of_checkout(checkout, start.len());
@@ -1884,16 +1886,40 @@ async fn own_message(
     if subject.is_empty() {
         return None;
     }
-    Some(with_co_author(message.to_owned(), author))
+    Some(with_trailers(message.to_owned(), task, author))
 }
 
-fn with_co_author(message: String, author: Option<&CommitAuthor>) -> String {
+/// Whether `line` is a trailer, such as `Co-authored-by: A <a@example.com>`.
+fn trailer(line: &str) -> bool {
+    line.split_once(": ").is_some_and(|(key, value)| {
+        !key.is_empty()
+            && key
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || character == '-')
+            && !value.trim().is_empty()
+    })
+}
+
+/// `message` with its trailers: the Task that made the commit as `SuperTag-Task`, which leads
+/// to the turn's trace, and the requester as `Co-authored-by`. They join the trailers a
+/// harness's own message ends with, so git reads them all as one block.
+fn with_trailers(message: String, task: &str, author: Option<&CommitAuthor>) -> String {
+    let mut added = vec![format!("SuperTag-Task: {task}")];
     match author.map(|author| author.co_author.as_str()) {
         Some(co_author) if !co_author.is_empty() && !co_author.chars().any(char::is_control) => {
-            format!("{message}\n\nCo-authored-by: {co_author}\n")
+            added.push(format!("Co-authored-by: {co_author}"));
         }
-        _ => message,
+        _ => {}
     }
+    let message = message.trim_end();
+    let ends_with_trailers = message
+        .rsplit_once("\n\n")
+        .is_some_and(|(_, last)| last.lines().all(trailer));
+    format!(
+        "{message}{}{}\n",
+        if ends_with_trailers { "\n" } else { "\n\n" },
+        added.join("\n")
+    )
 }
 
 /// A commit subject's longest length, in characters.
@@ -2241,22 +2267,58 @@ mod tests {
         );
         assert!(subject.chars().count() <= SUBJECT_CHARS);
         assert_eq!(
-            commit_message(summary, None),
+            commit_message(summary, "task-1", None),
             format!(
-                "{subject}\n\nAdded `subtract(a, b)` with a docstring to calc.py and tests for both operations in test_calc.py."
+                "{subject}\n\nAdded `subtract(a, b)` with a docstring to calc.py and tests for both operations in test_calc.py.\n\nSuperTag-Task: task-1\n"
             )
         );
         // A short one stays as it is, with no body.
-        assert_eq!(commit_message("Fix the parser.", None), "Fix the parser.");
+        assert_eq!(
+            commit_message("Fix the parser.", "task-1", None),
+            "Fix the parser.\n\nSuperTag-Task: task-1\n"
+        );
         // Only the first sentence becomes the message; a period inside code doesn't end it.
         assert_eq!(
-            commit_message("Rewrapped the header. No words changed.", None),
-            "Rewrapped the header."
+            commit_message("Rewrapped the header. No words changed.", "task-1", None),
+            "Rewrapped the header.\n\nSuperTag-Task: task-1\n"
         );
         assert_eq!(
-            commit_message("Renamed `a. b` to c. Tests pass.", None),
-            "Renamed `a. b` to c."
+            commit_message("Renamed `a. b` to c. Tests pass.", "task-1", None),
+            "Renamed `a. b` to c.\n\nSuperTag-Task: task-1\n"
         );
+    }
+
+    #[test]
+    fn a_commit_names_its_task_and_requester_in_one_block_of_trailers() {
+        let author = CommitAuthor {
+            name: "docs".into(),
+            email: "docs@example.invalid".into(),
+            co_author: "Ada <ada@example.com>".into(),
+        };
+        assert_eq!(
+            with_trailers("Fix the parser.".into(), "task-1", Some(&author)),
+            "Fix the parser.\n\nSuperTag-Task: task-1\nCo-authored-by: Ada <ada@example.com>\n"
+        );
+        // A harness's own message that ends with trailers keeps them in the same block.
+        assert_eq!(
+            with_trailers(
+                "Fix the parser\n\nIt read past the end.\n\nSigned-off-by: Bo <bo@example.com>\n"
+                    .into(),
+                "task-1",
+                None
+            ),
+            "Fix the parser\n\nIt read past the end.\n\nSigned-off-by: Bo <bo@example.com>\nSuperTag-Task: task-1\n"
+        );
+        // A last paragraph of prose is not trailers, nor is a subject alone.
+        for message in [
+            "Fix: the parser",
+            "Fix the parser\n\nNote: it read past the end.\nNow it stops.",
+        ] {
+            assert_eq!(
+                with_trailers(message.into(), "task-1", None),
+                format!("{message}\n\nSuperTag-Task: task-1\n")
+            );
+        }
     }
 
     #[test]

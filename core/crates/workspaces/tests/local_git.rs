@@ -1389,7 +1389,7 @@ async fn a_delivery_keeps_the_harness_commit_message_when_it_committed_everythin
         .unwrap();
     assert_eq!(
         message(&delivery.head_commit),
-        "Rewrap the README\n\nNo words changed."
+        "Rewrap the README\n\nNo words changed.\n\nSuperTag-Task: task-1"
     );
 
     // Work left out of the harness's commit: its message would not describe the delivery.
@@ -1410,5 +1410,8 @@ async fn a_delivery_keeps_the_harness_commit_message_when_it_committed_everythin
         .finalize(&checkout, complete(), &CancellationToken::new())
         .await
         .unwrap();
-    assert_eq!(message(&delivery.head_commit), "Add the requested behavior");
+    assert_eq!(
+        message(&delivery.head_commit),
+        "Add the requested behavior\n\nSuperTag-Task: task-2"
+    );
 }

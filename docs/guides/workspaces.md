@@ -26,7 +26,9 @@ your repository  <──  branch supertag/session/HASH  <── delivery
    bundle and a patch. When the harness committed its whole change itself, the delivered commit
    keeps the harness's message. Otherwise a work Session's commit is titled after the work
    Session, with the Task's result as its body, and any other commit's message is the first
-   sentence of the Task's result. New files your `.gitignore` matches, and untracked caches such as
+   sentence of the Task's result. Every delivered commit ends with a `SuperTag-Task: TASK`
+   trailer, so `supertag describe task TASK` and `supertag task trace TASK` show the turn that
+   made it. New files your `.gitignore` matches, and untracked caches such as
    `__pycache__/` and `node_modules/`, are left out; see
    [Worker Host reference](../reference/worker.md#workspaces).
 5. The delivery **lands**: the Worklet writes it into the repository its host maps as the branch

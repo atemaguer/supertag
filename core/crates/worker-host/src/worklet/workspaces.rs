@@ -1402,7 +1402,7 @@ mod tests {
                     &repository,
                     &["log", "-1", "--format=%B", &delivery.head_commit]
                 )?,
-                format!("Fix the parser\n\n{summary}")
+                format!("Fix the parser\n\n{summary}\n\nSuperTag-Task: task{turn}")
             );
             head = delivery.head_commit;
         }

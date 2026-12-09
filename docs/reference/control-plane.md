@@ -180,6 +180,14 @@ supertag task trace TASK --raw           # the harness's own records, as JSON li
 supertag task trace TASK --attempt ATTEMPT_ID
 ```
 
+A commit a Task delivered names the Task in a `SuperTag-Task` trailer of its message, and a
+merge commit names its Session and Task the same way. To go from a commit to the trace of the
+turn that made it:
+
+```sh
+git log -1 --format='%(trailers:key=SuperTag-Task,valueonly)' COMMIT
+```
+
 The command reads through the store, so it is the same for every store. It reads up to eight
 segments at a time, and gives each call 10 seconds plus one second for each 64 KiB it carries. For traces kept on a
 Worker Host, run it on that machine; add `--host-storage DIRECTORY` when the host is not one of
