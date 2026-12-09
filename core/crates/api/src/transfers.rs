@@ -272,12 +272,24 @@ impl Transfers for ApiTransfers {
 
 #[tonic::async_trait]
 impl workspace_git_access_server::WorkspaceGitAccess for ApiTransfers {
-    /// Grants a live Attempt's Worker Host the credential to read its Workspace's source itself,
-    /// or the Worker Host holding a landing's lease the credential to push it.
+    /// Grants a live Attempt's Worker Host the credential to read its Workspace's source, or one
+    /// of its Workspace references, itself, or the Worker Host holding a landing's lease the
+    /// credential to push it.
     async fn mint(
         &self,
         request: Request<MintWorkspaceGitAccessRequest>,
     ) -> Result<Response<WorkspaceGitGrant>, Status> {
+        // A Workspace reference is read only, with the Attempt that reads it.
+        if !request.get_ref().reference.is_empty()
+            && (request.get_ref().permission() != WorkspaceGitPermission::Read
+                || request.get_ref().merge
+                || !request.get_ref().review_id.is_empty()
+                || !request.get_ref().landing_id.is_empty())
+        {
+            return Err(Status::invalid_argument(
+                "a Workspace reference is read only, with the Attempt that reads it",
+            ));
+        }
         match (
             request.get_ref().permission(),
             request.get_ref().landing_id.is_empty(),

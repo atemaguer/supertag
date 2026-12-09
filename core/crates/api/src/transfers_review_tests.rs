@@ -55,8 +55,20 @@ impl CredentialDirectory for Directory {
 impl WorkspaceDirectory for Directory {
     async fn get_source(
         &self,
-        _: Request<DownloadWorkspaceSourceRequest>,
+        request: Request<DownloadWorkspaceSourceRequest>,
     ) -> Result<Response<WorkspaceSourceBundle>, Status> {
+        // The state owner answers a Workspace reference's pinned source.
+        if request.get_ref().reference == "protos" {
+            return Ok(Response::new(WorkspaceSourceBundle {
+                workspace: self.workspace.clone().map(|workspace| Workspace {
+                    commit: "3".repeat(40),
+                    ..workspace
+                }),
+                commit: "3".repeat(40),
+                bundle: None,
+                minted_credentials_only: false,
+            }));
+        }
         Err(Status::unimplemented("review artifact fixture"))
     }
     async fn get_review_artifact(
@@ -391,6 +403,59 @@ async fn work_only_review_grants_require_expiring_credentials() -> anyhow::Resul
             assert_eq!(error.code(), Code::FailedPrecondition);
             assert!(error.message().contains("GitHub App Workspace Credential"));
         }
+    }
+    Ok(())
+}
+
+/// A Workspace reference is granted only as a read, of the commit the state owner pinned for it.
+#[tokio::test]
+async fn a_workspace_reference_is_granted_only_as_a_read_of_its_pinned_commit() -> anyhow::Result<()>
+{
+    let state = Directory {
+        reference: reference(),
+        reads: Arc::default(),
+        minted_credentials_only: false,
+        expires_at_ms: 42,
+        workspace: Some(Workspace {
+            workspace_id: "project".into(),
+            remote: "https://example.com/project.git".into(),
+            ..Default::default()
+        }),
+    };
+    let (_private, channel) = private(&state).await?;
+    let (_server, _transfers, mut git) = api(channel, state.expires_at_ms).await?;
+    let read = |permission: WorkspaceGitPermission, landing: &str| {
+        let (metadata, extensions, review) = request("review", HOST_TOKEN, 7).into_parts();
+        Request::from_parts(
+            metadata,
+            extensions,
+            MintWorkspaceGitAccessRequest {
+                attempt: review.attempt,
+                reference: "protos".into(),
+                permission: permission.into(),
+                landing_id: landing.into(),
+                ..Default::default()
+            },
+        )
+    };
+    let grant = git
+        .mint(read(WorkspaceGitPermission::Read, ""))
+        .await?
+        .into_inner();
+    assert_eq!(grant.commit, "3".repeat(40));
+    assert_eq!(grant.workspace.unwrap().commit, "3".repeat(40));
+    for (permission, landing) in [
+        (WorkspaceGitPermission::Push, ""),
+        (WorkspaceGitPermission::Push, "landing"),
+        (WorkspaceGitPermission::Read, "landing"),
+    ] {
+        assert_eq!(
+            git.mint(read(permission, landing))
+                .await
+                .unwrap_err()
+                .code(),
+            Code::InvalidArgument
+        );
     }
     Ok(())
 }
