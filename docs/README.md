@@ -1,7 +1,7 @@
 # SuperTag documentation
 
-SuperTag is open infrastructure for persistent, proactive, multiplayer AI actors, always-on AI
-agents you give jobs, not tasks. A **Tag** is a persistent, proactive, multiplayer AI actor with its
+SuperTag is open infrastructure for autonomous organizations: you build and run persistent,
+proactive, multiplayer AI actors, and give them jobs, not tasks. A **Tag** is a persistent, proactive, multiplayer AI actor with its
 own identity, responsibilities, permissions, and work history. It exists independently of the
 model or harness executing its work. Talk to it in your terminal, in Slack, or on a GitHub issue.
 It runs work on your coding agents, asks when a decision is yours, and returns a git branch to

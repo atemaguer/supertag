@@ -1,6 +1,7 @@
 # SuperTag and other agent systems
 
-SuperTag is open infrastructure for persistent, proactive, multiplayer AI actors. Each actor, a
+SuperTag is open infrastructure for autonomous organizations, built from persistent, proactive,
+multiplayer AI actors. Each actor, a
 Tag, owns outcomes and ongoing responsibilities. Your coding agents do the work; the Tag keeps the
 goal, acts on its responsibilities without being asked, and coordinates with your teammates' Tags.
 It runs on the coding agents and machines you choose.

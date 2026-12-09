@@ -2,7 +2,7 @@
 
 **TypeScript SDK for SuperTag.**
 
-SuperTag is open infrastructure for persistent, proactive, multiplayer AI actors. A **Tag** is a persistent, proactive, multiplayer AI actor with its own
+SuperTag is open infrastructure for autonomous organizations. A **Tag** is a persistent, proactive, multiplayer AI actor with its own
 identity, responsibilities, permissions, and work history; it runs its work on the coding
 agents you already use. The `supertag` CLI, the Control Plane, the Gateway, and the Worklet that
 connects each Worker Host are native programs; see the
