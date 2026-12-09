@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.35] - 2026-12-08
+
 ### Added
 
 - Stored traces can be searched by their words. `supertag task search "words"` finds the steps of any turn for an operator, and the `search_traces` tool lets a Tag's turn search the traces `read_trace` already lets it read. The Worker sends bounded, redacted text of each step to a full-text index in the Control Plane's database (SQLite FTS5 or a PostgreSQL GIN index), whichever store holds the trace. Traces stored before this release are not indexed. It adds migration 0148, the `trace-search` capability and protocol 0.1.2.
@@ -2406,7 +2408,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.34...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.35...HEAD
+[0.3.35]: https://github.com/atemaguer/supertag/compare/v0.3.34...v0.3.35
 [0.3.34]: https://github.com/atemaguer/supertag/compare/v0.3.33...v0.3.34
 [0.3.33]: https://github.com/atemaguer/supertag/compare/v0.3.32...v0.3.33
 [0.3.32]: https://github.com/atemaguer/supertag/compare/v0.3.31...v0.3.32
