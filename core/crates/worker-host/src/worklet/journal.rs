@@ -360,6 +360,8 @@ impl Entry {
                         Box::new(PreparedWorkspace {
                             workspace_id: pending.workspace_id.clone(),
                             checkout: pending.checkout.clone(),
+                            // Its references are removed by Attempt; a pending one needs none.
+                            referenced: Vec::new(),
                         })
                     })
                 }),

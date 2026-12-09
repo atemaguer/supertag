@@ -117,6 +117,22 @@ impl Worker<'_> {
         if workspace.is_some() && options.remote_provider.is_none() {
             report_milestone(&coordination.attempt.clone(), token, WORKSPACE_READY);
         }
+        // The harness reads each Workspace reference where its Worklet checked it out.
+        if let (Some(prepared), Some(spec)) = (workspace.as_ref(), task.workspace.as_mut())
+            && !prepared.referenced.is_empty()
+        {
+            for reference in &mut spec.references {
+                if let Some(checked_out) = prepared
+                    .referenced
+                    .iter()
+                    .find(|checked_out| checked_out.workspace_id == reference.workspace_id)
+                {
+                    reference.destination = checked_out.directory.to_string_lossy().into_owned();
+                }
+            }
+            task.instructions
+                .push_str(&workspaces::referenced_instructions(&prepared.referenced)?);
+        }
         let mount_pins = task
             .workspace
             .as_ref()

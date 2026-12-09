@@ -41,6 +41,7 @@ import {
   webAccessNote,
   withObjectiveReport,
   workerHostFailure,
+  workspaceCopies,
 } from "@supertag/worker-sdk/internal/rust-harness";
 import { claudeToolActivity, streamedText } from "../activity.js";
 import { ClaudeProcessTree } from "../process-tree.js";
@@ -267,7 +268,7 @@ async function insideGitMetadata(
   );
 }
 
-/** Workspace copies the Worker Host staged: readable, and writable when read-write. */
+/** Workspace copies and references the Worker Host staged: readable, and writable when read-write. */
 export interface MountRoots {
   readonly read: readonly string[];
   readonly write: readonly string[];
@@ -893,7 +894,7 @@ export async function runAdapter(
       ...mcp.toolServers,
       ...(workspace?.tools ?? []).map((name) => [name, REMOTE_WORKSPACE_SERVER] as const),
     ]);
-    const mounts = mountRoots(task.workspace?.mounts);
+    const mounts = mountRoots(workspaceCopies(task.workspace));
     phase = "path scope preparation";
     let outside: OutsideDirectories;
     try {

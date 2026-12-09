@@ -63,7 +63,42 @@ pub const WORKSPACE_DIRECTORY: &str = "SUPERTAG_WORKSPACE_DIRECTORY";
 pub(crate) struct PreparedWorkspace {
     pub workspace_id: String,
     pub checkout: Checkout,
+    /// The Task's Workspace references, checked out read-only outside the checkout.
+    #[serde(default)]
+    pub referenced: Vec<ReferencedWorkspace>,
 }
+
+/// One Workspace reference as this host checked it out for an Attempt.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub(crate) struct ReferencedWorkspace {
+    pub workspace_id: String,
+    /// The directory name the Task sees it under.
+    pub name: String,
+    pub directory: PathBuf,
+    pub commit: String,
+}
+
+/// What the harness reads about the Task's Workspace references: where each one's files are.
+pub(crate) fn referenced_instructions(referenced: &[ReferencedWorkspace]) -> Result<String> {
+    let paths: std::collections::BTreeMap<&str, String> = referenced
+        .iter()
+        .map(|reference| {
+            (
+                reference.name.as_str(),
+                reference.directory.to_string_lossy().into_owned(),
+            )
+        })
+        .collect();
+    Ok(format!(
+        "\n\nOther repositories this Task reads are checked out read-only at these paths, by name: {}. Read them as you need; they are never delivered, so change only your own Workspace.",
+        serde_json::to_string(&paths)?
+    ))
+}
+
+/// The most one Workspace reference's files may hold.
+const MAX_REFERENCE_BYTES: u64 = 2 << 30;
+/// The most one Attempt's Workspace references may hold together.
+const MAX_REFERENCES_BYTES: u64 = 4 << 30;
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct PendingWorkspace {
@@ -531,10 +566,151 @@ impl Workspaces {
                 crate::failures::note("the checkout's read-only references were not added", &error);
             }
         }
+        let referenced = match self
+            .check_out_references(
+                spec,
+                &attempt.attempt_id,
+                Some((transfers, attempt)),
+                cancel,
+            )
+            .await
+        {
+            Ok(referenced) => referenced,
+            Err(error) => {
+                self.remove_referenced(&attempt.attempt_id);
+                return Err(error);
+            }
+        };
         Ok(Some(PreparedWorkspace {
             workspace_id: spec.workspace_id.clone(),
             checkout,
+            referenced,
         }))
+    }
+
+    /// Where an Attempt's Workspace references are checked out: beside, never inside, every
+    /// checkout.
+    fn referenced_root(&self, attempt_id: &str) -> PathBuf {
+        self.directory
+            .join("referenced")
+            .join(format!("{:x}", Sha256::digest(attempt_id.as_bytes())))
+    }
+
+    /// Checks out each of the Task's Workspace references read-only: a local one at the commit
+    /// its branch names now on this host, a remote one at the commit its Session pinned, read with
+    /// a credential the Control Plane grants for it.
+    async fn check_out_references(
+        &self,
+        spec: &WorkspaceSpec,
+        attempt_id: &str,
+        reader: Option<(&Transfers, &Attempt)>,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ReferencedWorkspace>> {
+        if spec.references.is_empty() {
+            return Ok(Vec::new());
+        }
+        let root = self.referenced_root(attempt_id);
+        // A restarted Attempt starts its references again.
+        self.remove_referenced(attempt_id);
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&root)?;
+        let mut left = MAX_REFERENCES_BYTES;
+        let mut referenced = Vec::with_capacity(spec.references.len());
+        for reference in &spec.references {
+            let id = &reference.workspace_id;
+            let mapping = self.mapping(id).with_context(|| {
+                format!("Workspace reference {id} is not configured on this Worker Host")
+            })?;
+            let (source, commit) = match (&mapping.source, &reference.remote) {
+                (WorkspaceSource::Local(source), None) => {
+                    let commit = supertag_workspaces::reference::resolve(
+                        source,
+                        &reference.base_ref,
+                        cancel,
+                    )
+                    .await
+                    .with_context(|| format!("Workspace reference {id} could not be read"))?;
+                    (source.clone(), commit)
+                }
+                (WorkspaceSource::ControlPlane, Some(expected)) => {
+                    let (transfers, attempt) =
+                        reader.context("a remote Workspace reference is read with its Attempt")?;
+                    let grant = tokio::select! {
+                        result = transfers.grant_reference(attempt, id) => result?,
+                        _ = cancel.cancelled() => return Err(Status::cancelled("reference read cancelled").into()),
+                    };
+                    ensure!(
+                        grant.workspace.as_ref() == Some(expected)
+                            && expected.commit == reference.base_commit
+                            && grant.commit == reference.base_commit,
+                        "Control Plane granted a different Workspace reference source"
+                    );
+                    let fetched = self.fetch_granted(grant, cancel).await?;
+                    let source = supertag_workspaces::source::materialize(
+                        &self.source_directory(id, &reference.base_commit),
+                        &fetched.bundle,
+                        &reference.base_commit,
+                        cancel,
+                    )
+                    .await?;
+                    (source, reference.base_commit.clone())
+                }
+                _ => anyhow::bail!(
+                    "Workspace reference {id} does not match this Host's configured source mode"
+                ),
+            };
+            let name = if reference.path.is_empty() {
+                id.clone()
+            } else {
+                reference.path.clone()
+            };
+            ensure!(
+                valid_resource_id(&name),
+                "Workspace reference {id} has an invalid path"
+            );
+            let directory = root.join(&name);
+            let bytes = supertag_workspaces::reference::export(
+                &self
+                    .directory
+                    .join("reference-sources")
+                    .join(format!("{:x}", Sha256::digest(id.as_bytes()))),
+                &source,
+                &commit,
+                &directory,
+                MAX_REFERENCE_BYTES.min(left),
+                cancel,
+            )
+            .await
+            .with_context(|| format!("Workspace reference {id} could not be checked out"))?;
+            left -= bytes;
+            referenced.push(ReferencedWorkspace {
+                workspace_id: id.clone(),
+                name,
+                directory: directory.canonicalize()?,
+                commit,
+            });
+        }
+        Ok(referenced)
+    }
+
+    /// Removes an Attempt's Workspace references; best effort, as a later start or recovery
+    /// removes them again.
+    pub(crate) fn remove_referenced(&self, attempt_id: &str) {
+        let root = self.referenced_root(attempt_id);
+        let Ok(entries) = fs::read_dir(&root) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if let Err(error) = supertag_workspaces::reference::remove(&entry.path()) {
+                crate::failures::note_unrecorded(
+                    "A Workspace reference could not be deleted",
+                    &error,
+                );
+            }
+        }
+        let _ = fs::remove_dir(&root);
     }
 
     /// The branches a root Session's checkout may read, and their commits: the branch its
@@ -1003,6 +1179,22 @@ impl Transfers {
         Ok(github_remote(response.remote))
     }
 
+    /// A credential to read one of this Attempt's remote Workspace references at the commit its
+    /// Session pinned.
+    async fn grant_reference(
+        &self,
+        attempt: &Attempt,
+        workspace_id: &str,
+    ) -> Result<WorkspaceGitGrant, Status> {
+        self.mint_read(MintWorkspaceGitAccessRequest {
+            attempt: Some(attempt.inspect()),
+            permission: WorkspaceGitPermission::Read as i32,
+            reference: workspace_id.to_owned(),
+            ..Default::default()
+        })
+        .await
+    }
+
     /// A credential to read this Attempt's Workspace source, or with `merge` its merge commit,
     /// from the remote: the Control Plane passes no source bytes.
     async fn grant_source(
@@ -1010,16 +1202,20 @@ impl Transfers {
         attempt: &Attempt,
         merge: bool,
     ) -> Result<WorkspaceGitGrant, Status> {
-        let mut request = request(
-            MintWorkspaceGitAccessRequest {
-                attempt: Some(attempt.inspect()),
-                merge,
-                permission: WorkspaceGitPermission::Read as i32,
-                ..Default::default()
-            },
-            self.secret()?,
-        )
-        .map_err(|error| {
+        self.mint_read(MintWorkspaceGitAccessRequest {
+            attempt: Some(attempt.inspect()),
+            merge,
+            permission: WorkspaceGitPermission::Read as i32,
+            ..Default::default()
+        })
+        .await
+    }
+
+    async fn mint_read(
+        &self,
+        input: MintWorkspaceGitAccessRequest,
+    ) -> Result<WorkspaceGitGrant, Status> {
+        let mut request = request(input, self.secret()?).map_err(|error| {
             crate::failures::noted(
                 Status::internal("cannot authenticate the Workspace read"),
                 &error,
@@ -1236,6 +1432,83 @@ mod tests {
                 "Workspace branch main could not be resolved on this Worker Host: Git command exceeded its deadline. Run `supertag logs` on its Worker Host for the full detail.".into()
             )
         );
+        Ok(())
+    }
+
+    /// A local Workspace reference is checked out read-only beside the checkout at the commit
+    /// its branch names on this host, and an Attempt's references go when it ends.
+    #[tokio::test]
+    async fn local_references_are_checked_out_read_only_beside_the_checkout() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let api = root.path().join("api");
+        fs::create_dir(&api)?;
+        git(&api, &["init", "--quiet", "--initial-branch=main"])?;
+        fs::write(api.join("handler.rs"), "fn handle() {}\n")?;
+        git(&api, &["add", "handler.rs"])?;
+        git(&api, &["commit", "--quiet", "-m", "base"])?;
+        let head = git(&api, &["rev-parse", "HEAD"])?;
+        let local = |id: &str, source: &Path| WorkspaceMapping {
+            workspace_id: id.into(),
+            source: WorkspaceSource::Local(source.to_owned()),
+            setup: None,
+            session_branches: false,
+        };
+        let workspaces = Workspaces::new(
+            &root.path().join("host"),
+            vec![local("api", &api), local("web", &api)],
+        )?;
+        let spec = WorkspaceSpec {
+            workspace_id: "web".into(),
+            references: vec![WorkspaceReference {
+                workspace_id: "api".into(),
+                path: "server".into(),
+                base_ref: "main".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let cancel = CancellationToken::new();
+        let referenced = workspaces
+            .check_out_references(&spec, "attempt-1", None, &cancel)
+            .await?;
+        let [reference] = referenced.as_slice() else {
+            panic!("one reference: {referenced:?}");
+        };
+        assert_eq!(reference.workspace_id, "api");
+        assert_eq!(reference.name, "server");
+        assert_eq!(reference.commit, head);
+        assert!(reference.directory.ends_with("server"));
+        assert_eq!(
+            fs::read_to_string(reference.directory.join("handler.rs"))?,
+            "fn handle() {}\n"
+        );
+        assert!(fs::write(reference.directory.join("new.rs"), "x").is_err());
+        let instructions = referenced_instructions(&referenced)?;
+        assert!(instructions.contains("\"server\""), "{instructions}");
+        assert!(
+            instructions.contains(&reference.directory.to_string_lossy().into_owned()),
+            "{instructions}"
+        );
+
+        // A branch the repository does not have fails the preparation, and leaves nothing.
+        let missing = WorkspaceSpec {
+            references: vec![WorkspaceReference {
+                base_ref: "elsewhere".into(),
+                ..spec.references[0].clone()
+            }],
+            ..spec.clone()
+        };
+        assert!(
+            workspaces
+                .check_out_references(&missing, "attempt-2", None, &cancel)
+                .await
+                .is_err()
+        );
+
+        workspaces.remove_referenced("attempt-1");
+        workspaces.remove_referenced("attempt-2");
+        assert!(!reference.directory.exists());
+        assert!(!workspaces.referenced_root("attempt-1").exists());
         Ok(())
     }
 
@@ -1489,6 +1762,7 @@ mod tests {
             workspace: Box::new(PreparedWorkspace {
                 workspace_id: "project".into(),
                 checkout,
+                referenced: Vec::new(),
             }),
             remote_tree: None,
             outputs: None,

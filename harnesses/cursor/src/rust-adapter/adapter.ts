@@ -23,6 +23,7 @@ import {
   tagPortfolio,
   withObjectiveReport,
   workerHostFailure,
+  workspaceCopies,
 } from "@supertag/worker-sdk/internal/rust-harness";
 import {
   CURSOR_WORKER_POLICY,
@@ -172,8 +173,9 @@ export async function runAdapter(
       configuration.timeoutMs,
       configuration.runnerEntrypoint,
       run.remoteWorkspace ? createRemoteWorkspaceExecutor(task.allowedActions, bridge) : undefined,
-      // A remote Workspace's copies are in its sandbox, reached through the remote tools.
-      run.remoteWorkspace ? [] : (task.workspace?.mounts ?? []),
+      // A remote Workspace's copies are in its sandbox, reached through the remote tools; a local
+      // Task's references are read-only copies beside its checkout.
+      run.remoteWorkspace ? [] : workspaceCopies(task.workspace),
       memory?.directory,
     );
     const { executor, home, nativeWorkspace, runtime, storeDirectory, workspace } = context;

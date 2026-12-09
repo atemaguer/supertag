@@ -82,3 +82,4 @@ export {
   type Trajectory,
   writeTrace,
 } from "./trace.js";
+export { type WorkspaceCopy, workspaceCopies } from "./workspace-copies.js";

@@ -1355,6 +1355,8 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                         Box::new(workspaces::PreparedWorkspace {
                             workspace_id: pending.workspace_id.clone(),
                             checkout: pending.checkout.clone(),
+                            // Its references are removed by Attempt; a pending one needs none.
+                            referenced: Vec::new(),
                         })
                     })
                 });

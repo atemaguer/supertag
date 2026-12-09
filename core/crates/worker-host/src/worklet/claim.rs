@@ -28,7 +28,10 @@ pub(crate) fn claim_request(
         operation_id,
         workspace_ids: workspaces.ids(),
         gateway_workspace_ids: workspaces.control_plane_ids(),
-        workspace_references: false,
+        // References are checked out on this machine beside the checkout, which a remote
+        // Workspace's sandbox and a command sandbox's container do not reach.
+        workspace_references: worker.remote_provider.is_none()
+            && !worker.execution_profile.command_sandbox,
         harness_kind: worker.harness as i32,
         context_contracts: current
             .skills

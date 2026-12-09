@@ -40,6 +40,7 @@ pub(crate) fn cleanup_terminal(
     prepared: Option<&workspaces::PreparedWorkspace>,
 ) -> Result<Option<std::path::PathBuf>> {
     workspace_mounts::cleanup(state_directory, &attempt.attempt_id)?;
+    workspaces.remove_referenced(&attempt.attempt_id);
     let discarded = prepared
         .map(|prepared| workspaces.discard(prepared))
         .transpose()?;

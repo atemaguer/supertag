@@ -19,6 +19,7 @@ import {
   selectSkills,
   sessionRecap,
   spawnOwnedProcess,
+  workspaceCopies as stagedCopies,
   startRemoteWorkspaceHttp,
   type Task,
   TaskEventKind,
@@ -472,12 +473,13 @@ export async function nativeRequest(
 }
 
 /**
- * The Worker Host's staged Workspace Volume copies. Each must be a canonical directory that holds
- * no OpenCode wildcard, so its permission patterns name exactly that directory.
+ * The Worker Host's staged Workspace Volume copies and Workspace references. Each must be a
+ * canonical directory that holds no OpenCode wildcard, so its permission patterns name exactly
+ * that directory.
  */
 async function workspaceCopies(task: Task): Promise<OpenCodeCopy[]> {
   const copies: OpenCodeCopy[] = [];
-  for (const { destination, readWrite } of task.workspace?.mounts ?? []) {
+  for (const { destination, readWrite } of stagedCopies(task.workspace)) {
     if (
       !isAbsolute(destination) ||
       /[*?\p{Cc}]/u.test(destination) ||
