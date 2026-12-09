@@ -173,9 +173,15 @@ async fn sign_in_once(
 ) -> SignInResult {
     // The deadline future finishes only when the probe ran out of time.
     let ran_out = std::sync::atomic::AtomicBool::new(false);
-    let deadline = || async {
-        probe::interactive_deadline(SIGN_IN_TIMEOUT).await;
-        ran_out.store(true, std::sync::atomic::Ordering::SeqCst);
+    // The handlers are installed here, when the future is made and before the probe starts: made
+    // inside the async block, they were installed at its first poll, after the probe was running.
+    let deadline = || {
+        let stop = probe::interactive_deadline(SIGN_IN_TIMEOUT);
+        let ran_out = &ran_out;
+        async move {
+            stop.await;
+            ran_out.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
     };
     let signed_in = match harness {
         Harness::Codex => {
