@@ -1384,12 +1384,31 @@ impl<'a> Catalog<'a> {
                 supertag_protocol::mcp::normalize_workspace_servers(&mut mcp_servers),
                 "invalid Workspace MCP server name"
             );
+            let references = workspace
+                .references
+                .into_iter()
+                .map(|reference| {
+                    ensure!(
+                        supertag_protocol::valid_resource_id(&reference.workspace),
+                        supertag_protocol::resource_id_error(
+                            "spec.workspace.references[].workspace"
+                        )
+                    );
+                    Ok(WorkspaceReference {
+                        workspace_id: reference.workspace,
+                        path: reference.path.unwrap_or_default(),
+                        base_ref: reference.base_ref.unwrap_or_default(),
+                        ..Default::default()
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
             value.workspace = Some(WorkspaceSpec {
                 mcp_servers,
                 mounts: vec![],
                 workspace_id: workspace.id,
                 base_commit,
                 base_ref,
+                references,
                 ..Default::default()
             });
         }

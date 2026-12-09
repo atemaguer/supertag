@@ -10,8 +10,8 @@ use supertag_protocol::{
     MAX_MESSAGE_BYTES,
     v2::{
         ApprovalRule, GetTagRequest, HarnessKind, ListTagsRequest, PolicyExecutionSettings,
-        PolicySetReferences, PutTagRequest, RetireTagRequest, StartRate, WorkspaceSpec,
-        operator_client::OperatorClient,
+        PolicySetReferences, PutTagRequest, RetireTagRequest, StartRate, WorkspaceReference,
+        WorkspaceSpec, operator_client::OperatorClient,
     },
 };
 
@@ -87,6 +87,15 @@ pub struct PutArgs {
     /// from the Task's base commit. May be repeated.
     #[arg(long = "workspace-mcp", requires = "workspace_id")]
     workspace_mcp: Vec<String>,
+    /// Another Workspace this Tag's Tasks read, checked out read-only beside its own and never
+    /// delivered: a Workspace a Worker Host maps, read at the branch its repository has checked
+    /// out, or a remote Workspace, at the commit each Session pins. May be repeated.
+    #[arg(
+        long = "workspace-reference",
+        value_name = "WORKSPACE",
+        requires = "workspace_id"
+    )]
+    workspace_references: Vec<String>,
     /// Required harness for Tasks accepted from this Tag.
     #[arg(long)]
     harness: Option<Harness>,
@@ -294,6 +303,7 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                 workspace_ref,
                 workspace_mounts,
                 workspace_mcp,
+                workspace_references,
                 harness,
                 models,
                 efforts,
@@ -317,6 +327,13 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                 base_commit: workspace_base.unwrap_or_default(),
                 base_ref: workspace_ref.unwrap_or_default(),
                 mounts,
+                references: workspace_references
+                    .into_iter()
+                    .map(|workspace_id| WorkspaceReference {
+                        workspace_id,
+                        ..Default::default()
+                    })
+                    .collect(),
                 ..Default::default()
             });
             let mut approval_rules = Vec::new();

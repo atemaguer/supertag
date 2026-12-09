@@ -134,6 +134,21 @@ struct WorkspaceBinding {
     /// Servers the Workspace's `.mcp.json` declares that the Tag's Tasks may use.
     #[serde(default)]
     mcp: Vec<String>,
+    /// Other Workspaces the Tag's Tasks read, checked out read-only beside this one.
+    #[serde(default)]
+    references: Vec<ReferenceBinding>,
+}
+
+/// A Workspace a Tag reads beside its own.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ReferenceBinding {
+    workspace: String,
+    /// The directory name the Task sees it under; the Workspace ID by default.
+    path: Option<String>,
+    /// A local Workspace's branch; by default the branch its repository has checked out.
+    #[serde(rename = "ref")]
+    base_ref: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -797,6 +812,11 @@ mod tests {
                 json!({"permissionSets": ["tools"], "contextSets": ["skills"]}),
             ),
             (
+                "Tag",
+                json!({"workspace": {"id": "web", "ref": "main", "references":
+                       [{"workspace": "api", "ref": "main"}, {"workspace": "protos", "path": "proto"}]}}),
+            ),
+            (
                 "Trigger",
                 json!({"tag": "t", "secret": {"file": "/s"}, "prompt": "p {{event}}",
                        "dedupe": "$.id", "filter": "$.a == \"b\"", "session": "ci",
@@ -837,6 +857,14 @@ mod tests {
                        "scope": {"provider": "slack", "channelId": "C"}, "enabled": true}),
             ),
             ("Objective", json!({"ownerTag": "t", "outcome": "o"})),
+            (
+                "Tag",
+                json!({"workspace": {"id": "web", "references": [{"workspaceId": "api"}]}}),
+            ),
+            (
+                "Tag",
+                json!({"workspace": {"id": "web", "references": [{"workspace": "api", "baseRef": "main"}]}}),
+            ),
             (
                 "Trigger",
                 json!({"tag": "t", "secret": "/s", "prompt": "p"}),

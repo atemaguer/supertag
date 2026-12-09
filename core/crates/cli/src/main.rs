@@ -99,7 +99,8 @@ use supertag_protocol::{
     MAX_MESSAGE_BYTES, authenticated_request,
     negotiation::{Negotiator, ProtocolChannel, connect, fence},
     v2::{
-        LarkDomain, ServiceRole, Tag, Task, artifact_directory_server::ArtifactDirectoryServer,
+        LarkDomain, ServiceRole, Tag, Task, WorkspaceReference,
+        artifact_directory_server::ArtifactDirectoryServer,
         artifact_volume_directory_server::ArtifactVolumeDirectoryServer,
         attempt_inputs_server::AttemptInputsServer, connector_server::ConnectorServer,
         conversations_server::ConversationsServer, live_inputs_server::LiveInputsServer,
@@ -2866,9 +2867,26 @@ fn tag_json(tag: &Tag) -> serde_json::Value {
         })),
         "workspace_mounts": tag.workspace.as_ref().map(|spec| workspace_mounts::describe(&spec.mounts)),
         "workspace_mcp_servers": tag.workspace.as_ref().map(|spec| &spec.mcp_servers),
+        "workspace_references": tag.workspace.as_ref().map(|spec| describe_references(&spec.references)),
         "retired_at_ms": tag.retired_at_ms,
         "runs_on": tag.runs_on,
     })
+}
+
+/// A Workspace's references: each one's Workspace, the directory the Task sees it under, the
+/// branch a local one reads, and the commit a remote one's Session pinned.
+fn describe_references(references: &[WorkspaceReference]) -> Vec<serde_json::Value> {
+    references
+        .iter()
+        .map(|reference| {
+            json!({
+                "workspace_id": reference.workspace_id,
+                "path": if reference.path.is_empty() { &reference.workspace_id } else { &reference.path },
+                "ref": (!reference.base_ref.is_empty()).then_some(&reference.base_ref),
+                "base_commit": (!reference.base_commit.is_empty()).then_some(&reference.base_commit),
+            })
+        })
+        .collect()
 }
 
 fn print_task(task: &Task) -> Result<()> {
@@ -2933,6 +2951,7 @@ fn task_json(task: &Task) -> serde_json::Value {
             "mcp_servers": spec.mcp_servers,
             "remote": spec.remote.clone().map(remote_workspaces::describe),
             "merge_commit": (!spec.merge_commit.is_empty()).then_some(&spec.merge_commit),
+            "references": describe_references(&spec.references),
         })),
         "workspace_mount_writes": workspace_mounts::describe_writes(&task.workspace_mount_writes),
         "workspace_delivery": task.workspace_delivery.as_ref().map(artifacts::describe),

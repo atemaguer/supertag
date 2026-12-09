@@ -3148,6 +3148,8 @@ Options:
           JSON array of {volumeId,destination,maxBytes,access} for Workspace Volume copies; maxBytes defaults to 1 GiB (at most 20 GiB); access is read-only (default) or read-write
       --workspace-mcp <WORKSPACE_MCP>
           A server the Workspace's `.mcp.json` declares that this Tag's Tasks may use, read from the Task's base commit. May be repeated
+      --workspace-reference <WORKSPACE>
+          Another Workspace this Tag's Tasks read, checked out read-only beside its own and never delivered: a Workspace a Worker Host maps, read at the branch its repository has checked out, or a remote Workspace, at the commit each Session pins. May be repeated
       --harness <HARNESS>
           Required harness for Tasks accepted from this Tag [possible values: codex, claude-code, openai-agents, opencode, cursor]
       --model <MODELS>
