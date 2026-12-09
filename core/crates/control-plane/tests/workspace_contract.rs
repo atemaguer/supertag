@@ -122,6 +122,7 @@ async fn exercise(url: &str) {
         author_name: String::new(),
         author_email: String::new(),
         co_author: String::new(),
+        references: vec![],
     };
     let tag = store
         .put_tag_with_workspace(

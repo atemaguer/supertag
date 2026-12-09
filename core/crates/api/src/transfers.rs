@@ -212,6 +212,7 @@ impl Transfers for ApiTransfers {
             let mut request = Request::new(DownloadWorkspaceSourceRequest {
                 attempt: Some(attempt.clone()),
                 merge: false,
+                reference: String::new(),
             });
             *request.metadata_mut() = metadata.clone();
             request
@@ -299,6 +300,7 @@ impl workspace_git_access_server::WorkspaceGitAccess for ApiTransfers {
         let mut source = Request::new(DownloadWorkspaceSourceRequest {
             attempt: input.attempt,
             merge: input.merge,
+            reference: input.reference,
         });
         *source.metadata_mut() = metadata;
         let source = self.get_source(source).await?;

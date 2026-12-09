@@ -83,6 +83,7 @@ fn tag(
             author_name: String::new(),
             author_email: String::new(),
             co_author: String::new(),
+            references: vec![],
             mounts,
         }),
         ..Default::default()

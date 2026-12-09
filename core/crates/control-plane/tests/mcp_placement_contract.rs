@@ -40,6 +40,7 @@ async fn contract(url: &str) {
                 author_name: String::new(),
                 author_email: String::new(),
                 co_author: String::new(),
+                references: vec![],
             }),
             ..Default::default()
         })

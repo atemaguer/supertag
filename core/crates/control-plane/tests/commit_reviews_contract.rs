@@ -277,6 +277,7 @@ async fn deliver_children(store: &Store, host: &HostAuthority) -> DeliveredChild
                 author_name: String::new(),
                 author_email: String::new(),
                 co_author: String::new(),
+                references: vec![],
             }),
         )
         .await
@@ -713,6 +714,7 @@ async fn restore_owner_binding(store: &Store) {
                 author_name: String::new(),
                 author_email: String::new(),
                 co_author: String::new(),
+                references: vec![],
             }),
         )
         .await
@@ -1135,6 +1137,7 @@ async fn prepare_gated_reports(
                 author_name: String::new(),
                 author_email: String::new(),
                 co_author: String::new(),
+                references: vec![],
             }),
             approval_rules: vec![ApprovalRule {
                 action: "mailbox:send".into(),
@@ -1259,6 +1262,7 @@ async fn approve_scoped_request(
                 author_name: String::new(),
                 author_email: String::new(),
                 co_author: String::new(),
+                references: vec![],
             }),
             ..Default::default()
         })

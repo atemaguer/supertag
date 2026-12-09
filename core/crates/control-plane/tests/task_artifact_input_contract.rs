@@ -124,6 +124,7 @@ async fn exercise(url: &str) {
                 author_name: String::new(),
                 author_email: String::new(),
                 co_author: String::new(),
+                references: vec![],
             }),
             ..Default::default()
         })

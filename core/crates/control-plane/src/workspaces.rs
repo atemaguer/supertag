@@ -502,6 +502,20 @@ pub(crate) fn same_session_workspace(
         author_name: String::new(),
         author_email: String::new(),
         co_author: String::new(),
+        // A reference's pin is the Session's, so only what it selects must match.
+        references: spec
+            .references
+            .iter()
+            .map(|reference| WorkspaceReference {
+                base_commit: String::new(),
+                remote: reference.remote.as_ref().map(|remote| Workspace {
+                    commit: String::new(),
+                    resolved_ref: String::new(),
+                    ..remote.clone()
+                }),
+                ..reference.clone()
+            })
+            .collect(),
         ..spec.clone()
     };
     let previous = previous.map(session);

@@ -1341,6 +1341,7 @@ mod tests {
             execution_profile: None,
             gateway_workspace_ids: vec![],
             wait_ms: 0,
+            workspace_references: false,
         };
         assert_eq!(
             cp.claim_task(

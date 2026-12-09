@@ -2219,6 +2219,7 @@ async fn shared_host_slots_use_separate_workspace_checkouts(database: String) ->
                     author_name: String::new(),
                     author_email: String::new(),
                     co_author: String::new(),
+                    references: vec![],
                     mcp_servers: vec![],
                 }),
                 ..Default::default()

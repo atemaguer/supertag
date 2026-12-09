@@ -32,6 +32,7 @@ async fn exercise(url: &str, remote: bool) {
                 author_name: String::new(),
                 author_email: String::new(),
                 co_author: String::new(),
+                references: vec![],
             }),
             harness_kind: harness.into(),
             ..Default::default()

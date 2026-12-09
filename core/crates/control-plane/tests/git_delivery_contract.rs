@@ -530,6 +530,7 @@ async fn branch_contract(url: String) {
             &DownloadWorkspaceSourceRequest {
                 attempt: Some(attempt.clone()),
                 merge: false,
+                reference: String::new(),
             },
         )
         .await
@@ -542,6 +543,7 @@ async fn branch_contract(url: String) {
                 &DownloadWorkspaceSourceRequest {
                     attempt: Some(attempt.clone()),
                     merge: true,
+                    reference: String::new(),
                 },
             )
             .await
@@ -861,6 +863,7 @@ async fn merge_contract(url: String) {
             &DownloadWorkspaceSourceRequest {
                 attempt: Some(attempt.clone()),
                 merge: true,
+                reference: String::new(),
             },
         )
         .await

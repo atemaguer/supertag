@@ -2856,6 +2856,9 @@ message ClaimTaskRequest {
   // as soon as one can be claimed. Zero answers at once. The Control Plane holds a claim for at
   // most 8 seconds, and a host's claims beyond a few at once are answered at once.
   uint32 wait_ms = 7;
+  // The host checks out a Task's Workspace references; a Task that has any is claimed only by
+  // a host that does.
+  bool workspace_references = 8;
 }
 
 message ClaimTaskResponse {
@@ -3307,6 +3310,25 @@ message WorkspaceSpec {
   string author_name = 7;
   string author_email = 8;
   string co_author = 9;
+  // Other Workspaces the Task reads, each checked out read-only outside its checkout and never
+  // delivered. Each is a cataloged remote Workspace or one its Worker Host maps. Set from the
+  // Tag; admission copies each remote one from the catalog, and the Session pins its commit as
+  // it pins the Workspace's own. A Worker Host that does not read them never claims the Task.
+  repeated WorkspaceReference references = 8100;
+}
+
+// A Workspace a Task reads beside its own.
+message WorkspaceReference {
+  string workspace_id = 1;
+  // The directory name the Task sees it under; empty uses `workspace_id`.
+  string path = 2;
+  // A local Workspace's branch; empty reads the branch its mapped repository has checked out.
+  // A remote Workspace selects its branch on the Workspace instead.
+  string base_ref = 3;
+  // Set by the Control Plane, never accepted from PutTag input: a remote Workspace's pinned
+  // commit and its catalog settings as the Session pinned them.
+  string base_commit = 4;
+  Workspace remote = 5;
 }
 
 message WorkspaceCopyMount {
@@ -3391,6 +3413,8 @@ message DownloadWorkspaceSourceRequest {
   InspectAttemptRequest attempt = 1;
   // The Task's `merge_commit` instead of its base commit.
   bool merge = 2;
+  // A remote Workspace reference of the Task, by Workspace ID, instead of its Workspace.
+  string reference = 3;
 }
 
 message VerifyWorkspaceOutputRemoteRequest {
@@ -3421,6 +3445,9 @@ message MintWorkspaceGitAccessRequest {
   // Instead of the Attempt's own source, for READ: the delivery of a review request this Attempt
   // reviews, read from its Session's branch.
   string review_id = 6;
+  // For READ with `attempt`: a remote Workspace reference of the Task, by Workspace ID, instead
+  // of its Workspace.
+  string reference = 7;
 }
 
 // What a Worker Host needs to read one commit of a remote Workspace. The credential lives only in

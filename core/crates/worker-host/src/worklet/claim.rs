@@ -28,6 +28,7 @@ pub(crate) fn claim_request(
         operation_id,
         workspace_ids: workspaces.ids(),
         gateway_workspace_ids: workspaces.control_plane_ids(),
+        workspace_references: false,
         harness_kind: worker.harness as i32,
         context_contracts: current
             .skills

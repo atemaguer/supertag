@@ -3344,7 +3344,7 @@ class CancelTaskRequest(_message.Message):
     def __init__(self, task_id: _Optional[str] = ...) -> None: ...
 
 class ClaimTaskRequest(_message.Message):
-    __slots__ = ("operation_id", "workspace_ids", "harness_kind", "context_contracts", "execution_profile", "gateway_workspace_ids", "wait_ms")
+    __slots__ = ("operation_id", "workspace_ids", "harness_kind", "context_contracts", "execution_profile", "gateway_workspace_ids", "wait_ms", "workspace_references")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     WORKSPACE_IDS_FIELD_NUMBER: _ClassVar[int]
     HARNESS_KIND_FIELD_NUMBER: _ClassVar[int]
@@ -3352,6 +3352,7 @@ class ClaimTaskRequest(_message.Message):
     EXECUTION_PROFILE_FIELD_NUMBER: _ClassVar[int]
     GATEWAY_WORKSPACE_IDS_FIELD_NUMBER: _ClassVar[int]
     WAIT_MS_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_REFERENCES_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     workspace_ids: _containers.RepeatedScalarFieldContainer[str]
     harness_kind: HarnessKind
@@ -3359,7 +3360,8 @@ class ClaimTaskRequest(_message.Message):
     execution_profile: HarnessExecutionProfile
     gateway_workspace_ids: _containers.RepeatedScalarFieldContainer[str]
     wait_ms: int
-    def __init__(self, operation_id: _Optional[str] = ..., workspace_ids: _Optional[_Iterable[str]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., context_contracts: _Optional[_Iterable[_Union[ContextContract, _Mapping]]] = ..., execution_profile: _Optional[_Union[HarnessExecutionProfile, _Mapping]] = ..., gateway_workspace_ids: _Optional[_Iterable[str]] = ..., wait_ms: _Optional[int] = ...) -> None: ...
+    workspace_references: bool
+    def __init__(self, operation_id: _Optional[str] = ..., workspace_ids: _Optional[_Iterable[str]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., context_contracts: _Optional[_Iterable[_Union[ContextContract, _Mapping]]] = ..., execution_profile: _Optional[_Union[HarnessExecutionProfile, _Mapping]] = ..., gateway_workspace_ids: _Optional[_Iterable[str]] = ..., wait_ms: _Optional[int] = ..., workspace_references: _Optional[bool] = ...) -> None: ...
 
 class ClaimTaskResponse(_message.Message):
     __slots__ = ("assignment",)
@@ -3890,7 +3892,7 @@ class CommitCheckpointRequest(_message.Message):
     def __init__(self, attempt: _Optional[_Union[InspectAttemptRequest, _Mapping]] = ..., reference: _Optional[_Union[CheckpointReference, _Mapping]] = ...) -> None: ...
 
 class WorkspaceSpec(_message.Message):
-    __slots__ = ("workspace_id", "base_commit", "remote", "mounts", "mcp_servers", "base_ref", "merge_commit", "author_name", "author_email", "co_author")
+    __slots__ = ("workspace_id", "base_commit", "remote", "mounts", "mcp_servers", "base_ref", "merge_commit", "author_name", "author_email", "co_author", "references")
     WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
     BASE_COMMIT_FIELD_NUMBER: _ClassVar[int]
     REMOTE_FIELD_NUMBER: _ClassVar[int]
@@ -3901,6 +3903,7 @@ class WorkspaceSpec(_message.Message):
     AUTHOR_NAME_FIELD_NUMBER: _ClassVar[int]
     AUTHOR_EMAIL_FIELD_NUMBER: _ClassVar[int]
     CO_AUTHOR_FIELD_NUMBER: _ClassVar[int]
+    REFERENCES_FIELD_NUMBER: _ClassVar[int]
     workspace_id: str
     base_commit: str
     remote: _workspaces_pb2.Workspace
@@ -3911,7 +3914,22 @@ class WorkspaceSpec(_message.Message):
     author_name: str
     author_email: str
     co_author: str
-    def __init__(self, workspace_id: _Optional[str] = ..., base_commit: _Optional[str] = ..., remote: _Optional[_Union[_workspaces_pb2.Workspace, _Mapping]] = ..., mounts: _Optional[_Iterable[_Union[WorkspaceCopyMount, _Mapping]]] = ..., mcp_servers: _Optional[_Iterable[str]] = ..., base_ref: _Optional[str] = ..., merge_commit: _Optional[str] = ..., author_name: _Optional[str] = ..., author_email: _Optional[str] = ..., co_author: _Optional[str] = ...) -> None: ...
+    references: _containers.RepeatedCompositeFieldContainer[WorkspaceReference]
+    def __init__(self, workspace_id: _Optional[str] = ..., base_commit: _Optional[str] = ..., remote: _Optional[_Union[_workspaces_pb2.Workspace, _Mapping]] = ..., mounts: _Optional[_Iterable[_Union[WorkspaceCopyMount, _Mapping]]] = ..., mcp_servers: _Optional[_Iterable[str]] = ..., base_ref: _Optional[str] = ..., merge_commit: _Optional[str] = ..., author_name: _Optional[str] = ..., author_email: _Optional[str] = ..., co_author: _Optional[str] = ..., references: _Optional[_Iterable[_Union[WorkspaceReference, _Mapping]]] = ...) -> None: ...
+
+class WorkspaceReference(_message.Message):
+    __slots__ = ("workspace_id", "path", "base_ref", "base_commit", "remote")
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    BASE_REF_FIELD_NUMBER: _ClassVar[int]
+    BASE_COMMIT_FIELD_NUMBER: _ClassVar[int]
+    REMOTE_FIELD_NUMBER: _ClassVar[int]
+    workspace_id: str
+    path: str
+    base_ref: str
+    base_commit: str
+    remote: _workspaces_pb2.Workspace
+    def __init__(self, workspace_id: _Optional[str] = ..., path: _Optional[str] = ..., base_ref: _Optional[str] = ..., base_commit: _Optional[str] = ..., remote: _Optional[_Union[_workspaces_pb2.Workspace, _Mapping]] = ...) -> None: ...
 
 class WorkspaceCopyMount(_message.Message):
     __slots__ = ("volume_id", "destination", "max_bytes", "volume", "read_write")
@@ -4002,12 +4020,14 @@ class WorkspaceSourceBundle(_message.Message):
     def __init__(self, workspace: _Optional[_Union[_workspaces_pb2.Workspace, _Mapping]] = ..., bundle: _Optional[_Union[BlobReference, _Mapping]] = ..., commit: _Optional[str] = ..., minted_credentials_only: _Optional[bool] = ...) -> None: ...
 
 class DownloadWorkspaceSourceRequest(_message.Message):
-    __slots__ = ("attempt", "merge")
+    __slots__ = ("attempt", "merge", "reference")
     ATTEMPT_FIELD_NUMBER: _ClassVar[int]
     MERGE_FIELD_NUMBER: _ClassVar[int]
+    REFERENCE_FIELD_NUMBER: _ClassVar[int]
     attempt: InspectAttemptRequest
     merge: bool
-    def __init__(self, attempt: _Optional[_Union[InspectAttemptRequest, _Mapping]] = ..., merge: _Optional[bool] = ...) -> None: ...
+    reference: str
+    def __init__(self, attempt: _Optional[_Union[InspectAttemptRequest, _Mapping]] = ..., merge: _Optional[bool] = ..., reference: _Optional[str] = ...) -> None: ...
 
 class VerifyWorkspaceOutputRemoteRequest(_message.Message):
     __slots__ = ("attempt", "commit")
@@ -4024,20 +4044,22 @@ class VerifyWorkspaceOutputRemoteResponse(_message.Message):
     def __init__(self, remote: _Optional[str] = ...) -> None: ...
 
 class MintWorkspaceGitAccessRequest(_message.Message):
-    __slots__ = ("attempt", "merge", "permission", "landing_id", "landing_lease_token", "review_id")
+    __slots__ = ("attempt", "merge", "permission", "landing_id", "landing_lease_token", "review_id", "reference")
     ATTEMPT_FIELD_NUMBER: _ClassVar[int]
     MERGE_FIELD_NUMBER: _ClassVar[int]
     PERMISSION_FIELD_NUMBER: _ClassVar[int]
     LANDING_ID_FIELD_NUMBER: _ClassVar[int]
     LANDING_LEASE_TOKEN_FIELD_NUMBER: _ClassVar[int]
     REVIEW_ID_FIELD_NUMBER: _ClassVar[int]
+    REFERENCE_FIELD_NUMBER: _ClassVar[int]
     attempt: InspectAttemptRequest
     merge: bool
     permission: WorkspaceGitPermission
     landing_id: str
     landing_lease_token: str
     review_id: str
-    def __init__(self, attempt: _Optional[_Union[InspectAttemptRequest, _Mapping]] = ..., merge: _Optional[bool] = ..., permission: _Optional[_Union[WorkspaceGitPermission, str]] = ..., landing_id: _Optional[str] = ..., landing_lease_token: _Optional[str] = ..., review_id: _Optional[str] = ...) -> None: ...
+    reference: str
+    def __init__(self, attempt: _Optional[_Union[InspectAttemptRequest, _Mapping]] = ..., merge: _Optional[bool] = ..., permission: _Optional[_Union[WorkspaceGitPermission, str]] = ..., landing_id: _Optional[str] = ..., landing_lease_token: _Optional[str] = ..., review_id: _Optional[str] = ..., reference: _Optional[str] = ...) -> None: ...
 
 class WorkspaceGitGrant(_message.Message):
     __slots__ = ("workspace", "commit", "https", "ssh", "expires_at_ms", "branch")
