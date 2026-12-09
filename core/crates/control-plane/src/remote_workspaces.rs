@@ -56,6 +56,13 @@ pub(crate) async fn delete_in(
             used.join(", ")
         )));
     }
+    let referencing = crate::workspace_references::referencing_tags_in(tx, id).await?;
+    if !referencing.is_empty() {
+        return Err(StoreError::FailedPrecondition(format!(
+            "Workspace is still referenced by Tag {}; remove the reference first",
+            referencing.join(", ")
+        )));
+    }
     sqlx::query("DELETE FROM supertag_v2_workspaces WHERE workspace_id=$1")
         .bind(id)
         .execute(&mut **tx)
@@ -121,7 +128,10 @@ fn invalid_owned(message: String) -> StoreError {
 }
 
 /// Every Workspace Credential the Workspace names must exist.
-async fn require_credentials_in(tx: &mut Transaction<'_, Any>, value: &Workspace) -> Result<()> {
+pub(crate) async fn require_credentials_in(
+    tx: &mut Transaction<'_, Any>,
+    value: &Workspace,
+) -> Result<()> {
     let Some(credentials) = &value.credentials else {
         return Ok(());
     };
@@ -232,6 +242,7 @@ pub(crate) async fn admission_in(
     let Some(spec) = workspace else {
         return Ok(());
     };
+    crate::workspace_references::admission_in(tx, spec).await?;
     let Some(value) = catalog_in(tx, &spec.workspace_id).await? else {
         return Ok(());
     };
@@ -364,7 +375,8 @@ impl Store {
     }
 
     /// The remote Workspace and commit a live running Attempt downloads: its pinned base commit,
-    /// or with `merge` its merge follow-up's target commit.
+    /// with `merge` its merge follow-up's target commit, or with `reference` the pinned commit of
+    /// that Workspace reference.
     pub async fn get_workspace_source(
         &self,
         host: &HostAuthority,
@@ -393,6 +405,42 @@ impl Store {
         let spec = task_row(&row)?
             .workspace
             .ok_or_else(|| StoreError::NotFound("Task has no Workspace".into()))?;
+        if !input.reference.is_empty() {
+            if input.merge {
+                return Err(invalid("a Workspace reference has no merge commit"));
+            }
+            let reference = spec
+                .references
+                .into_iter()
+                .find(|reference| reference.workspace_id == input.reference)
+                .ok_or_else(|| {
+                    StoreError::NotFound(format!(
+                        "Task does not reference Workspace {}",
+                        input.reference
+                    ))
+                })?;
+            let remote = reference
+                .remote
+                .filter(|remote| {
+                    supertag_protocol::valid_git_commit(&remote.commit)
+                        && remote.commit == reference.base_commit
+                })
+                .ok_or_else(|| {
+                    StoreError::NotFound(format!(
+                        "Workspace reference {} is not a pinned remote Workspace",
+                        input.reference
+                    ))
+                })?;
+            tx.commit().await?;
+            return Ok(WorkspaceSourceBundle {
+                commit: remote.commit.clone(),
+                workspace: Some(remote),
+                bundle: None,
+                minted_credentials_only: self
+                    .minted_credentials_only(host, &attempt.task_id)
+                    .await?,
+            });
+        }
         let remote = spec
             .remote
             .filter(|remote| supertag_protocol::valid_git_commit(&remote.commit))

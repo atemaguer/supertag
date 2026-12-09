@@ -131,6 +131,8 @@ fn scope_from_row(row: &AnyRow) -> Result<ClaimScope> {
             .map_err(|_| corrupt())?,
         profile: HarnessExecutionProfile::decode(profile.as_slice()).map_err(|_| corrupt())?,
         contracts: decoded,
+        // Not recorded: a waiting claim is not counted on for a Task with references.
+        workspace_references: false,
     })
 }
 
@@ -226,7 +228,11 @@ impl Store {
             self.claim_scoped(
                 host,
                 &input.operation_id,
-                (&input.workspace_ids, &input.gateway_workspace_ids),
+                (
+                    &input.workspace_ids,
+                    &input.gateway_workspace_ids,
+                    input.workspace_references,
+                ),
                 (
                     harness,
                     &input.context_contracts,

@@ -648,11 +648,20 @@ impl Store {
         let mut transaction = self.pool.begin().await?;
         let task = crate::store::task_in(&mut transaction, task_id).await?;
         let mut required = required_labels_in(&mut transaction, &task.tag_id).await?;
-        if let Some(workspace) = &task.workspace
-            && let Ok(label) = parse_label(&format!("workspace:{}", workspace.workspace_id))
-            && !required.contains(&label)
-        {
-            required.push(label);
+        // Its Workspace and each Workspace it references: a host maps or reads every one.
+        for id in task.workspace.iter().flat_map(|workspace| {
+            std::iter::once(&workspace.workspace_id).chain(
+                workspace
+                    .references
+                    .iter()
+                    .map(|reference| &reference.workspace_id),
+            )
+        }) {
+            if let Ok(label) = parse_label(&format!("workspace:{id}"))
+                && !required.contains(&label)
+            {
+                required.push(label);
+            }
         }
         let ids: Vec<String> = sqlx::query_scalar(
             "SELECT host_id FROM supertag_v2_hosts h WHERE revoked_at_ms IS NULL AND ((all_tags=1 AND NOT EXISTS (SELECT 1 FROM supertag_v2_tags owned WHERE owned.tag_id=$1 AND owned.owner_user IS NOT NULL)) OR EXISTS (SELECT 1 FROM supertag_v2_host_tags scope WHERE scope.host_id=h.host_id AND scope.tag_id=$1 AND (scope.work_sessions_only=0 OR $2 LIKE 'work/%'))) ORDER BY host_id",

@@ -552,6 +552,11 @@ pub(crate) fn workspace_from_row(row: &AnyRow) -> Result<Option<WorkspaceSpec>> 
         Err(sqlx::Error::ColumnNotFound(_)) => String::new(),
         Err(error) => return Err(error.into()),
     };
+    let references = match row.try_get::<Option<Vec<u8>>, _>("workspace_references") {
+        Ok(bytes) => crate::workspace_references::decode(bytes)?,
+        Err(sqlx::Error::ColumnNotFound(_)) => Vec::new(),
+        Err(error) => return Err(error.into()),
+    };
     match (id, base) {
         (Some(workspace_id), Some(base_commit)) => Ok(Some(WorkspaceSpec {
             workspace_id,
@@ -561,6 +566,7 @@ pub(crate) fn workspace_from_row(row: &AnyRow) -> Result<Option<WorkspaceSpec>> 
             mounts: crate::workspace_mounts::decode(row.try_get("workspace_mounts")?)?,
             mcp_servers: decode_mcp_servers(row.try_get("workspace_mcp_servers")?)?,
             base_ref: base_ref.unwrap_or_default(),
+            references,
             ..Default::default()
         })),
         (None, None) => Ok(None),

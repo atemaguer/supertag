@@ -638,7 +638,8 @@ async fn compatible_policy_in(
            AND active.workspace_base_commit IS NOT DISTINCT FROM follower.workspace_base_commit
            AND active.workspace_base_ref IS NOT DISTINCT FROM follower.workspace_base_ref
            AND active.workspace_mounts IS NOT DISTINCT FROM follower.workspace_mounts
-           AND active.workspace_mcp_servers IS NOT DISTINCT FROM follower.workspace_mcp_servers",
+           AND active.workspace_mcp_servers IS NOT DISTINCT FROM follower.workspace_mcp_servers
+           AND active.workspace_references IS NOT DISTINCT FROM follower.workspace_references",
     )
     .bind(task_id)
     .bind(follower_id)

@@ -546,6 +546,8 @@ pub(crate) struct ClaimScope {
     pub(crate) harness: HarnessKind,
     pub(crate) profile: HarnessExecutionProfile,
     pub(crate) contracts: Vec<supertag_protocol::v2::ContextContract>,
+    /// The host checks out Workspace references.
+    pub(crate) workspace_references: bool,
 }
 
 /// How long a Session stays warm on the host its last Task finished on.
@@ -651,6 +653,11 @@ impl ClaimScope {
                 &self.workspace_ids
             };
             sources.binary_search(&spec.workspace_id).is_ok()
+                && crate::workspace_references::admitted(
+                    spec,
+                    self.workspace_references,
+                    (&self.workspace_ids, &self.gateway_workspace_ids),
+                )
         });
         let Some(attempt_execution) = execution::resolve_attempt(task, self.harness, &self.profile)
         else {

@@ -398,7 +398,7 @@ impl Store {
         }
         // An owner may move their Tag between Workspaces their own hosts map, but reaching a
         // cataloged remote Workspace, whose git credentials its hosts receive, or changing which
-        // Volumes it copies in, is an operator's grant.
+        // Volumes it copies in or which Workspaces it references, is an operator's grant.
         let current_workspace = current.workspace.as_ref();
         if let Some(next) = input.workspace.as_ref() {
             let moved = current_workspace.is_none_or(|now| now.workspace_id != next.workspace_id);
@@ -414,6 +414,13 @@ impl Store {
             spec.map(|spec| spec.mounts.clone()).unwrap_or_default()
         };
         if mounts(input.workspace.as_ref()) != mounts(current_workspace) {
+            return Err(StoreError::PermissionDenied);
+        }
+        // So is reading another Workspace beside its own.
+        let references = |spec: Option<&supertag_protocol::v2::WorkspaceSpec>| {
+            spec.map(|spec| spec.references.clone()).unwrap_or_default()
+        };
+        if references(input.workspace.as_ref()) != references(current_workspace) {
             return Err(StoreError::PermissionDenied);
         }
         input.allowed_actions = current.allowed_actions;

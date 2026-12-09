@@ -58,6 +58,7 @@ fn scope(host_id: &str, sandboxed: bool) -> ClaimScope {
             ..Default::default()
         },
         contracts: vec![ContextContract::default(), ContextContract::default()],
+        workspace_references: false,
     }
 }
 

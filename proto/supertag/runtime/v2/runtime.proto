@@ -3329,6 +3329,9 @@ message WorkspaceReference {
   // commit and its catalog settings as the Session pinned them.
   string base_commit = 4;
   Workspace remote = 5;
+  // Set only by the Worker Host, on the Task it gives its harness adapter: the absolute directory
+  // holding the reference's files, which the harness may read and never write.
+  string destination = 6;
 }
 
 message WorkspaceCopyMount {

@@ -3918,18 +3918,20 @@ class WorkspaceSpec(_message.Message):
     def __init__(self, workspace_id: _Optional[str] = ..., base_commit: _Optional[str] = ..., remote: _Optional[_Union[_workspaces_pb2.Workspace, _Mapping]] = ..., mounts: _Optional[_Iterable[_Union[WorkspaceCopyMount, _Mapping]]] = ..., mcp_servers: _Optional[_Iterable[str]] = ..., base_ref: _Optional[str] = ..., merge_commit: _Optional[str] = ..., author_name: _Optional[str] = ..., author_email: _Optional[str] = ..., co_author: _Optional[str] = ..., references: _Optional[_Iterable[_Union[WorkspaceReference, _Mapping]]] = ...) -> None: ...
 
 class WorkspaceReference(_message.Message):
-    __slots__ = ("workspace_id", "path", "base_ref", "base_commit", "remote")
+    __slots__ = ("workspace_id", "path", "base_ref", "base_commit", "remote", "destination")
     WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
     PATH_FIELD_NUMBER: _ClassVar[int]
     BASE_REF_FIELD_NUMBER: _ClassVar[int]
     BASE_COMMIT_FIELD_NUMBER: _ClassVar[int]
     REMOTE_FIELD_NUMBER: _ClassVar[int]
+    DESTINATION_FIELD_NUMBER: _ClassVar[int]
     workspace_id: str
     path: str
     base_ref: str
     base_commit: str
     remote: _workspaces_pb2.Workspace
-    def __init__(self, workspace_id: _Optional[str] = ..., path: _Optional[str] = ..., base_ref: _Optional[str] = ..., base_commit: _Optional[str] = ..., remote: _Optional[_Union[_workspaces_pb2.Workspace, _Mapping]] = ...) -> None: ...
+    destination: str
+    def __init__(self, workspace_id: _Optional[str] = ..., path: _Optional[str] = ..., base_ref: _Optional[str] = ..., base_commit: _Optional[str] = ..., remote: _Optional[_Union[_workspaces_pb2.Workspace, _Mapping]] = ..., destination: _Optional[str] = ...) -> None: ...
 
 class WorkspaceCopyMount(_message.Message):
     __slots__ = ("volume_id", "destination", "max_bytes", "volume", "read_write")
