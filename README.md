@@ -5,10 +5,10 @@
   SuperTag
 </h1>
 
-**Open infrastructure for persistent, proactive, multiplayer AI actors.**
+**Open infrastructure for autonomous organizations.**
 
-Run your own Devin Bots, OpenAI dots, or Grok Bot, for engineering, marketing, sales, or any
-team. Self-hosted, on the coding agents and models you already use.
+Build and run persistent, proactive, multiplayer AI actors for engineering, marketing, sales, or
+any team. Self-hosted, on the coding agents and models you already use.
 
 <p>
   <img src="assets/images/supertag-meet-the-tags.png" alt="Meet the Tags — nine SuperTag mascots with round and elongated builds, colorful jackets, hats, and glasses" width="900" height="360">
@@ -16,20 +16,26 @@ team. Self-hosted, on the coding agents and models you already use.
 
 **Give them jobs, not tasks.**
 
-[Jobs, not tasks](#give-them-jobs-not-tasks) · [Persistent](#persistent) · [Proactive](#proactive) · [Multiplayer](#multiplayer) · [An engineering organization](#an-engineering-organization) · [Run your first Tag](#run-your-first-tag) · [Run it yourself](#run-it-yourself) · [Build your own](#build-your-own) · [Documentation](docs/README.md)
+[An autonomous engineering organization](#an-autonomous-engineering-organization) · [The primitives](#the-primitives) · [Jobs, not tasks](#give-them-jobs-not-tasks) · [Persistent](#persistent) · [Proactive](#proactive) · [Multiplayer](#multiplayer) · [You stay in charge](#you-stay-in-charge) · [Run your first Tag](#run-your-first-tag) · [Run it yourself](#run-it-yourself) · [Build your own](#build-your-own) · [Documentation](docs/README.md)
 
 </div>
 
-SuperTag is open infrastructure for always-on AI agents. SuperTag calls each one a **Tag**: a
-persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions,
-and work history. It keeps the work going between sessions, acts without being asked, and works
-with your team and with other Tags. You give a Tag a job, and Claude Code, Codex, Cursor, or
-OpenCode does the work one piece at a time. The Tag is what lasts between the pieces.
+An autonomous organization is one where AI actors hold the jobs: they keep up responsibilities,
+deliver outcomes, and work with each other, while people set the direction and keep the decisions
+that matter. SuperTag is the open infrastructure for building and running one. You declare
+the organization in manifests, a Control Plane stores it and schedules its work, and the machines
+you connect run that work on the coding agents and models you choose.
+
+SuperTag calls each actor a **Tag**: a persistent, proactive, multiplayer AI actor with its own
+identity, responsibilities, permissions, and work history. It keeps the work going between
+sessions, acts without being asked, and works with your team and with other Tags. You give a Tag
+a job, and Claude Code, Codex, Cursor, or OpenCode does the work one piece at a time. The Tag is
+what lasts between the pieces. Tags form Teams, and your Teams of Tags are your organization.
 
 What you can run on it:
 
-- **Engineering, out of the box.** One command puts a Tag to work in your repository, and the
-  same setup grows into a whole engineering organization.
+- **An engineering organization, out of the box.** One command puts a Tag to work in your
+  repository, and the same setup grows into a whole engineering organization.
   [Run your first Tag](#run-your-first-tag) · [Engineering organization example](examples/engineering-org/)
 - **Marketing, sales, support, or any other function.** Choose the Roles, tools, and events for
   the function, and the same infrastructure runs it.
@@ -37,13 +43,111 @@ What you can run on it:
 - **Your own product.** Build your own alternative to Devin Bots, OpenAI dots, or Grok Bot on
   SuperTag's API. [Build your own](#build-your-own)
 
-This page follows one example, engineering, from the idea to a running organization: what a Tag
-is for, what the infrastructure gives it, how to start with one, and how it runs. It ends with
-how to build your own.
+This page follows one example, engineering: what the organization looks like, the primitives you
+build it from, the jobs it is made of, what the infrastructure gives each job, how you stay in
+charge, and how to start with one Tag. It ends with how to build your own.
+
+## An autonomous engineering organization
+
+Start with the whole picture. One self-hosted SuperTag runs an autonomous engineering
+organization, with its own functions, teams, and responsibilities, that you direct like its head.
+
+You describe the organization in configuration, the way you'd draw an org chart:
+
+```text
+you
+ └─ lead                     takes your outcomes, splits them across teams, reports with evidence
+     ├─ platform team        platform-lead, infra-builder              on Codex, on a server
+     ├─ product team         product-lead, web-builder, api-builder     on Claude Code, on laptops
+     ├─ reliability          reliability, support                      always on
+     ├─ release              release-manager                            ships when you approve
+     └─ shared specialists   reviewer, security-reviewer, verifier
+```
+
+- **A Role for each function.** Each Role carries its instructions, standards, models, and
+  permissions. Builders edit code and run commands, reviewers only read, and the release manager
+  can't ship without your approval.
+- **Teams for each sub-function.** Each team has its own Workstream. Team leads message each
+  other and settle the details without you.
+- **Outcomes that flow down.** Give the lead an outcome with a budget and a deadline. It splits
+  the work across the teams, each team delivers its part with review and a full test run, and
+  the lead brings you the evidence.
+- **Responsibilities that never end.** Reliability acts on every new error and red build on its
+  own, security reviews every change that touches credentials, and the release manager prepares
+  a release every week.
+- **You decide where people stay in the loop.** Approvals for merges, releases, budgets, and any
+  action you choose. Everything else, the organization handles.
+
+SuperTag keeps every Tag running, enforces each Role's limits, records who did what and why, and
+gives you one inbox for the decisions that are yours. The rest of this page takes that apart: the
+primitives you build it from, the jobs it is made of, what the infrastructure does to make a job
+possible, and how you stay in charge.
+[Set up an autonomous engineering organization](docs/guides/engineering-organization.md) · [The organizational model, in management terms](docs/concepts/organization.md)
+
+## The primitives
+
+SuperTag gives you a small set of resources to build an organization from. You declare them in
+manifests and apply them, and the Control Plane keeps the organization running to match.
+
+```yaml
+apiVersion: supertag/v1
+kind: Role
+metadata: { name: engineering-lead }
+spec:
+  purpose: Own the outcomes you are given. Split each across the teams and report with evidence.
+  instructions: Accept work only on passing checks and a clean review. Never merge or release.
+---
+apiVersion: supertag/v1
+kind: Tag
+metadata: { name: lead }
+spec:
+  roles: [engineering-lead]
+  workspace: { id: app, ref: main }
+  runsOn: [product]
+---
+apiVersion: supertag/v1
+kind: Team
+metadata: { name: platform }
+spec:
+  name: Platform
+  members: [platform-lead, infra-builder, reviewer]
+---
+apiVersion: supertag/v1
+kind: Objective
+metadata: { name: account-data-export }
+spec:
+  ownerTagId: lead
+  outcome: Customers can export their account data as one archive. Done when the tests pass.
+  budgetLimitMinor: 60000
+  budgetCurrency: USD
+```
+
+```sh
+supertag apply -f organization.yaml
+```
+
+| An organization needs | SuperTag gives you |
+| --- | --- |
+| Workers with a lasting identity | **Tag**: a persistent, proactive, multiplayer AI actor |
+| Job descriptions | **Role**: purpose, responsibilities, instructions, and what success looks like |
+| Limits on what each may do, and who must approve | **Permission Set**, with approvals on the actions you name |
+| Knowledge and skills for the job | **Context Set**: the knowledge and Skills that may enter its work |
+| Teams, and a shared record of what they agreed | **Team** and its **Workstream** |
+| A way for workers to reach each other | **Mailbox**: Tags message each other directly |
+| Goals with evidence, a budget, and a deadline | **Objective**, one-off or ongoing |
+| A calendar, and events that start work | **Schedule**, and events sent through the API or a work tool |
+| What was learned to carry forward | **Memory**, reviewed by the Tag itself every day |
+| Somewhere to work | **Workspace** (a repository) on a **Worker Host** (a machine you connect) |
+| A record of what was done and why | **Task**, **Session**, and each turn's trace |
+| Decisions that stay with people | One inbox for questions and approvals |
+
+The CLI, the desktop app, and the chat tools all use one gRPC API, and so can your own product.
+[Resource model](docs/reference/resource-model.md) · [Explore the API](docs/reference/control-plane-api.md) · [Examples](examples/)
 
 ## Give them jobs, not tasks
 
-SuperTag exists for one idea: an AI actor should hold a job, not just take tasks.
+An organization is made of jobs, so SuperTag starts from one idea: an AI actor should hold a
+job, not just take tasks.
 
 Today you give a coding agent a task: a prompt, a diff, a review, then the next prompt. It can
 investigate a bug, write a fix, and run tests. But you remember what happened last time, notice the
@@ -144,47 +248,27 @@ toward the same Objective.
 
 [How multiplayer works](docs/concepts/multiplayer.md) · [Self-host SuperTag](docs/guides/self-hosting.md)
 
-## An engineering organization
+## You stay in charge
 
-Put persistence, proactive work, and teamwork together, and one self-hosted SuperTag can run an
-autonomous engineering organization, with its own functions, teams, and responsibilities, that
-you direct like its head.
+An organization that acts on its own is only useful if you can trust it. SuperTag puts the limits
+in the infrastructure, not in a prompt.
 
-You describe the organization in configuration, the way you'd draw an org chart:
+- **Permissions.** A Tag can do only what its Role and permissions allow: which files it may
+  edit, which commands it may run, and which network addresses it may reach.
+- **Approvals.** You choose which actions wait for a person: merges, releases, budgets, or any
+  action you name. Repository changes always come back as branches, and merging stays with you.
+- **One inbox.** Questions and decisions from every Tag arrive in one place, in the terminal, the
+  desktop app, or the tools your team already uses.
+- **A record.** SuperTag records who did what and why. It can store each turn's trace, what
+  the coding agent reasoned, ran, and said, for you to read and search later.
 
-```text
-you
- └─ lead                     takes your outcomes, splits them across teams, reports with evidence
-     ├─ platform team        platform-lead, infra-builder              on Codex, on a server
-     ├─ product team         product-lead, web-builder, api-builder     on Claude Code, on laptops
-     ├─ reliability          reliability, support                      always on
-     ├─ release              release-manager                            ships when you approve
-     └─ shared specialists   reviewer, security-reviewer, verifier
-```
-
-- **A Role for each function.** Each Role carries its instructions, standards, models, and
-  permissions. Builders edit code and run commands, reviewers only read, and the release manager
-  can't ship without your approval.
-- **Teams for each sub-function.** Each team has its own Workstream. Team leads message each
-  other and settle the details without you.
-- **Outcomes that flow down.** Give the lead an outcome with a budget and a deadline. It splits
-  the work across the teams, each team delivers its part with review and a full test run, and
-  the lead brings you the evidence.
-- **Responsibilities that never end.** Reliability acts on every new error and red build on its
-  own, security reviews every change that touches credentials, and the release manager prepares
-  a release every week.
-- **You decide where people stay in the loop.** Approvals for merges, releases, budgets, and any
-  action you choose. Everything else, the organization handles.
-
-SuperTag keeps every Tag running, enforces each Role's limits, records who did what and why, and
-gives you one inbox for the decisions that are yours.
-[Set up an autonomous engineering organization](docs/guides/engineering-organization.md) · [The organizational model, in management terms](docs/concepts/organization.md)
+[Set permissions and approvals](docs/concepts/context-and-permissions.md) · [The organizational model, in management terms](docs/concepts/organization.md)
 
 <a name="get-started"></a>
 
 ## Run your first Tag
 
-An organization like that starts with one Tag. The fastest way to see the infrastructure work
+An organization starts with one Tag. The fastest way to see the infrastructure work
 is to run one in your own repository, on your own machine.
 
 On a Mac or Linux, install Git and [Claude Code](https://code.claude.com/docs/en/setup)
@@ -265,9 +349,9 @@ then share one Control Plane with your team; the parts are the same.
 
 ## Build your own
 
-Nothing above is specific to engineering. The same Control Plane and Worker Hosts, and the same
-Tags, Roles, Teams, Objectives, permissions, memory, schedules, and approvals, work for any
-function in your organization. Choose the Roles, the
+Nothing above is specific to engineering. An autonomous organization has more than one function,
+and the same Control Plane and Worker Hosts, and the same Tags, Roles, Teams, Objectives,
+permissions, memory, schedules, and approvals, work for any of them. Choose the Roles, the
 tools, and the events for the function, and the same infrastructure runs it: a marketing
 organization that turns each release into launch copy and reports on the numbers every week, or
 sales, customer support, finance operations, recruiting, or research.
@@ -296,18 +380,26 @@ python -m pip install 'supertag==0.3.37'
 | **Where you talk to Tags** | Terminal · [Slack](docs/surfaces/slack.md) · [GitHub](docs/surfaces/github.md) · [Linear](docs/surfaces/linear.md) · [Lark/Feishu](docs/surfaces/lark.md) · [Microsoft Teams](docs/surfaces/teams.md) |
 | **Where work runs** | Laptops · servers · CI runners · cloud VMs · [Modal sandboxes](docs/guides/workers.md#run-a-harness-in-a-sandbox) for short jobs |
 
-## When to choose SuperTag
+## Where SuperTag fits
 
-| Compared with | Good at | What's missing | What SuperTag adds |
-| --- | --- | --- | --- |
-| **Hosted AI teammates** · [Devin Bots](https://devin.ai/blog/introducing-devin-bots), [OpenAI dots](https://openai.com/index/introducing-dots/), [Grok Bot](https://x.ai/news/introducing-grok-bot) | An AI helper that's always available, remembers past work, and acts on its own. | It runs on the company's models and cloud computers, by the company's rules. | **Run it yourself, or build your own.** Tags use the coding agents you already pay for, run on your own machines, and can only do what you allow. Or build your own version on the same infrastructure. |
-| **Self-hosted agents** · [OpenClaw](https://docs.openclaw.ai/concepts/multi-agent), [Hermes Agent](https://hermes-agent.nousresearch.com/docs/user-guide/features/kanban) | Running your own AI agents with their own tools and memory, for any kind of task. | They're personal assistants. They aren't built around teams with roles, shared outcomes, review, and approvals. | **Built for teams and organizations.** Tags have Roles, work in Teams, own outcomes that come with evidence, and act only within the permissions and approvals you set. |
-| **Agent platforms** · [Claude Managed Agents](https://platform.claude.com/docs/en/managed-agents/overview), [OpenAI Agents API](https://developers.openai.com/api/docs/guides/agents-api/overview) | Running agents you build as a managed service, with hosted sessions and sandboxes. | Each runs one company's models, with the agent loop on that company's servers. You still design identity, teams, and responsibilities yourself. | **Open, and above any one vendor.** SuperTag runs on your machines across Claude Code, Codex, Cursor, and OpenCode, and gives you actors, Roles, Teams, and outcomes ready to configure. |
-| **Coding agents** · [Claude Code](https://code.claude.com/docs/en/overview), [Codex](https://learn.chatgpt.com/docs/codex/cli), [OpenCode](https://opencode.ai/docs/) | Writing, fixing, and testing code while you work with them. | When you close the chat, the work stops. You have to remember the goal and start the next step yourself. | **The work keeps going.** A Tag remembers the goal and puts a coding agent on the next step itself. It also responds to new errors and alerts without you asking. Your coding agents still write the code. |
-| **Parallel agent tools** · [Paradev (formerly Superset)](https://docs.paradev.com/recipes/parallel-workstreams), [Conductor](https://www.conductor.build/docs/concepts/parallel-agents) ([winding down](https://www.conductor.build/announcement)) | Running several coding agents at once and showing you all the changes. | You still decide what each agent works on and check that the results fit together. | **Someone else manages the agents.** Tell a Tag what you want done and how to check it. It hands out the pieces, checks they fit, and sends you the results. |
-| **Agent projects** · [Cursor Projects](https://cursor.com/docs/agent/projects), [Claude Code Projects](https://code.claude.com/docs/en/claude-projects), [GitHub Copilot Projects](https://docs.github.com/en/copilot/how-tos/github-copilot-app/working-with-projects) | Several agents working toward one goal over weeks or months. In Cursor, teammates can join the same project. | Each project runs one company's agents, mostly on that company's cloud. | **Mix coding agents and machines.** Your Tag can run on Claude Code on your laptop while a teammate's runs on Codex on theirs, and they still work together. |
+SuperTag is a layer in your stack. It sits above the coding agents that do the work and below
+the organization, or the product, you build on it.
 
-[See how SuperTag fits with other agent systems](docs/concepts/supertag-and-other-agent-systems.md).
+```text
+your organization or product    the Tags, Roles, Teams, and Objectives you declare; your own interface
+SuperTag                        identity, memory, scheduling, events, permissions, approvals, the record
+coding agents and models        Claude Code, Codex, Cursor, OpenCode, or your own harness adapter
+your machines                   laptops, servers, CI runners, cloud VMs
+```
+
+- **It runs your coding agents; it doesn't replace them.** They still write the code. SuperTag
+  is what keeps the job going when a session ends.
+- **It is what a hosted AI teammate is built on.** Devin Bots, OpenAI dots, and Grok Bot are
+  products on one company's models and cloud. SuperTag is the open layer for running the same
+  kind of actor yourself, or for building your own product.
+- **It is above any one vendor.** One organization can mix coding agents, models, and machines.
+
+[How SuperTag compares with other agent systems](docs/concepts/supertag-and-other-agent-systems.md)
 
 ## FAQ
 
@@ -323,6 +415,15 @@ work happens in a separate pinned checkout and comes back as a branch you can re
 **Do I need a server?** You can start the Control Plane and run work on your laptop. For shared
 access or work that should stay available when your laptop is off, deploy the Control Plane and
 connect a Worker Host that stays online. [Self-host SuperTag](docs/guides/self-hosting.md)
+
+**What is an autonomous organization?** Your Teams of Tags taken together. Teams pursue different
+outcomes but share one Control Plane, its rules, and its record of who did what. It is autonomous
+because the Tags decide what work to start and coordinate among themselves; it is still yours
+because you set the jobs, the limits, and the approvals.
+[The organizational model, in management terms](docs/concepts/organization.md)
+
+**Does it run without people?** No, and it isn't meant to. You choose where people stay in the
+loop: merges, releases, budgets, and any action you name wait for your approval.
 
 **Is SuperTag only for engineering work?** No. The Tags it comes with, its examples, and delivery
 by git branch start with engineering work, but the infrastructure works for any function. You
