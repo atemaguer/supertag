@@ -1472,6 +1472,7 @@ it("sends direct Mailbox messages through the real Claude SDK with a stable retr
     operationId: expect.any(String),
     recipientTagId: "lead",
     text: "Private note [REDACTED]",
+    replyTo: "asked-message",
   });
   expect(run.posts).toEqual([]);
 }, 30000);

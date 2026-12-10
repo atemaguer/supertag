@@ -1370,20 +1370,22 @@ class CommitReview(_message.Message):
     def __init__(self, request_id: _Optional[str] = ..., objective_id: _Optional[str] = ..., commit: _Optional[str] = ..., workspace_id: _Optional[str] = ..., source_task_id: _Optional[str] = ..., requester_tag_id: _Optional[str] = ..., reviewer_tag_id: _Optional[str] = ..., requested_at_ms: _Optional[int] = ..., verdict: _Optional[_Union[CommitReviewVerdict, _Mapping]] = ...) -> None: ...
 
 class SendAttemptTagMessageRequest(_message.Message):
-    __slots__ = ("operation_id", "recipient_tag_id", "text", "review", "kind", "recipient_objective_id")
+    __slots__ = ("operation_id", "recipient_tag_id", "text", "review", "kind", "recipient_objective_id", "reply_to")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     RECIPIENT_TAG_ID_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     REVIEW_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     RECIPIENT_OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+    REPLY_TO_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     recipient_tag_id: str
     text: str
     review: CommitReviewSubmission
     kind: MessageKind
     recipient_objective_id: str
-    def __init__(self, operation_id: _Optional[str] = ..., recipient_tag_id: _Optional[str] = ..., text: _Optional[str] = ..., review: _Optional[_Union[CommitReviewSubmission, _Mapping]] = ..., kind: _Optional[_Union[MessageKind, str]] = ..., recipient_objective_id: _Optional[str] = ...) -> None: ...
+    reply_to: str
+    def __init__(self, operation_id: _Optional[str] = ..., recipient_tag_id: _Optional[str] = ..., text: _Optional[str] = ..., review: _Optional[_Union[CommitReviewSubmission, _Mapping]] = ..., kind: _Optional[_Union[MessageKind, str]] = ..., recipient_objective_id: _Optional[str] = ..., reply_to: _Optional[str] = ...) -> None: ...
 
 class SendTagMessageResponse(_message.Message):
     __slots__ = ("message", "duplicate", "approval", "review", "wake_deferred")
@@ -2139,20 +2141,22 @@ class HarnessStartWorkSessionRequest(_message.Message):
     def __init__(self, operation_id: _Optional[str] = ..., title: _Optional[str] = ..., instruction: _Optional[str] = ..., harness: _Optional[str] = ...) -> None: ...
 
 class HarnessSendTagMessageRequest(_message.Message):
-    __slots__ = ("operation_id", "recipient_tag_id", "text", "review", "kind", "recipient_objective_id")
+    __slots__ = ("operation_id", "recipient_tag_id", "text", "review", "kind", "recipient_objective_id", "reply_to")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     RECIPIENT_TAG_ID_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     REVIEW_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     RECIPIENT_OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+    REPLY_TO_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     recipient_tag_id: str
     text: str
     review: CommitReviewSubmission
     kind: MessageKind
     recipient_objective_id: str
-    def __init__(self, operation_id: _Optional[str] = ..., recipient_tag_id: _Optional[str] = ..., text: _Optional[str] = ..., review: _Optional[_Union[CommitReviewSubmission, _Mapping]] = ..., kind: _Optional[_Union[MessageKind, str]] = ..., recipient_objective_id: _Optional[str] = ...) -> None: ...
+    reply_to: str
+    def __init__(self, operation_id: _Optional[str] = ..., recipient_tag_id: _Optional[str] = ..., text: _Optional[str] = ..., review: _Optional[_Union[CommitReviewSubmission, _Mapping]] = ..., kind: _Optional[_Union[MessageKind, str]] = ..., recipient_objective_id: _Optional[str] = ..., reply_to: _Optional[str] = ...) -> None: ...
 
 class HarnessAskTagRequest(_message.Message):
     __slots__ = ("operation_id", "text")

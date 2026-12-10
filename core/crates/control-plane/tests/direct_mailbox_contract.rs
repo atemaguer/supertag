@@ -21,6 +21,7 @@ fn send(operation: &str, recipient: &str, text: &str) -> SendAttemptTagMessageRe
         text: text.into(),
         review: None,
         recipient_objective_id: String::new(),
+        reply_to: String::new(),
     }
 }
 fn grant(

@@ -194,18 +194,19 @@ const schemas = {
   read_mailbox: z.strictObject({ limit, cursor }),
   read_review_patch: reviewPatchInput,
   // `to` another Tag, or, from the inbox Session, `objective`: one of this Tag's Objectives that
-  // asked it. An answer to an Objective is text only.
+  // asked it. An answer to an Objective is text only. `replyTo` names the message a reply answers.
   send_message: z
     .strictObject({
       to: tagId.optional(),
       objective: tagId.optional(),
       text: nonblankText(8000),
       review: commitReviewInput.optional(),
+      replyTo: tagId.optional(),
     })
     .refine((input) =>
       input.objective === undefined
-        ? input.to !== undefined
-        : input.to === undefined && input.review === undefined,
+        ? input.to !== undefined && (input.replyTo === undefined || input.review === undefined)
+        : input.to === undefined && input.review === undefined && input.replyTo === undefined,
     ),
   ask_tag: z.strictObject({ text: nonblankText(8000) }),
   list_sessions: z.strictObject({
@@ -1439,18 +1440,23 @@ export function registerCoordinationTools(
       "send_message",
       {
         description:
-          "Send a private message that another Tag handles in a later turn of its own; it wakes the Tag. Record progress and decisions with post instead. At most 3 new messages per Task. In this Tag's inbox, answer one of this Tag's Objectives that asked with objective instead of to; the answer runs as the Objective's next turn. To request review of an Objective's verified commit, provide the full commit hash. To record a verdict, provide the review request ID and verdict. If approval is pending, finish this turn and wait for the decision.",
+          "Send a private message that another Tag handles in a later turn of its own; it wakes the Tag. When it answers a message, give that message's id as replyTo. Record progress and decisions with post instead. At most 3 new messages per Task. In this Tag's inbox, answer one of this Tag's Objectives that asked with objective instead of to; the answer runs as the Objective's next turn. To request review of an Objective's verified commit, provide the full commit hash. To record a verdict, provide the review request ID and verdict. If approval is pending, finish this turn and wait for the decision.",
         inputSchema: schemas.send_message,
         _meta: meta,
       },
-      ({ to: recipient, objective, text, review }, tool) =>
+      ({ to: recipient, objective, text, review, replyTo }, tool) =>
         write(async () => {
           if (asked)
             return response("Finish this turn and wait for the Objective answer first.", true);
           const safe = trim(safeText(text));
           if (
-            !schemas.send_message.safeParse({ to: recipient, objective, text: safe, review })
-              .success
+            !schemas.send_message.safeParse({
+              to: recipient,
+              objective,
+              text: safe,
+              review,
+              replyTo,
+            }).success
           )
             return response("Provide valid direct message text.", true);
           if (objective !== undefined) return answerObjective(objective, safe, tool.signal);
@@ -1466,7 +1472,7 @@ export function registerCoordinationTools(
                 : safeText(kind.value.requestId) !== kind.value.requestId))
           )
             return response("Provide a valid review identifier.", true);
-          const key = JSON.stringify(["mailbox", to, safe, kind]);
+          const key = JSON.stringify(["mailbox", to, safe, kind, ...(replyTo ? [replyTo] : [])]);
           if (!pending.has(key) && pending.size >= MAX_PENDING_APPROVALS)
             return response("Finish this turn and wait for the pending approvals.", true);
           const operationId = operationKey("mailbox", key);
@@ -1484,6 +1490,7 @@ export function registerCoordinationTools(
                   recipientTagId: to,
                   text: safe,
                   review: kind ? { kind } : undefined,
+                  replyTo: replyTo ?? "",
                 },
                 config,
               ),
@@ -1574,7 +1581,7 @@ export function registerCoordinationTools(
             return failed(
               "send_message",
               error,
-              retrySame("send_message", "sent the message", "to, text and review"),
+              retrySame("send_message", "sent the message", "to, text, review and replyTo"),
             );
           }
           return response("The direct message could not be verified.", true);

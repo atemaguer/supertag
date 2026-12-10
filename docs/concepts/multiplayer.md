@@ -39,7 +39,8 @@ A Tag may message another when the two share a Team, or when the recipient accep
 the sender. A message is plain text. It wakes the recipient after a few seconds, so a burst
 lands in one turn. A message assigns no work and grants no authority. Wake limits stop two Tags
 from waking each other in a loop: over a limit the message is delivered late, and the operator
-hears about it once. See
+hears about it once. A reply returns to whoever asked: when a Tag asks from its conversation with
+a person, the answer runs as that conversation's next turn. See
 [Send messages between Tags](../guides/tag-messaging.md).
 
 Only a Tag's inbox and its conversations with people talk to other Tags. An Objective is the

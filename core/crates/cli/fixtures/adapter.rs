@@ -165,6 +165,7 @@ async fn main() -> Result<()> {
     let direct_mailbox = std::env::args().any(|arg| arg == "--direct-mailbox");
     let direct_input = HarnessSendTagMessageRequest {
         recipient_objective_id: String::new(),
+        reply_to: String::new(),
         kind: 0,
         operation_id: "fixture-direct-message".into(),
         recipient_tag_id: "recipient".into(),
@@ -495,6 +496,7 @@ async fn main() -> Result<()> {
             .send_message(authenticated_request(
                 HarnessSendTagMessageRequest {
                     recipient_objective_id: String::new(),
+                    reply_to: String::new(),
                     kind: 0,
                     operation_id: "fixture-ungranted-message".into(),
                     recipient_tag_id: "observer".into(),

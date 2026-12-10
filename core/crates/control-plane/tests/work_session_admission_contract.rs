@@ -169,6 +169,7 @@ async fn contract(url: String) {
                 text: "Read this fixture notice".into(),
                 review: None,
                 recipient_objective_id: String::new(),
+                reply_to: String::new(),
             },
         )
         .await

@@ -555,7 +555,8 @@ Every turn above except a memory review also gets `set_session_summary`, which r
 Session's [summary](#session-summaries).
 
 A turn no person is waiting on also gets `stay_quiet`: a Schedule's wake-up, an Objective's
-notice or idle wake, a memory review, and an inbox turn. See [Quiet results](#quiet-results).
+notice or idle wake, a memory review, an inbox turn, and a turn that another Tag's
+[reply](#replies) started. See [Quiet results](#quiet-results).
 
 A refused call returns the Control Plane's reason, such as `start_session was refused: ...`, and
 the turn goes on. A call that gets no answer within about 12 seconds, such as while the Control
@@ -590,7 +591,7 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 | `ask` | `text` (up to 16,000 characters; 2,000 in a work Session) | Ends the Task waiting on a person's answer |
 | `report_objective` | `status` (`ready_for_review`, `completed`, or `blocked`; not `completed` for an ongoing Objective), `summary` (up to 16,000 characters) | When the turn ends, sets the Objective's status; the summary becomes the turn's result, and the Objective records it with the Session's delivered commit and branch |
 | `ask_tag` | `text` (up to 8,000 characters) | Asks the Objective's own Tag; the inbox answer is the Objective's next turn. See [Asking the Tag](#asking-the-tag) |
-| `send_message` | `to`, `text` (up to 8,000 characters), optional commit review; or, in an inbox turn, `objective` and `text` | Delivers a message to another Tag's Mailbox, or answers one of the Tag's Objectives |
+| `send_message` | `to`, `text` (up to 8,000 characters), optional `replyTo` (the ID of the message it answers) or commit review; or, in an inbox turn, `objective` and `text` | Delivers a message to another Tag's Mailbox, or answers one of the Tag's Objectives |
 | `read_mailbox` | optional `limit` (1–16), `cursor` | Reads the Tag's Mailbox |
 | `post` | `text` (up to 16,384 characters), optional `to` (up to 20 Tags) | Posts to the Team's Workstream |
 | `read_workstream` | `afterSequence` or `cursor`, `limit` (1–16, default 16) | Reads the Team's Workstream |
@@ -1192,7 +1193,7 @@ waiting when a turn starts is handled together in that one turn.
   commit review request or verdict to an Objective.
 - A message has no type or priority. A message wakes its recipient; a Workstream post wakes
   nobody.
-- `send_message {to, text}` is allowed from a Tag's conversations with people and its own
+- `send_message {to, text, replyTo?}` is allowed from a Tag's conversations with people and its own
   inbox turns. An Objective's conversation cannot send: it asks its own Tag with `ask_tag`. A work
   Session cannot send: its result reaches the Session that started it.
 - An inbox turn answers its Tag's Objective with `send_message {objective, text}`; see
@@ -1230,6 +1231,32 @@ that binds nothing settles completed without dispatch.
 
 An inbox turn runs in the Tag's own inbox Session under the Tag's own Roles. It carries no Objective and draws on no pool. SuperTag records
 its final reply in the Session. Answering a sender takes another `send_message`.
+
+### Replies
+
+A reply returns to the Session that asked. A message a Tag sends from a Session other than its
+inbox, such as its conversation with a person or a surface thread, waits for one reply. The
+recipient replies with `send_message {to, text, replyTo}`, where `replyTo` is the message's ID
+as its inbox turn showed it and `to` is the Tag that sent it.
+
+- The reply is stored as a direct message and starts one turn in the asking Session at once,
+  with no debounce and no inbox wake. The turn runs under the policy SuperTag accepted for the
+  Task that asked, for the same requester and audience, so a private conversation stays private.
+  It waits behind a turn already running in that Session.
+- The turn shows the reply as another Tag's text, not a person's. Nobody is waiting on it, so it
+  gets `stay_quiet`.
+- The reply continues its chain: it carries one more hop than the messages its sender's turn
+  handled, and what the new turn sends carries one more again. It counts against the
+  [wake limits](#wake-limits) as the inbox wake it replaces would, and always counts, since it
+  always starts a turn.
+- Each message gets one reply this way. A later reply to it, a reply to a message sent from an
+  inbox turn, a reply sent to another Tag than the message's sender, and a reply over a wake
+  limit are ordinary messages to the inbox; over a limit the message stays open for a later
+  reply.
+- `replyTo` naming a message the caller did not receive directly is refused with 400, whether
+  or not the message exists. A commit review request or verdict takes no `replyTo`, and neither
+  does an answer to an Objective.
+- A Worker Host from a release before `replyTo` sends none, and its replies go to the inbox.
 
 ### Limits
 

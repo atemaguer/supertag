@@ -133,6 +133,7 @@ impl HarnessMailbox for Bridge {
             text: self.redact(&input.text),
             review: input.review,
             recipient_objective_id: input.recipient_objective_id,
+            reply_to: input.reply_to,
         };
         let sent = self
             .retry(upstream, |request| {

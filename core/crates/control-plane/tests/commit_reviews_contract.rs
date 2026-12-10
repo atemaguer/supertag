@@ -199,6 +199,7 @@ fn request(operation: &str, reviewer: &str, commit: &str) -> SendAttemptTagMessa
             kind: Some(commit_review_submission::Kind::Commit(commit.into())),
         }),
         recipient_objective_id: String::new(),
+        reply_to: String::new(),
     }
 }
 
@@ -217,6 +218,7 @@ fn response(request: &str) -> SendAttemptTagMessageRequest {
             )),
         }),
         recipient_objective_id: String::new(),
+        reply_to: String::new(),
     }
 }
 
@@ -1420,6 +1422,7 @@ async fn record_separate_root_verdict(
                     )),
                 }),
                 recipient_objective_id: String::new(),
+                reply_to: String::new(),
             },
         )
         .await

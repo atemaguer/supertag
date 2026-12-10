@@ -1325,6 +1325,7 @@ async fn native_coordination_pins_tools_and_stages_only_verified_workstream_appr
             assert_eq!(send.recipient_tag_id, "reviewer");
             assert_eq!(send.text, "Private rollout note.");
             assert_eq!(send.kind(), MessageKind::Unspecified);
+            assert_eq!(send.reply_to, "asked-message");
         }
         let logs = native.read("requests.jsonl")?;
         assert!(logs.contains("Untrusted coordination history"));

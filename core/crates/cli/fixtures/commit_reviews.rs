@@ -24,6 +24,7 @@ pub async fn exercise(
                 .await?;
         let plain = HarnessSendTagMessageRequest {
             recipient_objective_id: String::new(),
+            reply_to: String::new(),
             kind: 0,
             operation_id: "report-plain-message".into(),
             recipient_tag_id: "reviewer".into(),
@@ -58,6 +59,7 @@ pub async fn exercise(
                 .await?;
         let input = HarnessSendTagMessageRequest {
             recipient_objective_id: String::new(),
+            reply_to: String::new(),
             kind: 0,
             operation_id: "request-work-review".into(),
             recipient_tag_id: "reviewer".into(),
@@ -139,6 +141,7 @@ pub async fn exercise(
         ensure!(patch.contains("workspace.txt") && patch.contains("Inspect child evidence"));
         let input = HarnessSendTagMessageRequest {
             recipient_objective_id: String::new(),
+            reply_to: String::new(),
             kind: 0,
             operation_id: "record-work-verdict".into(),
             recipient_tag_id: review.requester_tag_id.clone(),

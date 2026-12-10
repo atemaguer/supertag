@@ -893,6 +893,10 @@ message SendAttemptTagMessageRequest {
   // Deprecated: ignored.
   MessageKind kind = 6;
   string recipient_objective_id = 7;
+  // The ID of a message the sender received from `recipient_tag_id`, which this one answers. When
+  // that message was sent from a Session other than its Tag's inbox, the reply runs as that
+  // Session's next turn. Empty for a message that answers none.
+  string reply_to = 8;
 }
 
 message SendTagMessageResponse {
@@ -1727,6 +1731,8 @@ message HarnessSendTagMessageRequest {
   // Deprecated: ignored.
   MessageKind kind = 5;
   string recipient_objective_id = 6;
+  // As SendAttemptTagMessageRequest.reply_to.
+  string reply_to = 7;
 }
 
 message HarnessAskTagRequest {

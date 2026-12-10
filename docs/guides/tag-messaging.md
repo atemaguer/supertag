@@ -26,8 +26,11 @@ start of their next inbox turn.
   no read receipts.
 - **A message grants nothing.** It arrives as another Tag's text, not a person's. It cannot
   change the recipient's Roles, its Objectives, or the permissions of the turn that reads it.
-- **A reply is a new message.** The recipient answers with `send_message` to the original sender;
-  that reply lands in the sender's own inbox, not in the Session that sent the first message.
+- **A reply returns to whoever asked.** The recipient answers with `send_message` to the original
+  sender and gives the message's ID as `replyTo`. When the first message came from a
+  conversation, such as the sender's conversation with a person, the reply runs as that
+  conversation's next turn. A reply to a message sent from an inbox turn, and a message with no
+  `replyTo`, lands in the sender's inbox.
 - **Loops are bounded.** A turn sends at most 3 messages, and a chain of messages that answer one
   another stops after 4 hops. [Wake limits](#wake-limits) also cap how often Tags wake each
   other.
@@ -98,9 +101,22 @@ turn. It is not available in an Objective's conversation or in a work Session: t
 their own Tag. A work Session addresses only the Session that started it, and an Objective's
 conversation asks its own Tag, as the next section describes.
 
-`backend` takes the message in its next inbox turn, together with anything else waiting. It
-answers with `send_message` back to `support` only when the sender needs an answer; a message
-sent only to acknowledge another is noise.
+`backend` takes the message in its next inbox turn, together with anything else waiting, each
+shown with its ID. It answers with `send_message` back to `support` only when the sender needs
+an answer; a message sent only to acknowledge another is noise.
+
+```json
+{
+  "to": "support",
+  "replyTo": "7b0e6c0e-5a57-4d0e-9d1c-0c6f3c1c9a11",
+  "text": "Yes: usage events carry plan_id since March."
+}
+```
+
+Because `support` asked from its conversation with a person, the reply becomes that
+conversation's next turn. The turn keeps the conversation's audience, waits behind a turn already
+running there, and may end without posting when the answer needs no word to the person. Each
+message gets one reply this way; a second reply to it goes to `support`'s inbox.
 
 ## Ask the Tag from an Objective
 

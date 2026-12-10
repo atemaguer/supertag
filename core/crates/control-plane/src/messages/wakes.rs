@@ -410,6 +410,23 @@ pub(crate) async fn wake_in(
     })
 }
 
+/// Counts a Tag's message that starts a turn of its own instead of joining the recipient's inbox:
+/// a reply returned to the Session that asked (`crate::mailbox::replies`). The turn is always an
+/// activation, so it counts against every limit it is under. False when it would pass one, and
+/// then nothing is counted: the caller wakes the inbox with [`wake_in`] instead, which defers the
+/// wake and tells the sender and the operator.
+pub(crate) async fn turn_in(
+    tx: &mut Transaction<'_, Any>,
+    request: &WakeRequest<'_>,
+) -> Result<bool> {
+    let limits = limits_in(tx, request.team_id).await?;
+    if trip_in(tx, request, limits).await?.is_some() {
+        return Ok(false);
+    }
+    count_in(tx, request).await?;
+    Ok(true)
+}
+
 /// The states in which a Task has ended.
 const ENDED: [i64; 3] = [
     TaskState::Succeeded as i64,
@@ -456,30 +473,36 @@ pub(crate) async fn release_ended_in(tx: &mut Transaction<'_, Any>, now: i64) ->
     Ok(())
 }
 
-/// The hops and originating Task of a message the Task sends. An inbox turn, or an approval
-/// continuation of one, continues the chain of the deepest wake delivered to it; any other Task
-/// starts a chain of its own.
+/// The hops and originating Task of a message the Task sends. An inbox turn, a turn that a reply
+/// returned to its Session started, or an approval continuation of either, continues the chain of
+/// the deepest message delivered to it; any other Task starts a chain of its own.
 pub(crate) async fn origin_in(
     tx: &mut Transaction<'_, Any>,
     task_id: &str,
 ) -> Result<(i64, String)> {
     // An approval continuation has no delivered wakes of its own: follow the decisions back to the
     // Task that asked.
-    let deepest: Option<(i64, Option<String>)> = sqlx::query_as(
+    let deepest: Option<(i64, Option<String>, i64, i64)> = sqlx::query_as(
         "WITH RECURSIVE source_tasks(task_id) AS (
             SELECT CAST($1 AS TEXT)
             UNION
             SELECT w.task_id FROM supertag_v2_approval_waits w
             JOIN source_tasks s ON w.continuation_task_id=s.task_id
-        ) SELECT w.hops,w.origin_task_id FROM supertag_v2_session_inputs w
+        ) SELECT w.hops,w.origin_task_id,w.created_at_ms,w.position
+          FROM supertag_v2_session_inputs w
           JOIN source_tasks s ON w.task_id=s.task_id
           WHERE w.conversation_id IS NOT NULL
-          ORDER BY w.hops DESC,w.created_at_ms,w.position LIMIT 1",
+          UNION ALL
+          SELECT m.hops,m.origin_task_id,m.created_at_ms,0
+          FROM supertag_v2_message_asks k
+          JOIN source_tasks s ON k.answer_task_id=s.task_id
+          JOIN supertag_v2_messages m ON m.message_id=k.answer_message_id
+          ORDER BY 1 DESC,3,4 LIMIT 1",
     )
     .bind(task_id)
     .fetch_optional(&mut **tx)
     .await?;
-    let Some((hops, origin)) = deepest else {
+    let Some((hops, origin, _, _)) = deepest else {
         return Ok((0, task_id.to_owned()));
     };
     let hops = hops + 1;

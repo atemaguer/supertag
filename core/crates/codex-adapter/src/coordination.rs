@@ -152,6 +152,9 @@ pub(crate) struct DirectMessage {
     objective: Option<String>,
     text: String,
     review: Option<DirectReview>,
+    /// The ID of the message this one answers.
+    #[serde(rename = "replyTo")]
+    reply_to: Option<String>,
 }
 
 impl DirectMessage {
@@ -355,9 +358,18 @@ pub(crate) fn arguments(params: &Value, inventory: Inventory, reach: Reach) -> R
             let recipient = match &message.objective {
                 // An answer to an Objective is text only.
                 Some(objective) => {
-                    message.to.is_empty() && message.review.is_none() && bounded_identity(objective)
+                    message.to.is_empty()
+                        && message.review.is_none()
+                        && message.reply_to.is_none()
+                        && bounded_identity(objective)
                 }
-                None => bounded_identity(&message.to),
+                None => {
+                    bounded_identity(&message.to)
+                        && message
+                            .reply_to
+                            .as_deref()
+                            .is_none_or(|id| message.review.is_none() && bounded_identity(id))
+                }
             };
             ensure!(
                 !message.text.is_empty()
@@ -556,16 +568,17 @@ fn messaging_specs(inventory: Inventory) -> Vec<Value> {
     if inventory >= Inventory::Direct {
         let mut send = json!({
             "type":"function", "name":"send_message",
-            "description":"Send a private message to another Tag; it wakes the Tag for a turn of its own. Record progress and decisions with post instead. In this Tag's inbox, answer one of this Tag's Objectives that asked with objective instead of to. A pending approval requires ending the turn and waiting for a decision.",
+            "description":"Send a private message to another Tag; it wakes the Tag for a turn of its own. When it answers a message, give that message's id as replyTo. Record progress and decisions with post instead. In this Tag's inbox, answer one of this Tag's Objectives that asked with objective instead of to. A pending approval requires ending the turn and waiting for a decision.",
             "inputSchema":{"type":"object","properties":{
                 "to":{"type":"string","minLength":1,"maxLength":256},
                 "objective":{"type":"string","minLength":1,"maxLength":256},
-                "text":{"type":"string","minLength":1,"maxLength":8000}
+                "text":{"type":"string","minLength":1,"maxLength":8000},
+                "replyTo":{"type":"string","minLength":1,"maxLength":256}
             },"required":["text"],"additionalProperties":false}
         });
         if inventory.supports_reviews() {
             send["description"] = json!(
-                "Send a private message that another Tag handles in a later turn of its own; it wakes the Tag. Record progress and decisions with post instead. At most 3 new messages per Task. In this Tag's inbox, answer one of this Tag's Objectives that asked with objective instead of to. To request review of an Objective's verified commit, provide the full commit hash. To record a verdict, provide the review request ID and verdict. A pending approval requires ending the turn and waiting for a decision."
+                "Send a private message that another Tag handles in a later turn of its own; it wakes the Tag. When it answers a message, give that message's id as replyTo. Record progress and decisions with post instead. At most 3 new messages per Task. In this Tag's inbox, answer one of this Tag's Objectives that asked with objective instead of to. To request review of an Objective's verified commit, provide the full commit hash. To record a verdict, provide the review request ID and verdict. A pending approval requires ending the turn and waiting for a decision."
             );
             send["inputSchema"]["properties"]["review"] = json!({
                 "type":"object", "additionalProperties":false, "properties":{
@@ -607,6 +620,7 @@ pub(crate) enum PendingEffect {
         to: String,
         text: String,
         review: Option<DirectReview>,
+        reply_to: Option<String>,
     },
 }
 
@@ -940,6 +954,7 @@ impl Client {
             to: message.to.clone(),
             text: text.clone(),
             review: message.review.clone(),
+            reply_to: message.reply_to.clone(),
         };
         let input = HarnessSendTagMessageRequest {
             operation_id,
@@ -951,6 +966,7 @@ impl Client {
                 .as_ref()
                 .map(|review| review.submission(secrets))
                 .transpose()?,
+            reply_to: message.reply_to.clone().unwrap_or_default(),
             ..Default::default()
         };
         let result = confirm(self.budget, async || {
@@ -1692,6 +1708,20 @@ mod tests {
         let typed = json!({"namespace":"supertag","tool":"send_message",
             "arguments":{"to":"other","text":"Typed.","type":"question"}});
         assert!(arguments(&typed, Inventory::DirectReview, Reach::Tags).is_err());
+        // A reply names the message it answers; an Objective answer and a review do not.
+        let reply = |extra: Value| {
+            let mut call = json!({"namespace":"supertag","tool":"send_message",
+                "arguments":{"text":"Yes.","replyTo":"message-1"}});
+            call["arguments"]
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            arguments(&call, Inventory::DirectReview, Reach::Tags)
+        };
+        assert!(reply(json!({"to":"other"})).is_ok());
+        assert!(reply(json!({"objective":"goal"})).is_err());
+        assert!(reply(json!({"to":"other","replyTo":"two\nlines"})).is_err());
+        assert!(reply(json!({"to":"other","review":{"commit":"ab".repeat(20)}})).is_err());
         let send_schema = |inventory| {
             tool_specs(inventory, Reach::Tags)
                 .into_iter()

@@ -265,13 +265,24 @@ impl Store {
             ));
         }
         let review = review_kind(input.review.as_ref())?;
+        if !input.reply_to.is_empty() {
+            name("replyTo message ID", &input.reply_to)?;
+            if review.is_some() {
+                return Err(invalid(
+                    "a commit review request or verdict takes no replyTo",
+                ));
+            }
+        }
         let mut arguments =
             serde_json::json!({"recipient_tag_id": input.recipient_tag_id, "text": text});
         let digest = if let Some(review) = &review {
             arguments["review"] = review_arguments(review);
             fingerprint(&arguments)?
-        } else {
+        } else if input.reply_to.is_empty() {
             fingerprint(&(&input.recipient_tag_id, text))?
+        } else {
+            arguments["reply_to"] = input.reply_to.as_str().into();
+            fingerprint(&(&input.recipient_tag_id, text, "reply", &input.reply_to))?
         };
         let approval_request = RequestApprovalRequest {
             attempt: Some(attempt.clone()),
@@ -425,6 +436,14 @@ impl Store {
             }
             _ => None,
         };
+        // Refused before anything is stored or asked of an approver, with one reason whether or
+        // not the named message exists.
+        let ask = if input.reply_to.is_empty() {
+            None
+        } else {
+            super::replies::answered_in(&mut tx, &sender, &input.recipient_tag_id, &input.reply_to)
+                .await?
+        };
         let (is_verdict, (hops, origin)) = if matches!(review, Some(ReviewKind::Response(_))) {
             (true, (0, attempt.task_id.clone()))
         } else {
@@ -525,22 +544,33 @@ impl Store {
             commit_reviews::insert_request_in(&mut tx, &id, &request, now, order).await?;
         }
         record_operation_in(&mut tx, &attempt.task_id, &input.operation_id, &digest, &id).await?;
+        super::replies::asked_in(&mut tx, &id, &sender, &session, &attempt.task_id, now).await?;
         let team = limits_team_in(&mut tx, &attempt.task_id, &sender).await?;
-        let outcome = wakes::wake_in(
-            &mut tx,
-            &WakeRequest {
-                tag_id: &input.recipient_tag_id,
-                conversation_id: &conversation,
-                sender_tag_id: &sender,
-                seq: stored.seq,
-                hops,
-                origin_task_id: Some(&origin),
-                objective_id: objective.as_deref(),
-                team_id: team.as_deref(),
-                now,
-            },
-        )
-        .await?;
+        let wake = WakeRequest {
+            tag_id: &input.recipient_tag_id,
+            conversation_id: &conversation,
+            sender_tag_id: &sender,
+            seq: stored.seq,
+            hops,
+            origin_task_id: Some(&origin),
+            objective_id: objective.as_deref(),
+            team_id: team.as_deref(),
+            now,
+        };
+        // A reply runs in the Session that asked; any other message, and a reply that cannot be
+        // returned there, wakes the recipient's inbox.
+        let returned = match &ask {
+            Some(ask) => super::replies::return_in(&mut tx, ask, (&id, text), &wake).await?,
+            None => false,
+        };
+        let outcome = if returned {
+            wakes::WakeOutcome {
+                woke: true,
+                deferred: None,
+            }
+        } else {
+            wakes::wake_in(&mut tx, &wake).await?
+        };
         sweep_in(&mut tx, now).await?;
         let message = tag_message_by_id_in(&mut tx, &id).await?;
         tx.commit().await?;
