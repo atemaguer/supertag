@@ -163,6 +163,11 @@ review that corrects it against the Tag's Sessions and merges what Work Sessions
 off for a Tag that must not carry anything between conversations. `supertag delete memory --tag
 TAG` drops all of it.
 
+`supertag describe tag TAG` shows `harness_support`: what the Tag's harness supports on its bound
+hosts, and a gap for each of its settings the harness cannot honor. `tag put` and `apply` print
+those gaps, and refuse a change that adds a Permission Set or approval rule no host of the harness
+can enforce. The matrix is [Harness capabilities](../../docs/reference/harnesses.md).
+
 Two harness rules decide whether `commands:execute` works:
 
 - Claude Code runs commands in its own sandbox only on a host with `sandbox-commands:

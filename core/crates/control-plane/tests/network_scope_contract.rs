@@ -506,6 +506,7 @@ async fn contract(url: &str) {
         unverified_workspace_provider: false,
         volumes: vec![],
         remote_egress_relay: false,
+        capabilities: vec![],
         ..Default::default()
     };
     report(
@@ -524,6 +525,75 @@ async fn contract(url: &str) {
     .await
     .unwrap();
     assert_eq!(claimed.task.unwrap().task_id, packages);
+
+    // A Tag write that adds a scope its harness can never enforce is refused when it is written,
+    // and a Tag reports what its harness cannot honor.
+    let holding = |tag: &str, harness: HarnessKind| PutTagRequest {
+        tag_id: tag.into(),
+        instructions: "Fetch packages".into(),
+        allowed_actions: strings(&["files:read"]),
+        harness_kind: harness.into(),
+        permission_sets: Some(PolicySetReferences {
+            ids: strings(&["fetch"]),
+        }),
+        ..Default::default()
+    };
+    let refused = store
+        .put_tag_spec(holding("creds-claude", HarnessKind::ClaudeCode))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("cannot carry network credentials (github)"),
+        "{refused}"
+    );
+    let codex = store
+        .put_tag_spec(holding("creds-codex", HarnessKind::Codex))
+        .await
+        .unwrap();
+    let support = codex.harness_support.unwrap();
+    assert_eq!(support.harness_kind(), HarnessKind::Codex);
+    assert!(
+        support
+            .gaps
+            .iter()
+            .all(|gap| !gap.capability.starts_with("network-scope")),
+        "{support:?}"
+    );
+    // Through a Role assigned later, the gap shows on read, and an unrelated write still works.
+    task_with(&store, "creds-opencode", HarnessKind::Opencode, "fetcher").await;
+    let tag = store.get_tag("creds-opencode").await.unwrap();
+    let support = store.harness_support(&tag).await.unwrap().unwrap();
+    let gap = support
+        .gaps
+        .iter()
+        .find(|gap| gap.capability == "network-scope")
+        .unwrap_or_else(|| panic!("{support:?}"));
+    assert_eq!(
+        (
+            gap.class.as_str(),
+            gap.effect.as_str(),
+            gap.setting.as_str()
+        ),
+        ("security", "refused", "Permission Sets fetch")
+    );
+    assert!(
+        support
+            .gaps
+            .iter()
+            .any(|gap| gap.capability == "live-input")
+    );
+    store
+        .put_tag_spec(PutTagRequest {
+            instructions: "Fetch more packages".into(),
+            ..holding("creds-opencode", HarnessKind::Opencode)
+        })
+        .await
+        .map(|_| ())
+        .unwrap_or_else(|error| {
+            // Holding the set itself adds nothing the Role did not already add.
+            panic!("{error}")
+        });
     store.close().await;
 }
 

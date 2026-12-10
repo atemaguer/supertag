@@ -473,12 +473,9 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
     );
     if let Some(config) = remote_provider.as_mut() {
         ensure!(
-            matches!(
+            supertag_protocol::harness::has_anywhere(
                 harness,
-                HarnessKind::Cursor
-                    | HarnessKind::ClaudeCode
-                    | HarnessKind::Opencode
-                    | HarnessKind::Codex
+                supertag_protocol::harness::REMOTE_WORKSPACE
             ) && !workspaces.is_empty()
                 && !execution_profile.allow_unsandboxed_commands,
             "remote Workspace placement requires Cursor, Claude Code, OpenCode, or Codex and a named Workspace without unsandboxed commands"
@@ -577,7 +574,7 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
     }
     // A Workspace's own `.mcp.json` reads only `SUPERTAG_MCP_*` variables, and only the harnesses
     // that run MCP servers read it.
-    if matches!(harness, HarnessKind::ClaudeCode | HarnessKind::Cursor) {
+    if supertag_protocol::harness::has_anywhere(harness, supertag_protocol::harness::MCP_TASK) {
         environment.extend(
             std::env::vars_os()
                 .filter_map(|(name, _)| name.into_string().ok())
@@ -587,6 +584,14 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
     environment.extend(workspace_mounts.variables().iter().cloned());
     environment.sort_unstable();
     environment.dedup();
+    // What this lane supports here: the built-in harness's table narrowed by the lane's facts.
+    // A custom adapter keeps what its operator declared.
+    if harness != HarnessKind::Unspecified {
+        execution_profile.capabilities = supertag_protocol::harness::lane_capabilities(
+            harness,
+            supertag_protocol::harness::Lane::of(&execution_profile),
+        );
+    }
     let worker = WorkerOptions {
         adapter_guardian: std::env::current_exe()?,
         adapter,

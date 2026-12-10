@@ -2067,6 +2067,7 @@ impl<'a> Catalog<'a> {
 
     pub(super) async fn apply(&mut self, change: Change, report: bool) -> Result<()> {
         let token = self.token;
+        let mut gaps = vec![];
         let result: Result<Option<u64>, Status> = match change.write {
             Write::Account(input) => self
                 .surfaces
@@ -2108,7 +2109,11 @@ impl<'a> Catalog<'a> {
                 .operator
                 .put_tag(request(input, token)?)
                 .await
-                .map(|value| Some(value.into_inner().revision)),
+                .map(|value| {
+                    let tag = value.into_inner();
+                    gaps = crate::tags::gap_lines(&tag);
+                    Some(tag.revision)
+                }),
             Write::Team(input) => self
                 .teams
                 .create_team(request(input, token)?)
@@ -2174,6 +2179,9 @@ impl<'a> Catalog<'a> {
         }
         if report {
             outln!("configured {}", crate::terminal::text(&change.label));
+            for line in gaps {
+                outln!("  {line}");
+            }
         }
         Ok(())
     }

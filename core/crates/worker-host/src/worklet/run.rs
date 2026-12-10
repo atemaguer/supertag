@@ -324,7 +324,10 @@ pub(crate) async fn run(
     if !options.workspace_mounts.is_empty() {
         ensure!(
             options.harnesses.iter().all(|harness| {
-                supertag_protocol::workspace_mounts::mount_harness(harness.worker.harness)
+                supertag_protocol::harness::has_anywhere(
+                    harness.worker.harness,
+                    supertag_protocol::harness::WORKSPACE_MOUNTS,
+                )
             }) && !options.workspaces.is_empty()
                 && local_roots.len() == options.workspaces.len(),
             "Workspace copy mounts require a Codex, Claude Code, Cursor, or OpenCode Worker Host with local Workspace mappings"

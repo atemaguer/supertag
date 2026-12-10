@@ -145,11 +145,14 @@ pub fn normalize_workspace_servers(names: &mut Vec<String>) -> bool {
 /// Whether an Attempt's selected execution may use Task MCP tools: a local Claude Code host, or
 /// a Cursor host whose remote Workspace runs the Workspace's stdio servers in its sandbox.
 pub fn execution_serves_mcp(execution: &AttemptExecutionSelection) -> bool {
-    match execution.harness_kind() {
-        HarnessKind::ClaudeCode => !execution.remote_file_workspace,
-        HarnessKind::Cursor => execution.remote_file_workspace,
-        _ => false,
-    }
+    crate::harness::has(
+        execution.harness_kind(),
+        crate::harness::MCP_TASK,
+        crate::harness::Lane {
+            remote: execution.remote_file_workspace,
+            ..Default::default()
+        },
+    )
 }
 
 /// Whether a host can serve each of a Task's MCP grants. A local Claude Code host serves its
@@ -157,9 +160,11 @@ pub fn execution_serves_mcp(execution: &AttemptExecutionSelection) -> bool {
 /// Workspace's servers: its stdio servers run inside the Task's sandbox.
 pub fn supports(task: &Task, harness: HarnessKind, profile: &HarnessExecutionProfile) -> bool {
     let workspace = workspace_servers(task);
-    let sandboxed = harness == HarnessKind::Cursor && profile.remote_file_workspace;
+    let serves = crate::harness::lane_has(harness, crate::harness::MCP_TASK, profile);
+    // A remote sandbox runs only the Workspace's own stdio servers.
+    let sandboxed = serves && profile.remote_file_workspace;
     grants(task).all(|(_, grant)| {
-        if !sandboxed && (harness != HarnessKind::ClaudeCode || profile.remote_file_workspace) {
+        if !serves {
             return false;
         }
         let Some((server, pattern)) = parse_action(&grant.action) else {

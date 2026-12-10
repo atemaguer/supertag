@@ -21,6 +21,7 @@ fn profile(models: &[&str], default: Option<&str>, commands: bool) -> HarnessExe
         unverified_workspace_provider: false,
         volumes: vec![],
         remote_egress_relay: false,
+        capabilities: vec![],
         workspace_mounts: vec![],
         declared_task_outputs: false,
         model_ids: models.iter().map(|model| (*model).into()).collect(),

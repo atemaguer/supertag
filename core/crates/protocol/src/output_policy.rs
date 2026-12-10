@@ -78,23 +78,12 @@ fn canonical_patterns(input: &[String]) -> Result<Vec<String>, Status> {
 pub fn supports(task: &Task, harness: HarnessKind, profile: &HarnessExecutionProfile) -> bool {
     task.output_policy.is_none()
         || (profile.declared_task_outputs
-            && environment_supports_outputs(harness, profile.remote_file_workspace)
+            && crate::harness::lane_has(harness, crate::harness::TASK_OUTPUTS, profile)
             && task.workspace.is_some()
             && task
                 .allowed_actions
                 .iter()
                 .any(|action| action == "files:read"))
-}
-
-/// Whether a Task Attempt of `harness`, with its Workspace local or in a remote sandbox, keeps
-/// Task outputs. Codex and Claude Code keep them locally; Cursor and Claude Code keep them from a
-/// remote sandbox, whose Capture returns the Task output directory.
-pub fn environment_supports_outputs(harness: HarnessKind, remote: bool) -> bool {
-    matches!(
-        (harness, remote),
-        (HarnessKind::Codex | HarnessKind::ClaudeCode, false)
-            | (HarnessKind::Cursor | HarnessKind::ClaudeCode, true)
-    )
 }
 
 pub fn excluded(path: &str) -> bool {
@@ -236,12 +225,18 @@ mod tests {
 
     #[test]
     fn remote_claude_code_keeps_outputs_like_remote_cursor() {
-        assert!(environment_supports_outputs(HarnessKind::ClaudeCode, true));
-        assert!(environment_supports_outputs(HarnessKind::Cursor, true));
-        assert!(environment_supports_outputs(HarnessKind::ClaudeCode, false));
-        assert!(!environment_supports_outputs(HarnessKind::Codex, true));
-        assert!(!environment_supports_outputs(HarnessKind::Cursor, false));
-        assert!(!environment_supports_outputs(HarnessKind::Opencode, true));
+        use crate::harness::{Lane, TASK_OUTPUTS, has};
+        let local = Lane::default();
+        let remote = Lane {
+            remote: true,
+            ..local
+        };
+        assert!(has(HarnessKind::ClaudeCode, TASK_OUTPUTS, remote));
+        assert!(has(HarnessKind::Cursor, TASK_OUTPUTS, remote));
+        assert!(has(HarnessKind::ClaudeCode, TASK_OUTPUTS, local));
+        assert!(!has(HarnessKind::Codex, TASK_OUTPUTS, remote));
+        assert!(!has(HarnessKind::Cursor, TASK_OUTPUTS, local));
+        assert!(!has(HarnessKind::Opencode, TASK_OUTPUTS, remote));
     }
 
     #[test]

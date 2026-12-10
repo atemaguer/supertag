@@ -689,6 +689,13 @@ later. A work Session may name another harness with
 `start_session`; see [work Sessions](../concepts/tasks.md#other-sessions).
 `supertag describe tag` prints the resulting range under `execution`.
 
+What the harness supports differs: Claude Code checks each native tool call, Codex enforces a token
+limit, OpenCode ignores effort. A Tag read with `supertag describe tag`, or written with
+`supertag tag put` or `supertag apply`, carries the read-only `harness_support`: the capabilities
+the Tag's bound Worker Hosts report for its harness, and a gap for each of its settings the harness
+cannot honor. A write that would add a Permission Set or approval rule no host of the harness can
+enforce is refused. See [Harness capabilities](harnesses.md).
+
 Each harness maps effort to its own option. Codex receives it as `model_reasoning_effort`, and
 Claude Code receives it as its effort option. OpenCode has no effort option, so it ignores effort
 and the Task Attempt records that it did.

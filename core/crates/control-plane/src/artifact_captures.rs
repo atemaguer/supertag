@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{Any, Row, Transaction, any::AnyRow};
 use supertag_protocol::{
     artifacts::{MAX_ARTIFACT_FILES, validate_artifact_path, validate_capture_manifest},
-    output_policy::{OutputSelection, environment_supports_outputs},
+    output_policy::OutputSelection,
     v2::*,
 };
 use tonic::{Request, Response, Status};
@@ -130,9 +130,13 @@ impl Store {
         let task = task_row(&row)?;
         let output_environment = task.workspace.is_some()
             && task.attempt_execution.as_ref().is_some_and(|execution| {
-                environment_supports_outputs(
+                supertag_protocol::harness::has(
                     execution.harness_kind(),
-                    execution.remote_file_workspace,
+                    supertag_protocol::harness::TASK_OUTPUTS,
+                    supertag_protocol::harness::Lane {
+                        remote: execution.remote_file_workspace,
+                        ..Default::default()
+                    },
                 )
             });
         let permitted = if canonical.managed_task_output {

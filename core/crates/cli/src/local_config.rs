@@ -109,6 +109,9 @@ enum Service {
         adapter: Option<PathBuf>,
         #[serde(default, rename = "adapter-args")]
         adapter_args: Vec<String>,
+        /// The function and convenience capabilities the adapter supports, such as `live-input`.
+        #[serde(default, rename = "adapter-capabilities")]
+        adapter_capabilities: Vec<String>,
         #[serde(default)]
         models: BTreeMap<String, Models>,
         #[serde(default)]
@@ -750,6 +753,7 @@ pub(crate) fn parse(
             harnesses,
             adapter,
             adapter_args,
+            adapter_capabilities,
             models,
             workspaces,
             skills,
@@ -1013,11 +1017,14 @@ pub(crate) fn parse(
             for arg in adapter_args {
                 args.push(format!("--adapter-arg={arg}").into());
             }
+            for name in adapter_capabilities {
+                args.push(format!("--adapter-capability={name}").into());
+            }
             selections.push(args);
         } else {
             ensure!(
-                adapter_args.is_empty(),
-                "adapter-args requires a protocol adapter"
+                adapter_args.is_empty() && adapter_capabilities.is_empty(),
+                "adapter-args and adapter-capabilities require a protocol adapter"
             );
             ensure!(
                 models.keys().all(|name| harnesses.contains(name)),

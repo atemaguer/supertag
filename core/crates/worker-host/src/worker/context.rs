@@ -57,7 +57,9 @@ pub struct ContextCatalog {
 /// Skills by name in the workspace and its home directory and has no setting that limits it to
 /// named ones, so delivered Skills could not be kept to those a Context Set admits.
 pub fn harness_loads_skills(harness: HarnessKind) -> bool {
-    !matches!(harness, HarnessKind::OpenaiAgents | HarnessKind::Cursor)
+    // A custom adapter receives the catalog and decides.
+    harness == HarnessKind::Unspecified
+        || supertag_protocol::harness::has_anywhere(harness, supertag_protocol::harness::SKILLS)
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

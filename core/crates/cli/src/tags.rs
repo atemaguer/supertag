@@ -220,6 +220,59 @@ pub(crate) fn parse_start_rate(value: &str) -> Result<StartRate, String> {
 }
 
 /// A start rate as `10/1h`.
+/// What a Tag's harness supports and which of its settings it cannot honor, for JSON output.
+pub(crate) fn harness_support_json(
+    support: Option<&supertag_protocol::v2::HarnessSupport>,
+) -> Value {
+    let Some(support) = support else {
+        return Value::Null;
+    };
+    json!({
+        "harness": supertag_protocol::harness_name(support.harness_kind()),
+        "confirmed": support.confirmed,
+        "capabilities": support.capabilities,
+        "partial": support.partial,
+        "gaps": support.gaps.iter().map(|gap| json!({
+            "capability": gap.capability,
+            "class": gap.class,
+            "setting": (!gap.setting.is_empty()).then_some(&gap.setting),
+            "effect": gap.effect,
+            "detail": gap.detail,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+/// One line per harness gap, most severe first, for a person reading a write's result.
+pub(crate) fn gap_lines(tag: &supertag_protocol::v2::Tag) -> Vec<String> {
+    let Some(support) = &tag.harness_support else {
+        return vec![];
+    };
+    let rank = |effect: &str| match effect {
+        "refused" => 0,
+        "ignored" => 1,
+        _ => 2,
+    };
+    let mut gaps: Vec<_> = support.gaps.iter().collect();
+    gaps.sort_by_key(|gap| rank(&gap.effect));
+    gaps.into_iter()
+        .map(|gap| {
+            let setting = if gap.setting.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", gap.setting)
+            };
+            crate::terminal::text(&format!(
+                "{} {}: {} {}{setting}: {}",
+                tag.tag_id,
+                supertag_protocol::harness_name(support.harness_kind()).unwrap_or("harness"),
+                gap.effect,
+                gap.capability,
+                gap.detail
+            ))
+        })
+        .collect()
+}
+
 pub(crate) fn start_rate_text(rate: &StartRate) -> String {
     let per = rate.per_ms / 60_000;
     let period = if per.is_multiple_of(1440) {
@@ -389,6 +442,9 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                 )?)
                 .await?
                 .into_inner();
+            for line in gap_lines(&tag) {
+                errln!("{line}");
+            }
             json!({
                 "tag_id": tag.tag_id,
                 "name": tag.name,
@@ -403,6 +459,7 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                 "home_team": (!tag.home_team.is_empty()).then_some(&tag.home_team),
                 "permission_set_ids": tag.permission_set_ids,
                 "context_set_ids": tag.context_set_ids,
+                "harness_support": harness_support_json(tag.harness_support.as_ref()),
             })
         }
         TagCommand::Retire { tag_id, dry_run } => {

@@ -472,57 +472,59 @@ impl Rules {
     }
 }
 
-fn harness_name(harness: HarnessKind) -> &'static str {
-    match harness {
-        HarnessKind::Unspecified => "A custom harness",
-        HarnessKind::Codex => "Codex",
-        HarnessKind::ClaudeCode => "Claude Code",
-        HarnessKind::OpenaiAgents => "OpenAI Agents",
-        HarnessKind::Opencode => "OpenCode",
-        HarnessKind::Cursor => "Cursor",
-    }
+/// Why `harness` cannot apply this Task's network scope on a lane without the egress relay, or
+/// `None`.
+pub fn harness_reason(task: &Task, harness: HarnessKind) -> Option<String> {
+    harness_gap(task, harness).map(|(_, reason)| reason)
 }
 
-/// Why `harness` can never apply this Task's network scope, whatever host runs it, or `None`.
+/// [`harness_reason`], with the capability `harness` lacks.
 ///
 /// Codex's sandbox forces every command connection through SuperTag's egress proxy, and so does
 /// Claude Code's sandbox where the host can run it (see [`reason`]); Claude Code cannot carry
 /// credentials. The other harnesses run commands unsandboxed or fetch from the harness process.
-pub fn harness_reason(task: &Task, harness: HarnessKind) -> Option<String> {
+pub fn harness_gap(task: &Task, harness: HarnessKind) -> Option<(&'static str, String)> {
+    use crate::harness::{NETWORK_SCOPE, NETWORK_SCOPE_CREDENTIALS, has_locally};
     let scope = of_task(task)?;
-    if harness == HarnessKind::Codex {
-        return None;
-    }
-    let name = harness_name(harness);
-    // Claude Code's sandbox reaches the egress proxy without its password, so it can apply the
-    // allow-list but never carry a credential.
-    if harness == HarnessKind::ClaudeCode {
+    let name = crate::harness::display_name(harness);
+    if has_locally(harness, NETWORK_SCOPE) {
+        // Claude Code's sandbox reaches the egress proxy without its password, so it can apply
+        // the allow-list but never carry a credential.
         let bound = credentials(scope);
-        return (!bound.is_empty()).then(|| {
-            format!(
-                "Claude Code's sandbox cannot authenticate to SuperTag's egress proxy, so it cannot carry network credentials ({}); run the Tag on Codex, or remove credential from its web:fetch grants",
-                bound.into_iter().collect::<Vec<_>>().join(", ")
+        return (!bound.is_empty() && !has_locally(harness, NETWORK_SCOPE_CREDENTIALS)).then(|| {
+            (
+                NETWORK_SCOPE_CREDENTIALS,
+                format!(
+                    "{name}'s sandbox cannot authenticate to SuperTag's egress proxy, so it cannot carry network credentials ({}); run the Tag on Codex, or remove credential from its web:fetch grants",
+                    bound.into_iter().collect::<Vec<_>>().join(", ")
+                ),
             )
         });
     }
     Some(if narrows(scope) {
-        format!(
-            "{name} cannot force web requests through SuperTag's egress proxy, so it cannot keep the Task to the origins its Permission Sets name ({}); run the Tag on Codex, or remove hosts and methods from its web:fetch grants",
-            listed(
-                &scope
-                    .rules
-                    .iter()
-                    .flat_map(|rule| rule.origins.clone())
-                    .collect::<BTreeSet<_>>()
-            )
+        (
+            NETWORK_SCOPE,
+            format!(
+                "{name} cannot force web requests through SuperTag's egress proxy, so it cannot keep the Task to the origins its Permission Sets name ({}); run the Tag on Codex, or remove hosts and methods from its web:fetch grants",
+                listed(
+                    &scope
+                        .rules
+                        .iter()
+                        .flat_map(|rule| rule.origins.clone())
+                        .collect::<BTreeSet<_>>()
+                )
+            ),
         )
     } else {
-        format!(
-            "{name} cannot inject network credentials ({}) through SuperTag's egress proxy; run the Tag on Codex",
-            credentials(scope)
-                .into_iter()
-                .collect::<Vec<_>>()
-                .join(", ")
+        (
+            NETWORK_SCOPE_CREDENTIALS,
+            format!(
+                "{name} cannot inject network credentials ({}) through SuperTag's egress proxy; run the Tag on Codex",
+                credentials(scope)
+                    .into_iter()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
         )
     })
 }
@@ -550,22 +552,19 @@ pub fn reason(
     // proxy credential and placeholders, so the lane applies the scope and its credentials.
     let relayed = profile.remote_file_workspace
         && profile.remote_egress_relay
-        && matches!(
-            harness,
-            HarnessKind::Cursor | HarnessKind::ClaudeCode | HarnessKind::Codex
-        );
+        && crate::harness::lane_has(harness, crate::harness::NETWORK_SCOPE, profile);
     if !relayed && let Some(reason) = harness_reason(task, harness) {
         return Some(reason);
     }
     let scope = of_task(task)?;
     // Claude Code checks WebFetch in its tool hook; local commands need its sandbox.
-    if harness == HarnessKind::ClaudeCode
-        && !relayed
+    if !relayed
+        && !profile.remote_file_workspace
         && task
             .allowed_actions
             .iter()
             .any(|action| action == "commands:execute")
-        && !profile.network_sandbox
+        && !crate::harness::lane_has(harness, crate::harness::NETWORK_SCOPE_COMMANDS, profile)
     {
         return Some(
             "this Worker Host cannot run Claude Code's sandbox, which keeps commands to the Task's network scope; on Linux install bubblewrap and socat, or run the Tag on Codex".to_owned(),

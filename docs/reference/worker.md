@@ -294,6 +294,8 @@ finishes the Task Attempt.
 
 ## Execution limits
 
+Which harness enforces which limit is part of the [harness capability table](harnesses.md).
+
 A Task may require limits. A Task whose Tag's harness cannot enforce a requested limit is refused
 when it is submitted. Cursor, OpenCode, and OpenAI Agents enforce none. A Task of a Tag with no
 fixed harness waits for a host whose harness enforces its limits, and `supertag placement explain`

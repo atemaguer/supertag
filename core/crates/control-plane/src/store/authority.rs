@@ -589,10 +589,13 @@ struct Placement {
 
 impl ClaimScope {
     fn contracts(&self) -> &[supertag_protocol::v2::ContextContract] {
-        if matches!(
-            self.harness,
-            HarnessKind::Opencode | HarnessKind::OpenaiAgents | HarnessKind::Cursor
-        ) {
+        // A harness without `skills.required` claims with none.
+        if self.harness != HarnessKind::Unspecified
+            && !supertag_protocol::harness::has_anywhere(
+                self.harness,
+                supertag_protocol::harness::SKILLS_REQUIRED,
+            )
+        {
             &[]
         } else {
             &self.contracts
@@ -1026,8 +1029,11 @@ pub(crate) fn commands_reach_network(
     }
     let sandboxed = !profile.allow_unsandboxed_commands
         && !profile.remote_file_workspace
-        && (harness == HarnessKind::Codex
-            || (harness == HarnessKind::ClaudeCode && profile.command_sandbox));
+        && supertag_protocol::harness::lane_has(
+            harness,
+            supertag_protocol::harness::COMMAND_SANDBOX,
+            profile,
+        );
     !sandboxed || admitted("web:fetch")
 }
 

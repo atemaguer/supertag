@@ -181,10 +181,9 @@ impl Store {
                 )
             })?;
         if work_child
-            && !matches!(
+            && !supertag_protocol::harness::has_anywhere(
                 task_in(&mut tx, &request.task_id).await?.harness_kind(),
-                supertag_protocol::v2::HarnessKind::Codex
-                    | supertag_protocol::v2::HarnessKind::ClaudeCode
+                supertag_protocol::harness::LIVE_INPUT,
             )
         {
             set_state(&mut tx, &mut input, LiveInputState::Rejected).await?;

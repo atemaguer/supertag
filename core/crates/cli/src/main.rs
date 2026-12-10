@@ -2860,6 +2860,8 @@ fn tag_json(tag: &Tag) -> serde_json::Value {
         "permission_set_ids": tag.permission_set_ids,
         "context_set_ids": tag.context_set_ids,
         "harness": tag.harness_kind().as_str_name(),
+        // What the harness supports and the Tag's settings it cannot honor; GetTag and PutTag.
+        "harness_support": crate::tags::harness_support_json(tag.harness_support.as_ref()),
         "workspace": tag.workspace.as_ref().map(|spec| json!({
             "workspace_id": spec.workspace_id,
             "base_commit": (!spec.base_commit.is_empty()).then_some(&spec.base_commit),

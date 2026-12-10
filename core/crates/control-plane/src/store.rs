@@ -125,6 +125,7 @@ pub struct Store {
 /// The named capabilities `GetServerInfo` reports, in name order: what clients may rely on
 /// beyond the protocol minor. See "Server information" in docs/reference/control-plane-api.md.
 pub const CAPABILITIES: &[&str] = &[
+    "harness-capabilities",
     "host-tag-bindings",
     "organization-directory",
     "report-turn-close",
@@ -840,6 +841,14 @@ impl Store {
                 return Err(StoreError::Conflict("Tag revision changed".into()));
             }
         }
+        // The Tag as it was, for the harness gaps this write may add.
+        let before = sqlx::query(&format!("SELECT {} WHERE t.tag_id=$1", crate::tags::READ))
+            .bind(tag_id)
+            .fetch_optional(&mut **transaction)
+            .await?
+            .as_ref()
+            .map(crate::tags::tag_from_row)
+            .transpose()?;
         let prior_harness: Option<i64> =
             sqlx::query_scalar("SELECT harness_kind FROM supertag_v2_tags WHERE tag_id=$1")
                 .bind(tag_id)
@@ -939,7 +948,8 @@ impl Store {
         if crate::tags::effective_sponsor_in(transaction, tag_id).await? != former_sponsor {
             crate::tags::follow_sponsors_in(transaction, Some(tag_id)).await?;
         }
-        Ok(Tag {
+        let mut tag = Tag {
+            harness_support: None,
             tag_id: tag_id.into(),
             instructions: instructions.into(),
             allowed_actions,
@@ -974,7 +984,17 @@ impl Store {
                 .unwrap_or_default(),
             permission_set_ids,
             context_set_ids,
-        })
+        };
+        // A write may not add a Permission Set or approval rule no host of the harness can
+        // enforce; placement would refuse every Task of the Tag.
+        tag.harness_support = crate::harness_support::check_write_in(
+            transaction,
+            before.as_ref(),
+            &tag,
+            crate::store::authority::system_now_ms(),
+        )
+        .await?;
+        Ok(tag)
     }
 
     pub async fn submit_task(&self, principal: &str, input: &SubmitTaskRequest) -> Result<Task> {

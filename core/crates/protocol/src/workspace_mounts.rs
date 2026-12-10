@@ -208,16 +208,6 @@ pub fn normalize_capabilities(items: &mut [WorkspaceMountCapability]) -> Result<
     Ok(())
 }
 
-/// Harnesses whose tools Worker Hosts confine to the checkout and granted roots, so a copy is
-/// readable and, when read-write, writable without other access. Cursor's remote file tools
-/// reach a copy the Worker Host staged into the sandbox beside the checkout.
-pub fn mount_harness(harness: HarnessKind) -> bool {
-    matches!(
-        harness,
-        HarnessKind::Codex | HarnessKind::ClaudeCode | HarnessKind::Cursor | HarnessKind::Opencode
-    )
-}
-
 /// Copies need file reads, and every read-write copy needs file writes.
 /// Commands and web access could reach data outside the granted roots.
 pub fn mount_actions(mounts: &[WorkspaceCopyMount], allowed: &[String]) -> bool {
@@ -238,7 +228,10 @@ pub fn supports(task: &Task, harness: HarnessKind, profile: &HarnessExecutionPro
     else {
         return true;
     };
-    mount_harness(harness)
+    // Harnesses whose tools Worker Hosts confine to the checkout and granted roots, so a copy is
+    // readable and, when read-write, writable without other access. Cursor's remote file tools
+    // reach a copy the Worker Host staged into the sandbox beside the checkout.
+    crate::harness::lane_has(harness, crate::harness::WORKSPACE_MOUNTS, profile)
         && spec.remote.is_none()
         && mount_actions(&spec.mounts, &task.allowed_actions)
         && spec.mounts.iter().all(|mount| {
@@ -385,9 +378,15 @@ mod tests {
             HarnessKind::Cursor,
             HarnessKind::Opencode,
         ] {
-            assert!(mount_harness(harness));
+            assert!(crate::harness::has_anywhere(
+                harness,
+                crate::harness::WORKSPACE_MOUNTS
+            ));
         }
-        assert!(!mount_harness(HarnessKind::OpenaiAgents));
+        assert!(!crate::harness::has_anywhere(
+            HarnessKind::OpenaiAgents,
+            crate::harness::WORKSPACE_MOUNTS
+        ));
     }
 
     #[test]

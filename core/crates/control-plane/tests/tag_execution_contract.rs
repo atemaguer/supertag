@@ -177,7 +177,14 @@ async fn contract(url: &str) {
         .list_tags("operator:local", &ListTagsRequest::default())
         .await
         .unwrap();
-    assert_eq!(tags.tags, [updated]);
+    // A list leaves out the harness support a put returns.
+    assert_eq!(
+        tags.tags,
+        [Tag {
+            harness_support: None,
+            ..updated
+        }]
+    );
     assert_eq!(store.get_task(&first.task_id).await.unwrap(), first);
     assert_eq!(
         store.submit_task(OPERATOR, &first_request).await.unwrap(),

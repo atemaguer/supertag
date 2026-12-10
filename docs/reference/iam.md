@@ -160,7 +160,7 @@ approvers, and a gated runtime action whose approvers name none is not admitted.
 | --- | --- |
 | MCP server tool (`target: mcp`), including collaboration surface tools | The Worker's policy proxy asks the Control Plane before forwarding each call; see [MCP server tools](#mcp-server-tools) |
 | Posting to a Workstream or sending a Mailbox message (`workstream:post`, `mailbox:send`) | The harness's coordination tool asks the Control Plane before each post or message |
-| A harness's own tools (`commands:execute`, `files:read`, `files:write`, `web:fetch`, `web:search`) | Claude Code asks its Worker before every call; see [Native tool calls](#native-tool-calls). An action that requires approval is left out of the Task, unless the Control Plane runs with `SUPERTAG_NATIVE_TOOL_APPROVALS=on`: then each call asks it, and a Task with such an action waits for a Claude Code host, since Codex, OpenCode, and Cursor don't check each call yet |
+| A harness's own tools (`commands:execute`, `files:read`, `files:write`, `web:fetch`, `web:search`) | Claude Code asks its Worker before every call; see [Native tool calls](#native-tool-calls). An action that requires approval is left out of the Task, unless the Control Plane runs with `SUPERTAG_NATIVE_TOOL_APPROVALS=on`: then each call asks it, and a Task with such an action waits for a Claude Code host, since Codex, OpenCode, and Cursor don't check each call yet; see `per-call-approval` in [Harness capabilities](harnesses.md) |
 | Other runtime actions, such as `schedule:create` | Only through Task admission. One that requires approval is left out of the Task |
 
 The Worklet fails closed. A gated call without a reachable Control Plane is not forwarded. The

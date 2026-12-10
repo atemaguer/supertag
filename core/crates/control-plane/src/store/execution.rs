@@ -10,6 +10,9 @@ pub(super) fn normalize_profile(
     supplied: Option<&HarnessExecutionProfile>,
 ) -> Result<HarnessExecutionProfile> {
     let mut profile = supplied.cloned().unwrap_or_default();
+    if !supertag_protocol::harness::normalize(&mut profile.capabilities) {
+        return Err(invalid("invalid Worker Host harness capabilities"));
+    }
     supertag_protocol::workspace_mounts::normalize_capabilities(&mut profile.workspace_mounts)
         .map_err(|error| invalid(error.message()))?;
     if !supertag_protocol::mcp::normalize_capabilities(&mut profile.mcp_servers) {
@@ -148,12 +151,10 @@ pub(super) fn resolve_attempt(
     // Cursor, Claude Code, and OpenCode run every Workspace tool in a remote sandbox through
     // split execution; Codex through its own exec-server there.
     if profile.remote_file_workspace
-        && (!matches!(
+        && (!supertag_protocol::harness::lane_has(
             harness,
-            HarnessKind::Cursor
-                | HarnessKind::ClaudeCode
-                | HarnessKind::Opencode
-                | HarnessKind::Codex
+            supertag_protocol::harness::REMOTE_WORKSPACE,
+            profile,
         ) || task.workspace.is_none())
     {
         return None;
@@ -175,7 +176,13 @@ pub(super) fn resolve_attempt(
         .effort
         .as_ref()
         .filter(|_| harness != HarnessKind::Unspecified)
-        .map(|_| matches!(harness, HarnessKind::Codex | HarnessKind::ClaudeCode));
+        .map(|_| {
+            supertag_protocol::harness::lane_has(
+                harness,
+                supertag_protocol::harness::EFFORT,
+                profile,
+            )
+        });
     Some(AttemptExecutionSelection {
         selection: Some(selection),
         model_source: source as i32,
@@ -232,15 +239,22 @@ pub(crate) fn lane_requirement(
     // Codex in a remote sandbox has no sandbox of its own there to keep a Task without commands
     // from running them, so it runs only Tasks that may.
     if profile.remote_file_workspace
-        && harness == HarnessKind::Codex
+        && !supertag_protocol::harness::lane_has(
+            harness,
+            supertag_protocol::harness::REMOTE_WITHOUT_COMMANDS,
+            profile,
+        )
         && !task
             .allowed_actions
             .iter()
             .any(|action| action == "commands:execute")
     {
+        let name = crate::placement::harness_name(harness);
         return Some((
             "codex-remote-commands".into(),
-            "Codex on a remote Workspace runs only Tasks with commands:execute; run the Tag on a local Codex Worker Host, or add commands:execute".into(),
+            format!(
+                "{name} on a remote Workspace runs only Tasks with commands:execute; run the Tag on a local {name} Worker Host, or add commands:execute"
+            ),
         ));
     }
     // A Task that names a model runs only on a lane that lists it.
@@ -258,29 +272,34 @@ pub(crate) fn lane_requirement(
             ),
         ));
     }
-    let name = match harness {
-        HarnessKind::ClaudeCode => "claude-code",
-        HarnessKind::Opencode => "opencode",
-        HarnessKind::Cursor => "cursor",
-        _ => return None,
-    };
+    use supertag_protocol::harness::{COMMAND_SANDBOX, Lane, has, has_locally, lane_has};
+    // Codex always runs commands in its own sandbox. Custom and OpenAI Agents harnesses are
+    // outside this check: they confirm what they run themselves.
+    if matches!(
+        harness,
+        HarnessKind::Unspecified | HarnessKind::OpenaiAgents
+    ) || has(harness, COMMAND_SANDBOX, Lane::default())
+    {
+        return None;
+    }
+    let name = supertag_protocol::harness_name(harness)?;
     // Remote Workspace sandboxes run commands away from the Worker Host, and
-    // a command sandbox runs them in Claude Code's own sandbox on it.
+    // a command sandbox runs them in the harness's own sandbox on it.
     (!profile.allow_unsandboxed_commands
-        && !profile.command_sandbox
+        && !lane_has(harness, COMMAND_SANDBOX, profile)
         && !profile.remote_file_workspace
         && task
             .allowed_actions
             .iter()
             .any(|action| action == "commands:execute"))
     .then(|| {
-        let (label, sandbox) = match harness {
-            HarnessKind::ClaudeCode => (
-                "Claude Code",
-                "add claude-code to sandbox-commands on a Worker Host's supertag.yaml service to run them in Claude Code's own sandbox, or ",
-            ),
-            HarnessKind::Opencode => ("OpenCode", ""),
-            _ => ("Cursor", ""),
+        let label = crate::placement::harness_name(harness);
+        let sandbox = if has_locally(harness, COMMAND_SANDBOX) {
+            format!(
+                "add {name} to sandbox-commands on a Worker Host's supertag.yaml service to run them in {label}'s own sandbox, or "
+            )
+        } else {
+            String::new()
         };
         (
             "unsandboxed-commands".into(),

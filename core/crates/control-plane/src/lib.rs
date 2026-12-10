@@ -21,6 +21,7 @@ mod conversations;
 mod effect_receipts;
 mod enrollments;
 mod execution_report;
+mod harness_support;
 mod history;
 mod inbox;
 mod inputs;
@@ -495,6 +496,7 @@ impl operator_server::Operator for ControlPlane {
         let mut tag = self.store.get_tag(&tag_id).await?;
         tag.native_memory = self.store.native_memory_stores(&principal, &tag_id).await?;
         tag.idle_objectives = self.store.idle_objectives(&principal, &tag_id).await?;
+        tag.harness_support = self.store.harness_support(&tag).await?;
         Ok(Response::new(tag))
     }
 

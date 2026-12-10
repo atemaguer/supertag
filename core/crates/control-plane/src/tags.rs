@@ -140,6 +140,7 @@ pub(crate) fn tag_from_row(row: &AnyRow) -> Result<Tag> {
     let tag_id: String = row.try_get("tag_id")?;
     let (permission_set_ids, context_set_ids) = crate::policy::tag_sets_from_row(row)?;
     Ok(Tag {
+        harness_support: None,
         permission_set_ids,
         context_set_ids,
         name: row
@@ -454,6 +455,18 @@ impl Store {
         tag.starts_in_window = crate::start_rates::in_window_in(&mut tx, tag_id, now).await?;
         tx.commit().await?;
         Ok(tag)
+    }
+
+    /// What `tag`'s harness supports and which of its settings it cannot honor.
+    pub async fn harness_support(
+        &self,
+        tag: &Tag,
+    ) -> Result<Option<supertag_protocol::v2::HarnessSupport>> {
+        let mut tx = self.pool.begin().await?;
+        let support =
+            crate::harness_support::of_tag_in(&mut tx, tag, self.execution_now_ms()).await?;
+        tx.rollback().await?;
+        Ok(support)
     }
 
     pub async fn retire_tag(&self, tag_id: &str, dry_run: bool) -> Result<RetireTagResponse> {

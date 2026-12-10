@@ -17,22 +17,15 @@ pub fn input_root(attempt_id: &str) -> String {
     format!("inputs/{:x}", Sha256::digest(attempt_id.as_bytes()))
 }
 
+/// Whether `harness` can take a Task's artifact inputs on some Worker Host.
 pub fn supports_harness(harness: HarnessKind) -> bool {
-    matches!(
-        harness,
-        HarnessKind::Codex
-            | HarnessKind::ClaudeCode
-            | HarnessKind::OpenaiAgents
-            | HarnessKind::Cursor
-            | HarnessKind::Opencode
-    )
+    crate::harness::has_anywhere(harness, crate::harness::ARTIFACT_INPUTS)
 }
 
 pub fn supports(task: &Task, harness: HarnessKind, profile: &HarnessExecutionProfile) -> bool {
     task.input_artifacts.is_empty()
         || (profile.task_artifact_inputs
-            && (!profile.remote_file_workspace || harness == HarnessKind::Cursor)
-            && supports_harness(harness)
+            && crate::harness::lane_has(harness, crate::harness::ARTIFACT_INPUTS, profile)
             && task.workspace.is_some()
             && task
                 .allowed_actions

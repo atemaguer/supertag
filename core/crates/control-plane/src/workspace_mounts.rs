@@ -9,8 +9,7 @@ use supertag_protocol::{
     v2::*,
     volumes::{file_volume_path, s3_volume_source},
     workspace_mounts::{
-        mount_actions, mount_harness, normalize_mounts, overlaps, validate_volume, validate_writes,
-        volume_id,
+        mount_actions, normalize_mounts, overlaps, validate_volume, validate_writes, volume_id,
     },
 };
 use tonic::{Request, Response, Status};
@@ -153,8 +152,13 @@ pub(crate) async fn admission_in(
         return Ok(());
     };
     if spec.remote.is_some()
-        || !HarnessKind::try_from(harness)
-            .is_ok_and(|kind| kind == HarnessKind::Unspecified || mount_harness(kind))
+        || !HarnessKind::try_from(harness).is_ok_and(|kind| {
+            kind == HarnessKind::Unspecified
+                || supertag_protocol::harness::has_anywhere(
+                    kind,
+                    supertag_protocol::harness::WORKSPACE_MOUNTS,
+                )
+        })
         || !mount_actions(&spec.mounts, allowed)
     {
         return Err(StoreError::FailedPrecondition(

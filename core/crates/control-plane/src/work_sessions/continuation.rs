@@ -384,9 +384,9 @@ impl Store {
         let mut result =
             crate::conversations::work_session_child_in(&mut tx, &next.task_id).await?;
         if running_child
-            && matches!(
+            && supertag_protocol::harness::has_anywhere(
                 child.harness_kind(),
-                HarnessKind::Codex | HarnessKind::ClaudeCode
+                supertag_protocol::harness::LIVE_INPUT,
             )
         {
             let (requester, audience) =

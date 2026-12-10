@@ -2670,6 +2670,9 @@ Options:
       --adapter-arg <ADAPTER_ARG>
           Argument passed to the --adapter executable. Repeat for more arguments
 
+      --adapter-capability <NAME>
+          A function or convenience capability the --adapter executable supports, such as live-input. Repeat for more. SuperTag shows them and routes by them; security and limits are confirmed when each Task runs
+
       --harness <HARNESS>
           Built-in harness to use for Tasks on this host
           

@@ -8,6 +8,8 @@ models and machines that run its work. For example, a reviewer Tag may read a re
 review changes. It keeps that responsibility and its review history when its next Task runs on a
 different model. A Tag keeps the harness it was created with; to use
 another harness, create a new Tag, or have the Tag start a work Session on that harness.
+Harnesses differ in what they enforce and do well, and `supertag describe tag` lists each of the
+Tag's settings its harness cannot honor; see [Harness capabilities](../reference/harnesses.md).
 
 You assign work to a Tag by name. A Tag can talk to people in several conversations and start
 separate work Sessions. A **Session** groups turns of work, and a **Task** is one turn. The Tag's

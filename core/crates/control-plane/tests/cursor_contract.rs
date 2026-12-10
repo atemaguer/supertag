@@ -294,11 +294,21 @@ async fn contract(url: &str) {
             .await
             .unwrap(),
     );
-    for (name, actions) in [
-        ("unsupported-action", vec!["network:connect".into()]),
-        ("commands-without-write", vec!["commands:execute".into()]),
+    // A Tag whose actions Cursor can never run is refused when it is written, with the reason
+    // placement would give its Tasks.
+    for (name, actions, reason) in [
+        (
+            "unsupported-action",
+            vec!["network:connect".into()],
+            "Cursor cannot run accepted actions: network:connect",
+        ),
+        (
+            "commands-without-write",
+            vec!["commands:execute".into()],
+            "Cursor commands:execute also requires files:write",
+        ),
     ] {
-        store
+        let refused = store
             .put_tag_spec(PutTagRequest {
                 tag_id: name.into(),
                 instructions: "Unsupported native policy".into(),
@@ -307,21 +317,10 @@ async fn contract(url: &str) {
                 ..Default::default()
             })
             .await
-            .unwrap();
-        blocked.push(
-            store
-                .submit_task(
-                    OP,
-                    &SubmitTaskRequest {
-                        tag_id: name.into(),
-                        session_id: name.into(),
-                        operation_id: name.into(),
-                        prompt: "Keep unsupported policy queued".into(),
-                        ..Default::default()
-                    },
-                )
-                .await
-                .unwrap(),
+            .unwrap_err();
+        assert!(
+            matches!(&refused, StoreError::FailedPrecondition(message) if message == &format!("Tag {name}: {reason}")),
+            "{refused:?}"
         );
     }
     let ready = store
@@ -368,6 +367,7 @@ async fn contract(url: &str) {
         unverified_workspace_provider: false,
         volumes: vec![],
         remote_egress_relay: false,
+        capabilities: vec![],
         workspace_mounts: vec![],
         declared_task_outputs: false,
         model_ids: vec!["fixture-model".into()],
@@ -411,20 +411,10 @@ async fn contract(url: &str) {
         Err(StoreError::Conflict(_))
     ));
     // Placement names what keeps each queued Task from the bound Cursor host.
-    let expected = [
-        (
-            "context",
-            "Cursor loads no Skills, and the Task requires one",
-        ),
-        (
-            "runtime-actions",
-            "Cursor cannot run accepted actions: network:connect",
-        ),
-        (
-            "runtime-actions",
-            "Cursor commands:execute also requires files:write",
-        ),
-    ];
+    let expected = [(
+        "context",
+        "Cursor loads no Skills, and the Task requires one",
+    )];
     assert_eq!(blocked.len(), expected.len());
     for (task, (requirement, summary)) in blocked.iter().zip(expected) {
         assert_eq!(

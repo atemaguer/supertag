@@ -148,6 +148,12 @@ services:
       app: ~/code/app
 ```
 
+Declare what your adapter supports, such as taking a message into a running turn, with
+`--adapter-capability NAME` or `adapter-capabilities: [live-input]`. SuperTag shows these to people
+who choose a harness, and routes by them. Only function and convenience capabilities may be
+declared: your adapter confirms a Task's limits and security settings when it runs. See
+[Harness capabilities](../reference/harnesses.md).
+
 A host runs either built-in harnesses or one adapter. For an adapter written in Node.js or
 Python, `--harness-runtime` names the interpreter and `--harness-entrypoint` the script.
 

@@ -13,6 +13,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::harness::display_name;
 use crate::v2::{FileScope, HarnessExecutionProfile, HarnessKind, Task};
 
 pub const FILES_READ: &str = "files:read";
@@ -555,18 +556,6 @@ fn segment_matches(pattern: &str, segment: &str, fold: bool) -> bool {
     states[pattern.len()]
 }
 
-/// How strongly a harness applies a scope part.
-fn harness_name(harness: HarnessKind) -> &'static str {
-    match harness {
-        HarnessKind::Unspecified => "A custom harness",
-        HarnessKind::Codex => "Codex",
-        HarnessKind::ClaudeCode => "Claude Code",
-        HarnessKind::OpenaiAgents => "OpenAI Agents",
-        HarnessKind::Opencode => "OpenCode",
-        HarnessKind::Cursor => "Cursor",
-    }
-}
-
 fn has(task: &Task, action: &str) -> bool {
     task.allowed_actions.iter().any(|value| value == action)
 }
@@ -580,43 +569,71 @@ fn listed(values: &[String]) -> String {
 }
 
 /// Why `harness` can never apply this Task's scope, whatever host runs it, or `None`.
+pub fn harness_reason(task: &Task, harness: HarnessKind) -> Option<String> {
+    harness_gap(task, harness).map(|(_, reason)| reason)
+}
+
+/// [`harness_reason`], with the capability `harness` lacks.
 ///
 /// Commands need an operating-system boundary for hidden paths. A Workspace write restriction
 /// against commands is otherwise enforced when the Worker Host delivers the Workspace's changes,
 /// so a Task without a Workspace needs the boundary too. Outside directories are reachable by
 /// unsandboxed commands anyway, so they need only the file tools to honour them.
-pub fn harness_reason(task: &Task, harness: HarnessKind) -> Option<String> {
+pub fn harness_gap(task: &Task, harness: HarnessKind) -> Option<(&'static str, String)> {
+    use crate::harness::{
+        PATH_SCOPE, PATH_SCOPE_COMMANDS, PATH_SCOPE_HIDDEN, PATH_SCOPE_OUTSIDE, has_anywhere,
+        has_locally,
+    };
     let scope = of_task(task)?;
-    let name = harness_name(harness);
+    let name = display_name(harness);
+    if !has_anywhere(harness, PATH_SCOPE) {
+        return Some((
+            PATH_SCOPE,
+            format!(
+                "{name} cannot enforce path scopes; run the Tag on Codex, Claude Code, OpenCode, or Cursor"
+            ),
+        ));
+    }
+    // Codex applies every part at the operating-system level through SuperTag's permission
+    // profile, with or without web:fetch.
+    if has_locally(harness, PATH_SCOPE_COMMANDS) {
+        return None;
+    }
+    if (!scope.outside_write.is_empty() || !scope.outside_read.is_empty())
+        && !has_anywhere(harness, PATH_SCOPE_OUTSIDE)
+    {
+        return Some((
+            PATH_SCOPE_OUTSIDE,
+            format!(
+                "{name}'s tools reach only the Workspace, so it cannot grant additionalDirectories; run the Tag on Codex, Claude Code, or OpenCode"
+            ),
+        ));
+    }
+    // A harness whose tools apply a scope only in a remote sandbox: [`reason`] knows the lane.
+    if !has_locally(harness, PATH_SCOPE) {
+        return None;
+    }
     let commands = has(task, "commands:execute");
     let restricted_write = !scope.write.is_empty() || !scope.read_only.is_empty();
-    match harness {
-        // Codex applies every part at the operating-system level through SuperTag's permission
-        // profile, with or without web:fetch.
-        HarnessKind::Codex => None,
-        HarnessKind::ClaudeCode | HarnessKind::Opencode => {
-            // Claude Code's own sandbox keeps commands from hidden paths on a lane with
-            // `command_sandbox`, so only `reason`, which knows the lane, refuses Claude Code.
-            if commands && !scope.hidden.is_empty() && harness == HarnessKind::Opencode {
-                Some(format!(
-                    "{name} cannot keep commands from reading hidden paths ({}); run the Tag on Codex, or remove commands:execute from its Permission Sets",
-                    listed(&scope.hidden)
-                ))
-            } else if commands && restricted_write && task.workspace.is_none() {
-                Some(format!(
-                    "{name} cannot keep commands inside the write paths without a Workspace whose changes it checks at delivery; run the Tag on Codex, give the Task a Workspace, or remove commands:execute"
-                ))
-            } else {
-                None
-            }
-        }
-        HarnessKind::Cursor => (!scope.outside_write.is_empty() || !scope.outside_read.is_empty())
-            .then(|| {
-                "Cursor's tools reach only the Workspace, so it cannot grant additionalDirectories; run the Tag on Codex, Claude Code, or OpenCode".to_owned()
-            }),
-        HarnessKind::OpenaiAgents | HarnessKind::Unspecified => Some(format!(
-            "{name} cannot enforce path scopes; run the Tag on Codex, Claude Code, OpenCode, or Cursor"
-        )),
+    // Claude Code's own sandbox keeps commands from hidden paths on a lane with
+    // `command_sandbox`, so only `reason`, which knows the lane, refuses Claude Code.
+    if commands && !scope.hidden.is_empty() && !has_locally(harness, PATH_SCOPE_HIDDEN) {
+        Some((
+            PATH_SCOPE_HIDDEN,
+            format!(
+                "{name} cannot keep commands from reading hidden paths ({}); run the Tag on Codex, or remove commands:execute from its Permission Sets",
+                listed(&scope.hidden)
+            ),
+        ))
+    } else if commands && restricted_write && task.workspace.is_none() {
+        Some((
+            PATH_SCOPE_COMMANDS,
+            format!(
+                "{name} cannot keep commands inside the write paths without a Workspace whose changes it checks at delivery; run the Tag on Codex, give the Task a Workspace, or remove commands:execute"
+            ),
+        ))
+    } else {
+        None
     }
 }
 
@@ -626,10 +643,12 @@ pub fn reason(
     harness: HarnessKind,
     profile: &HarnessExecutionProfile,
 ) -> Option<String> {
+    use crate::harness::{PATH_SCOPE, PATH_SCOPE_HIDDEN, lane_has};
     if let Some(reason) = harness_reason(task, harness) {
         return Some(reason);
     }
     let scope = of_task(task)?;
+    let name = display_name(harness);
     // A remote sandbox holds the whole checkout, hidden paths included, and its commands can
     // read any of it.
     if profile.remote_file_workspace
@@ -639,11 +658,18 @@ pub fn reason(
             "tools in a remote Workspace sandbox reach only the Workspace, so they cannot grant additionalDirectories; run the Tag on a local Worker Host".to_owned(),
         );
     }
-    // Codex's exec-server reads and writes the sandbox directly, past the provider's file tools.
-    if profile.remote_file_workspace && harness == HarnessKind::Codex {
-        return Some(
-            "Codex on a remote Workspace cannot apply a path scope yet; run the Tag on a local Codex Worker Host, or remove the path scope from the Tag's Permission Sets".to_owned(),
-        );
+    if !lane_has(harness, PATH_SCOPE, profile) {
+        // Codex's exec-server reads and writes the sandbox directly, past the provider's file
+        // tools; Cursor's local tools apply no scope.
+        return Some(if profile.remote_file_workspace {
+            format!(
+                "{name} on a remote Workspace cannot apply a path scope yet; run the Tag on a local {name} Worker Host, or remove the path scope from the Tag's Permission Sets"
+            )
+        } else {
+            format!(
+                "{name}'s local tools cannot apply path scopes yet; run the Tag on a Worker Host with a remote {name} Workspace, or on Codex"
+            )
+        });
     }
     if profile.remote_file_workspace && has(task, "commands:execute") && !scope.hidden.is_empty() {
         return Some(format!(
@@ -651,21 +677,15 @@ pub fn reason(
             listed(&scope.hidden)
         ));
     }
-    if harness == HarnessKind::ClaudeCode
-        && has(task, "commands:execute")
+    // Only Claude Code gets here without the capability: its sandbox is a host opt-in.
+    (has(task, "commands:execute")
         && !scope.hidden.is_empty()
-        && !profile.command_sandbox
-    {
-        return Some(format!(
-            "Claude Code cannot keep commands from reading hidden paths ({}) without its sandbox; add claude-code to sandbox-commands on a Worker Host's supertag.yaml service, run the Tag on Codex, or remove commands:execute from its Permission Sets",
+        && !lane_has(harness, PATH_SCOPE_HIDDEN, profile))
+    .then(|| {
+        format!(
+            "{name} cannot keep commands from reading hidden paths ({}) without its sandbox; add claude-code to sandbox-commands on a Worker Host's supertag.yaml service, run the Tag on Codex, or remove commands:execute from its Permission Sets",
             listed(&scope.hidden)
-        ));
-    }
-    if harness != HarnessKind::Cursor {
-        return None;
-    }
-    (!profile.remote_file_workspace).then(|| {
-        "Cursor's local tools cannot apply path scopes yet; run the Tag on a Worker Host with a remote Cursor Workspace, or on Codex".to_owned()
+        )
     })
 }
 

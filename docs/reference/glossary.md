@@ -182,6 +182,9 @@ whole system rather than another first-class resource.
   OpenAI Agents. See [Worker Hosts, Worklets, Workers, and harnesses](../concepts/workers.md).
 - <a id="harness-adapter"></a>**harness adapter** — the process a Worker starts for its Task Attempt to drive a
   harness through the harness protocol. See [Write a harness adapter](../guides/harness-adapters.md).
+- <a id="harness-capability"></a>**harness capability** — a named thing a harness supports, such as
+  `network-scope` or `live-input`. A Tag reports the ones its harness lacks for its settings as
+  gaps. See [Harness capabilities](harnesses.md).
 - <a id="execution-environment"></a>**execution environment** — where a Task's files and commands live: a local checkout, a
   local-vm container, or a Modal or your own provider's sandbox.
 - <a id="local-vm"></a>**local-vm** — a Worker Host `environment` that keeps each Task Attempt's Workspace in a

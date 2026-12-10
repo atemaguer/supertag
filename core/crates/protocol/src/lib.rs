@@ -15,6 +15,7 @@ pub use crash_points::crash_now;
 pub use crash_points::{CRASH_MARKER_ENV, CRASH_POINT_ENV, crash_point};
 pub mod git_outputs;
 pub mod git_remote;
+pub mod harness;
 pub mod output_policy;
 pub mod task_artifact_inputs;
 pub mod terminal_text;
@@ -406,13 +407,7 @@ pub fn harness_change_refusal(
 
 /// The `harness` a checkpoint of this harness kind carries, if it keeps checkpoints.
 pub fn checkpoint_harness(kind: v2::HarnessKind) -> Option<&'static str> {
-    match kind {
-        v2::HarnessKind::Codex => Some("codex"),
-        v2::HarnessKind::ClaudeCode => Some("claude-code"),
-        v2::HarnessKind::Cursor => Some("cursor"),
-        v2::HarnessKind::Opencode => Some("opencode"),
-        v2::HarnessKind::OpenaiAgents | v2::HarnessKind::Unspecified => None,
-    }
+    harness_name(kind).filter(|_| harness::has_anywhere(kind, harness::RESUME))
 }
 
 pub fn valid_sha256(value: &str) -> bool {

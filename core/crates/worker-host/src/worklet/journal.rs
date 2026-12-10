@@ -1518,6 +1518,7 @@ mod tests {
                 command_sandbox: false,
                 unverified_workspace_provider: false,
                 remote_egress_relay: false,
+                capabilities: vec![],
             }),
             ..Default::default()
         };

@@ -182,6 +182,7 @@ echoing secret values.
 | `control-plane-ca` | none | A PEM file of the certificate authority the host trusts for its Control Plane, for a certificate from your own CA. A hosted Control Plane on Modal or Cloudflare presents its platform's public certificate and needs none. The supervisor also uses it to land the host's Sessions on that Control Plane. Relative paths resolve from this file. Without it, `SUPERTAG_SERVER_CA_FILE` |
 | `harnesses` | required, unless `adapter` | Up to five of `codex`, `claude-code`, `cursor`, `opencode`, and `openai-agents` |
 | `adapter`, `adapter-args` | none | An executable that speaks the harness protocol, in place of `harnesses`. See [Write a harness adapter](../guides/harness-adapters.md) |
+| `adapter-capabilities` | none | The function and convenience [harness capabilities](harnesses.md) the adapter supports, such as `live-input`. SuperTag shows them and routes Tasks by them; it refuses a security or limit name |
 | `models` | none | Models per harness: one model, or a list whose first is the default. See [Host models](#host-models) |
 | `workspaces` | none | Up to 128 Workspace names, each to a repository path or `{ path, land, setup }`. See [Workspaces](#workspaces) |
 | `skills` | none | Local Skill directory or JSON catalog file selected by Context Sets, in addition to the user's and the repository's Skills; its Skills take precedence over theirs. Relative paths resolve from this file |

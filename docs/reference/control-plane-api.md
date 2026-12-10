@@ -170,6 +170,7 @@ rather than guessing from a deployment's address or release. `supertag get serve
 
 | Capability | The Control Plane serves |
 | --- | --- |
+| `harness-capabilities` | Each Worker Host lane's `capabilities`, and `Tag.harness_support` from `GetTag` and `PutTag`; see [Harness capabilities](harnesses.md) |
 | `host-tag-bindings` | `Operator.BindHostTags` and `UnbindHostTags`, and each Worker Host's bindings in `GetHost` and `ListHosts` |
 | `organization-directory` | `Operator.GetOrganization` |
 | `report-turn-close` | A report turn closing the Work Session it reports |

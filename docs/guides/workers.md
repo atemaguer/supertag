@@ -197,6 +197,9 @@ a label, they are busy or draining, or a Team the Tag is in or under is halted. 
 | `opencode` | `opencode` on `PATH`, and Node.js; a `provider/model` model | The provider's API key variable, or OpenCode's sign-in file named by [`opencode-auth-file`](../reference/supertag-yaml.md#opencode-sign-in) (`--opencode-auth-file` for `supertag worklet`) |
 | `openai-agents` | Python with the `supertag` package's OpenAI Agents extra | `OPENAI_API_KEY` |
 
+What each harness enforces and supports, such as path scopes, token limits, or reasoning effort,
+is in [Harness capabilities](../reference/harnesses.md).
+
 Check a harness's sign-in with the credentials the host will have:
 
 ```sh

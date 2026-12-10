@@ -12,6 +12,7 @@ within the pre-1.0 compatibility policy described in
 ### Added
 
 - Every Session has a summary. A turn writes its own Session's with the new `set_session_summary` tool, a work Session's own turn is asked to write one, and an Objective's `report_objective` summary becomes its Session's. A turn that starts a fresh native session reads it ahead of the recap, a work Session's report carries it ahead of the result, and `read_session` returns it on its first page, or one SuperTag builds from the Session's record when no turn wrote one. Codex Sessions start fresh once after the upgrade, because their tools changed. It adds migration 0152 and protocol 0.1.6.
+- Each harness declares what it supports as named capabilities, such as `network-scope`, `effort`, or `live-input`, listed in the new [Harness capabilities](docs/reference/harnesses.md) reference. Worker Hosts report them per harness lane, and `supertag describe tag`, `supertag tag put`, and `supertag apply` show a Tag's `harness_support`: what its harness supports on its bound hosts and a gap for each setting it cannot honor. A Tag change that adds a Permission Set or approval rule no host of the harness can enforce is now refused when it is written, not when its Tasks wait. Custom adapters declare function and convenience capabilities with `adapter-capabilities` (`--adapter-capability`). Protocol 0.1.7, behind the `harness-capabilities` server capability.
 
 ### Changed
 

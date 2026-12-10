@@ -97,16 +97,7 @@ pub(crate) fn harness_label(harness: HarnessKind) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn harness_name(harness: HarnessKind) -> &'static str {
-    match harness {
-        HarnessKind::Unspecified => "A custom harness",
-        HarnessKind::Codex => "Codex",
-        HarnessKind::ClaudeCode => "Claude Code",
-        HarnessKind::OpenaiAgents => "OpenAI Agents",
-        HarnessKind::Opencode => "OpenCode",
-        HarnessKind::Cursor => "Cursor",
-    }
-}
+pub(crate) use supertag_protocol::harness::display_name as harness_name;
 
 /// Why `harness` cannot enforce these execution limits, or `None` when it can. Each built-in
 /// harness enforces only some limits, and a lane never claims a Task whose limits it would
@@ -115,46 +106,42 @@ pub(crate) fn unsupported_execution_limits(
     harness: HarnessKind,
     limits: &ExecutionLimits,
 ) -> Option<String> {
+    use supertag_protocol::harness::{LIMIT_COST, LIMIT_NATIVE_AGENTS, LIMIT_TOKENS, has_anywhere};
+    if harness == HarnessKind::Unspecified {
+        return None;
+    }
+    let can = |name| has_anywhere(harness, name);
     let tokens = limits.max_reported_tokens.is_some();
     let cost = limits.max_reported_cost.as_ref();
     let agents = limits.max_native_agents;
-    let (unsupported, supported): (Vec<&str>, &str) = match harness {
-        HarnessKind::Unspecified => return None,
-        HarnessKind::Codex => (
-            [
-                cost.map(|_| "a reported cost limit"),
-                agents
-                    .filter(|limit| *limit != 0)
-                    .map(|_| "a native agent limit above 0"),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
-            "a reported token limit and a native agent limit of 0",
-        ),
-        HarnessKind::ClaudeCode => (
-            [
-                tokens.then_some("a reported token limit"),
-                agents.map(|_| "a native agent limit"),
-                cost.filter(|limit| limit.currency != "USD")
-                    .map(|_| "a reported cost limit outside USD"),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
-            "only a reported cost limit in USD",
-        ),
-        HarnessKind::OpenaiAgents | HarnessKind::Opencode | HarnessKind::Cursor => (
-            [
-                tokens.then_some("a reported token limit"),
-                cost.map(|_| "a reported cost limit"),
-                agents.map(|_| "a native agent limit"),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
-            "no execution limits",
-        ),
+    // A reported cost is in USD, and a native agent limit holds only at 0.
+    let unsupported: Vec<&str> = [
+        (tokens && !can(LIMIT_TOKENS)).then_some("a reported token limit"),
+        cost.filter(|_| !can(LIMIT_COST))
+            .map(|_| "a reported cost limit"),
+        agents.and_then(|limit| match can(LIMIT_NATIVE_AGENTS) {
+            false => Some("a native agent limit"),
+            true => (limit != 0).then_some("a native agent limit above 0"),
+        }),
+        cost.filter(|limit| can(LIMIT_COST) && limit.currency != "USD")
+            .map(|_| "a reported cost limit outside USD"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let supported: Vec<&str> = [
+        (LIMIT_TOKENS, "a reported token limit"),
+        (LIMIT_COST, "a reported cost limit in USD"),
+        (LIMIT_NATIVE_AGENTS, "a native agent limit of 0"),
+    ]
+    .into_iter()
+    .filter(|(name, _)| can(name))
+    .map(|(_, phrase)| phrase)
+    .collect();
+    let supported = match supported.as_slice() {
+        [] => "no execution limits".to_owned(),
+        [one] => format!("only {one}"),
+        several => several.join(" and "),
     };
     (!unsupported.is_empty()).then(|| {
         format!(
@@ -190,8 +177,8 @@ pub(crate) fn enforceable_reported_limits(
     limits
 }
 
-/// Runtime actions the Cursor bridge exposes through its scoped tools.
-const CURSOR_ACTIONS: &[&str] = &[
+/// Runtime actions a harness without `any-action`, Cursor, exposes through its scoped tools.
+const SCOPED_ACTIONS: &[&str] = &[
     "files:read",
     "files:write",
     "commands:execute",
@@ -225,23 +212,26 @@ pub(crate) fn unsupported_runtime_actions(
             gated.join(", ")
         ));
     }
-    if harness != HarnessKind::Cursor {
+    if harness == HarnessKind::Unspecified
+        || supertag_protocol::harness::has_anywhere(harness, supertag_protocol::harness::ANY_ACTION)
+    {
         return None;
     }
+    let name = harness_name(harness);
     let unsupported: Vec<&str> = actions
         .iter()
         .map(String::as_str)
-        .filter(|action| !CURSOR_ACTIONS.contains(action))
+        .filter(|action| !SCOPED_ACTIONS.contains(action))
         .collect();
     if !unsupported.is_empty() {
         return Some(format!(
-            "Cursor cannot run accepted actions: {}",
+            "{name} cannot run accepted actions: {}",
             unsupported.join(", ")
         ));
     }
-    let has = |name: &str| actions.iter().any(|action| action == name);
+    let has = |action: &str| actions.iter().any(|granted| granted == action);
     (has("commands:execute") && !has("files:write"))
-        .then(|| "Cursor commands:execute also requires files:write".to_owned())
+        .then(|| format!("{name} commands:execute also requires files:write"))
 }
 
 /// What keeps the Task's own harness from claiming it, as `(requirement, summary)`.
@@ -384,7 +374,7 @@ pub(crate) fn unsupported_by_lane(task: &Task, lane: HarnessKind) -> Option<(Str
     }
     unsupported_by(task, lane).or_else(|| {
         supertag_protocol::native_tools::file_access_refusal(lane, &task.allowed_actions)
-            .map(|reason| ("runtime-actions".into(), reason.into()))
+            .map(|reason| ("runtime-actions".into(), reason))
     })
 }
 
@@ -408,11 +398,13 @@ fn unsupported_by(task: &Task, harness: HarnessKind) -> Option<(String, String)>
     if let Some(reason) = supertag_protocol::network_scope::harness_reason(task, harness) {
         return Some(("network-scope".into(), reason));
     }
-    // These harnesses load no Skills, so their lanes claim with no context contracts.
-    (matches!(
-        harness,
-        HarnessKind::Opencode | HarnessKind::OpenaiAgents | HarnessKind::Cursor
-    ) && !crate::context::task_supported(task, &[]))
+    // A harness without `skills.required` claims with no context contracts.
+    (harness != HarnessKind::Unspecified
+        && !supertag_protocol::harness::has_anywhere(
+            harness,
+            supertag_protocol::harness::SKILLS_REQUIRED,
+        )
+        && !crate::context::task_supported(task, &[]))
     .then(|| {
         (
             "context".into(),

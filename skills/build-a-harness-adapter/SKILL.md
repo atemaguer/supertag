@@ -49,6 +49,13 @@ Never print the token or pass it to the agent. The messages are in
   `harnesses/*/src/rust-adapter/`.
 - Other languages: the generated bindings in [`sdks/`](../../sdks/README.md).
 
+## Declare capabilities
+
+List the function and convenience [harness capabilities](../../docs/reference/harnesses.md) the
+adapter supports, such as `live-input` or `resume`, with `--adapter-capability NAME` (repeat it) or
+`adapter-capabilities: [...]` in the host's `supertag.yaml` service. Security and limit names are
+refused: the adapter confirms those when each Task runs.
+
 ## Run and verify
 
 On a Worker Host enrolled with `supertag host enroll` (see [run-a-worker](../run-a-worker/SKILL.md)):

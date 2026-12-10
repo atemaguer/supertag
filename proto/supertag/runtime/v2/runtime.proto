@@ -2047,6 +2047,39 @@ message Tag {
   // PutTagRequest.permission_sets). The Sets of its active Roles apply too.
   repeated string permission_set_ids = 7800;
   repeated string context_set_ids = 7801;
+  // What the Tag's harness supports and which of its settings it cannot honor, computed when the
+  // Tag is read with GetTag or returned by PutTag. Unset for a Tag without a harness.
+  HarnessSupport harness_support = 7900;
+}
+
+// What a Tag's harness supports, from its bound Worker Hosts' reports, and its gaps.
+message HarnessSupport {
+  HarnessKind harness_kind = 1;
+  // Capability names every bound, ready lane of the harness reports, in name order. Without such
+  // a lane, the Control Plane's own table for the harness.
+  repeated string capabilities = 2;
+  // Capability names only some bound, ready lanes report, such as `command-sandbox` on one host
+  // of two.
+  repeated string partial = 3;
+  // One per setting of the Tag that the harness cannot honor.
+  repeated HarnessGap gaps = 4;
+  // False when no bound, ready lane of the harness has reported, so `capabilities` comes from
+  // the Control Plane's table.
+  bool confirmed = 5;
+}
+
+message HarnessGap {
+  // The capability the harness lacks, such as `network-scope.credentials`.
+  string capability = 1;
+  // `security`, `limit`, `function`, or `convenience`.
+  string class = 2;
+  // What asks for it, such as `Permission Sets ci-tokens` or `efforts`.
+  string setting = 3;
+  // `refused` (the Tag's Tasks, or the actions the setting grants, do not run), `ignored` (they
+  // run without the setting), or `queued` (it takes effect later than asked).
+  string effect = 4;
+  // Why, in a sentence.
+  string detail = 5;
 }
 
 message GetOrganizationRequest {}
@@ -2734,6 +2767,11 @@ message HarnessExecutionProfile {
   // its web:fetch grant. It runs Tasks with commands:execute without `allow_unsandboxed_commands`,
   // keeps their hidden paths from commands, and is preferred over an unsandboxed lane.
   bool command_sandbox = 2200;
+  // The named harness capabilities this lane supports on this host, in name order: the built-in
+  // harness's table narrowed by the host's facts, or what a custom adapter's operator declared.
+  // A security or limit capability counts only when the Control Plane's own table agrees; an
+  // empty list from an older host means the Control Plane's table alone.
+  repeated string capabilities = 2300;
 }
 
 message VolumeMapping {

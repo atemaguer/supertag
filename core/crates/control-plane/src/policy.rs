@@ -2034,7 +2034,7 @@ fn supported_runtime_gate(action: &str, harness: i32) -> bool {
 /// (`SUPERTAG_NATIVE_TOOL_APPROVALS=on`). Off, such an action stays out of the Task, as before
 /// per-call checks: a Worker Host from before them would run it without asking, and the Control
 /// Plane does not yet know which hosts check each call. Turn it on once every host does.
-fn native_tool_approvals() -> bool {
+pub(crate) fn native_tool_approvals() -> bool {
     std::env::var("SUPERTAG_NATIVE_TOOL_APPROVALS").is_ok_and(|value| value == "on")
 }
 

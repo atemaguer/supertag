@@ -176,6 +176,7 @@ Use these pages when you are implementing an integration, protocol, or Control P
 - [Objective coordination reference](reference/coordination.md) — Objective, Team, Mailbox, Workstream, budget, and completion rules
 - [CLI reference](reference/cli.md) — every command and flag, generated from the CLI's help
 - [Worker Host reference](reference/worker.md) — placement, leases, the journal, harnesses, Workspaces, and delivery
+- [Harness capabilities](reference/harnesses.md) — what each harness supports, and the gaps a Tag reports
 - [Connector contract](reference/connector-contract.md) — how a connector in its own process admits surface events and delivers replies
 - [Devcontainer settings for remote workspaces](reference/devcontainer-subset.md) — supported repository toolchain settings and refusals
 - [Sandbox provider contract](reference/sandbox-providers.md) — what a split-execution sandbox provider implements, its security rules, and the conformance suite

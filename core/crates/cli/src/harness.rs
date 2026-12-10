@@ -53,6 +53,11 @@ pub struct AdapterOptions {
     /// Argument passed to the --adapter executable. Repeat for more arguments.
     #[arg(long, requires = "adapter", allow_hyphen_values = true)]
     adapter_arg: Vec<OsString>,
+    /// A function or convenience capability the --adapter executable supports, such as
+    /// live-input. Repeat for more. SuperTag shows them and routes by them; security and limits
+    /// are confirmed when each Task runs.
+    #[arg(long, value_name = "NAME", requires = "adapter", value_delimiter = ',')]
+    adapter_capability: Vec<String>,
     /// Built-in harness to use for Tasks on this host.
     #[arg(long)]
     harness: Option<Harness>,
@@ -267,6 +272,8 @@ impl AdapterOptions {
             .map(|(name, _)| name)
             .collect();
         Ok(supertag_protocol::v2::HarnessExecutionProfile {
+            // A built-in harness's come from SuperTag's table once the lane is known.
+            capabilities: self.adapter_capabilities()?,
             mcp_login_servers: vec![],
             network_credentials,
             network_sandbox: self.harness_kind() == HarnessKind::ClaudeCode
@@ -279,15 +286,34 @@ impl AdapterOptions {
             unverified_workspace_provider: false,
             remote_egress_relay: false,
             mcp_servers: vec![],
-            declared_task_outputs: matches!(
+            declared_task_outputs: supertag_protocol::harness::has(
                 self.harness_kind(),
-                HarnessKind::Codex | HarnessKind::ClaudeCode
+                supertag_protocol::harness::TASK_OUTPUTS,
+                supertag_protocol::harness::Lane::default(),
             ),
             task_artifact_inputs: false,
             workspace_mounts: vec![],
             volumes: vec![],
         })
     }
+    /// The capabilities an `--adapter` declares, sorted: known function and convenience names.
+    pub fn adapter_capabilities(&self) -> Result<Vec<String>> {
+        use supertag_protocol::harness::{Class, find, normalize};
+        let mut names = self.adapter_capability.clone();
+        for name in &names {
+            let capability = find(name).with_context(|| {
+                format!("{name} is not a harness capability; see the harness capability reference")
+            })?;
+            ensure!(
+                matches!(capability.class, Class::Function | Class::Convenience),
+                "{name} is a {} capability, which SuperTag confirms when each Task runs on a custom adapter; declare only function and convenience capabilities",
+                capability.class.name()
+            );
+        }
+        ensure!(normalize(&mut names), "too many adapter capabilities");
+        Ok(names)
+    }
+
     /// Each `--network-credential` as `(name, variable)`, sorted by name, each name once.
     pub fn network_credentials(&self) -> Result<Vec<(String, String)>> {
         let mut credentials = std::collections::BTreeMap::new();
@@ -314,6 +340,9 @@ impl AdapterOptions {
                 let mut arg = OsString::from("--adapter-arg=");
                 arg.push(value);
                 args.push(arg);
+            }
+            for name in &self.adapter_capability {
+                args.push(format!("--adapter-capability={name}").into());
             }
             self.mapping_args(&mut args);
             return args;

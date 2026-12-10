@@ -334,6 +334,7 @@ async fn contract(url: &str) {
         unverified_workspace_provider: false,
         volumes: vec![],
         remote_egress_relay: false,
+        capabilities: vec![],
         workspace_mounts: vec![],
         declared_task_outputs: false,
         model_ids: vec!["openai/fixture-model".into()],
