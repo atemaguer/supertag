@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- The TypeScript SDK's Gateway client (`supertag-ai/gateway-client`) has a `triggers` client for the `Triggers` service, so a program can declare, read and delete Triggers as `supertag apply` does.
+
 ## [0.3.37] - 2026-12-09
 
 ### Added
