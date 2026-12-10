@@ -62,7 +62,9 @@ on later. `--yes` accepts every default and needs no terminal. It writes `~/.sup
 
 Nothing is written to the repository; state lives in `~/.supertag/`. Running `init` again in
 another repository offers to add it, with a Tag named after it that works there.
-`supertag workspace add PATH` adds a repository as a Workspace without a Tag. Each new Session of `lead`
+`supertag workspace add PATH` adds a repository as a Workspace without a Tag. Outside a git
+repository, `init` sets up the same services with no Workspace and no `lead` Tag; see
+[Start outside a repository](../../docs/operations/cli.md#start-outside-a-repository). Each new Session of `lead`
 starts from the current commit of the branch `init` found (`workspace.ref`). When HEAD is
 detached, `init` pins the checked-out commit (`workspace.baseCommit`) instead and says so in its
 output. To follow another branch or pin a commit, apply a Tag manifest; see [Workspaces](../../docs/guides/workspaces.md#2-bind-a-tag-to-the-workspace).

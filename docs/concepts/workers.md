@@ -44,8 +44,10 @@ Worklet ── prepares a pinned checkout ── starts a Worker (harness adapte
    permissions and knowledge that apply.
 2. The Worklet on a Worker Host that may run the Tag, and carries the labels the Tag requires,
    claims the Task. Its claim is a lease the Worklet renews while the work runs.
-3. The Worklet prepares a checkout of the Tag's Workspace pinned to an exact commit, resolves the
-   Task's Skills, and starts a Worker in it: the harness adapter and its harness.
+3. The Worklet prepares a checkout of the Tag's Workspace pinned to an exact commit, and a
+   read-only copy of each other Workspace the Tag
+   [reads beside it](../guides/workspaces.md#read-other-repositories). It resolves the Task's
+   Skills and starts a Worker in the checkout: the harness adapter and its harness.
 4. The Worker runs the agent, reports its progress with the Task Attempt's own credential, and
    hands the Worklet its result and a Session checkpoint. The Worklet completes the Task Attempt.
 5. The Worklet verifies the commits the Task made and delivers them as the branch

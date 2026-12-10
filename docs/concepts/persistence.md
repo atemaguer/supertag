@@ -48,7 +48,8 @@ Temporary output is a valid choice, as long as it's a known one.
 
 ## Copies of Volume data
 
-A **Workspace** names a git repository. A Task can also receive data from a **Volume**, a host
+A **Workspace** names a git repository. A Tag changes one Workspace and can
+[read others beside it](../guides/workspaces.md#read-other-repositories). A Task can also receive data from a **Volume**, a host
 directory or an S3 bucket and prefix, outside its checkout. For example, an analysis Task can read
 a dataset from a bucket without adding it to git.
 

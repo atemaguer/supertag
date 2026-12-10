@@ -135,7 +135,8 @@ cannot enforce is refused when it is submitted, instead of waiting forever.
 
 On the Worker Host, each **Task Attempt**, one execution of a Task, runs in its own pinned
 checkout of the Tag's Workspace. The Worklet prepares the checkout and starts a Worker, a process
-of its own for that Task Attempt. The Worker resolves the Task's Skills and supervises the
+of its own for that Task Attempt. A Tag can also name other Workspaces to read, its Workspace
+references: the Worklet places a read-only copy of each beside the checkout. The Worker resolves the Task's Skills and supervises the
 harness. Its harness adapter drives the agent and reports progress,
 usage, and the result through the harness protocol. When the Task changes the Workspace, the
 Worklet verifies the commits and delivers them as a `supertag/session/...` branch: it writes the

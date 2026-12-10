@@ -30,7 +30,11 @@ supertag tag put reviewer --instructions "Review changes for correctness and tes
 
 `tag put` creates or replaces a Tag's instructions, allowed actions, harness, models
 (`--model`, default first), efforts (`--effort`), and Workspace (`--workspace`, with a pinned
-`--workspace-base COMMIT` or a followed local branch, `--workspace-ref BRANCH`). A Worker Host
+`--workspace-base COMMIT` or a followed local branch, `--workspace-ref BRANCH`). Each
+`--workspace-reference WORKSPACE` adds another Workspace the Tag's Tasks read: a read-only copy
+beside the checkout, never delivered; see
+[Read other repositories](../../docs/guides/workspaces.md#read-other-repositories). To detach a
+Tag's Workspace, apply its manifest without `workspace`. A Worker Host
 runs a Tag only when the host may run it: a local host runs every Tag, and a shared one runs the
 Tags its Auth Key names. `supertag placement runs-on TAG LABEL...` keeps a Tag on hosts with those
 labels. `supertag tag retire TAG` retires a Tag and keeps its history; `--dry-run` shows what
