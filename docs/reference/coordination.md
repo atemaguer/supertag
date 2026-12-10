@@ -549,7 +549,10 @@ tool the turn does not get; it does not only leave it out of the list.
 | A Tag's inbox | `start_session`, `continue_session`, `send_message` (also to its own Tag's Objectives), `read_mailbox`, `post`, `read_workstream`, `read_review_patch`, the Session reads, and `stay_quiet` |
 | A Tag's [memory review](#memory) | The Session reads and `stay_quiet` |
 | A work Session's report turn in a conversation | The Session reads, `close_session` for the reported work Session, and `continue_session` for it when it asked a question |
-| A work Session's turn | `ask` |
+| A work Session's turn | `ask`, `set_session_summary`, and `read_session`, `read_turn`, `read_trace`, and `search_traces` of its own Session |
+
+Every turn above except a memory review also gets `set_session_summary`, which replaces its own
+Session's [summary](#session-summaries).
 
 A turn no person is waiting on also gets `stay_quiet`: a Schedule's wake-up, an Objective's
 notice or idle wake, a memory review, and an inbox turn. See [Quiet results](#quiet-results).
@@ -594,7 +597,8 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 | `read_review_patch` | a commit review | Reads the patch a [commit review](#commit-reviews) asks about |
 | `list_sessions` | `limit` (1–20, default 20), `offset` | Lists the Tag's other visible Sessions, most recent first |
 | `search_sessions` | `query` (1–200 characters), `limit` (1–20) | Finds completed turns of visible Sessions whose request or result contains the query |
-| `read_session` | `sessionId`, `limit` (1–20), `before` | Reads one page of a visible Session's finished turns, oldest first |
+| `read_session` | `sessionId`, `limit` (1–20), `before` | Reads one page of a visible Session's finished turns, oldest first; the first page also carries the Session's [summary](#session-summaries) |
+| `set_session_summary` | `text` (1–4,000 characters) | Replaces the turn's own Session's [summary](#session-summaries) |
 | `read_turn` | `taskId`, `limit` (1–100, default 50), `after` | Reads one page of what happened during a visible finished turn: the Tag's messages, its activity, and its progress, in order. Says whether the turn has a trace |
 | `read_trace` | `taskId`, `limit` (1–50, default 20), `after`, optional `attemptId`, `trajectoryId` | Reads a range of the steps of a visible finished turn's [trace](control-plane.md#turn-traces): the reasoning, each tool call with its input and output, and what the harness said. See [Reading a turn's trace](#reading-a-turns-trace) |
 | `search_traces` | `query` (1–200 characters), optional `sessionId`, `harness`, `since`, `until`, `limit` (1–50, default 20), `before` | Finds steps in the traces `read_trace` reads that hold every word of the query, most recent first. See [Searching traces](#searching-traces) |
@@ -738,7 +742,9 @@ portfolio is state, not instructions. Its Objectives are bounded to about 3,800 
   `search_traces`, for the work Session itself, so a continued work Session that starts without
   its native session can page back past its recap.
 - `read_session` returns finished turns of the Tag, each with its request (up to 2,000 characters)
-  and result (up to 4,000). Pass a page's `nextBefore` as `before` for the page before it.
+  and result (up to 4,000). Pass a page's `nextBefore` as `before` for the page before it. The
+  first page, without `before`, also returns the Session's `summary`; see
+  [Session summaries](#session-summaries).
 - `read_turn` returns one finished turn's events, each with its sequence, its kind (`message`,
   `activity`, `progress`, or `tool_decision`), and its text (up to 4,000 characters). It reads turns of the same
   Sessions `read_session` does, the turn's own Session included. Pass a page's `nextAfter` as
@@ -752,6 +758,32 @@ portfolio is state, not instructions. Its Objectives are bounded to about 3,800 
   changed.
 - Each read looks past Sessions it may not see until it has a full page, so older visible
   Sessions and turns are never left out, and `list_objectives` counts every open Objective.
+
+### Session summaries
+
+Each Session has one summary: a Markdown note of up to 4,000 characters on what the Session is
+for, what is done, decisions, open issues, and next steps. It is untrusted history, like the
+recap, and has its Session's audience.
+
+- A turn writes its own Session's summary with `set_session_summary`. Each call replaces the last
+  summary, so the Tag writes the whole summary each time, when the Session reaches a point worth
+  recording rather than after every turn.
+- A work Session's own turn is asked to write one before it finishes. Its report turn carries that
+  summary ahead of the work Session's result, marked when an earlier turn of the work Session
+  wrote it.
+- When an Objective's turn reports a status with `report_objective`, its summary, with the
+  delivered commit and branch, becomes the Session's summary.
+- A turn that starts a fresh native session reads the summary first, ahead of the recap, with the
+  turn and harness that wrote it and when. Only a summary that a turn of the same audience wrote
+  is carried.
+- `read_session` returns the summary on its first page as `summary`: its `text`; its `reason`
+  (`tool`, `report`, `objective`, or `built`); and the `taskId` and `writtenAt` of the turn that
+  wrote it. When no turn wrote one, the reason is `built`: SuperTag builds the text from the
+  Session's record when it is read: the work Session's title or the Objective's outcome and
+  status, how many turns finished and whether one is in progress, a question it waits on, the
+  latest request (up to 300 characters) and result (up to 800), and the latest delivered commit
+  and branch. A written summary older than the latest finished turn ends with one line,
+  `Since then: REQUEST -> RESULT`, bounded the same way.
 
 ### Delivered work
 

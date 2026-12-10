@@ -1173,7 +1173,7 @@ export async function runAdapter(
         ? task.prompt
         : [
             sessionRecap(
-              run.history,
+              run,
               task.sessionId,
               secrets,
               (run.coordination?.mayReadTagSessions || run.coordination?.mayReadOwnSession) ??

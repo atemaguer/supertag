@@ -52,7 +52,7 @@ export {
   memoryFolder,
   NATIVE_MEMORY_DIRECTORY,
 } from "./memory-folder.js";
-export { sessionRecap } from "./recap.js";
+export { type RecapSource, sessionRecap } from "./recap.js";
 export { redact } from "./redact.js";
 export { createRemoteWorkspaceExecutor } from "./remote-workspace.js";
 export {

@@ -84,6 +84,11 @@ class AttemptTagSessionsStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesResponse.FromString,
                 _registered_method=True)
+        self.SetSummary = channel.unary_unary(
+                '/supertag.runtime.v2.AttemptTagSessions/SetSummary',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.SetTagSessionSummaryRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.SetTagSessionSummaryResponse.FromString,
+                _registered_method=True)
 
 
 class AttemptTagSessionsServicer:
@@ -152,6 +157,14 @@ class AttemptTagSessionsServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def SetSummary(self, request, context):
+        """`set_session_summary`: replaces the summary of the caller's own Session. Since protocol
+        0.1.6.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_AttemptTagSessionsServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -194,6 +207,11 @@ def add_AttemptTagSessionsServicer_to_server(servicer, server):
                     servicer.SearchTraces,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesResponse.SerializeToString,
+            ),
+            'SetSummary': grpc.unary_unary_rpc_method_handler(
+                    servicer.SetSummary,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.SetTagSessionSummaryRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.SetTagSessionSummaryResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -431,6 +449,33 @@ class AttemptTagSessions:
             metadata,
             _registered_method=True)
 
+    @staticmethod
+    def SetSummary(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.AttemptTagSessions/SetSummary',
+            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.SetTagSessionSummaryRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.SetTagSessionSummaryResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
 
 class HarnessTagSessionsStub:
     """Served by a Worker Host to its harness adapter. The Worker Host sets `attempt` from the
@@ -482,6 +527,11 @@ class HarnessTagSessionsStub:
                 '/supertag.runtime.v2.HarnessTagSessions/SearchTraces',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesResponse.FromString,
+                _registered_method=True)
+        self.SetSummary = channel.unary_unary(
+                '/supertag.runtime.v2.HarnessTagSessions/SetSummary',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.SetTagSessionSummaryRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.SetTagSessionSummaryResponse.FromString,
                 _registered_method=True)
 
 
@@ -541,6 +591,14 @@ class HarnessTagSessionsServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def SetSummary(self, request, context):
+        """`set_session_summary`: replaces the summary of the caller's own Session. Since protocol
+        0.1.6.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_HarnessTagSessionsServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -583,6 +641,11 @@ def add_HarnessTagSessionsServicer_to_server(servicer, server):
                     servicer.SearchTraces,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesResponse.SerializeToString,
+            ),
+            'SetSummary': grpc.unary_unary_rpc_method_handler(
+                    servicer.SetSummary,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.SetTagSessionSummaryRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.SetTagSessionSummaryResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -803,6 +866,33 @@ class HarnessTagSessions:
             '/supertag.runtime.v2.HarnessTagSessions/SearchTraces',
             supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_artifact__pb2.SearchTracesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SetSummary(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.HarnessTagSessions/SetSummary',
+            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.SetTagSessionSummaryRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.SetTagSessionSummaryResponse.FromString,
             options,
             channel_credentials,
             insecure,

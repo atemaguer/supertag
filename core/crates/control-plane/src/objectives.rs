@@ -1719,7 +1719,11 @@ pub(crate) async fn objective_finish_in(
     if record.value.status == ObjectiveStatus::Limited as i32 {
         return Err(invalid("only an operator can resume a limited Objective"));
     }
-    record.set_summary(&reported_summary(task, result));
+    let summary = reported_summary(task, result);
+    record.set_summary(&summary);
+    // The reported summary is also its Session's.
+    crate::session_summaries::write_in(tx, task, &summary, SessionSummaryReason::Objective, now_ms)
+        .await?;
     record.change_status(status, now_ms);
     save_in(tx, &record).await?;
     // A reported status supersedes the question the owner still waited on.

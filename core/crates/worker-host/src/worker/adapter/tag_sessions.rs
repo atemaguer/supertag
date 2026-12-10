@@ -12,8 +12,9 @@ use supertag_protocol::{
         ReadTagObjectiveRequest, ReadTagSessionRequest, ReadTagSessionResponse,
         ReadTagTraceRequest, ReadTagTraceResponse, ReadTagTurnRequest, ReadTagTurnResponse,
         SearchTagSessionsRequest, SearchTagSessionsResponse, SearchTracesRequest,
-        SearchTracesResponse, StoredTraceObject, TagObjectiveView, TagTraceSubagent, TraceBackend,
-        TraceObject, VolumeObjectGrant,
+        SearchTracesResponse, SetTagSessionSummaryRequest, SetTagSessionSummaryResponse,
+        StoredTraceObject, TagObjectiveView, TagTraceSubagent, TraceBackend, TraceObject,
+        VolumeObjectGrant,
         harness_tag_sessions_server::{HarnessTagSessions, HarnessTagSessionsServer},
     },
 };
@@ -149,6 +150,21 @@ impl HarnessTagSessions for Bridge {
         self.retry(input, |request| {
             let mut client = self.coordination.tag_sessions.clone();
             async move { client.read_session(request).await }
+        })
+        .await
+    }
+
+    /// A replacement, so a repeat after a Control Plane partition writes the same summary.
+    async fn set_summary(
+        &self,
+        request: Request<SetTagSessionSummaryRequest>,
+    ) -> Result<Response<SetTagSessionSummaryResponse>, Status> {
+        self.authenticate(&request)?;
+        self.readable().await?;
+        let input = request.into_inner();
+        self.retry(input, |request| {
+            let mut client = self.coordination.tag_sessions.clone();
+            async move { client.set_summary(request).await }
         })
         .await
     }

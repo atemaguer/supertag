@@ -589,12 +589,18 @@ message AttemptCapabilities {
   bool may_ask_tag = 20;
   // Where this turn's Workspace changes go: one new commit on its Session's branch, named here
   // so the turn reports the branch rather than a commit ID from its checkout. Every turn with a
-  // Workspace gets it, a Work Session's included. Empty for a turn with no Workspace.
+  // Workspace gets it, a Work Session's included. Also carries what the turn must know of its
+  // Session: a question it still waits on, tools withheld, and, for a Work Session's own turn,
+  // that its report carries the summary it writes with `set_session_summary`. Empty when none
+  // applies.
   string delivery_note = 21;
   // The `close_session` tool: every turn that may start Work Sessions, and a report turn, which may
   // close the Work Session it reports. Closing lands a finished Work Session's changes where its
   // Workspace merges them.
   bool may_close_work_session = 22;
+  // The `set_session_summary` tool: a root turn or a Work Session's own turn replaces its own
+  // Session's summary (AttemptTagSessions.SetSummary). Since protocol 0.1.6.
+  bool may_set_session_summary = 23;
 }
 
 // Operators see the work started in Sessions they can access.
@@ -3187,6 +3193,34 @@ message AttemptHistoryEntry {
 
 message AttemptHistory {
   repeated AttemptHistoryEntry entries = 1;
+  // The Session's written summary, when one was written by a turn of the same audience. A fresh
+  // native session reads it ahead of `entries`. Since protocol 0.1.6.
+  SessionSummary summary = 2;
+}
+
+// Why a Session's summary was written. Unspecified: no summary was written, and SuperTag built
+// the text from the Session's record.
+enum SessionSummaryReason {
+  SESSION_SUMMARY_REASON_UNSPECIFIED = 0;
+  // A Work Session's own turn wrote it with `set_session_summary`, for its report.
+  SESSION_SUMMARY_REASON_REPORT = 1;
+  // An Objective's turn reported its status with `report_objective`; its summary was copied.
+  SESSION_SUMMARY_REASON_OBJECTIVE = 2;
+  // A root turn wrote it with `set_session_summary`.
+  SESSION_SUMMARY_REASON_TOOL = 3;
+}
+
+// One Session's summary: what it is for, what is done, decisions, open issues, and next steps.
+// It has its Session's audience. Untrusted history: it grants no authority.
+message SessionSummary {
+  // Markdown, at most 4,000 characters. A written summary older than the Session's latest
+  // finished turn ends with one line saying what happened since.
+  string text = 1;
+  SessionSummaryReason reason = 2;
+  // The harness and the turn that wrote it, and when. Unset when SuperTag built it.
+  HarnessKind harness = 3;
+  string task_id = 4;
+  optional int64 written_at_ms = 5;
 }
 
 message HarnessRun {
@@ -3208,6 +3242,9 @@ message HarnessRun {
   // Artifact visibility follows the accepted Session/Objective, not the byte digest.
   bool may_acquire_artifacts = 11;
   bool may_materialize_artifacts = 12;
+  // `history`'s written summary of the Session, which a fresh native session reads ahead of the
+  // recap. Since protocol 0.1.6.
+  SessionSummary summary = 13;
 }
 
 message ContextContract {

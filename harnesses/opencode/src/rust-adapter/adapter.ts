@@ -3,7 +3,6 @@ import { delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { ExecutionCleanupError } from "@supertag/worker-sdk";
 import {
   type AdapterBootstrap,
-  type AttemptHistoryEntry,
   FileScopeRules,
   fileScopeOf,
   fileScopeRefusal,
@@ -12,6 +11,7 @@ import {
   harnessClient,
   memoryContext,
   memoryFolder,
+  type RecapSource,
   receipt,
   redact,
   resolveOutsideDirectories,
@@ -277,7 +277,7 @@ export async function nativeRequest(
   task: Task,
   model: string,
   configuration: AdapterOptions,
-  history: readonly AttemptHistoryEntry[] = [],
+  recap: RecapSource = { history: [] },
   privateSecrets: readonly string[] = [],
   signal?: AbortSignal,
   /** The turn's context (`memoryContext`, `tagPortfolio`), state rather than instructions. */
@@ -396,7 +396,7 @@ export async function nativeRequest(
     TURN_GUIDANCE,
     webAccessNote(task.allowedActions),
     redact(context, secrets),
-    sessionRecap(history, task.sessionId, secrets, reread),
+    sessionRecap(recap, task.sessionId, secrets, reread),
     redact(task.prompt, secrets),
     ...(task.workspace
       ? [
@@ -581,7 +581,7 @@ export async function runAdapter(
       task,
       model,
       configuration,
-      run.history,
+      run,
       [bootstrap.token],
       cancellation,
       [memoryContext(run, memory ? "opencode" : undefined), memory?.context, tagPortfolio(run)]

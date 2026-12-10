@@ -162,6 +162,8 @@ impl Store {
             may_read_own_session: tag_portfolio.is_none()
                 && kind == Some(crate::work_sessions::CHILD),
             may_read_tag_sessions: tag_portfolio.is_some(),
+            may_set_session_summary: (tag_portfolio.is_some() && !review)
+                || kind == Some(crate::work_sessions::CHILD),
             tag_portfolio: tag_portfolio.unwrap_or_default(),
             objective_ongoing,
             may_schedule,
@@ -180,6 +182,8 @@ impl Store {
                     may_continue_work_session,
                 )
                 .map(str::to_owned),
+                (kind == Some(crate::work_sessions::CHILD))
+                    .then(|| crate::session_summaries::WORK_SESSION_NOTE.to_owned()),
             ]
             .into_iter()
             .flatten()

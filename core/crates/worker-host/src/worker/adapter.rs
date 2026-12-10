@@ -229,8 +229,7 @@ impl Harness for Bridge {
                 GetAttemptHistoryRequest {},
                 |mut host, request| async move { host.get_attempt_history(request).await },
             )
-            .await?
-            .entries;
+            .await?;
         if !self.attached.swap(true, Ordering::AcqRel) {
             crate::worker::milestones::report_milestone(
                 &self.host,
@@ -245,7 +244,8 @@ impl Harness for Bridge {
             may_ask_objective_question: capabilities.may_ask_objective_question,
             coordination: Some(capabilities),
             resolved_skills: self.resolved_skills.clone(),
-            history,
+            history: history.entries,
+            summary: history.summary,
             remote_workspace: self.workspace.is_some(),
             may_capture_artifacts: self.artifact_checkout.is_some(),
             may_acquire_artifacts: true,

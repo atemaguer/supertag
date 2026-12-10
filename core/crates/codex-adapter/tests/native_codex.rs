@@ -44,7 +44,8 @@ use supertag_protocol::v2::{
     ListTagObjectivesRequest, ListTagObjectivesResponse, ListTagSessionsRequest,
     ListTagSessionsResponse, Objective, ReadTagObjectiveRequest, ReadTagSessionRequest,
     ReadTagSessionResponse, ReadTagTraceRequest, ReadTagTraceResponse, ReadTagTurnRequest,
-    ReadTagTurnResponse, SearchTagSessionsRequest, SearchTagSessionsResponse, TagObjectiveSummary,
+    ReadTagTurnResponse, SearchTagSessionsRequest, SearchTagSessionsResponse,
+    SetTagSessionSummaryRequest, SetTagSessionSummaryResponse, TagObjectiveSummary,
     TagObjectiveView, TagSessionAudience, TagSessionEntry, TagSessionSearchHit, TagSessionSummary,
     TagTraceSubagent, TagTurnTrace, TaskState,
     harness_tag_sessions_server::{HarnessTagSessions, HarnessTagSessionsServer},
@@ -244,6 +245,7 @@ impl Harness for HarnessFixture {
             may_capture_artifacts: observed.may_capture_artifacts,
             may_acquire_artifacts: observed.may_acquire_artifacts,
             may_materialize_artifacts: false,
+            summary: None,
         }))
     }
     async fn confirm_execution_limits(
@@ -730,7 +732,20 @@ impl HarnessTagSessions for HarnessFixture {
                 completed_at_ms: None,
             }],
             next_before: Some(3),
+            summary: None,
         }))
+    }
+    async fn set_summary(
+        &self,
+        request: Request<SetTagSessionSummaryRequest>,
+    ) -> Result<Response<SetTagSessionSummaryResponse>, Status> {
+        self.authenticate(&request)?;
+        self.observed
+            .lock()
+            .await
+            .tag_session_calls
+            .push("set_session_summary");
+        Ok(Response::new(SetTagSessionSummaryResponse::default()))
     }
     async fn read_turn(
         &self,

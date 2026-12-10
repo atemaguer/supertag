@@ -48,6 +48,7 @@ pub mod reply_progress;
 mod review_artifacts;
 mod schedules;
 mod session_inputs;
+mod session_summaries;
 mod spend;
 mod standing_objectives;
 mod start_rates;

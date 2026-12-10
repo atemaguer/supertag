@@ -152,6 +152,7 @@ pub async fn run(options: CodexOptions, bootstrap: AdapterBootstrap) -> Result<(
         acquire_artifacts: attached.may_acquire_artifacts,
         attach_artifacts: attached.may_materialize_artifacts,
         tag_sessions: tag_sessions::Reads::new(&capabilities),
+        session_summary: capabilities.may_set_session_summary,
         schedule: capabilities.may_schedule,
         close_sessions: capabilities.may_start_work_session || capabilities.may_close_work_session,
         quiet: capabilities.may_stay_quiet,
@@ -170,7 +171,11 @@ pub async fn run(options: CodexOptions, bootstrap: AdapterBootstrap) -> Result<(
     let outcome = execute(
         &options,
         (&task, &attached.resolved_skills),
-        (attached.checkpoint.as_ref(), &attached.history, reread),
+        (
+            attached.checkpoint.as_ref(),
+            (&attached.history, attached.summary.as_ref()),
+            reread,
+        ),
         &attached.attempt_id,
         &mut harness,
         &mut questions,
@@ -230,9 +235,12 @@ fn transient(status: &tonic::Status) -> bool {
 async fn execute(
     options: &CodexOptions,
     task_and_skills: (&Task, &[supertag_protocol::v2::ResolvedSkill]),
-    (previous_checkpoint, history, reread): (
+    (previous_checkpoint, (history, summary), reread): (
         Option<&SessionCheckpoint>,
-        &[supertag_protocol::v2::AttemptHistoryEntry],
+        (
+            &[supertag_protocol::v2::AttemptHistoryEntry],
+            Option<&supertag_protocol::v2::SessionSummary>,
+        ),
         bool,
     ),
     attempt_id: &str,
@@ -435,7 +443,7 @@ async fn execute(
     };
     // A fresh thread starts from the Session's recap; a resumed one already holds it.
     let recap = if previous_checkpoint.is_none() {
-        recap::render(history, &task.session_id, &secrets, reread)
+        recap::render(history, summary, &task.session_id, &secrets, reread)
     } else {
         String::new()
     };

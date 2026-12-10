@@ -508,7 +508,7 @@ async fn open_objectives_in(
     Ok((objectives, total))
 }
 
-fn status_name(status: ObjectiveStatus) -> &'static str {
+pub(crate) fn status_name(status: ObjectiveStatus) -> &'static str {
     match status {
         ObjectiveStatus::Working | ObjectiveStatus::Unspecified => "working",
         ObjectiveStatus::Blocked => "blocked",
@@ -1019,6 +1019,14 @@ impl Store {
             .await?
             .ok_or_else(not_found)?;
         let session = summary_in(&mut tx, &group, &audience).await?;
+        // The first page carries the Session's summary.
+        let summary = match input.before {
+            None => Some(
+                crate::session_summaries::for_reader_in(&mut tx, viewer.tag(), &input.session_id)
+                    .await?,
+            ),
+            Some(_) => None,
+        };
         let rows = sqlx::query("SELECT task_id,state,prompt,result,completed_at_ms,accepted_order FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2 AND result IS NOT NULL AND state IN ($3,$4,$5) AND accepted_order<$6 ORDER BY accepted_order DESC LIMIT $7")
             .bind(viewer.tag())
             .bind(&input.session_id)
@@ -1053,11 +1061,12 @@ impl Store {
             })
             .collect::<Result<Vec<_>>>()?;
         entries.reverse();
-        // 20 entries of at most 6,000 characters each stay well below one message.
+        // 20 entries of at most 6,000 characters each, and a summary, stay well below one message.
         Ok(ReadTagSessionResponse {
             session: Some(session),
             entries,
             next_before,
+            summary,
         })
     }
 
@@ -1322,6 +1331,18 @@ impl attempt_tag_sessions_server::AttemptTagSessions for ControlPlane {
         Ok(Response::new(
             self.store
                 .read_tag_session(&host, request.get_ref())
+                .await?,
+        ))
+    }
+
+    async fn set_summary(
+        &self,
+        request: Request<SetTagSessionSummaryRequest>,
+    ) -> std::result::Result<Response<SetTagSessionSummaryResponse>, Status> {
+        let host = self.attempt(&request).await?;
+        Ok(Response::new(
+            self.store
+                .set_session_summary(&host, request.get_ref())
                 .await?,
         ))
     }

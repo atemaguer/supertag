@@ -4,7 +4,7 @@
 
 import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
-import type { Objective, ObjectiveStatus, TaskEvent, TaskState, TaskTrace } from "./runtime_pb.js";
+import type { Objective, ObjectiveStatus, SessionSummary, TaskEvent, TaskState, TaskTrace } from "./runtime_pb.js";
 import { file_supertag_runtime_v2_runtime } from "./runtime_pb.js";
 import type { SearchTracesRequestSchema, SearchTracesResponseSchema, StoredTraceObject } from "./artifact_pb.js";
 import { file_supertag_runtime_v2_artifact } from "./artifact_pb.js";
@@ -16,7 +16,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file supertag/runtime/v2/tag_sessions.proto.
  */
 export const file_supertag_runtime_v2_tag_sessions: GenFile = /*@__PURE__*/
-  fileDesc("CiZzdXBlcnRhZy9ydW50aW1lL3YyL3RhZ19zZXNzaW9ucy5wcm90bxITc3VwZXJ0YWcucnVudGltZS52MiK6AQoRVGFnU2Vzc2lvblN1bW1hcnkSEgoKc2Vzc2lvbl9pZBgBIAEoCRI5CghhdWRpZW5jZRgCIAEoDjInLnN1cGVydGFnLnJ1bnRpbWUudjIuVGFnU2Vzc2lvbkF1ZGllbmNlEhAKCHByb3ZpZGVyGAMgASgJEg0KBXNjb3BlGAQgASgJEhUKDWZpcnN0X3JlcXVlc3QYBSABKAkSHgoWbGFzdF9pbnRlcmFjdGlvbl9hdF9tcxgGIAEoAyJGChZMaXN0VGFnU2Vzc2lvbnNSZXF1ZXN0Eg0KBWxpbWl0GAIgASgNEg4KBm9mZnNldBgDIAEoDUoECAEQAlIHYXR0ZW1wdCJTChdMaXN0VGFnU2Vzc2lvbnNSZXNwb25zZRI4CghzZXNzaW9ucxgBIAMoCzImLnN1cGVydGFnLnJ1bnRpbWUudjIuVGFnU2Vzc2lvblN1bW1hcnkiRwoYU2VhcmNoVGFnU2Vzc2lvbnNSZXF1ZXN0Eg0KBXF1ZXJ5GAIgASgJEg0KBWxpbWl0GAMgASgNSgQIARACUgdhdHRlbXB0Ir4BChNUYWdTZXNzaW9uU2VhcmNoSGl0EhIKCnNlc3Npb25faWQYASABKAkSDwoHdGFza19pZBgCIAEoCRIcCg9jb21wbGV0ZWRfYXRfbXMYAyABKANIAIgBARIQCghwcm92aWRlchgEIAEoCRINCgVzY29wZRgFIAEoCRIXCg9yZXF1ZXN0X2V4Y2VycHQYBiABKAkSFgoOcmVzdWx0X2V4Y2VycHQYByABKAlCEgoQX2NvbXBsZXRlZF9hdF9tcyJWChlTZWFyY2hUYWdTZXNzaW9uc1Jlc3BvbnNlEjkKB21hdGNoZXMYASADKAsyKC5zdXBlcnRhZy5ydW50aW1lLnYyLlRhZ1Nlc3Npb25TZWFyY2hIaXQiaQoVUmVhZFRhZ1Nlc3Npb25SZXF1ZXN0EhIKCnNlc3Npb25faWQYAiABKAkSDQoFbGltaXQYAyABKA0SEwoGYmVmb3JlGAQgASgESACIAQFCCQoHX2JlZm9yZUoECAEQAlIHYXR0ZW1wdCKkAQoPVGFnU2Vzc2lvbkVudHJ5Eg8KB3Rhc2tfaWQYASABKAkSLQoFc3RhdGUYAiABKA4yHi5zdXBlcnRhZy5ydW50aW1lLnYyLlRhc2tTdGF0ZRIPCgdyZXF1ZXN0GAMgASgJEg4KBnJlc3VsdBgEIAEoCRIcCg9jb21wbGV0ZWRfYXRfbXMYBSABKANIAIgBAUISChBfY29tcGxldGVkX2F0X21zIrIBChZSZWFkVGFnU2Vzc2lvblJlc3BvbnNlEjcKB3Nlc3Npb24YASABKAsyJi5zdXBlcnRhZy5ydW50aW1lLnYyLlRhZ1Nlc3Npb25TdW1tYXJ5EjUKB2VudHJpZXMYAiADKAsyJC5zdXBlcnRhZy5ydW50aW1lLnYyLlRhZ1Nlc3Npb25FbnRyeRIYCgtuZXh0X2JlZm9yZRgDIAEoBEgAiAEBQg4KDF9uZXh0X2JlZm9yZSJhChJSZWFkVGFnVHVyblJlcXVlc3QSDwoHdGFza19pZBgCIAEoCRISCgVhZnRlchgDIAEoBEgAiAEBEg0KBWxpbWl0GAQgASgNQggKBl9hZnRlckoECAEQAlIHYXR0ZW1wdCLxAQoTUmVhZFRhZ1R1cm5SZXNwb25zZRISCgpzZXNzaW9uX2lkGAEgASgJEi0KBXN0YXRlGAIgASgOMh4uc3VwZXJ0YWcucnVudGltZS52Mi5UYXNrU3RhdGUSLgoGZXZlbnRzGAMgAygLMh4uc3VwZXJ0YWcucnVudGltZS52Mi5UYXNrRXZlbnQSFwoKbmV4dF9hZnRlchgEIAEoBEgAiAEBEjUKBXRyYWNlGAUgASgLMiEuc3VwZXJ0YWcucnVudGltZS52Mi5UYWdUdXJuVHJhY2VIAYgBAUINCgtfbmV4dF9hZnRlckIICgZfdHJhY2UiSgoMVGFnVHVyblRyYWNlEhIKCmF0dGVtcHRfaWQYASABKAkSEgoKbm9ybWFsaXplZBgCIAEoCBISCgpzdGVwX2NvdW50GAMgASgNIkgKE0ZpbmRUYWdUcmFjZVJlcXVlc3QSDwoHdGFza19pZBgBIAEoCRISCgphdHRlbXB0X2lkGAIgASgJEgwKBHBhcnQYAyABKA0ilQEKFEZpbmRUYWdUcmFjZVJlc3BvbnNlEhIKCnNlc3Npb25faWQYASABKAkSLQoFdHJhY2UYAiABKAsyHi5zdXBlcnRhZy5ydW50aW1lLnYyLlRhc2tUcmFjZRI6Cgpub3JtYWxpemVkGAMgASgLMiYuc3VwZXJ0YWcucnVudGltZS52Mi5TdG9yZWRUcmFjZU9iamVjdCJvChNSZWFkVGFnVHJhY2VSZXF1ZXN0Eg8KB3Rhc2tfaWQYASABKAkSEgoKYXR0ZW1wdF9pZBgCIAEoCRINCgVhZnRlchgDIAEoDRINCgVsaW1pdBgEIAEoDRIVCg10cmFqZWN0b3J5X2lkGAUgASgJIo4CChRSZWFkVGFnVHJhY2VSZXNwb25zZRISCgpzZXNzaW9uX2lkGAEgASgJEhIKCmF0dGVtcHRfaWQYAiABKAkSDwoHaGFybmVzcxgDIAEoCRIWCg5zY2hlbWFfdmVyc2lvbhgEIAEoCRISCgpzdGVwX2NvdW50GAUgASgNEg0KBXN0ZXBzGAYgAygJEhcKCm5leHRfYWZ0ZXIYByABKA1IAIgBARIMCgRjdXRzGAggAygJEjgKCXN1YmFnZW50cxgJIAMoCzIlLnN1cGVydGFnLnJ1bnRpbWUudjIuVGFnVHJhY2VTdWJhZ2VudBISCgp1bnJlYWRhYmxlGAogASgJQg0KC19uZXh0X2FmdGVyIj0KEFRhZ1RyYWNlU3ViYWdlbnQSFQoNdHJhamVjdG9yeV9pZBgBIAEoCRISCgpzdGVwX2NvdW50GAIgASgNIt4BChNUYWdPYmplY3RpdmVTdW1tYXJ5EhQKDG9iamVjdGl2ZV9pZBgBIAEoCRI0CgZzdGF0dXMYAiABKA4yJC5zdXBlcnRhZy5ydW50aW1lLnYyLk9iamVjdGl2ZVN0YXR1cxIPCgdvdXRjb21lGAMgASgJEhgKC2RlYWRsaW5lX21zGAQgASgDSACIAQESFQoNdXBkYXRlZF9hdF9tcxgFIAEoAxIVCg1ob21lX3Byb3ZpZGVyGAYgASgJEhIKCmhvbWVfc2NvcGUYByABKAlCDgoMX2RlYWRsaW5lX21zIkgKGExpc3RUYWdPYmplY3RpdmVzUmVxdWVzdBINCgVsaW1pdBgCIAEoDRIOCgZvZmZzZXQYAyABKA1KBAgBEAJSB2F0dGVtcHQiaAoZTGlzdFRhZ09iamVjdGl2ZXNSZXNwb25zZRI8CgpvYmplY3RpdmVzGAEgAygLMiguc3VwZXJ0YWcucnVudGltZS52Mi5UYWdPYmplY3RpdmVTdW1tYXJ5Eg0KBXRvdGFsGAIgASgNIlQKF1JlYWRUYWdPYmplY3RpdmVSZXF1ZXN0EhkKDG9iamVjdGl2ZV9pZBgCIAEoCUgAiAEBQg8KDV9vYmplY3RpdmVfaWRKBAgBEAJSB2F0dGVtcHQi6gIKEFRhZ09iamVjdGl2ZVZpZXcSMQoJb2JqZWN0aXZlGAEgASgLMh4uc3VwZXJ0YWcucnVudGltZS52Mi5PYmplY3RpdmUSNgoEcG9vbBgDIAEoCzIoLnN1cGVydGFnLnJ1bnRpbWUudjIuT2JqZWN0aXZlQnVkZ2V0UG9vbBI8CghkZWFkbGluZRgEIAEoCzIqLnN1cGVydGFnLnJ1bnRpbWUudjIuT2JqZWN0aXZlRGVhZGxpbmVWaWV3EjoKB25vdGljZXMYBSADKAsyKS5zdXBlcnRhZy5ydW50aW1lLnYyLk9iamVjdGl2ZUxpbWl0Tm90aWNlEjsKCHNlc3Npb25zGAYgAygLMikuc3VwZXJ0YWcucnVudGltZS52Mi5PYmplY3RpdmVTZXNzaW9uVmlldxIWCg50b3RhbF9zZXNzaW9ucxgHIAEoDRIQCghhc19vZl9tcxgIIAEoA0oECAIQA1IEdGVhbSp9ChJUYWdTZXNzaW9uQXVkaWVuY2USJAogVEFHX1NFU1NJT05fQVVESUVOQ0VfVU5TUEVDSUZJRUQQABIfChtUQUdfU0VTU0lPTl9BVURJRU5DRV9TSEFSRUQQARIgChxUQUdfU0VTU0lPTl9BVURJRU5DRV9QUklWQVRFEAIy1QYKEkF0dGVtcHRUYWdTZXNzaW9ucxJpCgxMaXN0U2Vzc2lvbnMSKy5zdXBlcnRhZy5ydW50aW1lLnYyLkxpc3RUYWdTZXNzaW9uc1JlcXVlc3QaLC5zdXBlcnRhZy5ydW50aW1lLnYyLkxpc3RUYWdTZXNzaW9uc1Jlc3BvbnNlEm8KDlNlYXJjaFNlc3Npb25zEi0uc3VwZXJ0YWcucnVudGltZS52Mi5TZWFyY2hUYWdTZXNzaW9uc1JlcXVlc3QaLi5zdXBlcnRhZy5ydW50aW1lLnYyLlNlYXJjaFRhZ1Nlc3Npb25zUmVzcG9uc2USZgoLUmVhZFNlc3Npb24SKi5zdXBlcnRhZy5ydW50aW1lLnYyLlJlYWRUYWdTZXNzaW9uUmVxdWVzdBorLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ1Nlc3Npb25SZXNwb25zZRJdCghSZWFkVHVybhInLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ1R1cm5SZXF1ZXN0Giguc3VwZXJ0YWcucnVudGltZS52Mi5SZWFkVGFnVHVyblJlc3BvbnNlEm8KDkxpc3RPYmplY3RpdmVzEi0uc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VGFnT2JqZWN0aXZlc1JlcXVlc3QaLi5zdXBlcnRhZy5ydW50aW1lLnYyLkxpc3RUYWdPYmplY3RpdmVzUmVzcG9uc2USZAoNUmVhZE9iamVjdGl2ZRIsLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ09iamVjdGl2ZVJlcXVlc3QaJS5zdXBlcnRhZy5ydW50aW1lLnYyLlRhZ09iamVjdGl2ZVZpZXcSYAoJRmluZFRyYWNlEiguc3VwZXJ0YWcucnVudGltZS52Mi5GaW5kVGFnVHJhY2VSZXF1ZXN0Gikuc3VwZXJ0YWcucnVudGltZS52Mi5GaW5kVGFnVHJhY2VSZXNwb25zZRJjCgxTZWFyY2hUcmFjZXMSKC5zdXBlcnRhZy5ydW50aW1lLnYyLlNlYXJjaFRyYWNlc1JlcXVlc3QaKS5zdXBlcnRhZy5ydW50aW1lLnYyLlNlYXJjaFRyYWNlc1Jlc3BvbnNlMtUGChJIYXJuZXNzVGFnU2Vzc2lvbnMSaQoMTGlzdFNlc3Npb25zEisuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VGFnU2Vzc2lvbnNSZXF1ZXN0Giwuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VGFnU2Vzc2lvbnNSZXNwb25zZRJvCg5TZWFyY2hTZXNzaW9ucxItLnN1cGVydGFnLnJ1bnRpbWUudjIuU2VhcmNoVGFnU2Vzc2lvbnNSZXF1ZXN0Gi4uc3VwZXJ0YWcucnVudGltZS52Mi5TZWFyY2hUYWdTZXNzaW9uc1Jlc3BvbnNlEmYKC1JlYWRTZXNzaW9uEiouc3VwZXJ0YWcucnVudGltZS52Mi5SZWFkVGFnU2Vzc2lvblJlcXVlc3QaKy5zdXBlcnRhZy5ydW50aW1lLnYyLlJlYWRUYWdTZXNzaW9uUmVzcG9uc2USXQoIUmVhZFR1cm4SJy5zdXBlcnRhZy5ydW50aW1lLnYyLlJlYWRUYWdUdXJuUmVxdWVzdBooLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ1R1cm5SZXNwb25zZRJvCg5MaXN0T2JqZWN0aXZlcxItLnN1cGVydGFnLnJ1bnRpbWUudjIuTGlzdFRhZ09iamVjdGl2ZXNSZXF1ZXN0Gi4uc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VGFnT2JqZWN0aXZlc1Jlc3BvbnNlEmQKDVJlYWRPYmplY3RpdmUSLC5zdXBlcnRhZy5ydW50aW1lLnYyLlJlYWRUYWdPYmplY3RpdmVSZXF1ZXN0GiUuc3VwZXJ0YWcucnVudGltZS52Mi5UYWdPYmplY3RpdmVWaWV3EmAKCVJlYWRUcmFjZRIoLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ1RyYWNlUmVxdWVzdBopLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ1RyYWNlUmVzcG9uc2USYwoMU2VhcmNoVHJhY2VzEiguc3VwZXJ0YWcucnVudGltZS52Mi5TZWFyY2hUcmFjZXNSZXF1ZXN0Gikuc3VwZXJ0YWcucnVudGltZS52Mi5TZWFyY2hUcmFjZXNSZXNwb25zZWIGcHJvdG8z", [file_supertag_runtime_v2_runtime, file_supertag_runtime_v2_artifact, file_supertag_runtime_v2_objective_overview]);
+  fileDesc("CiZzdXBlcnRhZy9ydW50aW1lL3YyL3RhZ19zZXNzaW9ucy5wcm90bxITc3VwZXJ0YWcucnVudGltZS52MiK6AQoRVGFnU2Vzc2lvblN1bW1hcnkSEgoKc2Vzc2lvbl9pZBgBIAEoCRI5CghhdWRpZW5jZRgCIAEoDjInLnN1cGVydGFnLnJ1bnRpbWUudjIuVGFnU2Vzc2lvbkF1ZGllbmNlEhAKCHByb3ZpZGVyGAMgASgJEg0KBXNjb3BlGAQgASgJEhUKDWZpcnN0X3JlcXVlc3QYBSABKAkSHgoWbGFzdF9pbnRlcmFjdGlvbl9hdF9tcxgGIAEoAyJGChZMaXN0VGFnU2Vzc2lvbnNSZXF1ZXN0Eg0KBWxpbWl0GAIgASgNEg4KBm9mZnNldBgDIAEoDUoECAEQAlIHYXR0ZW1wdCJTChdMaXN0VGFnU2Vzc2lvbnNSZXNwb25zZRI4CghzZXNzaW9ucxgBIAMoCzImLnN1cGVydGFnLnJ1bnRpbWUudjIuVGFnU2Vzc2lvblN1bW1hcnkiRwoYU2VhcmNoVGFnU2Vzc2lvbnNSZXF1ZXN0Eg0KBXF1ZXJ5GAIgASgJEg0KBWxpbWl0GAMgASgNSgQIARACUgdhdHRlbXB0Ir4BChNUYWdTZXNzaW9uU2VhcmNoSGl0EhIKCnNlc3Npb25faWQYASABKAkSDwoHdGFza19pZBgCIAEoCRIcCg9jb21wbGV0ZWRfYXRfbXMYAyABKANIAIgBARIQCghwcm92aWRlchgEIAEoCRINCgVzY29wZRgFIAEoCRIXCg9yZXF1ZXN0X2V4Y2VycHQYBiABKAkSFgoOcmVzdWx0X2V4Y2VycHQYByABKAlCEgoQX2NvbXBsZXRlZF9hdF9tcyJWChlTZWFyY2hUYWdTZXNzaW9uc1Jlc3BvbnNlEjkKB21hdGNoZXMYASADKAsyKC5zdXBlcnRhZy5ydW50aW1lLnYyLlRhZ1Nlc3Npb25TZWFyY2hIaXQiaQoVUmVhZFRhZ1Nlc3Npb25SZXF1ZXN0EhIKCnNlc3Npb25faWQYAiABKAkSDQoFbGltaXQYAyABKA0SEwoGYmVmb3JlGAQgASgESACIAQFCCQoHX2JlZm9yZUoECAEQAlIHYXR0ZW1wdCKkAQoPVGFnU2Vzc2lvbkVudHJ5Eg8KB3Rhc2tfaWQYASABKAkSLQoFc3RhdGUYAiABKA4yHi5zdXBlcnRhZy5ydW50aW1lLnYyLlRhc2tTdGF0ZRIPCgdyZXF1ZXN0GAMgASgJEg4KBnJlc3VsdBgEIAEoCRIcCg9jb21wbGV0ZWRfYXRfbXMYBSABKANIAIgBAUISChBfY29tcGxldGVkX2F0X21zIugBChZSZWFkVGFnU2Vzc2lvblJlc3BvbnNlEjcKB3Nlc3Npb24YASABKAsyJi5zdXBlcnRhZy5ydW50aW1lLnYyLlRhZ1Nlc3Npb25TdW1tYXJ5EjUKB2VudHJpZXMYAiADKAsyJC5zdXBlcnRhZy5ydW50aW1lLnYyLlRhZ1Nlc3Npb25FbnRyeRIYCgtuZXh0X2JlZm9yZRgDIAEoBEgAiAEBEjQKB3N1bW1hcnkYBCABKAsyIy5zdXBlcnRhZy5ydW50aW1lLnYyLlNlc3Npb25TdW1tYXJ5Qg4KDF9uZXh0X2JlZm9yZSIrChtTZXRUYWdTZXNzaW9uU3VtbWFyeVJlcXVlc3QSDAoEdGV4dBgBIAEoCSJUChxTZXRUYWdTZXNzaW9uU3VtbWFyeVJlc3BvbnNlEjQKB3N1bW1hcnkYASABKAsyIy5zdXBlcnRhZy5ydW50aW1lLnYyLlNlc3Npb25TdW1tYXJ5ImEKElJlYWRUYWdUdXJuUmVxdWVzdBIPCgd0YXNrX2lkGAIgASgJEhIKBWFmdGVyGAMgASgESACIAQESDQoFbGltaXQYBCABKA1CCAoGX2FmdGVySgQIARACUgdhdHRlbXB0IvEBChNSZWFkVGFnVHVyblJlc3BvbnNlEhIKCnNlc3Npb25faWQYASABKAkSLQoFc3RhdGUYAiABKA4yHi5zdXBlcnRhZy5ydW50aW1lLnYyLlRhc2tTdGF0ZRIuCgZldmVudHMYAyADKAsyHi5zdXBlcnRhZy5ydW50aW1lLnYyLlRhc2tFdmVudBIXCgpuZXh0X2FmdGVyGAQgASgESACIAQESNQoFdHJhY2UYBSABKAsyIS5zdXBlcnRhZy5ydW50aW1lLnYyLlRhZ1R1cm5UcmFjZUgBiAEBQg0KC19uZXh0X2FmdGVyQggKBl90cmFjZSJKCgxUYWdUdXJuVHJhY2USEgoKYXR0ZW1wdF9pZBgBIAEoCRISCgpub3JtYWxpemVkGAIgASgIEhIKCnN0ZXBfY291bnQYAyABKA0iSAoTRmluZFRhZ1RyYWNlUmVxdWVzdBIPCgd0YXNrX2lkGAEgASgJEhIKCmF0dGVtcHRfaWQYAiABKAkSDAoEcGFydBgDIAEoDSKVAQoURmluZFRhZ1RyYWNlUmVzcG9uc2USEgoKc2Vzc2lvbl9pZBgBIAEoCRItCgV0cmFjZRgCIAEoCzIeLnN1cGVydGFnLnJ1bnRpbWUudjIuVGFza1RyYWNlEjoKCm5vcm1hbGl6ZWQYAyABKAsyJi5zdXBlcnRhZy5ydW50aW1lLnYyLlN0b3JlZFRyYWNlT2JqZWN0Im8KE1JlYWRUYWdUcmFjZVJlcXVlc3QSDwoHdGFza19pZBgBIAEoCRISCgphdHRlbXB0X2lkGAIgASgJEg0KBWFmdGVyGAMgASgNEg0KBWxpbWl0GAQgASgNEhUKDXRyYWplY3RvcnlfaWQYBSABKAkijgIKFFJlYWRUYWdUcmFjZVJlc3BvbnNlEhIKCnNlc3Npb25faWQYASABKAkSEgoKYXR0ZW1wdF9pZBgCIAEoCRIPCgdoYXJuZXNzGAMgASgJEhYKDnNjaGVtYV92ZXJzaW9uGAQgASgJEhIKCnN0ZXBfY291bnQYBSABKA0SDQoFc3RlcHMYBiADKAkSFwoKbmV4dF9hZnRlchgHIAEoDUgAiAEBEgwKBGN1dHMYCCADKAkSOAoJc3ViYWdlbnRzGAkgAygLMiUuc3VwZXJ0YWcucnVudGltZS52Mi5UYWdUcmFjZVN1YmFnZW50EhIKCnVucmVhZGFibGUYCiABKAlCDQoLX25leHRfYWZ0ZXIiPQoQVGFnVHJhY2VTdWJhZ2VudBIVCg10cmFqZWN0b3J5X2lkGAEgASgJEhIKCnN0ZXBfY291bnQYAiABKA0i3gEKE1RhZ09iamVjdGl2ZVN1bW1hcnkSFAoMb2JqZWN0aXZlX2lkGAEgASgJEjQKBnN0YXR1cxgCIAEoDjIkLnN1cGVydGFnLnJ1bnRpbWUudjIuT2JqZWN0aXZlU3RhdHVzEg8KB291dGNvbWUYAyABKAkSGAoLZGVhZGxpbmVfbXMYBCABKANIAIgBARIVCg11cGRhdGVkX2F0X21zGAUgASgDEhUKDWhvbWVfcHJvdmlkZXIYBiABKAkSEgoKaG9tZV9zY29wZRgHIAEoCUIOCgxfZGVhZGxpbmVfbXMiSAoYTGlzdFRhZ09iamVjdGl2ZXNSZXF1ZXN0Eg0KBWxpbWl0GAIgASgNEg4KBm9mZnNldBgDIAEoDUoECAEQAlIHYXR0ZW1wdCJoChlMaXN0VGFnT2JqZWN0aXZlc1Jlc3BvbnNlEjwKCm9iamVjdGl2ZXMYASADKAsyKC5zdXBlcnRhZy5ydW50aW1lLnYyLlRhZ09iamVjdGl2ZVN1bW1hcnkSDQoFdG90YWwYAiABKA0iVAoXUmVhZFRhZ09iamVjdGl2ZVJlcXVlc3QSGQoMb2JqZWN0aXZlX2lkGAIgASgJSACIAQFCDwoNX29iamVjdGl2ZV9pZEoECAEQAlIHYXR0ZW1wdCLqAgoQVGFnT2JqZWN0aXZlVmlldxIxCglvYmplY3RpdmUYASABKAsyHi5zdXBlcnRhZy5ydW50aW1lLnYyLk9iamVjdGl2ZRI2CgRwb29sGAMgASgLMiguc3VwZXJ0YWcucnVudGltZS52Mi5PYmplY3RpdmVCdWRnZXRQb29sEjwKCGRlYWRsaW5lGAQgASgLMiouc3VwZXJ0YWcucnVudGltZS52Mi5PYmplY3RpdmVEZWFkbGluZVZpZXcSOgoHbm90aWNlcxgFIAMoCzIpLnN1cGVydGFnLnJ1bnRpbWUudjIuT2JqZWN0aXZlTGltaXROb3RpY2USOwoIc2Vzc2lvbnMYBiADKAsyKS5zdXBlcnRhZy5ydW50aW1lLnYyLk9iamVjdGl2ZVNlc3Npb25WaWV3EhYKDnRvdGFsX3Nlc3Npb25zGAcgASgNEhAKCGFzX29mX21zGAggASgDSgQIAhADUgR0ZWFtKn0KElRhZ1Nlc3Npb25BdWRpZW5jZRIkCiBUQUdfU0VTU0lPTl9BVURJRU5DRV9VTlNQRUNJRklFRBAAEh8KG1RBR19TRVNTSU9OX0FVRElFTkNFX1NIQVJFRBABEiAKHFRBR19TRVNTSU9OX0FVRElFTkNFX1BSSVZBVEUQAjLIBwoSQXR0ZW1wdFRhZ1Nlc3Npb25zEmkKDExpc3RTZXNzaW9ucxIrLnN1cGVydGFnLnJ1bnRpbWUudjIuTGlzdFRhZ1Nlc3Npb25zUmVxdWVzdBosLnN1cGVydGFnLnJ1bnRpbWUudjIuTGlzdFRhZ1Nlc3Npb25zUmVzcG9uc2USbwoOU2VhcmNoU2Vzc2lvbnMSLS5zdXBlcnRhZy5ydW50aW1lLnYyLlNlYXJjaFRhZ1Nlc3Npb25zUmVxdWVzdBouLnN1cGVydGFnLnJ1bnRpbWUudjIuU2VhcmNoVGFnU2Vzc2lvbnNSZXNwb25zZRJmCgtSZWFkU2Vzc2lvbhIqLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ1Nlc3Npb25SZXF1ZXN0Gisuc3VwZXJ0YWcucnVudGltZS52Mi5SZWFkVGFnU2Vzc2lvblJlc3BvbnNlEl0KCFJlYWRUdXJuEicuc3VwZXJ0YWcucnVudGltZS52Mi5SZWFkVGFnVHVyblJlcXVlc3QaKC5zdXBlcnRhZy5ydW50aW1lLnYyLlJlYWRUYWdUdXJuUmVzcG9uc2USbwoOTGlzdE9iamVjdGl2ZXMSLS5zdXBlcnRhZy5ydW50aW1lLnYyLkxpc3RUYWdPYmplY3RpdmVzUmVxdWVzdBouLnN1cGVydGFnLnJ1bnRpbWUudjIuTGlzdFRhZ09iamVjdGl2ZXNSZXNwb25zZRJkCg1SZWFkT2JqZWN0aXZlEiwuc3VwZXJ0YWcucnVudGltZS52Mi5SZWFkVGFnT2JqZWN0aXZlUmVxdWVzdBolLnN1cGVydGFnLnJ1bnRpbWUudjIuVGFnT2JqZWN0aXZlVmlldxJgCglGaW5kVHJhY2USKC5zdXBlcnRhZy5ydW50aW1lLnYyLkZpbmRUYWdUcmFjZVJlcXVlc3QaKS5zdXBlcnRhZy5ydW50aW1lLnYyLkZpbmRUYWdUcmFjZVJlc3BvbnNlEmMKDFNlYXJjaFRyYWNlcxIoLnN1cGVydGFnLnJ1bnRpbWUudjIuU2VhcmNoVHJhY2VzUmVxdWVzdBopLnN1cGVydGFnLnJ1bnRpbWUudjIuU2VhcmNoVHJhY2VzUmVzcG9uc2UScQoKU2V0U3VtbWFyeRIwLnN1cGVydGFnLnJ1bnRpbWUudjIuU2V0VGFnU2Vzc2lvblN1bW1hcnlSZXF1ZXN0GjEuc3VwZXJ0YWcucnVudGltZS52Mi5TZXRUYWdTZXNzaW9uU3VtbWFyeVJlc3BvbnNlMsgHChJIYXJuZXNzVGFnU2Vzc2lvbnMSaQoMTGlzdFNlc3Npb25zEisuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VGFnU2Vzc2lvbnNSZXF1ZXN0Giwuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VGFnU2Vzc2lvbnNSZXNwb25zZRJvCg5TZWFyY2hTZXNzaW9ucxItLnN1cGVydGFnLnJ1bnRpbWUudjIuU2VhcmNoVGFnU2Vzc2lvbnNSZXF1ZXN0Gi4uc3VwZXJ0YWcucnVudGltZS52Mi5TZWFyY2hUYWdTZXNzaW9uc1Jlc3BvbnNlEmYKC1JlYWRTZXNzaW9uEiouc3VwZXJ0YWcucnVudGltZS52Mi5SZWFkVGFnU2Vzc2lvblJlcXVlc3QaKy5zdXBlcnRhZy5ydW50aW1lLnYyLlJlYWRUYWdTZXNzaW9uUmVzcG9uc2USXQoIUmVhZFR1cm4SJy5zdXBlcnRhZy5ydW50aW1lLnYyLlJlYWRUYWdUdXJuUmVxdWVzdBooLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ1R1cm5SZXNwb25zZRJvCg5MaXN0T2JqZWN0aXZlcxItLnN1cGVydGFnLnJ1bnRpbWUudjIuTGlzdFRhZ09iamVjdGl2ZXNSZXF1ZXN0Gi4uc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VGFnT2JqZWN0aXZlc1Jlc3BvbnNlEmQKDVJlYWRPYmplY3RpdmUSLC5zdXBlcnRhZy5ydW50aW1lLnYyLlJlYWRUYWdPYmplY3RpdmVSZXF1ZXN0GiUuc3VwZXJ0YWcucnVudGltZS52Mi5UYWdPYmplY3RpdmVWaWV3EmAKCVJlYWRUcmFjZRIoLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ1RyYWNlUmVxdWVzdBopLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVhZFRhZ1RyYWNlUmVzcG9uc2USYwoMU2VhcmNoVHJhY2VzEiguc3VwZXJ0YWcucnVudGltZS52Mi5TZWFyY2hUcmFjZXNSZXF1ZXN0Gikuc3VwZXJ0YWcucnVudGltZS52Mi5TZWFyY2hUcmFjZXNSZXNwb25zZRJxCgpTZXRTdW1tYXJ5EjAuc3VwZXJ0YWcucnVudGltZS52Mi5TZXRUYWdTZXNzaW9uU3VtbWFyeVJlcXVlc3QaMS5zdXBlcnRhZy5ydW50aW1lLnYyLlNldFRhZ1Nlc3Npb25TdW1tYXJ5UmVzcG9uc2ViBnByb3RvMw", [file_supertag_runtime_v2_runtime, file_supertag_runtime_v2_artifact, file_supertag_runtime_v2_objective_overview]);
 
 /**
  * @generated from message supertag.runtime.v2.TagSessionSummary
@@ -291,6 +291,14 @@ export type ReadTagSessionResponse = Message<"supertag.runtime.v2.ReadTagSession
    * @generated from field: optional uint64 next_before = 3;
    */
   nextBefore?: bigint | undefined;
+
+  /**
+   * The Session's summary, on the first page (no `before`): the one a turn wrote, or one
+   * SuperTag builds from its record. Since protocol 0.1.6.
+   *
+   * @generated from field: supertag.runtime.v2.SessionSummary summary = 4;
+   */
+  summary?: SessionSummary | undefined;
 };
 
 /**
@@ -299,6 +307,44 @@ export type ReadTagSessionResponse = Message<"supertag.runtime.v2.ReadTagSession
  */
 export const ReadTagSessionResponseSchema: GenMessage<ReadTagSessionResponse> = /*@__PURE__*/
   messageDesc(file_supertag_runtime_v2_tag_sessions, 8);
+
+/**
+ * Markdown, 1 to 4,000 characters, that replaces the caller's own Session's summary. A Work
+ * Session's own turn writes it for its report; a root turn, for its own later turns and the
+ * Tag's other Sessions.
+ *
+ * @generated from message supertag.runtime.v2.SetTagSessionSummaryRequest
+ */
+export type SetTagSessionSummaryRequest = Message<"supertag.runtime.v2.SetTagSessionSummaryRequest"> & {
+  /**
+   * @generated from field: string text = 1;
+   */
+  text: string;
+};
+
+/**
+ * Describes the message supertag.runtime.v2.SetTagSessionSummaryRequest.
+ * Use `create(SetTagSessionSummaryRequestSchema)` to create a new message.
+ */
+export const SetTagSessionSummaryRequestSchema: GenMessage<SetTagSessionSummaryRequest> = /*@__PURE__*/
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 9);
+
+/**
+ * @generated from message supertag.runtime.v2.SetTagSessionSummaryResponse
+ */
+export type SetTagSessionSummaryResponse = Message<"supertag.runtime.v2.SetTagSessionSummaryResponse"> & {
+  /**
+   * @generated from field: supertag.runtime.v2.SessionSummary summary = 1;
+   */
+  summary?: SessionSummary | undefined;
+};
+
+/**
+ * Describes the message supertag.runtime.v2.SetTagSessionSummaryResponse.
+ * Use `create(SetTagSessionSummaryResponseSchema)` to create a new message.
+ */
+export const SetTagSessionSummaryResponseSchema: GenMessage<SetTagSessionSummaryResponse> = /*@__PURE__*/
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 10);
 
 /**
  * One page of a visible finished turn's kept events: the messages the Tag wrote, its activity
@@ -331,7 +377,7 @@ export type ReadTagTurnRequest = Message<"supertag.runtime.v2.ReadTagTurnRequest
  * Use `create(ReadTagTurnRequestSchema)` to create a new message.
  */
 export const ReadTagTurnRequestSchema: GenMessage<ReadTagTurnRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_tag_sessions, 9);
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 11);
 
 /**
  * Events in order, each at most 4,000 characters, then `[truncated]`; a page stops early at about
@@ -374,7 +420,7 @@ export type ReadTagTurnResponse = Message<"supertag.runtime.v2.ReadTagTurnRespon
  * Use `create(ReadTagTurnResponseSchema)` to create a new message.
  */
 export const ReadTagTurnResponseSchema: GenMessage<ReadTagTurnResponse> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_tag_sessions, 10);
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 12);
 
 /**
  * That a turn has a trace: what its harness reasoned, each tool call with its input and output,
@@ -409,7 +455,7 @@ export type TagTurnTrace = Message<"supertag.runtime.v2.TagTurnTrace"> & {
  * Use `create(TagTurnTraceSchema)` to create a new message.
  */
 export const TagTurnTraceSchema: GenMessage<TagTurnTrace> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_tag_sessions, 11);
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 13);
 
 /**
  * @generated from message supertag.runtime.v2.FindTagTraceRequest
@@ -440,7 +486,7 @@ export type FindTagTraceRequest = Message<"supertag.runtime.v2.FindTagTraceReque
  * Use `create(FindTagTraceRequestSchema)` to create a new message.
  */
 export const FindTagTraceRequestSchema: GenMessage<FindTagTraceRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_tag_sessions, 12);
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 14);
 
 /**
  * @generated from message supertag.runtime.v2.FindTagTraceResponse
@@ -471,7 +517,7 @@ export type FindTagTraceResponse = Message<"supertag.runtime.v2.FindTagTraceResp
  * Use `create(FindTagTraceResponseSchema)` to create a new message.
  */
 export const FindTagTraceResponseSchema: GenMessage<FindTagTraceResponse> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_tag_sessions, 13);
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 15);
 
 /**
  * A range of a trace's steps: those after step `after`, at most `limit` of them.
@@ -519,7 +565,7 @@ export type ReadTagTraceRequest = Message<"supertag.runtime.v2.ReadTagTraceReque
  * Use `create(ReadTagTraceRequestSchema)` to create a new message.
  */
 export const ReadTagTraceRequestSchema: GenMessage<ReadTagTraceRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_tag_sessions, 14);
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 16);
 
 /**
  * Steps in order. A response stops early at about 256 KiB. Any one text in a step is cut at
@@ -602,7 +648,7 @@ export type ReadTagTraceResponse = Message<"supertag.runtime.v2.ReadTagTraceResp
  * Use `create(ReadTagTraceResponseSchema)` to create a new message.
  */
 export const ReadTagTraceResponseSchema: GenMessage<ReadTagTraceResponse> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_tag_sessions, 15);
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 17);
 
 /**
  * @generated from message supertag.runtime.v2.TagTraceSubagent
@@ -624,7 +670,7 @@ export type TagTraceSubagent = Message<"supertag.runtime.v2.TagTraceSubagent"> &
  * Use `create(TagTraceSubagentSchema)` to create a new message.
  */
 export const TagTraceSubagentSchema: GenMessage<TagTraceSubagent> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_tag_sessions, 16);
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 18);
 
 /**
  * @generated from message supertag.runtime.v2.TagObjectiveSummary
@@ -673,7 +719,7 @@ export type TagObjectiveSummary = Message<"supertag.runtime.v2.TagObjectiveSumma
  * Use `create(TagObjectiveSummarySchema)` to create a new message.
  */
 export const TagObjectiveSummarySchema: GenMessage<TagObjectiveSummary> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_tag_sessions, 17);
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 19);
 
 /**
  * @generated from message supertag.runtime.v2.ListTagObjectivesRequest
@@ -695,7 +741,7 @@ export type ListTagObjectivesRequest = Message<"supertag.runtime.v2.ListTagObjec
  * Use `create(ListTagObjectivesRequestSchema)` to create a new message.
  */
 export const ListTagObjectivesRequestSchema: GenMessage<ListTagObjectivesRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_tag_sessions, 18);
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 20);
 
 /**
  * Open Objectives the caller's Tag owns whose Session it may see, most
@@ -720,7 +766,7 @@ export type ListTagObjectivesResponse = Message<"supertag.runtime.v2.ListTagObje
  * Use `create(ListTagObjectivesResponseSchema)` to create a new message.
  */
 export const ListTagObjectivesResponseSchema: GenMessage<ListTagObjectivesResponse> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_tag_sessions, 19);
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 21);
 
 /**
  * Omit `objective_id` for the Objective this turn works for. An Objective's
@@ -740,7 +786,7 @@ export type ReadTagObjectiveRequest = Message<"supertag.runtime.v2.ReadTagObject
  * Use `create(ReadTagObjectiveRequestSchema)` to create a new message.
  */
 export const ReadTagObjectiveRequestSchema: GenMessage<ReadTagObjectiveRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_tag_sessions, 20);
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 22);
 
 /**
  * What a Tag reads of an Objective: its record, budget pool, deadline,
@@ -791,7 +837,7 @@ export type TagObjectiveView = Message<"supertag.runtime.v2.TagObjectiveView"> &
  * Use `create(TagObjectiveViewSchema)` to create a new message.
  */
 export const TagObjectiveViewSchema: GenMessage<TagObjectiveView> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_tag_sessions, 21);
+  messageDesc(file_supertag_runtime_v2_tag_sessions, 23);
 
 /**
  * Who sees a Session from the Tag's other Sessions.
@@ -907,6 +953,17 @@ export const AttemptTagSessions: GenService<{
     input: typeof SearchTracesRequestSchema;
     output: typeof SearchTracesResponseSchema;
   },
+  /**
+   * `set_session_summary`: replaces the summary of the caller's own Session. Since protocol
+   * 0.1.6.
+   *
+   * @generated from rpc supertag.runtime.v2.AttemptTagSessions.SetSummary
+   */
+  setSummary: {
+    methodKind: "unary";
+    input: typeof SetTagSessionSummaryRequestSchema;
+    output: typeof SetTagSessionSummaryResponseSchema;
+  },
 }> = /*@__PURE__*/
   serviceDesc(file_supertag_runtime_v2_tag_sessions, 0);
 
@@ -985,6 +1042,17 @@ export const HarnessTagSessions: GenService<{
     methodKind: "unary";
     input: typeof SearchTracesRequestSchema;
     output: typeof SearchTracesResponseSchema;
+  },
+  /**
+   * `set_session_summary`: replaces the summary of the caller's own Session. Since protocol
+   * 0.1.6.
+   *
+   * @generated from rpc supertag.runtime.v2.HarnessTagSessions.SetSummary
+   */
+  setSummary: {
+    methodKind: "unary";
+    input: typeof SetTagSessionSummaryRequestSchema;
+    output: typeof SetTagSessionSummaryResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_supertag_runtime_v2_tag_sessions, 1);

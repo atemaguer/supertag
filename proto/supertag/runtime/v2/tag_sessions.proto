@@ -30,6 +30,9 @@ service AttemptTagSessions {
   // `search_traces`: indexed steps of the traces this turn may read with `read_trace`, and of
   // no other: finished turns of its own Tag in Sessions it may see. Since protocol 0.1.2.
   rpc SearchTraces(SearchTracesRequest) returns (SearchTracesResponse);
+  // `set_session_summary`: replaces the summary of the caller's own Session. Since protocol
+  // 0.1.6.
+  rpc SetSummary(SetTagSessionSummaryRequest) returns (SetTagSessionSummaryResponse);
 }
 
 // Served by a Worker Host to its harness adapter. The Worker Host sets `attempt` from the
@@ -46,6 +49,9 @@ service HarnessTagSessions {
   rpc ReadTrace(ReadTagTraceRequest) returns (ReadTagTraceResponse);
   // `search_traces`: full-text search over the steps of the traces `read_trace` reads.
   rpc SearchTraces(SearchTracesRequest) returns (SearchTracesResponse);
+  // `set_session_summary`: replaces the summary of the caller's own Session. Since protocol
+  // 0.1.6.
+  rpc SetSummary(SetTagSessionSummaryRequest) returns (SetTagSessionSummaryResponse);
 }
 
 // Who sees a Session from the Tag's other Sessions.
@@ -129,6 +135,20 @@ message ReadTagSessionResponse {
   TagSessionSummary session = 1;
   repeated TagSessionEntry entries = 2;
   optional uint64 next_before = 3;
+  // The Session's summary, on the first page (no `before`): the one a turn wrote, or one
+  // SuperTag builds from its record. Since protocol 0.1.6.
+  SessionSummary summary = 4;
+}
+
+// Markdown, 1 to 4,000 characters, that replaces the caller's own Session's summary. A Work
+// Session's own turn writes it for its report; a root turn, for its own later turns and the
+// Tag's other Sessions.
+message SetTagSessionSummaryRequest {
+  string text = 1;
+}
+
+message SetTagSessionSummaryResponse {
+  SessionSummary summary = 1;
 }
 
 // One page of a visible finished turn's kept events: the messages the Tag wrote, its activity

@@ -60,6 +60,21 @@ impl attempt_tag_sessions_server::AttemptTagSessions for ApiTransfers {
             .await
     }
 
+    async fn set_summary(
+        &self,
+        request: Request<SetTagSessionSummaryRequest>,
+    ) -> Result<Response<SetTagSessionSummaryResponse>, Status> {
+        self.api()
+            .forward_attempt(request, |channel, request| async {
+                attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
+                    .max_decoding_message_size(MAX_MESSAGE_BYTES)
+                    .max_encoding_message_size(MAX_MESSAGE_BYTES)
+                    .set_summary(request)
+                    .await
+            })
+            .await
+    }
+
     async fn read_turn(
         &self,
         request: Request<ReadTagTurnRequest>,

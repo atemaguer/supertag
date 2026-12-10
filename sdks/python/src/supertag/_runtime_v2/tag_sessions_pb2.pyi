@@ -106,14 +106,28 @@ class TagSessionEntry(_message.Message):
     def __init__(self, task_id: _Optional[str] = ..., state: _Optional[_Union[_runtime_pb2.TaskState, str]] = ..., request: _Optional[str] = ..., result: _Optional[str] = ..., completed_at_ms: _Optional[int] = ...) -> None: ...
 
 class ReadTagSessionResponse(_message.Message):
-    __slots__ = ("session", "entries", "next_before")
+    __slots__ = ("session", "entries", "next_before", "summary")
     SESSION_FIELD_NUMBER: _ClassVar[int]
     ENTRIES_FIELD_NUMBER: _ClassVar[int]
     NEXT_BEFORE_FIELD_NUMBER: _ClassVar[int]
+    SUMMARY_FIELD_NUMBER: _ClassVar[int]
     session: TagSessionSummary
     entries: _containers.RepeatedCompositeFieldContainer[TagSessionEntry]
     next_before: int
-    def __init__(self, session: _Optional[_Union[TagSessionSummary, _Mapping]] = ..., entries: _Optional[_Iterable[_Union[TagSessionEntry, _Mapping]]] = ..., next_before: _Optional[int] = ...) -> None: ...
+    summary: _runtime_pb2.SessionSummary
+    def __init__(self, session: _Optional[_Union[TagSessionSummary, _Mapping]] = ..., entries: _Optional[_Iterable[_Union[TagSessionEntry, _Mapping]]] = ..., next_before: _Optional[int] = ..., summary: _Optional[_Union[_runtime_pb2.SessionSummary, _Mapping]] = ...) -> None: ...
+
+class SetTagSessionSummaryRequest(_message.Message):
+    __slots__ = ("text",)
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    text: str
+    def __init__(self, text: _Optional[str] = ...) -> None: ...
+
+class SetTagSessionSummaryResponse(_message.Message):
+    __slots__ = ("summary",)
+    SUMMARY_FIELD_NUMBER: _ClassVar[int]
+    summary: _runtime_pb2.SessionSummary
+    def __init__(self, summary: _Optional[_Union[_runtime_pb2.SessionSummary, _Mapping]] = ...) -> None: ...
 
 class ReadTagTurnRequest(_message.Message):
     __slots__ = ("task_id", "after", "limit")

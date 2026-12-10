@@ -84,7 +84,7 @@ const PROTOCOL_HEADER = "x-supertag-protocol";
  * The SuperTag protocol version this client speaks, `MAJOR.MINOR.PATCH`. Before 1.0.0, 0.MINOR
  * is the unit of compatibility; from 1.0.0, MAJOR is.
  */
-const PROTOCOL = "0.1.4";
+const PROTOCOL = "0.1.6";
 /**
  * The legacy major of this version's compatibility unit, which Gateways before protocol versions
  * read. It changes only when the unit does.

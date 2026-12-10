@@ -9,7 +9,7 @@ use crate::{
 impl Store {
     /// The recap a turn starts from when it resumes no checkpoint: the Session's last finished
     /// turns with the messages the Tag wrote in each, bounded, scoped to the current execution's
-    /// immutable audience.
+    /// immutable audience, and the Session's written summary when a turn of that audience wrote it.
     pub async fn get_attempt_history(
         &self,
         authority: &crate::AttemptAccess,
@@ -70,8 +70,11 @@ impl Store {
                 messages: messages(texts, MESSAGE_UNITS),
             });
         }
+        let summary =
+            crate::session_summaries::for_recap_in(&mut tx, &crate::store::task_row(&task)?)
+                .await?;
         tx.commit().await?;
-        Ok(AttemptHistory { entries })
+        Ok(AttemptHistory { entries, summary })
     }
 }
 

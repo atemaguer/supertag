@@ -16,6 +16,8 @@ import {
   ScheduleState,
   SearchTagSessionsResponseSchema,
   SearchTracesResponseSchema,
+  SessionSummaryReason,
+  SetTagSessionSummaryResponseSchema,
   TagSessionAudience,
   TaskEventKind,
   TaskState,
@@ -652,12 +654,21 @@ it("lets a Work Session's own Task reread only its own Session", async () => {
   const readSession = vi.spyOn(bridge.tagSessions, "readSession").mockImplementation(async () =>
     create(ReadTagSessionResponseSchema, {
       entries: [{ taskId: "earlier", state: 3, request: "Compare", result: "Compared" }],
+      summary: {
+        text: `Goal: compare ${grpcToken}`,
+        reason: SessionSummaryReason.REPORT,
+        taskId: "earlier",
+        writtenAtMs: 1_796_083_260_000n,
+      },
     }),
   );
+  const setSummary = vi
+    .spyOn(bridge.tagSessions, "setSummary")
+    .mockImplementation(async () => create(SetTagSessionSummaryResponseSchema, {}));
   const run = create(HarnessRunSchema, {
     task: { taskId, tagId, sessionId: "work/compare" },
     attemptId,
-    coordination: { mayReadOwnSession: true },
+    coordination: { mayReadOwnSession: true, maySetSessionSummary: true },
   });
   expect(tagPortfolio(run)).toBe("");
   const abort = new AbortController();
@@ -684,8 +695,21 @@ it("lets a Work Session's own Task reread only its own Session", async () => {
       "read_turn",
       "read_trace",
       "search_traces",
+      "set_session_summary",
     ]);
     expect(tools[3]?.description).toContain("finished turns of this Work Session");
+    expect(
+      JSON.stringify(
+        await client.callTool({
+          name: "set_session_summary",
+          arguments: { text: `  Goal: compare ${grpcToken}  ` },
+        }),
+      ),
+    ).toContain("Recorded this Session's summary.");
+    expect(setSummary).toHaveBeenCalledWith(
+      { text: "Goal: compare [REDACTED]" },
+      expect.objectContaining({ timeoutMs: 5000 }),
+    );
     expect(
       JSON.stringify(
         await client.callTool({ name: "search_traces", arguments: { query: "release" } }),
@@ -708,6 +732,17 @@ it("lets a Work Session's own Task reread only its own Session", async () => {
         await client.callTool({ name: "read_session", arguments: { sessionId: "work/compare" } }),
       ),
     ).toContain("Compared");
+    const read = await client.callTool({
+      name: "read_session",
+      arguments: { sessionId: "work/compare" },
+    });
+    const page = JSON.parse((read.content as { text: string }[])[0]?.text ?? "{}");
+    expect(page.summary).toEqual({
+      text: "Goal: compare [REDACTED]",
+      reason: "report",
+      taskId: "earlier",
+      writtenAt: "2026-12-01T00:01:00.000Z",
+    });
     expect(readSession).toHaveBeenCalledWith(
       { sessionId: "work/compare", limit: 0 },
       expect.objectContaining({ timeoutMs: 5000 }),

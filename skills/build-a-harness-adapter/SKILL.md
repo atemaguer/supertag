@@ -19,9 +19,10 @@ Do not build one when Codex, Claude Code, Cursor, OpenCode, or OpenAI Agents fit
 1. Read all of standard input: one `supertag.runtime.v2.AdapterBootstrap`, at most 4096 bytes,
    with a loopback `endpoint` and a `token`. Refuse a non-loopback endpoint.
 2. Call `Harness.Attach` with `authorization: Bearer TOKEN`. The `HarnessRun` holds the Task and
-   its prompt, the Session checkpoint, a recap of earlier turns (`history`), resolved Skills, and
-   what the Task may do. Resume the checkpoint, or start fresh with the recap in the first
-   message as untrusted history; never both.
+   its prompt, the Session checkpoint, a recap of earlier turns (`history`) and the Session's
+   written summary (`summary`), resolved Skills, and what the Task may do. Resume the checkpoint,
+   or start fresh with the summary and then the recap in the first message as untrusted history;
+   never both.
 3. Work in the current directory, the Task's checkout. Report with `Harness.Publish`
    (increasing `sequence`, and a `kind`: `TASK_EVENT_KIND_MESSAGE` for each whole message the agent
    writes, `TASK_EVENT_KIND_ACTIVITY` for one line from a tool call's input, or

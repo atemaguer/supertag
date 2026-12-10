@@ -84,6 +84,18 @@ result, and the messages the Tag wrote during it. A Tag that reads its Sessions 
 turns with `read_session`, and what happened during one turn with `read_turn`. A Task never
 receives the recap alongside a resume.
 
+The recap begins with the Session's summary, when a turn wrote one. A summary is one short
+Markdown note per Session: what it is for, what is done, decisions, open issues, and next steps.
+A turn writes it with `set_session_summary`, which replaces the last one. A work Session's own
+turn is asked to write it before it finishes, and when an Objective's turn reports its status
+with `report_objective`, that summary becomes its Session's. So a Session that started fresh
+still knows what happened before its last ten turns. Without a written summary, `read_session`
+shows one SuperTag builds from the Session's record: what kind of Session it is, whether it waits
+for an answer, how many turns finished, the latest request and result, and its latest delivery.
+A written summary older than the Session's latest turn is followed by one line saying what
+happened since. A summary has its Session's audience: whoever can't see the Session can't see its
+summary.
+
 A turn also leaves a trace: its reasoning and every tool call with its input
 and output, with credentials hidden. SuperTag stores it outside the harness while the turn runs,
 both as the harness's own records and in one common format, so a turn that fails or loses its
@@ -155,8 +167,8 @@ are for its own harness.
 
 When a work Session's Task completes, fails, or is cancelled, the Session that started it gets one
 report turn: a new Task that resumes that Session's native session. It carries
-the work Session's title, status, and result, and the Tag reports it to the person in the
-original conversation. SuperTag records each report once, even across a restart. The report turn
+the work Session's title, status, its summary when its turn wrote one, and its result, and the
+Tag reports it to the person in the original conversation. SuperTag records each report once, even across a restart. The report turn
 has the starting Task's permissions and
 can't create an Objective, because no person asked for one. An Objective's owner reviews a report
 by reading it, then accepts it in its reply or sends fixes with `continue_session`.

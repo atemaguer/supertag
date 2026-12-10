@@ -2,7 +2,8 @@
 //! `search_sessions`, `read_session`, `read_turn`, `read_trace`, `search_traces`,
 //! `list_objectives`, and `read_objective`. Results are untrusted history and grant no
 //! authority. A Work Session's own Task gets only `read_session`, `read_turn`, `read_trace`,
-//! and `search_traces`, for its own Session.
+//! and `search_traces`, for its own Session. `set_session_summary` replaces the summary of the
+//! turn's own Session, in a root turn and a Work Session's own Task.
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -11,9 +12,9 @@ use supertag_protocol::{
     v2::{
         ListTagObjectivesRequest, ListTagSessionsRequest, ObjectiveSessionStatus, ObjectiveStatus,
         ReadTagObjectiveRequest, ReadTagSessionRequest, ReadTagTraceRequest, ReadTagTurnRequest,
-        SearchTagSessionsRequest, SearchTracesRequest, TagObjectiveSummary, TagSessionAudience,
-        TagSessionSummary, TaskEventKind, TaskState,
-        harness_tag_sessions_client::HarnessTagSessionsClient,
+        SearchTagSessionsRequest, SearchTracesRequest, SessionSummary, SessionSummaryReason,
+        SetTagSessionSummaryRequest, TagObjectiveSummary, TagSessionAudience, TagSessionSummary,
+        TaskEventKind, TaskState, harness_tag_sessions_client::HarnessTagSessionsClient,
     },
 };
 use tonic::{Response, Status, transport::Channel};
@@ -24,6 +25,7 @@ const MAX_RESULTS: u32 = 20;
 const TURN_MAX_EVENTS: u32 = 100;
 const TRACE_MAX_STEPS: u32 = 50;
 const SEARCH_MAX_QUERY: usize = 200;
+const SUMMARY_MAX: usize = 4_000;
 const TRACE_SEARCH_MAX_HITS: u32 = supertag_protocol::traces::MAX_SEARCH_HITS;
 
 /// Which of these reads a turn offers.
@@ -64,7 +66,7 @@ impl Reads {
                     | Call::ReadTrace(_)
                     | Call::SearchTraces(_)
             ),
-            Self::All => true,
+            Self::All => !matches!(call, Call::SetSummary(_)),
         }
     }
 }
@@ -79,6 +81,8 @@ pub(crate) enum Call {
     SearchTraces(TraceSearch),
     ListObjectives(Page),
     ReadObjective(ReadObjective),
+    /// `set_session_summary`, offered apart from the reads.
+    SetSummary(Summary),
 }
 
 impl Call {
@@ -93,6 +97,7 @@ impl Call {
             Call::SearchTraces(_) => "search_traces",
             Call::ListObjectives(_) => "list_objectives",
             Call::ReadObjective(_) => "read_objective",
+            Call::SetSummary(_) => "set_session_summary",
         }
     }
 }
@@ -163,6 +168,12 @@ fn time(value: Option<&str>) -> Result<Option<i64>> {
                 })
         })
         .transpose()
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Summary {
+    text: String,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -277,6 +288,17 @@ pub(crate) fn arguments(params: &Value) -> Result<Option<Call>> {
             );
             Call::ReadObjective(read)
         }
+        Some("set_session_summary") => {
+            let summary: Summary = serde_json::from_value(parse("set_session_summary")?)
+                .context("invalid Codex set_session_summary arguments")?;
+            ensure!(
+                !summary.text.trim().is_empty()
+                    && summary.text.trim().chars().count() <= SUMMARY_MAX
+                    && !summary.text.contains('\0'),
+                "text must be a summary of 1 to {SUMMARY_MAX} characters"
+            );
+            Call::SetSummary(summary)
+        }
         _ => return Ok(None),
     };
     Ok(Some(call))
@@ -338,6 +360,19 @@ pub(crate) fn tool_specs(reads: Reads) -> Vec<Value> {
         }),
     ]
 }
+
+/// `set_session_summary`. The same words as the TypeScript adapters' tool.
+pub(crate) fn summary_spec() -> Value {
+    json!({
+        "type":"function","name":"set_session_summary",
+        "description":SUMMARY_DESCRIPTION,
+        "inputSchema":{"type":"object","properties":{
+            "text":{"type":"string","minLength":1,"maxLength":SUMMARY_MAX}
+        },"required":["text"],"additionalProperties":false}
+    })
+}
+
+pub(crate) const SUMMARY_DESCRIPTION: &str = "Replace this Session's summary: what it is for, what is done, decisions and why, open issues, and next steps, in Markdown. A later turn that starts fresh reads it first, other Sessions of this Tag read it with read_session, and a Work Session's report carries it ahead of the result. Write the whole summary each time, not only what changed. Call it when the Session reaches a point worth recording, not after every turn.";
 
 /// `read_trace`, for turns of `scope`. The same words as the TypeScript adapters' tool.
 fn trace_spec(scope: &str) -> Value {
@@ -418,6 +453,26 @@ fn session(summary: &TagSessionSummary) -> Value {
     }
     if !summary.first_request.is_empty() {
         value["firstRequest"] = json!(summary.first_request);
+    }
+    value
+}
+
+/// A Session's summary as `read_session` returns it. The same shape as the TypeScript tool's.
+fn summary_view(summary: &SessionSummary) -> Value {
+    let mut value = json!({
+        "text": summary.text,
+        "reason": match summary.reason() {
+            SessionSummaryReason::Report => "report",
+            SessionSummaryReason::Objective => "objective",
+            SessionSummaryReason::Tool => "tool",
+            SessionSummaryReason::Unspecified => "built",
+        },
+    });
+    if !summary.task_id.is_empty() {
+        value["taskId"] = json!(summary.task_id);
+    }
+    if let Some(at) = summary.written_at_ms {
+        value["writtenAt"] = rfc3339(at);
     }
     value
 }
@@ -570,6 +625,9 @@ impl Client {
                         if let Some(before) = page.next_before {
                             value["nextBefore"] = json!(before);
                         }
+                        if let Some(summary) = page.summary.as_ref().filter(|s| !s.text.is_empty()) {
+                            value["summary"] = summary_view(summary);
+                        }
                         value
                     })
             }
@@ -694,6 +752,18 @@ impl Client {
                     }
                     value
                 })
+            }
+            Call::SetSummary(summary) => {
+                let input = SetTagSessionSummaryRequest {
+                    text: crate::auth::redact(summary.text.trim().to_owned(), secrets),
+                };
+                confirm(async || {
+                    self.client
+                        .set_summary(request(input.clone(), token)?)
+                        .await
+                })
+                .await?
+                .map(|_| json!({"summary": "recorded"}))
             }
             Call::ListObjectives(page) => {
                 let input = ListTagObjectivesRequest {

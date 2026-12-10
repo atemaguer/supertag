@@ -229,7 +229,7 @@ export async function runAdapter(
           restored
             ? ""
             : sessionRecap(
-                run.history,
+                run,
                 task.sessionId,
                 secrets,
                 (run.coordination?.mayReadTagSessions || run.coordination?.mayReadOwnSession) ??

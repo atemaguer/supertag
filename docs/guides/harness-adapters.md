@@ -35,7 +35,8 @@ Worklet ── claims Task ── starts Worker ── starts adapter ── wri
    Attempt's own credential, so they name the Task Attempt without your adapter naming it.
 4. `Attach` returns a `HarnessRun`: the Task and its prompt, the Session checkpoint to resume
    from, a recap of the Session's last finished turns (`history`: each request, result, and the
-   messages the agent wrote), the Skills its Context Sets resolved, and what the Task may do.
+   messages the agent wrote) and its written [summary](../reference/coordination.md#session-summaries)
+   (`summary`), the Skills its Context Sets resolved, and what the Task may do.
    When an earlier Task Attempt of the Task was interrupted and the Task was
    [redelivered](../reference/scheduling-and-recovery.md#redelivery), the prompt already says so
    and quotes what that run said to the person; the checkout is fresh.
@@ -71,15 +72,16 @@ cancelled or reaches its time limit, and it cleans up processes the adapter leav
 Further services on the same endpoint let an adapter ask the operator a question
 (`HarnessQuestions`), post to a Team's Workstream (`HarnessWorkstreams`), send Mailbox messages
 (`HarnessMailbox`), start, continue, or close work Sessions (`HarnessWorkSessions`), list, search, and
-read the Tag's other Sessions and Objectives, read a range of a turn's trace (`ReadTrace`), or create an Objective a person asked for
-(`HarnessTagSessions`), set and cancel the Tag's [Schedules](../reference/coordination.md#schedules)
+read the Tag's other Sessions and Objectives, read a range of a turn's trace (`ReadTrace`), or
+write the Session's summary (`SetSummary`, with `may_set_session_summary`) (`HarnessTagSessions`), set and cancel the Tag's [Schedules](../reference/coordination.md#schedules)
 (`HarnessSchedules`), capture artifacts (`HarnessArtifacts`), use MCP servers the Worker Host offers
 (`HarnessMcp`), and record external effects so a retry does not repeat them (`HarnessEffects`).
 The run's capabilities say which of these the Task may use. When the Task reads the Tag's
 Sessions, its capabilities also carry `tag_portfolio`, the Tag's open Objectives and
 [delivered work](../reference/coordination.md#delivered-work), which an adapter adds to the turn's
 context. Every Task with a Workspace also carries `delivery_note`, which names the Session's branch
-its changes go to; add it to the context too. With `may_start_work_session`, `open_work_sessions` and `max_work_sessions` say how many work
+its changes go to, and a work Session's own Task gets one asking for its summary; add it to the
+context too. With `may_start_work_session`, `open_work_sessions` and `max_work_sessions` say how many work
 Sessions the Tag has open of its limit; show them in the `start_session` description. An
 Objective's turn has `may_ask_tag` instead of `may_send_tag_message`, `may_read_mailbox`, and
 `may_use_workstream`: offer an `ask_tag` tool that calls `HarnessMailbox.AskTag`. An inbox turn's
@@ -182,8 +184,8 @@ supertag describe task TASK_ID
   A Tag's `read_trace` tool reads only `trace.atif.json`, and the search index is made from it
   alone, so a turn without one has no steps a Tag can read or find.
 - When `Attach` brings no checkpoint, or one your agent cannot resume, start a fresh session with
-  the `history` recap in its first message, marked as untrusted history. Never send the recap
-  alongside a resumed session.
+  the `summary`, when it is set, and the `history` recap in its first message, the summary first,
+  both marked as untrusted history. Never send them alongside a resumed session.
 - Report failures through `Complete` with `succeeded: false` and a result safe to show to people.
 - When the run carries execution limits, enforce them and confirm them with
   `ConfirmExecutionLimits` before the agent starts, and report usage with `ReportUsage`. A Task

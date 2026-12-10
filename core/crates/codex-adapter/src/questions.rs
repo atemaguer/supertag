@@ -34,6 +34,7 @@ pub(crate) const OWN_SESSION_SUFFIX: &str = "+own-session-v3";
 pub(crate) const SCHEDULE_SUFFIX: &str = "+schedule-v1";
 pub(crate) const CLOSE_SESSION_SUFFIX: &str = "+close-session-v3";
 pub(crate) const QUIET_SUFFIX: &str = "+quiet-v1";
+pub(crate) const SESSION_SUMMARY_SUFFIX: &str = "+session-summary-v1";
 pub(crate) const OBJECTIVE_REPORT_SUFFIX: &str = "+objective-report-v1";
 /// An Objective's Session: `ask_tag`, and none of the tools that reach other Tags.
 pub(crate) const ASK_TAG_SUFFIX: &str = "+ask-tag-v1";
@@ -58,6 +59,8 @@ pub(crate) struct Tools {
     /// `read_turn`, `read_trace`, and `search_traces` of its own Session for a Work Session's
     /// own Task.
     pub(crate) tag_sessions: crate::tag_sessions::Reads,
+    /// `set_session_summary`, for a root turn and a Work Session's own Task.
+    pub(crate) session_summary: bool,
     /// `schedule` and `cancel_schedule`, for a root turn.
     pub(crate) schedule: bool,
     /// `close_session`, with `start_session`.
@@ -161,6 +164,9 @@ impl Tools {
             crate::tag_sessions::Reads::Own => manifest.push_str(OWN_SESSION_SUFFIX),
             crate::tag_sessions::Reads::All => manifest.push_str(TAG_SESSIONS_SUFFIX),
         }
+        if self.session_summary {
+            manifest.push_str(SESSION_SUMMARY_SUFFIX);
+        }
         if self.schedule {
             manifest.push_str(SCHEDULE_SUFFIX);
         }
@@ -205,7 +211,7 @@ impl Tools {
         {
             return Ok(Arguments::Schedule(call));
         }
-        if self.tag_sessions.offered()
+        if (self.tag_sessions.offered() || self.session_summary)
             && params["namespace"] == "supertag"
             && let Some(call) = crate::tag_sessions::arguments(params)?
         {
@@ -347,6 +353,12 @@ impl Bridge {
                 .as_array_mut()
                 .expect("tool specifications")
                 .extend(crate::tag_sessions::tool_specs(self.tools.tag_sessions));
+        }
+        if self.tools.session_summary {
+            specs[0]["tools"]
+                .as_array_mut()
+                .expect("tool specifications")
+                .push(crate::tag_sessions::summary_spec());
         }
         if self.tools.close_sessions {
             specs[0]["tools"]
@@ -557,6 +569,15 @@ impl Bridge {
                         &self.token,
                         &self.secrets,
                     )
+                    .await?
+            }
+            Arguments::TagSessions(call @ crate::tag_sessions::Call::SetSummary(_))
+                if self.current.session_summary
+                    && self.capabilities.may_set_session_summary
+                    && !self.asked =>
+            {
+                self.tag_sessions
+                    .call(call, &self.token, &self.secrets)
                     .await?
             }
             Arguments::TagSessions(call)
@@ -991,6 +1012,7 @@ mod tests {
             acquire_artifacts: false,
             attach_artifacts: false,
             tag_sessions: crate::tag_sessions::Reads::None,
+            session_summary: false,
             schedule: false,
             close_sessions: false,
             quiet: false,

@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- Every Session has a summary. A turn writes its own Session's with the new `set_session_summary` tool, a work Session's own turn is asked to write one, and an Objective's `report_objective` summary becomes its Session's. A turn that starts a fresh native session reads it ahead of the recap, a work Session's report carries it ahead of the result, and `read_session` returns it on its first page, or one SuperTag builds from the Session's record when no turn wrote one. Codex Sessions start fresh once after the upgrade, because their tools changed. It adds migration 0152 and protocol 0.1.6.
+
 ### Changed
 
 - Messages between Tags have no type. `send_message` no longer takes `type`, and inbox turns, `read_mailbox` and `supertag get message` no longer show one. Every message wakes its recipient after about 3 seconds, an inbox turn takes its messages oldest first, and a message over a wake limit is delivered when the limit resets instead of waiting for the recipient's next turn. A Tag with 64 wakes waiting gets no new wake for any message. The Control Plane ignores the type a Worker Host from an earlier release sends.
