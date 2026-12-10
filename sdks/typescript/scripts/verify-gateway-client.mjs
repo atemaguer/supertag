@@ -609,6 +609,30 @@ async function verifyServices(client, taskId) {
   const paused = await client.schedules.pause({ scheduleId }, options);
   assert.notEqual(paused.state, schedule.state);
   await client.schedules.delete({ scheduleId }, options);
+  // What a `kind: Trigger` manifest declares, as SuperTag Cloud declares it.
+  const triggerId = `sdk-${randomBytes(4).toString("hex")}`;
+  const trigger = await client.triggers.put(
+    {
+      triggerId,
+      tagId: "node-sdk",
+      secret: `credential:trigger/${triggerId}`,
+      prompt: "An event: {{event}}",
+      enabled: true,
+    },
+    options,
+  );
+  assert.equal(trigger.triggerId, triggerId);
+  assert.ok(
+    (await client.triggers.list({ tagId: "node-sdk" }, options)).triggers.some(
+      (entry) => entry.triggerId === triggerId,
+    ),
+  );
+  await client.triggers.delete({ triggerId }, options);
+  assert.ok(
+    !(await client.triggers.list({}, options)).triggers.some(
+      (entry) => entry.triggerId === triggerId,
+    ),
+  );
 }
 
 async function verifyTunnels(
