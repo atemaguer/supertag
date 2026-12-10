@@ -39,6 +39,7 @@ import {
 } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/runtime_pb.js";
 import { Schedules } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/schedules_pb.js";
 import { Spend } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/spend_pb.js";
+import { Triggers } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/triggers_pb.js";
 import { WorkspaceLandings } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/workspace_landings_pb.js";
 import {
   WorkspaceCredentials,
@@ -800,6 +801,7 @@ export function createGatewayClient(options: GatewayClientOptions) {
     taskFiles: createClient(TaskFiles, transport),
     spend: createClient(Spend, transport),
     metrics: createClient(Metrics, transport),
+    triggers: createClient(Triggers, transport),
     /**
      * Negotiates the protocol version now, without credentials, and returns the version both
      * sides may use, such as `0.1.0`; undefined for a Gateway from a release before protocol
