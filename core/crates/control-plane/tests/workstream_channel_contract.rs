@@ -82,19 +82,12 @@ fn post(operation: &str, body: &str, to: &[&str]) -> PostAttemptWorkstreamReques
     }
 }
 
-fn message(
-    operation: &str,
-    to: &str,
-    text: &str,
-    kind: MessageKind,
-) -> SendAttemptTagMessageRequest {
+fn message(operation: &str, to: &str, text: &str) -> SendAttemptTagMessageRequest {
     SendAttemptTagMessageRequest {
         operation_id: operation.into(),
         recipient_tag_id: to.into(),
         text: text.into(),
-        kind: kind.into(),
-        review: None,
-        recipient_objective_id: String::new(),
+        ..Default::default()
     }
 }
 
@@ -210,12 +203,7 @@ async fn contract(url: String) {
     store
         .send_attempt_tag_message(
             &as_lead,
-            &message(
-                "review",
-                "reviewer",
-                "Can you review today?",
-                MessageKind::Question,
-            ),
+            &message("review", "reviewer", "Can you review today?"),
         )
         .await
         .unwrap();
@@ -273,18 +261,14 @@ async fn contract(url: String) {
     store
         .send_attempt_tag_message(
             &as_reviewer,
-            &message(
-                "blocked",
-                "lead",
-                "Blocked on the release notes.",
-                MessageKind::Blocker,
-            ),
+            &message("blocked", "lead", "Blocked on the release notes."),
         )
         .await
         .unwrap();
     finish(&store, &host, &reviewer).await;
 
     // The owner's next inbox turn shows only what it has not seen: not its own posts.
+    clock.fetch_add(10_000, Ordering::SeqCst);
     store.sweep_mailbox().await.unwrap();
     let owner = claim_inbox(&store, &host, "lead").await;
     start(&store, &host, &owner).await;
@@ -294,13 +278,13 @@ async fn contract(url: String) {
         "{prompt}"
     );
     assert!(prompt.contains("Blocked on the release notes."), "{prompt}");
-    assert!(prompt.contains("type=\"blocker\""), "{prompt}");
+    assert!(!prompt.contains("type="), "{prompt}");
     assert!(!prompt.contains("Which branch ships?"), "{prompt}");
     let as_owner = AttemptAccess::new(&host, &owner);
     store
         .send_attempt_tag_message(
             &as_owner,
-            &message("thanks", "reviewer", "Writing them now.", MessageKind::Note),
+            &message("thanks", "reviewer", "Writing them now."),
         )
         .await
         .unwrap();

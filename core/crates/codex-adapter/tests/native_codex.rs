@@ -573,7 +573,8 @@ impl HarnessMailbox for HarnessFixture {
                 sender_tag_id: "native-tag".into(),
                 recipient_tag_id: request.recipient_tag_id,
                 text: request.text,
-                kind: request.kind,
+                // An older Control Plane names a kind in its receipt.
+                kind: MessageKind::Note.into(),
                 origin: TagMessageOrigin::Direct as i32,
                 objective_id: requested.as_ref().map(|review| review.objective_id.clone()),
                 review: requested,
@@ -601,6 +602,7 @@ impl HarnessMailbox for HarnessFixture {
                 sender_tag_id: "reviewer".into(),
                 recipient_tag_id: "native-tag".into(),
                 text: "Prior Mailbox data.".into(),
+                // An older Control Plane names a kind.
                 kind: MessageKind::Evidence.into(),
                 ..Default::default()
             }],
@@ -1305,7 +1307,7 @@ async fn native_coordination_pins_tools_and_stages_only_verified_workstream_appr
         if let Some(send) = observed.mailbox_sends.first() {
             assert_eq!(send.recipient_tag_id, "reviewer");
             assert_eq!(send.text, "Private rollout note.");
-            assert_eq!(send.kind(), MessageKind::Question);
+            assert_eq!(send.kind(), MessageKind::Unspecified);
         }
         let logs = native.read("requests.jsonl")?;
         assert!(logs.contains("Untrusted coordination history"));
@@ -1313,8 +1315,8 @@ async fn native_coordination_pins_tools_and_stages_only_verified_workstream_appr
             assert_eq!(outcome.waiting_approval_ids, ["approve-post"]);
             assert!(logs.contains("read_workstream") && logs.contains("read_mailbox"));
             assert!(
-                logs.contains(r#"\"type\":\"evidence\""#),
-                "a Mailbox read shows each message's type"
+                !logs.contains(r#"\"type\":\"evidence\""#),
+                "a Mailbox read shows no message kind"
             );
             assert!(logs.contains("send_message") && logs.contains("direct-receipt"));
         } else {

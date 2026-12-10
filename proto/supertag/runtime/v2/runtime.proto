@@ -791,11 +791,10 @@ message AskTagResponse {
   string wake_deferred = 3;
 }
 
-// What a Mailbox message is for. Questions and blockers wake their recipient sooner than notes.
-// REVIEW marks a commit review request: the Control Plane sets it, and a request that names it is
-// refused. Workstream posts have no type.
+// Deprecated: Mailbox messages have no kind. The Control Plane ignores the kind a request names,
+// stores none, and returns MESSAGE_KIND_UNSPECIFIED on reads. The values stay for Worker Hosts
+// that still send them.
 enum MessageKind {
-  // Treated as a note.
   MESSAGE_KIND_UNSPECIFIED = 0;
   MESSAGE_KIND_NOTE = 1;
   MESSAGE_KIND_QUESTION = 2;
@@ -834,6 +833,8 @@ message TagMessage {
   int64 created_at_ms = 11;
   TagMessageOrigin origin = 12;
   CommitReview review = 13;
+  // Deprecated: unspecified on reads. A send's receipt repeats the kind its request named, which
+  // Worker Hosts that still send one check.
   MessageKind kind = 14;
 }
 
@@ -883,6 +884,7 @@ message SendAttemptTagMessageRequest {
   string recipient_tag_id = 3;
   string text = 4;
   CommitReviewSubmission review = 5;
+  // Deprecated: ignored.
   MessageKind kind = 6;
   string recipient_objective_id = 7;
 }
@@ -1716,6 +1718,7 @@ message HarnessSendTagMessageRequest {
   string recipient_tag_id = 2;
   string text = 3;
   CommitReviewSubmission review = 4;
+  // Deprecated: ignored.
   MessageKind kind = 5;
   string recipient_objective_id = 6;
 }

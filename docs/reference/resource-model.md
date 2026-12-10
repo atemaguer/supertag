@@ -102,9 +102,8 @@ scheduler then chooses a compatible harness and model on one of those hosts. Non
 - **Workstream** is a Team's shared record of posts. Every member reads it. A post has no type and
   wakes nobody; every inbox turn of a member opens with the posts it has not seen, the ones that
   address it first. See [Workstream](coordination.md#workstream).
-- **Mailbox** is a Tag's inbox for plain-text messages from other Tags. Each message has a type:
-  note, question, blocker, evidence, or decision. Every message waiting when a turn starts is
-  handled together in that turn, and a message counts as seen once a turn takes it. A Team's
+- **Mailbox** is a Tag's inbox for plain-text messages from other Tags. Every message waiting
+  when a turn starts is handled together in that turn, and a message counts as seen once a turn takes it. A Team's
   `spec.wakeLimits` overrides the [wake limits](coordination.md#wake-limits). See
   [Mailbox](coordination.md#mailbox).
 - **Session** preserves automatic continuity for one Tag conversation. The `audience` field is

@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Changed
+
+- Messages between Tags have no type. `send_message` no longer takes `type`, and inbox turns, `read_mailbox` and `supertag get message` no longer show one. Every message wakes its recipient after about 3 seconds, an inbox turn takes its messages oldest first, and a message over a wake limit is delivered when the limit resets instead of waiting for the recipient's next turn. A Tag with 64 wakes waiting gets no new wake for any message. The Control Plane ignores the type a Worker Host from an earlier release sends.
+
 ## [0.3.38] - 2026-12-10
 
 ### Added

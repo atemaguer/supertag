@@ -12,7 +12,6 @@
 //! kinds only.
 
 use sqlx::{Any, Row, Transaction, any::AnyRow};
-use supertag_protocol::v2::MessageKind;
 use uuid::Uuid;
 
 use crate::{
@@ -80,22 +79,6 @@ fn corrupt(what: &str) -> StoreError {
     StoreError::Storage(sqlx::Error::Decode(what.to_owned().into()))
 }
 
-/// The stored value of a message kind; an unspecified kind is a note.
-pub(crate) fn stored_kind(kind: MessageKind) -> i64 {
-    match kind {
-        MessageKind::Unspecified | MessageKind::Note => 1,
-        other => other as i64,
-    }
-}
-
-fn message_kind(value: i64) -> Result<MessageKind> {
-    i32::try_from(value)
-        .ok()
-        .and_then(|value| MessageKind::try_from(value).ok())
-        .filter(|kind| *kind != MessageKind::Unspecified)
-        .ok_or_else(|| corrupt("unknown message kind"))
-}
-
 /// The direct-conversation key of two members: their keys, sorted, joined by a newline. Names
 /// never contain control characters, so the key is unambiguous.
 pub(crate) fn direct_key(a: Member<'_>, b: Member<'_>) -> String {
@@ -110,7 +93,6 @@ pub(crate) fn direct_key(a: Member<'_>, b: Member<'_>) -> String {
 pub(crate) struct NewMessage<'a> {
     pub conversation_id: &'a str,
     pub sender: Member<'a>,
-    pub kind: MessageKind,
     /// Empty only for a person conversation's turn, whose content is its Task.
     pub text: &'a str,
     pub hops: i64,
@@ -139,7 +121,6 @@ pub(crate) struct MessageRow {
     pub message_id: String,
     pub sender_kind: i64,
     pub sender_id: String,
-    pub kind: MessageKind,
     pub text: String,
     pub hops: i64,
     pub source_task_id: Option<String>,
@@ -438,14 +419,13 @@ pub(crate) async fn insert_message_in(
         "INSERT INTO supertag_v2_messages
             (conversation_id,seq,message_id,sender_kind,sender_id,kind,text,hops,source_task_id,
              origin_task_id,objective_id,task_id,effect_digest,created_at_ms)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
+         VALUES ($1,$2,$3,$4,$5,1,$6,$7,$8,$9,$10,$11,$12,$13)",
     )
     .bind(message.conversation_id)
     .bind(seq)
     .bind(&message_id)
     .bind(message.sender.kind())
     .bind(message.sender.id())
-    .bind(stored_kind(message.kind))
     .bind(message.text)
     .bind(message.hops)
     .bind(message.source_task_id)
@@ -533,7 +513,6 @@ fn message_row(row: &AnyRow) -> Result<MessageRow> {
         message_id: row.try_get("message_id")?,
         sender_kind: row.try_get("sender_kind")?,
         sender_id: row.try_get("sender_id")?,
-        kind: message_kind(row.try_get("kind")?)?,
         text: row.try_get("text")?,
         hops: row.try_get("hops")?,
         source_task_id: row.try_get("source_task_id")?,

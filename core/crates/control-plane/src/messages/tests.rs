@@ -102,7 +102,6 @@ fn note<'a>(
     NewMessage {
         conversation_id,
         sender,
-        kind: MessageKind::Unspecified,
         text,
         hops: 0,
         source_task_id: None,
@@ -162,7 +161,6 @@ async fn contract(url: &str) {
     let latest = page_in(&mut tx, &ab, None, None, 2).await.unwrap();
     assert_eq!(latest.iter().map(|m| m.seq).collect::<Vec<_>>(), [2, 3]);
     assert_eq!(latest[0].addressees, ["bob"]);
-    assert_eq!(latest[0].kind, MessageKind::Note);
     assert_eq!(latest[0].text, "note 1");
     let after = page_in(&mut tx, &ab, Some(1), None, 10).await.unwrap();
     assert_eq!(after.iter().map(|m| m.seq).collect::<Vec<_>>(), [2, 3]);
@@ -281,10 +279,9 @@ async fn contract(url: &str) {
     );
 
     // A burst of messages to one Tag in one conversation is one pending wake.
-    let request = |seq, message_kind, now| WakeRequest {
+    let request = |seq, now| WakeRequest {
         tag_id: "bob",
         conversation_id: &ab,
-        message_kind,
         sender_tag_id: "alice",
         seq,
         hops: seq - 1,
@@ -293,9 +290,7 @@ async fn contract(url: &str) {
         team_id: None,
         now,
     };
-    let outcome = wake_in(&mut tx, &request(1, MessageKind::Note, 10_000))
-        .await
-        .unwrap();
+    let outcome = wake_in(&mut tx, &request(1, 10_000)).await.unwrap();
     assert_eq!(
         outcome,
         WakeOutcome {
@@ -303,30 +298,16 @@ async fn contract(url: &str) {
             deferred: None
         }
     );
-    wake_in(&mut tx, &request(3, MessageKind::Blocker, 9_000))
-        .await
-        .unwrap();
-    wake_in(&mut tx, &request(2, MessageKind::Question, 12_000))
-        .await
-        .unwrap();
-    let wakes: Vec<(i64, i64, i64, i64, i64, i64)> = sqlx::query_as(
-        "SELECT reasons,priority,first_seq,last_seq,hops,not_before_ms FROM supertag_v2_session_inputs
+    wake_in(&mut tx, &request(3, 6_000)).await.unwrap();
+    wake_in(&mut tx, &request(2, 12_000)).await.unwrap();
+    let wakes: Vec<(i64, i64, i64, i64)> = sqlx::query_as(
+        "SELECT first_seq,last_seq,hops,not_before_ms FROM supertag_v2_session_inputs
          WHERE tag_id='bob' AND kind=4 AND task_id IS NULL",
     )
     .fetch_all(&mut *tx)
     .await
     .unwrap();
-    assert_eq!(
-        wakes,
-        [(
-            REASON_DIRECT | REASON_BLOCKER | REASON_QUESTION,
-            3,
-            1,
-            3,
-            2,
-            9_000
-        )]
-    );
+    assert_eq!(wakes, [(1, 3, 2, 6_000 + DEBOUNCE_MS)]);
     assert_eq!(
         due_recipients_in(&mut tx, 9_000, 10).await.unwrap(),
         ["bob"]
@@ -363,9 +344,7 @@ async fn contract(url: &str) {
         Err(StoreError::FailedPrecondition(_))
     ));
     // The bound wake no longer coalesces; the next message makes a new pending wake.
-    wake_in(&mut tx, &request(1, MessageKind::Note, 20_000))
-        .await
-        .unwrap();
+    wake_in(&mut tx, &request(1, 20_000)).await.unwrap();
     let count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM supertag_v2_session_inputs WHERE tag_id='bob' AND kind=4",
     )
@@ -406,7 +385,6 @@ async fn contract(url: &str) {
     assert!(channel.starts_with("channel/"));
     let to = vec!["bob".to_owned(), "alice".to_owned(), "bob".to_owned()];
     let mut post = note(&channel, Member::Tag("alice"), "Ready for review", &to);
-    post.kind = MessageKind::Decision;
     post.effect_digest = Some("effect");
     post.source_task_id = Some(&source);
     let stored = insert_message_in(&mut tx, &post).await.unwrap();
@@ -420,7 +398,6 @@ async fn contract(url: &str) {
         ["bob"],
         "the sender and repeats are skipped"
     );
-    assert_eq!(posted.kind, MessageKind::Decision);
     // The same effect from the same Task is one post.
     assert!(insert_message_in(&mut tx, &post).await.is_err());
     tx.rollback().await.unwrap();
@@ -592,9 +569,9 @@ async fn independent(url: &str) {
     store.close().await;
 }
 
-/// Past the backlog a note is held: written as a row with no due time that wakes nobody. A later
-/// message of the conversation that wakes pulls it forward. Held rows count toward neither the
-/// backlog nor the wake limits.
+/// Past the backlog a message is held: written as a row with no due time that wakes nobody, and
+/// later messages of its conversation join it. Held rows count toward neither the backlog nor the
+/// wake limits.
 async fn held_rows_and_backlog(url: &str) {
     let store = Store::open(url).await.unwrap();
     store.put_tag("bob", "Coordinate", vec![]).await.unwrap();
@@ -610,12 +587,9 @@ async fn held_rows_and_backlog(url: &str) {
             direct_conversation_in(&mut tx, Member::Tag(sender), Member::Tag("bob"), 1_000)
                 .await
                 .unwrap();
-        let outcome = wake_in(
-            &mut tx,
-            &request(&conversation, sender, 1, MessageKind::Note, 1_000),
-        )
-        .await
-        .unwrap();
+        let outcome = wake_in(&mut tx, &request(&conversation, sender, 1, 1_000))
+            .await
+            .unwrap();
         assert_eq!(outcome, woken(None));
     }
     assert_eq!(
@@ -627,44 +601,22 @@ async fn held_rows_and_backlog(url: &str) {
     let late = direct_conversation_in(&mut tx, Member::Tag("late"), Member::Tag("bob"), 1_000)
         .await
         .unwrap();
-    for seq in [1, 2] {
-        let outcome = wake_in(
-            &mut tx,
-            &request(&late, "late", seq, MessageKind::Note, 1_000 + seq),
-        )
-        .await
-        .unwrap();
+    for seq in [1, 2, 3] {
+        let outcome = wake_in(&mut tx, &request(&late, "late", seq, 1_000 + seq))
+            .await
+            .unwrap();
         assert_eq!(outcome, woken(behind));
     }
     assert_eq!(
         pending_rows(&mut tx, &late).await,
-        [("inbox:bob".into(), "tag:late".into(), 1, 1, 2, None)],
-        "the held notes coalesce into one row with no due time"
+        [("inbox:bob".into(), "tag:late".into(), 1, 3, None)],
+        "the held messages coalesce into one row with no due time"
     );
 
-    // A question is never held for the backlog: it pulls the held row forward, for free.
-    let outcome = wake_in(
-        &mut tx,
-        &request(&late, "late", 3, MessageKind::Question, 2_000),
-    )
-    .await
-    .unwrap();
-    assert_eq!(outcome, woken(None));
-    assert_eq!(
-        pending_rows(&mut tx, &late).await,
-        [(
-            "inbox:bob".into(),
-            "tag:late".into(),
-            2,
-            1,
-            3,
-            Some(2_000 + DEBOUNCE_MS)
-        )]
-    );
     assert_eq!(counted(&mut tx).await, 1);
 
     // Held rows are neither pending wakes for the backlog nor a turn already coming: with every
-    // other row held, a note wakes the Tag and counts.
+    // other row held, a message wakes the Tag and counts.
     sqlx::query(
         "UPDATE supertag_v2_session_inputs SET not_before_ms=NULL
          WHERE tag_id='bob' AND task_id IS NULL",
@@ -675,12 +627,9 @@ async fn held_rows_and_backlog(url: &str) {
     let fresh = direct_conversation_in(&mut tx, Member::Tag("fresh"), Member::Tag("bob"), 1_000)
         .await
         .unwrap();
-    let outcome = wake_in(
-        &mut tx,
-        &request(&fresh, "fresh", 1, MessageKind::Note, 3_000),
-    )
-    .await
-    .unwrap();
+    let outcome = wake_in(&mut tx, &request(&fresh, "fresh", 1, 3_000))
+        .await
+        .unwrap();
     assert_eq!(outcome, woken(None));
     assert_eq!(counted(&mut tx).await, 2);
     assert!(
@@ -701,11 +650,11 @@ async fn counted(tx: &mut Transaction<'_, Any>) -> i64 {
         .unwrap()
 }
 
-type PendingRow = (String, String, i64, i64, i64, Option<i64>);
+type PendingRow = (String, String, i64, i64, Option<i64>);
 
 async fn pending_rows(tx: &mut Transaction<'_, Any>, conversation: &str) -> Vec<PendingRow> {
     sqlx::query_as(
-        "SELECT session_id,requester,priority,first_seq,last_seq,not_before_ms
+        "SELECT session_id,requester,first_seq,last_seq,not_before_ms
          FROM supertag_v2_session_inputs WHERE conversation_id=$1 AND task_id IS NULL",
     )
     .bind(conversation)
@@ -718,13 +667,11 @@ fn request<'a>(
     conversation_id: &'a str,
     sender_tag_id: &'a str,
     seq: i64,
-    message_kind: MessageKind,
     now: i64,
 ) -> WakeRequest<'a> {
     WakeRequest {
         tag_id: "bob",
         conversation_id,
-        message_kind,
         sender_tag_id,
         seq,
         hops: 0,

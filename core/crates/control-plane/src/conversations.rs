@@ -863,7 +863,6 @@ pub(crate) async fn append_turn_in(
                 TurnSender::Person => Member::Principal(&principal),
                 TurnSender::Tag => Member::Tag(&task.tag_id),
             },
-            kind: MessageKind::Note,
             text: "",
             hops: 0,
             source_task_id: None,

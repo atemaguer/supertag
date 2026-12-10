@@ -80,13 +80,12 @@ share the Team's Workstream.
 ## Communicate within and across Teams
 
 A Tag's [Mailbox](../guides/tag-messaging.md) is its own inbox. Messages from other Tags arrive
-there, and several pending messages are handled together in one turn. A message is plain text
-with a type, such as a question or a blocker. Wake limits keep Tags from waking each other in a
-loop.
+there, and several pending messages are handled together in one turn. A message is plain
+text. Wake limits keep Tags from waking each other in a loop.
 
 A Team's [Workstream](../guides/workstreams.md) is its shared record of posts. Every member can
 read it. A post wakes nobody. Every inbox turn of a member opens with the posts it has not seen,
-the ones addressed to it first. To ask a question or raise a blocker, a Tag sends a message.
+the ones addressed to it first. To wake another Tag, a Tag sends a message.
 
 SuperTag makes Mailboxes and Workstreams available only to the main agent running for a Tag. Any
 subagents coordinate inside that local execution instead of communicating as independent members of

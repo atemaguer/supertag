@@ -44,7 +44,7 @@ coordination_tools = [
     ("post", {"text": "Release is ready.", "to": ["reviewer"]}),
 ] if root.joinpath("coordination-mode").exists() else []
 if root.joinpath("direct-mode").exists():
-    coordination_tools.append(("send_message", {"to": "reviewer", "text": "Private rollout note.", "type": "question"}))
+    coordination_tools.append(("send_message", {"to": "reviewer", "text": "Private rollout note."}))
 if root.joinpath("commit-review-mode").exists():
     coordination_tools.extend([
         ("send_message", {"to": "reviewer", "text": "Inspect this commit.", "review": {"commit": "AB" * 20}}),

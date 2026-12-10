@@ -1210,7 +1210,7 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
         Some(addressed.post.context("addressed post")?.post_id)
     );
     assert_eq!(message.objective_id, None);
-    // The post wakes nobody. A direct question wakes the reviewer after a short debounce, and
+    // The post wakes nobody. A direct message wakes the reviewer after a short debounce, and
     // its inbox turn opens with the Team's digest, which shows the addressed post.
     let direct = attempt_mailbox
         .send_message(host_request(
@@ -1218,9 +1218,9 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
                 operation_id: "ask-reviewer".into(),
                 recipient_tag_id: "reviewer".into(),
                 text: "Can you verify the rollback today?".into(),
-                kind: MessageKind::Question as i32,
                 review: None,
                 recipient_objective_id: String::new(),
+                ..Default::default()
             },
             &attempt_credential,
             host.generation,

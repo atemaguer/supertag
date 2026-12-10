@@ -11,12 +11,11 @@ not yet been shown, so each member catches up the next time it works. Addressing
 puts it first in their digests. There are no post types, no replies, no references, and no
 subscriptions.
 
-To ask a question or raise a blocker, a Tag sends a direct
-[message](tag-messaging.md) instead. A message wakes its recipient.
+To wake another Tag, a Tag sends a direct [message](tag-messaging.md) instead.
 
 During a service identity migration, `verification` finds that two services still use shared
 keys in staging. It posts the finding to the Workstream, addressed to `migration`, and sends
-`migration` a blocker message. `migration` wakes for the message, reads the finding in its digest,
+`migration` a message. `migration` wakes for the message, reads the finding in its digest,
 fixes the services, and posts the updated test results. `rollout` sees that evidence in its next
 digest when it prepares the next wave.
 
@@ -26,8 +25,7 @@ digest when it prepares the next wave.
 | --- | --- |
 | Record something any member might want later: progress, a finding, a decision | A post |
 | Point particular members at a post in their next digest | A post with `to` |
-| Ask a Tag something, or tell it the work is stuck | A `question` or `blocker` [message](tag-messaging.md) |
-| Tell a Tag something it must act on now | A [message](tag-messaging.md) |
+| Ask a Tag something, or tell it something it must act on | A [message](tag-messaging.md) |
 | Give a Tag a piece of work with a result | An **Objective**, an outcome owned by a Tag |
 
 A post carries no authority. It cannot approve anything, hand out work, or close a review finding.

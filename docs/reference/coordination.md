@@ -587,7 +587,7 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 | `ask` | `text` (up to 16,000 characters; 2,000 in a work Session) | Ends the Task waiting on a person's answer |
 | `report_objective` | `status` (`ready_for_review`, `completed`, or `blocked`; not `completed` for an ongoing Objective), `summary` (up to 16,000 characters) | When the turn ends, sets the Objective's status; the summary becomes the turn's result, and the Objective records it with the Session's delivered commit and branch |
 | `ask_tag` | `text` (up to 8,000 characters) | Asks the Objective's own Tag; the inbox answer is the Objective's next turn. See [Asking the Tag](#asking-the-tag) |
-| `send_message` | `to`, `text` (up to 8,000 characters), optional `type` and commit review; or, in an inbox turn, `objective` and `text` | Delivers a message to another Tag's Mailbox, or answers one of the Tag's Objectives |
+| `send_message` | `to`, `text` (up to 8,000 characters), optional commit review; or, in an inbox turn, `objective` and `text` | Delivers a message to another Tag's Mailbox, or answers one of the Tag's Objectives |
 | `read_mailbox` | optional `limit` (1–16), `cursor` | Reads the Tag's Mailbox |
 | `post` | `text` (up to 16,384 characters), optional `to` (up to 20 Tags) | Posts to the Team's Workstream |
 | `read_workstream` | `afterSequence` or `cursor`, `limit` (1–16, default 16) | Reads the Team's Workstream |
@@ -1110,11 +1110,9 @@ waiting when a turn starts is handled together in that one turn.
 
 - A message carries plain text, 1 to 8,000 characters. An optional `review` links a
   commit review request or verdict to an Objective.
-- A message has a `type`: `note` (the default), `question`, `blocker`, `evidence`, or `decision`.
-  A Tag cannot send `review`: the Control Plane gives that type to a commit review request.
-  `TagMessage.kind` carries the type. To ask a question or raise a blocker, a Tag sends a
-  message; a Workstream post has no type and wakes nobody.
-- `send_message {to, text, type?}` is allowed from a Tag's conversations with people and its own
+- A message has no type or priority. A message wakes its recipient; a Workstream post wakes
+  nobody.
+- `send_message {to, text}` is allowed from a Tag's conversations with people and its own
   inbox turns. An Objective's conversation cannot send: it asks its own Tag with `ask_tag`. A work
   Session cannot send: its result reaches the Session that started it.
 - An inbox turn answers its Tag's Objective with `send_message {objective, text}`; see
@@ -1130,19 +1128,17 @@ waiting when a turn starts is handled together in that one turn.
 ### Delivery and batching
 
 Sending stores the message and wakes the recipient: it records one pending wake per recipient
-and conversation, which later messages join. A wake is due 3 seconds after its first note,
-question, evidence, or decision, and at once for a blocker or a commit review request; a later
-blocker makes a waiting wake due at once. Once a wake is due, the Control Plane's sweep, at most
+and conversation, which later messages join. A wake is due 3 seconds after its first message.
+Once a wake is due, the Control Plane's sweep, at most
 a second later, starts one inbox turn for the recipient unless one is already waiting to start.
 Three messages that arrive together become one turn, not three.
 
-The turn takes the recipient's due wakes when it starts, the most urgent first: blockers, then
-questions and review requests, then the rest. From each woken conversation it takes every message
-to the Tag since the last turn's, and after them the direct messages a [wake limit](#wake-limits)
-or the backlog held back. One turn takes the messages of every Tag that wrote, at most 16
-messages; the rest become the next turn. The turn's prompt opens with a
+The turn takes the recipient's due wakes when it starts, oldest first. From each woken
+conversation it takes every message to the Tag since the last turn's, and after them the direct
+messages the [backlog](#wake-limits) held back. One turn takes the messages of every Tag that
+wrote, at most 16 messages; the rest become the next turn. The turn's prompt opens with a
 count such as `3 unread messages, 2 address you.`, then the [Workstream digest](#workstream) of
-each of the Tag's Teams, then the messages, each marked with its sender and `type`. A question
+each of the Tag's Teams, then the messages, each marked with its sender. A question
 from one of the Tag's own Objectives appears as an `<objective-message objective="ID">` entry. The count
 includes the unread posts and the posts that address the Tag. A message counts as seen once a
 turn takes it; Tags send no read receipts.
@@ -1181,9 +1177,7 @@ defaults apply.
 
 Over a limit, the message is stored and never dropped:
 
-- A note, evidence, or decision gets no wake. The recipient sees it in its next turn, or sooner
-  when a later message in the same conversation wakes it.
-- A question, blocker, or review request gets a deferred wake, due when the hour ends. For the
+- The message gets a deferred wake, due when the hour ends. For the
   mutual limit it is due an hour later, or sooner when the originating Task ends: the transaction
   that ends that Task releases it. A wake deferred after the originating Task ended waits the
   hour. Its turn says why it waited.
@@ -1196,9 +1190,9 @@ Over a limit, the message is stored and never dropped:
   configured destinations, naming the Tags, the limit, and what it holds. Later messages the same
   trip holds send no more.
 
-A Tag with 64 wakes waiting gets no new wake for a note, evidence, or decision; the sender is told
-the Tag is behind. Questions, blockers, and review requests always get one. Messages held for the
-next turn count toward neither the 64 nor the wake limits.
+A Tag with 64 wakes waiting gets no new wake: a message in a conversation that has no wake
+waiting is held for the Tag's next turn, and the sender is told the Tag is behind. Messages held
+for the next turn count toward neither the 64 nor the wake limits.
 
 ### Commit reviews
 
@@ -1242,10 +1236,10 @@ due, and a Worker Host holding a claim takes that turn at once.
 
 A Team's Workstream is its shared record of posts. Every member can read it, and every post stays.
 
-- `post {text, to?}` adds one post. A post has no type and wakes nobody, so it never counts
+- `post {text, to?}` adds one post. A post wakes nobody, so it never counts
   against a [wake limit](#wake-limits). Each Tag named in `to` must be a Team member; it gets one
-  more mention and sees the post first in its next digest. To ask a question or raise a blocker,
-  send a message instead.
+  more mention and sees the post first in its next digest. To wake another Tag, send a message
+  instead.
 - The Team is the Tag's [home Team](#the-home-team): its only Team, or the one an operator named among
   several. A Tag in several Teams with no home Team named gets 409 saying so, and so does a Tag
   in none. An Objective's conversation has no Workstream.

@@ -5,26 +5,23 @@ A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity
 in a turn of its own. A **Team** is a flat list of member Tags. See the
 [glossary](../reference/glossary.md) for other terms.
 
-A message is plain text, addressed to one Tag, with a type: a note, a question, a blocker,
-evidence, or a decision. A grant says one thing: this recipient accepts messages from this
-sender.
+A message is plain text, addressed to one Tag. A grant says one thing: this recipient accepts
+messages from this sender.
 
 Messages are how teammates' Tags coordinate without involving you: one Tag asks, the other
 answers in its own turn, and people hear about it only when a decision is theirs. Use a message
-when one Tag needs another Tag to know or do something, and always to ask a question or raise a
-blocker: a message wakes its recipient. Post to the [Workstream](workstreams.md) to record
+when one Tag needs another Tag to know or do something: a message wakes its recipient. Post to the [Workstream](workstreams.md) to record
 progress and decisions the whole Team may want later. A post wakes nobody; members see it at the
 start of their next inbox turn.
 
 ## How a Mailbox behaves
 
 - **Several pending messages are handled together.** A Tag's inbox is one thread of turns. While
-  a turn runs, arriving messages queue and the next turn takes all of them at once, each marked
-  with its sender and type. The turn opens with a count such as `3 unread messages, 2 address
+  a turn runs, arriving messages queue and the next turn takes all of them at once, oldest
+  first, each marked with its sender. The turn opens with a count such as `3 unread messages, 2 address
   you.`, then a digest of the Workstream posts of the Tag's Teams that it has not seen.
-- **A burst lands in one turn.** A note, evidence, a decision, or a question wakes its recipient
-  about 3 seconds after it arrives, so messages sent together arrive together. A blocker wakes the
-  recipient at once. The most urgent messages come first: blockers, then questions, then the rest.
+- **A burst lands in one turn.** A message wakes its recipient about 3 seconds after it arrives,
+  so messages sent together arrive together.
 - **Seen means taken by a turn.** A message counts as read when an inbox turn takes it. Tags send
   no read receipts.
 - **A message grants nothing.** It arrives as another Tag's text, not a person's. It cannot
@@ -86,27 +83,15 @@ spec:
 
 ## 3. Send a message
 
-A Tag sends with the `send_message` coordination tool, which takes `to` (a Tag name or ID),
-`text`, and an optional `type`:
+A Tag sends with the `send_message` coordination tool, which takes `to` (a Tag name or ID) and
+`text`:
 
 ```json
 {
   "to": "backend",
-  "type": "question",
   "text": "Overdue invoices for annual plans are missing their plan ID. Does the usage event carry one?"
 }
 ```
-
-| `type` | Use it for | Wakes the recipient |
-| --- | --- | --- |
-| `note` (default) | Information the recipient may want | After about 3 seconds |
-| `question` | Something the recipient should answer | After about 3 seconds, ahead of notes |
-| `blocker` | Work that cannot continue until the recipient acts | At once, ahead of everything |
-| `evidence` | A result, log, or measurement | After about 3 seconds |
-| `decision` | A choice the sender made | After about 3 seconds |
-
-A Tag cannot choose the `review` type. SuperTag gives it to a
-[commit review request](#request-a-commit-review), which wakes the reviewer at once.
 
 `send_message` is available in a Tag's conversations with people and in the Tag's own inbox
 turn. It is not available in an Objective's conversation or in a work Session: they know only
@@ -181,18 +166,16 @@ messages it was given. Hours are fixed clock hours.
 
 Over a limit, SuperTag stores the message and drops nothing:
 
-- A note, evidence, or decision wakes no one. The recipient sees it in its next turn.
-- A question or blocker is delivered late: when the hour ends. For the limit between two Tags,
-  it comes when the originating Task ends, or an hour later at most. The turn says why it
-  waited.
+- The message is delivered late: when the hour ends. For the limit between two Tags, it comes
+  when the originating Task ends, or an hour later at most. The turn says why it waited.
 - The sender's `send_message` result says why in `wake_deferred`, for example `Tag reviewer was
-  already woken 20 times this hour by other Tags; Tag reviewer will see this message in its next
-  turn.`
+  already woken 20 times this hour by other Tags; Tag reviewer gets this message when the limit
+  resets, within the hour.`
 - You get one Inbox item per limit and hour, saying how many messages waited. See it with
   `supertag get inbox-item`.
 
 A Team changes its limits in its manifest; see [Organize Tags into Teams](teams.md). A Tag that
-already has 64 turns' worth of messages waiting gets no new wake for a note: it reads it in its
+already has 64 turns' worth of messages waiting gets no new wake: it reads the message in its
 next turn, and the sender is told the Tag is behind.
 
 ## Check that it worked
@@ -201,8 +184,7 @@ next turn, and the sender is told the Tag is behind.
 supertag get message --mailbox backend
 ```
 
-Each message shows its sender, its text, its `kind` (`MESSAGE_KIND_NOTE`, `MESSAGE_KIND_QUESTION`,
-and so on), and its `state`: `TAG_MESSAGE_STATE_PENDING` until the
+Each message shows its sender, its text, and its `state`: `TAG_MESSAGE_STATE_PENDING` until the
 inbox takes it, then `TAG_MESSAGE_STATE_HANDLED` with the `task_id` of the turn that took it, or
 `TAG_MESSAGE_STATE_FAILED`. A page holds at most 16 messages, newest first; pass the returned
 `next_cursor` as `--cursor` for older ones. The same command with `--mailbox support` shows the

@@ -1,6 +1,6 @@
-//! Typed direct messages, debounced wakes, and the wake limits that keep Tags from waking each
-//! other in loops. Over a limit nothing is dropped: notes wait for the Tag's next turn, questions
-//! and blockers are delivered late, the sender is told why, and the operator gets one Inbox item.
+//! Direct messages, debounced wakes, and the wake limits that keep Tags from waking each other in
+//! loops. Over a limit nothing is dropped: the message is delivered late, the sender is told why,
+//! and the operator gets one Inbox item.
 mod support;
 
 use sqlx::{Connection, Executor};
@@ -100,18 +100,15 @@ impl Fixture {
         attempt: &InspectAttemptRequest,
         to: &str,
         text: &str,
-        kind: MessageKind,
     ) -> Result<SendTagMessageResponse, StoreError> {
         self.store
             .send_attempt_tag_message(
                 &AttemptAccess::new(&self.host, attempt),
                 &SendAttemptTagMessageRequest {
-                    kind: kind as i32,
                     operation_id: Uuid::new_v4().to_string(),
                     recipient_tag_id: to.into(),
                     text: text.into(),
-                    review: None,
-                    recipient_objective_id: String::new(),
+                    ..Default::default()
                 },
             )
             .await
@@ -215,58 +212,51 @@ async fn contract(url: &str) {
         .unwrap();
     let host = support::register_host(&store, "host").await;
     let fixture = Fixture { store, host, clock };
-    typed_and_debounced(&fixture).await;
+    debounced(&fixture).await;
     mutual_limit(&fixture).await;
-    hourly_limit_and_held_notes(&fixture).await;
-    every_type_wakes(&fixture).await;
+    hourly_limit(&fixture).await;
     pair_release(&fixture).await;
     team_overrides(&fixture).await;
     fixture.store.close().await;
 }
 
-/// Notes and questions wait out the debounce so a burst lands in one turn; a blocker wakes now.
-/// A Tag cannot choose the review type.
-async fn typed_and_debounced(f: &Fixture) {
+/// Every message waits out the debounce, so a burst lands in one turn, oldest first. Messages
+/// have no kind: one an older Worker Host names is accepted, repeated in its receipt, and ignored.
+async fn debounced(f: &Fixture) {
     let a0 = f.ordinary("a").await;
-    for kind in [MessageKind::Review as i32, 99] {
-        let refused = f
-            .store
-            .send_attempt_tag_message(
-                &AttemptAccess::new(&f.host, &a0),
-                &SendAttemptTagMessageRequest {
-                    kind,
-                    operation_id: format!("refused-{kind}"),
-                    recipient_tag_id: "b".into(),
-                    text: "Refused".into(),
-                    review: None,
-                    recipient_objective_id: String::new(),
-                },
-            )
-            .await;
-        assert!(matches!(refused, Err(StoreError::InvalidArgument(_))));
-    }
-    let note = f
-        .send(&a0, "b", "Note one", MessageKind::Note)
+    let named = f
+        .store
+        .send_attempt_tag_message(
+            &AttemptAccess::new(&f.host, &a0),
+            &SendAttemptTagMessageRequest {
+                kind: MessageKind::Blocker as i32,
+                operation_id: "named".into(),
+                recipient_tag_id: "b".into(),
+                text: "Message one".into(),
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
-    assert_eq!(note.wake_deferred, "");
-    assert_eq!(note.message.unwrap().kind(), MessageKind::Note);
+    assert_eq!(named.wake_deferred, "");
+    assert_eq!(named.message.unwrap().kind(), MessageKind::Blocker);
     f.store.sweep_mailbox().await.unwrap();
     assert!(
         f.try_claim().await.is_none(),
-        "a note waits out the debounce"
+        "a message waits out the debounce"
     );
-    let question = f
-        .send(&a0, "b", "Question one", MessageKind::Question)
-        .await
-        .unwrap();
-    assert_eq!(question.message.unwrap().kind(), MessageKind::Question);
+    let plain = f.send(&a0, "b", "Message two").await.unwrap();
+    assert_eq!(plain.message.unwrap().kind(), MessageKind::Unspecified);
     f.settle(DEBOUNCE_MS).await;
     let b1 = f.claim("b").await;
     let prompt = f.prompt(&b1).await;
     assert!(prompt.contains("2 unread messages, 2 address you."));
-    assert!(prompt.contains("type=\"note\" via=\"direct message\""));
-    assert!(prompt.contains("type=\"question\" via=\"direct message\""));
+    assert!(
+        prompt.find("Message one").unwrap() < prompt.find("Message two").unwrap(),
+        "{prompt}"
+    );
+    assert!(prompt.contains("\" via=\"direct message\">"), "{prompt}");
+    assert!(!prompt.contains("type="), "{prompt}");
     let mailbox = f
         .store
         .list_mailbox_messages(
@@ -279,51 +269,29 @@ async fn typed_and_debounced(f: &Fixture) {
         .await
         .unwrap()
         .messages;
-    assert_eq!(
-        mailbox.iter().map(TagMessage::kind).collect::<Vec<_>>(),
-        [MessageKind::Question, MessageKind::Note]
-    );
-    assert!(
-        mailbox
-            .iter()
-            .all(|m| m.task_id.as_deref() == Some(b1.task_id.as_str()))
-    );
+    assert_eq!(mailbox.len(), 2);
+    assert!(mailbox.iter().all(|m| m.kind() == MessageKind::Unspecified
+        && m.task_id.as_deref() == Some(b1.task_id.as_str())));
 
-    // A blocker is due at once: the send itself makes the inbox turn.
-    f.send(&a0, "c", "Blocked on c", MessageKind::Blocker)
-        .await
-        .unwrap();
-    let c1 = f.claim("c").await;
-    assert!(f.prompt(&c1).await.contains("type=\"blocker\""));
-    f.finish(&c1).await;
     // b's turn continues a's chain.
-    f.send(&b1, "a", "Reply one", MessageKind::Note)
-        .await
-        .unwrap();
+    f.send(&b1, "a", "Reply one").await.unwrap();
     f.finish(&b1).await;
     f.finish(&a0).await;
 }
 
-/// Wakes between a and b continuing one originating Task stop at three. Over the limit a note
-/// waits and a question is delivered after an hour; the sender is told and the operator gets one
-/// Inbox item.
+/// Wakes between a and b continuing one originating Task stop at three. Over the limit a message
+/// is delivered after an hour; the sender is told and the operator gets one Inbox item.
 async fn mutual_limit(f: &Fixture) {
-    // a ← b (wake 2 of the pair, from typed_and_debounced) is due.
+    // a ← b (wake 2 of the pair, from debounced) is due.
     f.settle(DEBOUNCE_MS).await;
     let a1 = f.claim("a").await;
-    let third = f
-        .send(&a1, "b", "Reply two", MessageKind::Note)
-        .await
-        .unwrap();
+    let third = f.send(&a1, "b", "Reply two").await.unwrap();
     assert_eq!(third.wake_deferred, "", "the third mutual wake is allowed");
     f.finish(&a1).await;
     f.settle(DEBOUNCE_MS).await;
     let b2 = f.claim("b").await;
     assert!(f.notification().await.is_none(), "no limit has tripped");
-    let held = f
-        .send(&b2, "a", "Reply three", MessageKind::Note)
-        .await
-        .unwrap();
+    let held = f.send(&b2, "a", "Reply three").await.unwrap();
     assert!(held.message.is_some(), "the message is stored");
     // The trip notifies the operator once, with the Tags, the limit, and what it holds.
     let notified = f.notification().await.expect("a wake-limit notification");
@@ -346,24 +314,21 @@ async fn mutual_limit(f: &Fixture) {
             .starts_with("a and b already woke each other 3 times for Task ")
             && held
                 .wake_deferred
-                .ends_with("; Tag a will see this message in its next turn."),
+                .ends_with("; Tag a gets this message when the limit resets, within the hour."),
         "{}",
         held.wake_deferred
     );
-    let late = f
-        .send(&b2, "a", "Is this still on?", MessageKind::Question)
-        .await
-        .unwrap();
+    let late = f.send(&b2, "a", "Is this still on?").await.unwrap();
     assert!(
         late.wake_deferred
-            .ends_with("; Tag a gets this question when the limit resets, within the hour."),
+            .ends_with("; Tag a gets this message when the limit resets, within the hour."),
         "{}",
         late.wake_deferred
     );
     f.finish(&b2).await;
     f.settle(DEBOUNCE_MS).await;
-    assert!(f.try_claim().await.is_none(), "the question waits");
-    // A second held message is the same trip: no second notification, even after the batching
+    assert!(f.try_claim().await.is_none(), "the messages wait");
+    // A second deferred message is the same trip: no second notification, even after the batching
     // window.
     f.clock.fetch_add(180_000, Ordering::SeqCst);
     assert!(
@@ -388,7 +353,7 @@ async fn mutual_limit(f: &Fixture) {
     );
     assert!(items[0].operator_eligible);
 
-    // An hour later the question is delivered with the note that waited.
+    // An hour later both are delivered.
     f.settle(HOUR_MS).await;
     let a2 = f.claim("a").await;
     let prompt = f.prompt(&a2).await;
@@ -399,9 +364,8 @@ async fn mutual_limit(f: &Fixture) {
     assert_eq!(f.wake_limit_items().await.len(), 1);
 }
 
-/// A Team may lower the hourly limit. A note over it waits for the Tag's next turn, which also
-/// shows the notes another conversation's limit held back.
-async fn hourly_limit_and_held_notes(f: &Fixture) {
+/// A Team may lower the hourly limit. A message over it is delivered when the hour ends.
+async fn hourly_limit(f: &Fixture) {
     let team = f
         .set_limits(
             "hourly",
@@ -420,23 +384,18 @@ async fn hourly_limit_and_held_notes(f: &Fixture) {
     );
     f.settle(HOUR_MS).await;
     let a3 = f.ordinary("a").await;
-    f.send(&a3, "d", "First for d", MessageKind::Note)
-        .await
-        .unwrap();
+    f.send(&a3, "d", "First for d").await.unwrap();
     f.settle(DEBOUNCE_MS).await;
     let d1 = f.claim("d").await;
     f.finish(&d1).await;
-    let held = f
-        .send(&a3, "d", "Second for d", MessageKind::Note)
-        .await
-        .unwrap();
+    let late = f.send(&a3, "d", "Second for d").await.unwrap();
     assert_eq!(
-        held.wake_deferred,
-        "Tag d was already woken once this hour by other Tags; Tag d will see this message in its next turn."
+        late.wake_deferred,
+        "Tag d was already woken once this hour by other Tags; Tag d gets this message when the limit resets, within the hour."
     );
     f.finish(&a3).await;
     f.settle(DEBOUNCE_MS).await;
-    assert!(f.try_claim().await.is_none(), "the held note wakes nobody");
+    assert!(f.try_claim().await.is_none(), "the message waits");
     let items = f.wake_limit_items().await;
     assert_eq!(items.len(), 2);
     assert!(items.iter().any(|item| {
@@ -444,20 +403,19 @@ async fn hourly_limit_and_held_notes(f: &Fixture) {
             == "Tag d hit the hourly wake limit (1) for wakes by other Tags; 1 message waited, the first from Tag a to Tag d. They are delivered late, never dropped. Raise the Team's spec.wakeLimits if this is expected."
     }));
 
-    // The next hour b's note wakes d, and d's turn shows a's held note too.
+    // The next hour d takes a turn for it.
     f.settle(HOUR_MS).await;
-    let b3 = f.ordinary("b").await;
-    f.send(&b3, "d", "From b", MessageKind::Note).await.unwrap();
-    f.finish(&b3).await;
-    f.settle(DEBOUNCE_MS).await;
     let d2 = f.claim("d").await;
     let prompt = f.prompt(&d2).await;
-    assert!(prompt.contains("From b") && prompt.contains("Second for d"));
+    assert!(
+        prompt.contains("These messages waited for a wake limit: Tag d was already woken"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("Second for d"), "{prompt}");
     assert!(
         !prompt.contains("First for d"),
         "delivered messages stay delivered"
     );
-    assert!(prompt.contains("2 unread messages, 2 address you."));
     f.finish(&d2).await;
     let mailbox = f
         .store
@@ -471,49 +429,12 @@ async fn hourly_limit_and_held_notes(f: &Fixture) {
         .await
         .unwrap()
         .messages;
-    assert_eq!(mailbox.len(), 3);
+    assert_eq!(mailbox.len(), 2);
     assert!(
         mailbox
             .iter()
             .all(|m| m.state() == TagMessageState::Handled)
     );
-}
-
-/// A direct message always wakes its recipient, within the limits, whatever its type: each type
-/// writes a wake and starts an inbox turn that shows the type.
-async fn every_type_wakes(f: &Fixture) {
-    f.set_limits("every-type", TeamWakeLimits::default()).await;
-    f.settle(HOUR_MS).await;
-    let sent: [(&str, MessageKind, &str); 3] = [
-        ("b", MessageKind::Evidence, "The parser tests pass"),
-        ("c", MessageKind::Decision, "We ship on Friday"),
-        ("d", MessageKind::Note, "The changelog is updated"),
-    ];
-    let a = f.ordinary("a").await;
-    for (to, kind, text) in sent {
-        let response = f.send(&a, to, text, kind).await.unwrap();
-        assert_eq!(response.wake_deferred, "", "{to}");
-        assert_eq!(response.message.unwrap().kind(), kind);
-    }
-    f.finish(&a).await;
-    let pending = f.store.metrics().await.unwrap().mailbox.unwrap().pending;
-    assert_eq!(pending, 3, "one wake per recipient");
-    f.settle(DEBOUNCE_MS).await;
-    for (to, kind, text) in sent {
-        let turn = f.claim(to).await;
-        let prompt = f.prompt(&turn).await;
-        let name = match kind {
-            MessageKind::Evidence => "evidence",
-            MessageKind::Decision => "decision",
-            _ => "note",
-        };
-        assert!(
-            prompt.contains(&format!("type=\"{name}\" via=\"direct message\"")),
-            "{prompt}"
-        );
-        assert!(prompt.contains(text), "{prompt}");
-        f.finish(&turn).await;
-    }
 }
 
 /// A wake the pair limit deferred while its originating Task runs is released when that Task
@@ -531,29 +452,23 @@ async fn pair_release(f: &Fixture) {
 
     // Released when the originating Task ends.
     let a0 = f.ordinary("a").await;
-    let first = f
-        .send(&a0, "b", "Please check the parser", MessageKind::Note)
-        .await
-        .unwrap();
+    let first = f.send(&a0, "b", "Please check the parser").await.unwrap();
     assert_eq!(first.wake_deferred, "");
     f.settle(DEBOUNCE_MS).await;
     let b1 = f.claim("b").await;
-    let held = f
-        .send(&b1, "a", "Which branch ships?", MessageKind::Question)
-        .await
-        .unwrap();
+    let held = f.send(&b1, "a", "Which branch ships?").await.unwrap();
     let origin = &a0.task_id;
     assert_eq!(
         held.wake_deferred,
         format!(
-            "a and b already woke each other once for Task {origin}; Tag a gets this question when Task {origin} ends, within the hour."
+            "a and b already woke each other once for Task {origin}; Tag a gets this message when Task {origin} ends, within the hour."
         )
     );
     f.finish(&b1).await;
     f.settle(DEBOUNCE_MS).await;
     assert!(
         f.try_claim().await.is_none(),
-        "the question waits for Task {origin}"
+        "the message waits for Task {origin}"
     );
     f.finish(&a0).await;
     let a1 = f.claim("a").await;
@@ -581,15 +496,10 @@ async fn pair_release(f: &Fixture) {
         .await
         .unwrap();
     let c0 = f.claim("c").await;
-    f.send(&c0, "d", "Please review the parser", MessageKind::Note)
-        .await
-        .unwrap();
+    f.send(&c0, "d", "Please review the parser").await.unwrap();
     f.settle(DEBOUNCE_MS).await;
     let d1 = f.claim("d").await;
-    let held = f
-        .send(&d1, "c", "Is the review urgent?", MessageKind::Question)
-        .await
-        .unwrap();
+    let held = f.send(&d1, "c", "Is the review urgent?").await.unwrap();
     assert!(
         held.wake_deferred
             .ends_with(&format!("when Task {} ends, within the hour.", c0.task_id)),
@@ -598,7 +508,7 @@ async fn pair_release(f: &Fixture) {
     );
     f.finish(&d1).await;
     f.settle(DEBOUNCE_MS).await;
-    assert!(f.try_claim().await.is_none(), "the question waits");
+    assert!(f.try_claim().await.is_none(), "the message waits");
     f.settle(HOUR_MS).await;
     let c1 = f.claim("c").await;
     assert!(f.prompt(&c1).await.contains("Is the review urgent?"));
@@ -650,10 +560,7 @@ async fn team_overrides(f: &Fixture) {
     assert!(matches!(refused, Err(StoreError::InvalidArgument(_))));
     // A limit of zero allows no Tag-originated wake: the pair limit stops even the first one.
     let a5 = f.ordinary("a").await;
-    let held = f
-        .send(&a5, "b", "Never wakes", MessageKind::Note)
-        .await
-        .unwrap();
+    let held = f.send(&a5, "b", "Never wakes").await.unwrap();
     assert!(
         held.wake_deferred
             .starts_with("a and b already woke each other 0 times for Task "),

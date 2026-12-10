@@ -211,7 +211,6 @@ async function directMailbox() {
   const result = await coordinationCall("send_message", {
     to: "lead",
     text: ` Private note ${process.env.ANTHROPIC_API_KEY} `,
-    type: "question",
   });
   if (result.isError || JSON.parse(result.content[0].text).messageId !== "direct-receipt")
     throw new Error("Private message receipt missing");

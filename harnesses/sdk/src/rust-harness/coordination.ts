@@ -20,7 +20,6 @@ import {
   type HarnessCompleteRequest,
   HarnessKind,
   type HarnessRun,
-  MessageKind,
   ObjectiveSignal,
   ObjectiveStatus,
   TagMessageOrigin,
@@ -80,47 +79,6 @@ function nonblankText(limit: number) {
 
 const limit = z.number().int().min(1).max(16).optional();
 const cursor = z.string().min(1).max(256).optional();
-// What a direct message is for; questions and blockers wake their recipient sooner. Workstream
-// posts have no type.
-const messageTypes = ["note", "question", "blocker", "evidence", "decision"] as const;
-const messageType = z.enum(messageTypes);
-const messageKinds: Record<(typeof messageTypes)[number], MessageKind> = {
-  note: MessageKind.NOTE,
-  question: MessageKind.QUESTION,
-  blocker: MessageKind.BLOCKER,
-  evidence: MessageKind.EVIDENCE,
-  decision: MessageKind.DECISION,
-};
-
-function messageKind(type: (typeof messageTypes)[number] | undefined): MessageKind {
-  return messageKinds[type ?? "note"];
-}
-
-// A receipt's kind matches the requested one; an unspecified kind is a note.
-function sameKind(received: MessageKind, requested: MessageKind): boolean {
-  return (
-    received === requested ||
-    (received === MessageKind.UNSPECIFIED && requested === MessageKind.NOTE)
-  );
-}
-
-function kindName(kind: MessageKind): string {
-  switch (kind) {
-    case MessageKind.QUESTION:
-      return "question";
-    case MessageKind.BLOCKER:
-      return "blocker";
-    case MessageKind.EVIDENCE:
-      return "evidence";
-    case MessageKind.DECISION:
-      return "decision";
-    case MessageKind.REVIEW:
-      return "review";
-    default:
-      return "note";
-  }
-}
-
 const tagId = z
   .string()
   .min(1)
@@ -208,7 +166,6 @@ const schemas = {
       objective: tagId.optional(),
       text: nonblankText(8000),
       review: commitReviewInput.optional(),
-      type: messageType.optional(),
     })
     .refine((input) =>
       input.objective === undefined
@@ -1120,7 +1077,7 @@ export function registerCoordinationTools(
       {
         description: `Record progress, findings, or a decision in the Team Workstream, the Team's shared record. A post wakes nobody: every member sees it at the start of its next inbox turn. Optionally address member Tag IDs to mark the post as addressed to them.${
           run.coordination.maySendTagMessage
-            ? " To ask a question or raise a blocker, send a direct message with send_message instead."
+            ? " To wake another Tag, send a direct message with send_message instead."
             : ""
         }`,
         inputSchema: schemas.post,
@@ -1271,7 +1228,6 @@ export function registerCoordinationTools(
                 from: message.senderTagId,
                 to: message.recipientTagId,
                 origin: message.origin === TagMessageOrigin.DIRECT ? "direct" : "workstream",
-                type: kindName(message.kind),
                 text: safeText(message.text),
                 ...(message.review ? { review: projectReview(message.review, safeText) } : {}),
               })),
@@ -1337,21 +1293,15 @@ export function registerCoordinationTools(
   }
   // The inbox Session's answer to one of its Tag's Objectives: text only, and it runs as the
   // Objective's next turn.
-  const answerObjective = async (
-    objective: string,
-    text: string,
-    type: z.infer<typeof messageType> | undefined,
-    signal: AbortSignal,
-  ) => {
+  const answerObjective = async (objective: string, text: string, signal: AbortSignal) => {
     if (safeText(objective) !== objective) return response("Provide a valid Objective ID.", true);
     try {
       const { message, duplicate } = await call(signal, (config) =>
         mailbox.sendMessage(
           {
-            operationId: operationKey("answer", [objective, text, type ?? "note"]),
+            operationId: operationKey("answer", [objective, text]),
             recipientObjectiveId: objective,
             text,
-            kind: messageKind(type),
           },
           config,
         ),
@@ -1371,7 +1321,7 @@ export function registerCoordinationTools(
       return failed(
         "send_message",
         error,
-        retrySame("send_message", "sent the answer", "objective, text and type"),
+        retrySame("send_message", "sent the answer", "objective and text"),
       );
     }
     return response("The answer could not be verified.", true);
@@ -1422,21 +1372,21 @@ export function registerCoordinationTools(
       "send_message",
       {
         description:
-          "Send a private message that another Tag handles in a later turn of its own; it wakes the Tag. To ask a question or raise a blocker, give the type question or blocker; the type may also be note (the default), evidence, or decision. Record progress and decisions with post instead. At most 3 new messages per Task. In this Tag's inbox, answer one of this Tag's Objectives that asked with objective instead of to; the answer runs as the Objective's next turn. To request review of an Objective's verified commit, provide the full commit hash. To record a verdict, provide the review request ID and verdict. If approval is pending, finish this turn and wait for the decision.",
+          "Send a private message that another Tag handles in a later turn of its own; it wakes the Tag. Record progress and decisions with post instead. At most 3 new messages per Task. In this Tag's inbox, answer one of this Tag's Objectives that asked with objective instead of to; the answer runs as the Objective's next turn. To request review of an Objective's verified commit, provide the full commit hash. To record a verdict, provide the review request ID and verdict. If approval is pending, finish this turn and wait for the decision.",
         inputSchema: schemas.send_message,
         _meta: meta,
       },
-      ({ to: recipient, objective, text, review, type }, tool) =>
+      ({ to: recipient, objective, text, review }, tool) =>
         write(async () => {
           if (asked)
             return response("Finish this turn and wait for the Objective answer first.", true);
           const safe = trim(safeText(text));
           if (
-            !schemas.send_message.safeParse({ to: recipient, objective, text: safe, review, type })
+            !schemas.send_message.safeParse({ to: recipient, objective, text: safe, review })
               .success
           )
             return response("Provide valid direct message text.", true);
-          if (objective !== undefined) return answerObjective(objective, safe, type, tool.signal);
+          if (objective !== undefined) return answerObjective(objective, safe, tool.signal);
           const to = recipient ?? "";
           const kind = reviewSubmission(review);
           if (!run.coordination?.maySendTagMessage && kind?.case !== "commit")
@@ -1449,8 +1399,7 @@ export function registerCoordinationTools(
                 : safeText(kind.value.requestId) !== kind.value.requestId))
           )
             return response("Provide a valid review identifier.", true);
-          const sendKind = messageKind(type);
-          const key = JSON.stringify(["mailbox", to, safe, kind, type ?? "note"]);
+          const key = JSON.stringify(["mailbox", to, safe, kind]);
           if (!pending.has(key) && pending.size >= MAX_PENDING_APPROVALS)
             return response("Finish this turn and wait for the pending approvals.", true);
           const operationId = operationKey("mailbox", key);
@@ -1468,7 +1417,6 @@ export function registerCoordinationTools(
                   recipientTagId: to,
                   text: safe,
                   review: kind ? { kind } : undefined,
-                  kind: sendKind,
                 },
                 config,
               ),
@@ -1481,8 +1429,6 @@ export function registerCoordinationTools(
               message.text === safe &&
               message.origin === TagMessageOrigin.DIRECT &&
               message.workstreamPostId === undefined &&
-              // The Control Plane marks a commit review request itself.
-              (kind !== undefined || sameKind(message.kind, sendKind)) &&
               !approval &&
               !recorded &&
               (!kind
@@ -1561,7 +1507,7 @@ export function registerCoordinationTools(
             return failed(
               "send_message",
               error,
-              retrySame("send_message", "sent the message", "to, text, review and type"),
+              retrySame("send_message", "sent the message", "to, text and review"),
             );
           }
           return response("The direct message could not be verified.", true);

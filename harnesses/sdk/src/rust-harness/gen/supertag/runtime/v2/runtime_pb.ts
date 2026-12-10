@@ -2133,6 +2133,9 @@ export type TagMessage = Message<"supertag.runtime.v2.TagMessage"> & {
   review?: CommitReview | undefined;
 
   /**
+   * Deprecated: unspecified on reads. A send's receipt repeats the kind its request named, which
+   * Worker Hosts that still send one check.
+   *
    * @generated from field: supertag.runtime.v2.MessageKind kind = 14;
    */
   kind: MessageKind;
@@ -2315,6 +2318,8 @@ export type SendAttemptTagMessageRequest = Message<"supertag.runtime.v2.SendAtte
   review?: CommitReviewSubmission | undefined;
 
   /**
+   * Deprecated: ignored.
+   *
    * @generated from field: supertag.runtime.v2.MessageKind kind = 6;
    */
   kind: MessageKind;
@@ -4609,6 +4614,8 @@ export type HarnessSendTagMessageRequest = Message<"supertag.runtime.v2.HarnessS
   review?: CommitReviewSubmission | undefined;
 
   /**
+   * Deprecated: ignored.
+   *
    * @generated from field: supertag.runtime.v2.MessageKind kind = 5;
    */
   kind: MessageKind;
@@ -13827,16 +13834,14 @@ export const WorkSessionCloseReasonSchema: GenEnum<WorkSessionCloseReason> = /*@
   enumDesc(file_supertag_runtime_v2_runtime, 7);
 
 /**
- * What a Mailbox message is for. Questions and blockers wake their recipient sooner than notes.
- * REVIEW marks a commit review request: the Control Plane sets it, and a request that names it is
- * refused. Workstream posts have no type.
+ * Deprecated: Mailbox messages have no kind. The Control Plane ignores the kind a request names,
+ * stores none, and returns MESSAGE_KIND_UNSPECIFIED on reads. The values stay for Worker Hosts
+ * that still send them.
  *
  * @generated from enum supertag.runtime.v2.MessageKind
  */
 export enum MessageKind {
   /**
-   * Treated as a note.
-   *
    * @generated from enum value: MESSAGE_KIND_UNSPECIFIED = 0;
    */
   UNSPECIFIED = 0,

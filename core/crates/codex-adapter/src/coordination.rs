@@ -11,7 +11,7 @@ use supertag_protocol::{
         HarnessCloseWorkSessionRequest, HarnessContinueWorkSessionRequest,
         HarnessPostWorkstreamRequest, HarnessReadMailboxRequest, HarnessReadReviewPatchRequest,
         HarnessReadWorkstreamRequest, HarnessSendTagMessageRequest, HarnessStartWorkSessionRequest,
-        MessageKind, TagMessageOrigin, TaskState, WorkspaceDeliveryReference,
+        TagMessageOrigin, TaskState, WorkspaceDeliveryReference,
         commit_review_submission::Kind as ReviewKind, harness_mailbox_client::HarnessMailboxClient,
         harness_work_sessions_client::HarnessWorkSessionsClient,
         harness_workstreams_client::HarnessWorkstreamsClient,
@@ -22,7 +22,6 @@ use tonic::{Code, Response, Status, transport::Channel};
 
 const PAGE_LIMIT: u32 = 16;
 const DEFAULT_LIMIT: u32 = 8;
-const MESSAGE_TYPES: [&str; 5] = ["note", "question", "blocker", "evidence", "decision"];
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Arguments {
@@ -153,50 +152,6 @@ pub(crate) struct DirectMessage {
     objective: Option<String>,
     text: String,
     review: Option<DirectReview>,
-    #[serde(default, rename = "type")]
-    kind: MessageType,
-}
-
-/// What a direct message is for: the `type` field of `send_message`. Questions and blockers wake
-/// their recipient sooner than notes. Workstream posts have no type.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum MessageType {
-    #[default]
-    Note,
-    Question,
-    Blocker,
-    Evidence,
-    Decision,
-}
-
-impl MessageType {
-    fn wire(self) -> MessageKind {
-        match self {
-            Self::Note => MessageKind::Note,
-            Self::Question => MessageKind::Question,
-            Self::Blocker => MessageKind::Blocker,
-            Self::Evidence => MessageKind::Evidence,
-            Self::Decision => MessageKind::Decision,
-        }
-    }
-}
-
-/// A receipt's kind matches the requested type; an unspecified kind is a note.
-fn same_kind(kind: MessageKind, requested: MessageType) -> bool {
-    kind == requested.wire() || (kind == MessageKind::Unspecified && requested == MessageType::Note)
-}
-
-/// The `type` a read shows for a stored message kind.
-fn type_name(kind: MessageKind) -> &'static str {
-    match kind {
-        MessageKind::Question => "question",
-        MessageKind::Blocker => "blocker",
-        MessageKind::Evidence => "evidence",
-        MessageKind::Decision => "decision",
-        MessageKind::Review => "review",
-        MessageKind::Unspecified | MessageKind::Note => "note",
-    }
 }
 
 impl DirectMessage {
@@ -573,7 +528,7 @@ fn messaging_specs(inventory: Inventory) -> Vec<Value> {
     })];
     if inventory >= Inventory::Direct {
         tools[0]["description"] = json!(format!(
-            "{POST_DESCRIPTION} To ask a question or raise a blocker, send a direct message with send_message instead."
+            "{POST_DESCRIPTION} To wake another Tag, send a direct message with send_message instead."
         ));
     }
     for (name, description) in [
@@ -601,17 +556,16 @@ fn messaging_specs(inventory: Inventory) -> Vec<Value> {
     if inventory >= Inventory::Direct {
         let mut send = json!({
             "type":"function", "name":"send_message",
-            "description":"Send a private message to another Tag; it wakes the Tag for a turn of its own. Use it to ask a question (type question) or raise a blocker (type blocker); a note is the default. Record progress and decisions with post instead. In this Tag's inbox, answer one of this Tag's Objectives that asked with objective instead of to. A pending approval requires ending the turn and waiting for a decision.",
+            "description":"Send a private message to another Tag; it wakes the Tag for a turn of its own. Record progress and decisions with post instead. In this Tag's inbox, answer one of this Tag's Objectives that asked with objective instead of to. A pending approval requires ending the turn and waiting for a decision.",
             "inputSchema":{"type":"object","properties":{
                 "to":{"type":"string","minLength":1,"maxLength":256},
                 "objective":{"type":"string","minLength":1,"maxLength":256},
-                "text":{"type":"string","minLength":1,"maxLength":8000},
-                "type":{"type":"string","enum":MESSAGE_TYPES}
+                "text":{"type":"string","minLength":1,"maxLength":8000}
             },"required":["text"],"additionalProperties":false}
         });
         if inventory.supports_reviews() {
             send["description"] = json!(
-                "Send a private message that another Tag handles in a later turn of its own; it wakes the Tag. Use it to ask a question (type question) or raise a blocker (type blocker); a note is the default. Record progress and decisions with post instead. At most 3 new messages per Task. In this Tag's inbox, answer one of this Tag's Objectives that asked with objective instead of to. To request review of an Objective's verified commit, provide the full commit hash. To record a verdict, provide the review request ID and verdict. A pending approval requires ending the turn and waiting for a decision."
+                "Send a private message that another Tag handles in a later turn of its own; it wakes the Tag. Record progress and decisions with post instead. At most 3 new messages per Task. In this Tag's inbox, answer one of this Tag's Objectives that asked with objective instead of to. To request review of an Objective's verified commit, provide the full commit hash. To record a verdict, provide the review request ID and verdict. A pending approval requires ending the turn and waiting for a decision."
             );
             send["inputSchema"]["properties"]["review"] = json!({
                 "type":"object", "additionalProperties":false, "properties":{
@@ -653,7 +607,6 @@ pub(crate) enum PendingEffect {
         to: String,
         text: String,
         review: Option<DirectReview>,
-        kind: MessageType,
     },
 }
 
@@ -987,10 +940,8 @@ impl Client {
             to: message.to.clone(),
             text: text.clone(),
             review: message.review.clone(),
-            kind: message.kind,
         };
         let input = HarnessSendTagMessageRequest {
-            kind: message.kind.wire().into(),
             operation_id,
             recipient_tag_id: message.to.clone(),
             recipient_objective_id: message.objective.clone().unwrap_or_default(),
@@ -1000,6 +951,7 @@ impl Client {
                 .as_ref()
                 .map(|review| review.submission(secrets))
                 .transpose()?,
+            ..Default::default()
         };
         let result = confirm(self.budget, async || {
             self.mailbox
@@ -1040,8 +992,6 @@ impl Client {
                         && sent.text == text
                         && sent.origin() == TagMessageOrigin::Direct
                         && sent.workstream_post_id.is_none()
-                        // The Control Plane marks a commit review request itself.
-                        && (message.review.is_some() || same_kind(sent.kind(), message.kind))
                         && !sent.message_id.is_empty()
                         && match (&message.review, &sent.review) {
                             (None, None) => true,
@@ -1323,11 +1273,9 @@ impl Client {
         let messages = result.messages.into_iter().map(|message| -> Result<Value> {
             let state = message.state().as_str_name();
             let origin = message.origin().as_str_name();
-            let kind = type_name(message.kind());
             let mut output = json!({
                 "id":message.message_id,"from":message.sender_tag_id,"to":message.recipient_tag_id,
-                "text":crate::auth::redact(message.text,secrets),"state":state,"origin":origin,
-                "type":kind
+                "text":crate::auth::redact(message.text,secrets),"state":state,"origin":origin
             });
             if let Some(review) = message.review {
                 ensure!(valid_review(&review)
@@ -1741,6 +1689,9 @@ mod tests {
         let reviewed = json!({"namespace":"supertag","tool":"send_message",
             "arguments":{"objective":"goal","text":"Answer.","review":{"commit":"ab".repeat(20)}}});
         assert!(arguments(&reviewed, Inventory::DirectReview, Reach::Tags).is_err());
+        let typed = json!({"namespace":"supertag","tool":"send_message",
+            "arguments":{"to":"other","text":"Typed.","type":"question"}});
+        assert!(arguments(&typed, Inventory::DirectReview, Reach::Tags).is_err());
         let send_schema = |inventory| {
             tool_specs(inventory, Reach::Tags)
                 .into_iter()

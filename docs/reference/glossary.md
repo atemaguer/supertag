@@ -65,9 +65,8 @@ whole system rather than another first-class resource.
   no type, carries no authority, and wakes nobody. Every member sees it in the digest that opens
   its next inbox turn, and the Tags it addresses see it first. See
   [Share progress in a Workstream](../guides/workstreams.md).
-- <a id="mailbox"></a>**Mailbox** — a Tag's inbox for plain-text messages from other Tags. Each
-  message has a type: note, question, blocker, evidence, or decision. A message wakes its
-  recipient, within the wake limits. Everything waiting when a turn starts is handled together
+- <a id="mailbox"></a>**Mailbox** — a Tag's inbox for plain-text messages from other Tags. A
+  message wakes its recipient, within the wake limits. Everything waiting when a turn starts is handled together
   in that turn, and a message counts as seen once a turn takes it. See
   [Mailbox](coordination.md#mailbox).
 - <a id="wake-limit"></a>**wake limit** — a cap on how often Tags wake one another: by default 3

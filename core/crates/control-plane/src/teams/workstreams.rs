@@ -175,7 +175,6 @@ impl Store {
                 &NewMessage {
                     conversation_id: &channel,
                     sender: Member::Tag(&author),
-                    kind: MessageKind::Note,
                     text: body,
                     hops: 0,
                     source_task_id: Some(&attempt.task_id),

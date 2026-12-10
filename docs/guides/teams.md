@@ -193,8 +193,8 @@ Team with Teams under it cannot be deleted until they move or go, as any Team wi
 
 Wake limits stop the Team's Tags from waking each other in a loop. The defaults are 3 wakes
 between two Tags for one originating Task, 20 wakes of one Tag by other Tags per hour, and 60
-wakes by one Objective's Tags per hour. Over a limit nothing is dropped: messages wait for the
-recipient's next turn or are delivered late, and you get one Inbox item. See
+wakes by one Objective's Tags per hour. Over a limit nothing is dropped: messages are delivered
+late, and you get one Inbox item. See
 [Wake limits](tag-messaging.md#wake-limits).
 
 Change them in the Team's manifest. Declared limits replace all three; one left out keeps its

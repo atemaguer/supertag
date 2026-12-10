@@ -1,9 +1,15 @@
-//! A Tag follows its Mailbox through a held claim: a blocker sent to it makes its inbox turn in
-//! the send, and the held claim takes that turn at once instead of at the end of its wait. A
-//! Workstream post, even one addressed to it, makes no turn.
+//! A Tag follows its Mailbox through a held claim: a message sent to it becomes an inbox turn once
+//! its debounce passes, and the held claim takes that turn at once instead of at the end of its
+//! wait. A Workstream post, even one addressed to it, makes no turn.
 mod support;
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicI64, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
 use sqlx::{Connection, Executor};
 use supertag_control_plane::{AttemptAccess, HostAuthority, Store};
@@ -84,7 +90,12 @@ async fn held_while(
 }
 
 async fn contract(url: &str) {
-    let store = Store::open(url).await.unwrap();
+    let clock = Arc::new(AtomicI64::new(1_800_000_000_000));
+    let now = clock.clone();
+    let store = Store::open(url)
+        .await
+        .unwrap()
+        .with_execution_clock(move || now.load(Ordering::SeqCst));
     for tag in ["builder", "reviewer"] {
         store.put_tag(tag, "Coordinate", vec![]).await.unwrap();
     }
@@ -118,22 +129,22 @@ async fn contract(url: &str) {
     let builder = claim(&store, &host, "builder").await;
     let access = AttemptAccess::new(&host, &builder);
 
-    // A direct blocker.
+    // A direct message, and the sweep that follows its debounce.
     let (assignment, after) = held_while(&store, &host, async || {
         store
             .send_attempt_tag_message(
                 &access,
                 &SendAttemptTagMessageRequest {
-                    kind: MessageKind::Blocker as i32,
                     operation_id: "blocked".into(),
                     recipient_tag_id: "reviewer".into(),
                     text: "Blocked until the parser is reviewed".into(),
-                    review: None,
-                    recipient_objective_id: String::new(),
+                    ..Default::default()
                 },
             )
             .await
             .unwrap();
+        clock.fetch_add(3_000, Ordering::SeqCst);
+        store.sweep_mailbox().await.unwrap();
     })
     .await;
     let assignment = assignment.expect("the held claim took the inbox turn");

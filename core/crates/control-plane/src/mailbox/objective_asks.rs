@@ -142,7 +142,7 @@ async fn answer_message_in(tx: &mut Transaction<'_, Any>, message_id: &str) -> R
         created_at_ms: row.try_get("created_at_ms")?,
         origin: TagMessageOrigin::Direct as i32,
         review: None,
-        kind: row.try_get::<i64, _>("kind")? as i32,
+        kind: 0,
     })
 }
 
@@ -219,7 +219,6 @@ impl Store {
             &messages::NewMessage {
                 conversation_id: &conversation,
                 sender: Member::Tag(&task.tag_id),
-                kind: MessageKind::Question,
                 text,
                 hops: 0,
                 source_task_id: Some(&task.task_id),
@@ -260,7 +259,6 @@ impl Store {
             &WakeRequest {
                 tag_id: &task.tag_id,
                 conversation_id: &conversation,
-                message_kind: MessageKind::Question,
                 sender_tag_id: &task.tag_id,
                 seq: stored.seq,
                 hops: 0,
@@ -365,13 +363,6 @@ impl Store {
                 "Objective {objective_id} has asked nothing that waits for an answer"
             )));
         }
-        let kind = match MessageKind::try_from(input.kind) {
-            Ok(MessageKind::Unspecified | MessageKind::Note) => MessageKind::Note,
-            Ok(MessageKind::Review) | Err(_) => {
-                return Err(invalid("an answer to an Objective has no review type"));
-            }
-            Ok(kind) => kind,
-        };
         let conversation =
             messages::objective_conversation_in(&mut tx, &task.tag_id, objective_id, now).await?;
         let stored = messages::insert_message_in(
@@ -379,7 +370,6 @@ impl Store {
             &messages::NewMessage {
                 conversation_id: &conversation,
                 sender: Member::Tag(&task.tag_id),
-                kind,
                 text,
                 hops: 0,
                 source_task_id: Some(&task.task_id),

@@ -132,9 +132,8 @@ SuperTag is asynchronous by design and treats attention as a cost.
 
 - **Status updates interrupt nobody.** A post to the Team's Workstream is there for members to
   read when they next check in. Nobody is paged.
-- **Direct requests do interrupt.** A message to a Tag's Mailbox is a note, question, blocker,
-  evidence, or decision. It prompts that Tag to act, and the Tag handles everything waiting
-  at once.
+- **Direct requests do interrupt.** A message to a Tag's Mailbox prompts that Tag to act, and
+  the Tag handles everything waiting at once.
 - **Runaway threads are capped.** Limits stop Tags from prompting each other endlessly.
 - **People are involved by exception.** A Tag comes to a person only for what it cannot settle
   alone: a question, an approval, more budget. Routine coordination stays among the Tags.

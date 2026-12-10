@@ -310,7 +310,6 @@ async fn inbox(store: &Store) {
             &NewMessage {
                 conversation_id: &conversation,
                 sender: Member::Tag(sender),
-                kind: MessageKind::Note,
                 text: &text,
                 hops: 0,
                 source_task_id: None,
@@ -329,7 +328,6 @@ async fn inbox(store: &Store) {
             &wakes::WakeRequest {
                 tag_id: "beta",
                 conversation_id: &conversation,
-                message_kind: MessageKind::Note,
                 sender_tag_id: sender,
                 seq: message.seq,
                 hops: 0,
@@ -359,7 +357,6 @@ async fn inbox(store: &Store) {
         &NewMessage {
             conversation_id: &held,
             sender: Member::Tag("alpha"),
-            kind: MessageKind::Note,
             text: "Held",
             hops: 0,
             source_task_id: None,
@@ -377,9 +374,9 @@ async fn inbox(store: &Store) {
     sqlx::query(
         "INSERT INTO supertag_v2_session_inputs
             (input_id,tag_id,session_id,position,kind,source_key,requester,audience,
-             conversation_id,reasons,priority,first_seq,last_seq,hops,created_at_ms)
+             conversation_id,first_seq,last_seq,hops,created_at_ms)
          VALUES ('held-gamma','gamma','inbox:gamma',$1,4,'wake\nheld-gamma','tag:alpha','',
-                 $2,1,1,$3,$3,0,1000)",
+                 $2,$3,$3,0,1000)",
     )
     .bind(position)
     .bind(&held)
@@ -446,7 +443,6 @@ async fn inbox(store: &Store) {
         &NewMessage {
             conversation_id: &gamma_from_beta,
             sender: Member::Tag("beta"),
-            kind: MessageKind::Question,
             text: "Due",
             hops: 0,
             source_task_id: None,
@@ -465,7 +461,6 @@ async fn inbox(store: &Store) {
         &wakes::WakeRequest {
             tag_id: "gamma",
             conversation_id: &gamma_from_beta,
-            message_kind: MessageKind::Question,
             sender_tag_id: "beta",
             seq: due.seq,
             hops: 0,

@@ -15,6 +15,8 @@ const OPERATOR: &str = "operator:reviews";
 const BASE: &str = "1111111111111111111111111111111111111111";
 const HEAD: &str = "2222222222222222222222222222222222222222";
 const NOW: i64 = 1_900_000_000_000;
+/// The clock once the first contract's three review requests have each waited out the debounce.
+const REQUESTED: i64 = NOW + 9_000;
 
 async fn open(url: &str, clock: &Arc<AtomicI64>) -> Store {
     let clock = clock.clone();
@@ -378,6 +380,13 @@ async fn deliver_children(store: &Store, host: &HostAuthority) -> DeliveredChild
     }
 }
 
+/// Lets the debounce of the review requests sent so far pass, so their reviewers' inbox turns
+/// are queued.
+async fn wake_reviewers(store: &Store, clock: &Arc<AtomicI64>) {
+    clock.fetch_add(3_000, Ordering::SeqCst);
+    store.sweep_mailbox().await.unwrap();
+}
+
 async fn request_child_reviews(
     store: &Store,
     host: &HostAuthority,
@@ -419,6 +428,7 @@ async fn request_child_reviews(
     );
     let first = left.unwrap().message.unwrap();
     assert_eq!(right.unwrap().message.unwrap(), first);
+    wake_reviewers(store, clock).await;
     let pinned = first.review.as_ref().unwrap();
     assert_eq!(pinned.source_task_id, work.task_id);
     assert_eq!(pinned.commit, HEAD);
@@ -444,6 +454,7 @@ async fn request_child_reviews(
         .unwrap()
         .message
         .unwrap();
+    wake_reviewers(store, clock).await;
     let continuation = store
         .continue_work_session(
             &supertag_control_plane::AttemptAccess::new(host, &report),
@@ -487,6 +498,7 @@ async fn request_child_reviews(
         .unwrap()
         .message
         .unwrap();
+    wake_reviewers(store, clock).await;
     finish(store, host, &inbox, Some(BASE)).await;
     finish(store, host, &report, Some(BASE)).await;
     let no_op_child = store
@@ -747,7 +759,7 @@ async fn defer_notice_after_restart(store: &Store, pool: &sqlx::AnyPool, first: 
     .fetch_one(pool)
     .await
     .unwrap();
-    assert_eq!(deferred, NOW + 30_000);
+    assert_eq!(deferred, REQUESTED + 30_000);
     let notices: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM supertag_v2_objective_notices WHERE notice_key=$1",
     )
@@ -765,7 +777,7 @@ async fn recover_notice(
     first: &TagMessage,
     recorded: &CommitReview,
 ) {
-    clock.store(NOW + 30_001, Ordering::SeqCst);
+    clock.store(REQUESTED + 30_001, Ordering::SeqCst);
     store.sweep_commit_reviews().await.unwrap();
     store.sweep_commit_reviews().await.unwrap();
     let notices: i64 = sqlx::query_scalar(
@@ -1112,7 +1124,7 @@ async fn gated_request_contract(url: &str) {
     let host = support::register_host(&store, "scoped-review-host").await;
     let (child_a, inbox) = prepare_gated_reports(&store, &host, &clock).await;
     let sent = approve_scoped_request(&store, &host, &child_a, &inbox).await;
-    record_separate_root_verdict(&store, &host, sent).await;
+    record_separate_root_verdict(&store, &host, &clock, sent).await;
     store.close().await;
 }
 
@@ -1302,7 +1314,13 @@ async fn approve_scoped_request(
     sent
 }
 
-async fn record_separate_root_verdict(store: &Store, host: &HostAuthority, sent: TagMessage) {
+async fn record_separate_root_verdict(
+    store: &Store,
+    host: &HostAuthority,
+    clock: &Arc<AtomicI64>,
+    sent: TagMessage,
+) {
+    wake_reviewers(store, clock).await;
     let claim = store
         .claim_task_with_workspaces(host, "scoped-reviewer", &["repo".into()])
         .await

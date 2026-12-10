@@ -13,13 +13,13 @@
 //! per pair of Tags per originating Task, and Tag-originated wakes per woken Tag and per Objective
 //! per hour. A wake counts only when it would start an activation, meaning the Tag has no pending
 //! wake already; coalesced wakes are free, and held rows count toward neither the limits nor the
-//! backlog. Over a limit, or past the backlog, a note, evidence, or decision is held for the Tag's
-//! next turn; a question, blocker, or review request gets a deferred wake, and pulls a held row
-//! of its conversation forward. A wake the pair limit deferred while its originating Task still
-//! runs is released when that Task ends, and after an hour at the latest. Nothing is dropped, the
-//! sender is told why, and the operator gets one Inbox item per limit and window.
+//! backlog. Over a limit, a message gets a deferred wake. A wake the pair limit deferred while its
+//! originating Task still runs is released when that Task ends, and after an hour at the latest.
+//! Past the backlog, a message in a conversation with no wake waiting is held for the Tag's next
+//! turn. Nothing is dropped, the sender is told why, and the operator gets one Inbox item per
+//! limit and window.
 use sqlx::{Any, Transaction};
-use supertag_protocol::v2::{MessageKind, TaskState};
+use supertag_protocol::v2::TaskState;
 use uuid::Uuid;
 
 use crate::{StoreError, store::Result};
@@ -27,17 +27,9 @@ use crate::{StoreError, store::Result};
 /// A message continues a chain through at most this many inboxes.
 pub(crate) const MAX_HOPS: i64 = 4;
 
-/// `supertag_v2_session_inputs.reasons` bits of a wake. Bit 2 was an addressed Workstream post's; posts no longer
-/// wake.
-pub(crate) const REASON_DIRECT: i64 = 1;
-pub(crate) const REASON_QUESTION: i64 = 4;
-pub(crate) const REASON_BLOCKER: i64 = 8;
-pub(crate) const REASON_REVIEW: i64 = 16;
-
-/// A burst of notes and questions within this window lands in one turn. Blockers and review
-/// requests are due at once.
+/// A burst of messages within this window lands in one turn.
 pub(crate) const DEBOUNCE_MS: i64 = 3_000;
-/// A Tag with this many pending wakes gets no new wake for a note, evidence, or decision.
+/// A Tag with this many pending wakes gets no new wake.
 pub(crate) const BACKLOG: i64 = 64;
 /// Wake-limit windows are fixed hours.
 pub(crate) const HOUR_MS: i64 = 3_600_000;
@@ -57,7 +49,6 @@ pub(crate) struct WakeRequest<'a> {
     pub tag_id: &'a str,
     /// The direct conversation the message is in.
     pub conversation_id: &'a str,
-    pub message_kind: MessageKind,
     pub sender_tag_id: &'a str,
     pub seq: i64,
     pub hops: i64,
@@ -70,34 +61,11 @@ pub(crate) struct WakeRequest<'a> {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct WakeOutcome {
-    /// The message's row is due, now or deferred: the Tag takes a turn for it. False when a wake
-    /// limit or the backlog held it for the Tag's next turn.
+    /// The message's row is due, now or deferred: the Tag takes a turn for it. False when the
+    /// backlog held it for the Tag's next turn.
     pub woke: bool,
     /// Why the recipient was not woken now; the sender is told.
     pub deferred: Option<String>,
-}
-
-/// The reason bits and priority of a wake for one message.
-pub(crate) fn reasons_and_priority(request: &WakeRequest<'_>) -> (i64, i64) {
-    let (bit, priority) = match request.message_kind {
-        MessageKind::Question => (REASON_QUESTION, 2),
-        MessageKind::Blocker => (REASON_BLOCKER, 3),
-        MessageKind::Review => (REASON_REVIEW, 2),
-        _ => (0, 1),
-    };
-    (REASON_DIRECT | bit, priority)
-}
-
-/// The word a sender's notice uses for the message.
-fn kind_word(kind: MessageKind) -> &'static str {
-    match kind {
-        MessageKind::Question => "question",
-        MessageKind::Blocker => "blocker",
-        MessageKind::Review => "review request",
-        MessageKind::Evidence => "evidence",
-        MessageKind::Decision => "decision",
-        MessageKind::Unspecified | MessageKind::Note => "note",
-    }
 }
 
 /// The wake limits that apply to a Team's messages.
@@ -336,20 +304,14 @@ async fn record_trip_in(
 /// Wakes the Tag for a Tag's message, within the wake limits, and says why when it waits.
 ///
 /// The Tag's pending row for the conversation is written or coalesced: it keeps its first seq
-/// and origin, and takes the highest priority and hops, the latest seq, and the earliest due time.
-/// A note or question is due after [`DEBOUNCE_MS`], so a burst lands in one turn; a blocker or
-/// review request is due now and pulls an existing wake forward. A note, evidence, or decision
-/// over a wake limit or the backlog is written as a held row instead (`woke: false`), which the
+/// and origin, and takes the highest hops, the latest seq, and the earliest due time. A message is
+/// due after [`DEBOUNCE_MS`], so a burst lands in one turn. Over a wake limit it is due when the
+/// limit resets. Past the backlog it is written as a held row instead (`woke: false`), which the
 /// Tag's next inbox turn binds.
 pub(crate) async fn wake_in(
     tx: &mut Transaction<'_, Any>,
     request: &WakeRequest<'_>,
 ) -> Result<WakeOutcome> {
-    let (reasons, priority) = reasons_and_priority(request);
-    let urgent = matches!(
-        request.message_kind,
-        MessageKind::Blocker | MessageKind::Review
-    );
     let (pending, active, same): (i64, i64, i64) = sqlx::query_as(
         "SELECT COUNT(*),
                 COUNT(CASE WHEN deferred_reason IS NULL THEN 1 END),
@@ -363,15 +325,11 @@ pub(crate) async fn wake_in(
     .fetch_one(&mut **tx)
     .await?;
     // `None` holds the message: it waits for the Tag's next inbox turn and wakes nobody.
-    let mut not_before = Some(if urgent {
-        request.now
-    } else {
-        request.now + DEBOUNCE_MS
-    });
+    let mut not_before = Some(request.now + DEBOUNCE_MS);
     let mut deferred_reason = None;
     let mut release_task_id = None;
     let mut notice = None;
-    if priority == 1 && same == 0 && pending >= BACKLOG {
+    if same == 0 && pending >= BACKLOG {
         not_before = None;
         notice = Some(format!(
             "Tag {} is behind; it sees this in its next turn.",
@@ -383,27 +341,17 @@ pub(crate) async fn wake_in(
         match trip_in(tx, request, limits).await? {
             Some(trip) => {
                 record_trip_in(tx, request, &trip).await?;
-                let tag = request.tag_id;
-                if priority == 1 {
-                    not_before = None;
-                    notice = Some(format!(
-                        "{}; Tag {tag} will see this message in its next turn.",
-                        trip.reason
-                    ));
-                } else {
-                    let when = match &trip.release_task_id {
-                        Some(task) => format!("when Task {task} ends"),
-                        None => "when the limit resets".to_owned(),
-                    };
-                    notice = Some(format!(
-                        "{}; Tag {tag} gets this {} {when}, within the hour.",
-                        trip.reason,
-                        kind_word(request.message_kind)
-                    ));
-                    not_before = Some(trip.until_ms);
-                    deferred_reason = Some(trip.reason);
-                    release_task_id = trip.release_task_id;
-                }
+                let when = match &trip.release_task_id {
+                    Some(task) => format!("when Task {task} ends"),
+                    None => "when the limit resets".to_owned(),
+                };
+                notice = Some(format!(
+                    "{}; Tag {} gets this message {when}, within the hour.",
+                    trip.reason, request.tag_id
+                ));
+                not_before = Some(trip.until_ms);
+                deferred_reason = Some(trip.reason);
+                release_task_id = trip.release_task_id;
             }
             None => count_in(tx, request).await?,
         }
@@ -416,15 +364,12 @@ pub(crate) async fn wake_in(
     sqlx::query(
         "INSERT INTO supertag_v2_session_inputs
             (input_id,tag_id,session_id,position,kind,source_key,requester,audience,
-             conversation_id,reasons,priority,first_seq,last_seq,hops,
+             conversation_id,first_seq,last_seq,hops,
              origin_task_id,objective_id,not_before_ms,deferred_reason,release_task_id,
              created_at_ms)
-         VALUES ($1,$2,$3,$4,4,$5,$6,'',$7,$8,$9,$10,$10,$11,$12,$13,$14,$15,$16,$17)
+         VALUES ($1,$2,$3,$4,4,$5,$6,'',$7,$8,$8,$9,$10,$11,$12,$13,$14,$15)
          ON CONFLICT(tag_id,conversation_id) WHERE task_id IS NULL AND conversation_id IS NOT NULL
          DO UPDATE SET
-            reasons=supertag_v2_session_inputs.reasons | excluded.reasons,
-            priority=CASE WHEN excluded.priority>supertag_v2_session_inputs.priority
-                THEN excluded.priority ELSE supertag_v2_session_inputs.priority END,
             last_seq=CASE WHEN excluded.last_seq>supertag_v2_session_inputs.last_seq
                 THEN excluded.last_seq ELSE supertag_v2_session_inputs.last_seq END,
             hops=CASE WHEN excluded.hops>supertag_v2_session_inputs.hops
@@ -449,8 +394,6 @@ pub(crate) async fn wake_in(
     .bind(format!("wake\n{wake_id}"))
     .bind(format!("tag:{}", request.sender_tag_id))
     .bind(request.conversation_id)
-    .bind(reasons)
-    .bind(priority)
     .bind(request.seq)
     .bind(request.hops)
     .bind(request.origin_task_id)
@@ -548,7 +491,7 @@ pub(crate) async fn origin_in(
     Ok((hops, origin.unwrap_or_else(|| task_id.to_owned())))
 }
 
-/// Tags with a wake due now that may take a new inbox turn, most urgent first. A held message is
+/// Tags with a wake due now that may take a new inbox turn, longest due first. A held message is
 /// never due. A retired Tag takes no turns; a Tag whose inbox turn waits or is claimed (a Queued
 /// or Claimed Task that reserved Tag messages) gets no second one; a Tag whose
 /// Workspace changed since its last inbox turn keeps its mail pending. Only Workspace changes are
@@ -575,7 +518,7 @@ pub(crate) async fn due_recipients_in(
                OR (tag.workspace_base_ref IS NULL
                  AND COALESCE(previous.workspace_base_commit,'')<>COALESCE(tag.workspace_base_commit,''))))
          GROUP BY w.tag_id
-         ORDER BY MAX(w.priority) DESC,MIN(w.not_before_ms),MIN(w.created_at_ms),w.tag_id
+         ORDER BY MIN(w.not_before_ms),MIN(w.created_at_ms),w.tag_id
          LIMIT $2",
     )
     .bind(now)

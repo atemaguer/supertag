@@ -1,5 +1,4 @@
 use sqlx::{Connection, Executor};
-use supertag_protocol::v2::MessageKind;
 use uuid::Uuid;
 
 use super::*;
@@ -64,7 +63,6 @@ fn post<'a>(
     NewMessage {
         conversation_id: channel,
         sender: Member::Tag(sender),
-        kind: MessageKind::Note,
         text,
         hops: 0,
         source_task_id: None,

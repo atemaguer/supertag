@@ -107,30 +107,6 @@ async fn record_operation_in(
     .await
 }
 
-/// The type a Tag gives its message. A review request is the Control Plane's to mark: a Tag asks
-/// for one with `review.commit`.
-fn message_kind(value: i32) -> Result<MessageKind> {
-    match MessageKind::try_from(value) {
-        Ok(MessageKind::Unspecified | MessageKind::Note) => Ok(MessageKind::Note),
-        Ok(MessageKind::Review) => Err(invalid(
-            "a Tag cannot send the review type; request a commit review with review.commit",
-        )),
-        Ok(kind) => Ok(kind),
-        Err(_) => Err(invalid("unknown message type")),
-    }
-}
-
-fn type_name(kind: MessageKind) -> &'static str {
-    match kind {
-        MessageKind::Question => "question",
-        MessageKind::Blocker => "blocker",
-        MessageKind::Evidence => "evidence",
-        MessageKind::Decision => "decision",
-        MessageKind::Review => "review",
-        MessageKind::Unspecified | MessageKind::Note => "note",
-    }
-}
-
 /// The Team whose wake limits a Task's direct messages use: its Workstream's, if it has one.
 async fn limits_team_in(
     tx: &mut Transaction<'_, Any>,
@@ -256,12 +232,26 @@ impl Store {
         authority: &AttemptAccess,
         input: &SendAttemptTagMessageRequest,
     ) -> Result<SendTagMessageResponse> {
-        if !input.recipient_objective_id.is_empty() {
-            if !input.recipient_tag_id.is_empty() {
-                return Err(invalid("name a recipient Tag or an Objective, not both"));
-            }
-            return self.answer_attempt_objective(authority, input).await;
+        let mut response = if input.recipient_objective_id.is_empty() {
+            self.send_direct(authority, input).await?
+        } else if input.recipient_tag_id.is_empty() {
+            self.answer_attempt_objective(authority, input).await?
+        } else {
+            return Err(invalid("name a recipient Tag or an Objective, not both"));
+        };
+        // Messages have no kind. A Worker Host from before that checks that its receipt names the
+        // kind it sent, so the receipt repeats it; nothing stores or reads it.
+        if let Some(message) = response.message.as_mut() {
+            message.kind = input.kind;
         }
+        Ok(response)
+    }
+
+    async fn send_direct(
+        &self,
+        authority: &AttemptAccess,
+        input: &SendAttemptTagMessageRequest,
+    ) -> Result<SendTagMessageResponse> {
         let _wake = self.hint_after_commit();
         let host = authority.host();
         let attempt = authority.lease();
@@ -275,25 +265,13 @@ impl Store {
             ));
         }
         let review = review_kind(input.review.as_ref())?;
-        let chosen = message_kind(input.kind)?;
         let mut arguments =
             serde_json::json!({"recipient_tag_id": input.recipient_tag_id, "text": text});
-        if chosen != MessageKind::Note {
-            arguments["type"] = type_name(chosen).into();
-        }
         let digest = if let Some(review) = &review {
             arguments["review"] = review_arguments(review);
             fingerprint(&arguments)?
-        } else if chosen == MessageKind::Note {
+        } else {
             fingerprint(&(&input.recipient_tag_id, text))?
-        } else {
-            fingerprint(&(&input.recipient_tag_id, text, type_name(chosen)))?
-        };
-        // A review request is marked by the Control Plane; it wakes its reviewer at once.
-        let message_kind = if matches!(review, Some(ReviewKind::Commit(_))) {
-            MessageKind::Review
-        } else {
-            chosen
         };
         let approval_request = RequestApprovalRequest {
             attempt: Some(attempt.clone()),
@@ -530,7 +508,6 @@ impl Store {
             &messages::NewMessage {
                 conversation_id: &conversation,
                 sender: Member::Tag(&sender),
-                kind: message_kind,
                 text,
                 hops,
                 source_task_id: Some(&attempt.task_id),
@@ -554,7 +531,6 @@ impl Store {
             &WakeRequest {
                 tag_id: &input.recipient_tag_id,
                 conversation_id: &conversation,
-                message_kind,
                 sender_tag_id: &sender,
                 seq: stored.seq,
                 hops,

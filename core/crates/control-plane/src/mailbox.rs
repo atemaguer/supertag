@@ -7,8 +7,8 @@
 //! authority.
 //!
 //! The Tag messages wait in the Tag's inbox Session's input queue (`crate::session_inputs`),
-//! which is the only record of what the Tag has not been given: a due row wakes the Tag, a row a
-//! wake limit or the backlog held wakes nobody and waits for the Tag's next turn. An inbox turn is
+//! which is the only record of what the Tag has not been given: a due row wakes the Tag, a row the
+//! backlog held wakes nobody and waits for the Tag's next turn. An inbox turn is
 //! the exception to "a run binds only inputs that share its requester and reply audience": it
 //! binds messages from several Tags, under the receiving Tag's own policy. The inbox Task reserves
 //! the due messages when it is admitted and binds what fits, held messages last, when it starts.
@@ -174,8 +174,6 @@ struct PendingWake {
     /// None for a held message.
     not_before_ms: Option<i64>,
     conversation_id: String,
-    reasons: i64,
-    priority: i64,
     first_seq: i64,
     last_seq: i64,
     hops: i64,
@@ -279,33 +277,18 @@ impl Prompt {
     }
 }
 
-fn kind_name(stored: i64) -> &'static str {
-    match i32::try_from(stored)
-        .ok()
-        .and_then(|v| MessageKind::try_from(v).ok())
-    {
-        Some(MessageKind::Question) => "question",
-        Some(MessageKind::Blocker) => "blocker",
-        Some(MessageKind::Evidence) => "evidence",
-        Some(MessageKind::Decision) => "decision",
-        Some(MessageKind::Review) => "review",
-        _ => "note",
-    }
-}
-
 /// One rendered direct message.
 async fn entry_in(tx: &mut Transaction<'_, Any>, row: &AnyRow) -> Result<String> {
     let id: String = row.try_get("message_id")?;
     let sender: String = row.try_get("sender_id")?;
     let text: String = row.try_get("text")?;
-    let kind = kind_name(row.try_get("kind")?);
     let provenance = "via=\"direct message\"";
     // Escape markup delimiters in untrusted message data and attributes.
     let from = serde_json::to_string(&sender)?
         .replace('<', "&lt;")
         .replace('>', "&gt;");
     let mut entry = format!(
-        "<tag-message from={from} id=\"{id}\" type=\"{kind}\" {provenance}>\n{}\n</tag-message>\n",
+        "<tag-message from={from} id=\"{id}\" {provenance}>\n{}\n</tag-message>\n",
         text.replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('>', "&gt;")
@@ -342,9 +325,8 @@ async fn unread_in(
 
 /// Bind at the first authorized start, never on a lost-Start replay or a retry of an already
 /// executed Task. The turn opens with the digest of each of the recipient's Team channels, then
-/// binds the Tag's due wakes, most urgent first, and after them the messages a wake limit or the
-/// backlog held, under one budget of [`BATCH_LIMIT`] messages and the prompt cap. Each bound
-/// conversation is read from the Tag's delivery position. Messages that do not fit stay in the
+/// binds the Tag's due wakes, oldest first, and after them the messages the backlog held, under
+/// one budget of [`BATCH_LIMIT`] messages and the prompt cap. Each bound conversation is read from the Tag's delivery position. Messages that do not fit stay in the
 /// queue: the rest of a due wake becomes a later inbox turn, a held rest stays held. "Seen" means
 /// claimed by this turn: the Tag's read and delivery positions move to the last message it was
 /// given.
@@ -375,13 +357,12 @@ pub(crate) async fn started_in(
     if bound.is_some() {
         return Ok(());
     }
-    // Due wakes most urgent first, then the messages a wake limit or the backlog held.
+    // Due wakes oldest first, then the messages the backlog held.
     let pending: Vec<PendingWake> = sqlx::query(
         "SELECT * FROM supertag_v2_session_inputs
          WHERE tag_id=$1 AND task_id IS NULL AND conversation_id IS NOT NULL
            AND (not_before_ms<=$2 OR not_before_ms IS NULL)
-         ORDER BY CASE WHEN not_before_ms IS NULL THEN 1 ELSE 0 END,priority DESC,not_before_ms,
-           created_at_ms,position",
+         ORDER BY CASE WHEN not_before_ms IS NULL THEN 1 ELSE 0 END,created_at_ms,position",
     )
     .bind(&recipient)
     .bind(now)
@@ -394,8 +375,6 @@ pub(crate) async fn started_in(
             requester: row.try_get("requester")?,
             not_before_ms: row.try_get("not_before_ms")?,
             conversation_id: row.try_get("conversation_id")?,
-            reasons: row.try_get("reasons")?,
-            priority: row.try_get("priority")?,
             first_seq: row.try_get("first_seq")?,
             last_seq: row.try_get("last_seq")?,
             hops: row.try_get("hops")?,
@@ -501,9 +480,9 @@ pub(crate) async fn started_in(
             sqlx::query(
                 "INSERT INTO supertag_v2_session_inputs
                     (input_id,tag_id,session_id,position,kind,source_key,requester,audience,
-                     conversation_id,reasons,priority,first_seq,last_seq,hops,
+                     conversation_id,first_seq,last_seq,hops,
                      origin_task_id,objective_id,not_before_ms,created_at_ms)
-                 VALUES ($1,$2,$3,$4,4,$5,$6,'',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
+                 VALUES ($1,$2,$3,$4,4,$5,$6,'',$7,$8,$9,$10,$11,$12,$13,$14)",
             )
             .bind(&rest)
             .bind(&recipient)
@@ -512,8 +491,6 @@ pub(crate) async fn started_in(
             .bind(format!("wake\n{rest}"))
             .bind(&wake.requester)
             .bind(&wake.conversation_id)
-            .bind(wake.reasons)
-            .bind(wake.priority)
             .bind(through + 1)
             .bind(wake.last_seq.max(through + 1))
             .bind(wake.hops)
@@ -753,7 +730,6 @@ async fn tag_message_in(tx: &mut Transaction<'_, Any>, row: &AnyRow) -> Result<T
     };
     let review = crate::commit_reviews::for_message_in(tx, &message_id).await?;
     Ok(TagMessage {
-        kind: row.try_get::<i64, _>("kind")? as i32,
         workstream_post_id: channel.then(|| message_id.clone()),
         message_id,
         sender_tag_id: row.try_get("sender_id")?,
@@ -773,6 +749,8 @@ async fn tag_message_in(tx: &mut Transaction<'_, Any>, row: &AnyRow) -> Result<T
             TagMessageOrigin::Direct
         } as i32,
         review,
+        // Messages have no kind; the field stays on the wire for older peers.
+        kind: 0,
     })
 }
 

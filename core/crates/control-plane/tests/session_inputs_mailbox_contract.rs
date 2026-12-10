@@ -1,7 +1,7 @@
 //! Tag direct messages on the inbox Session's input queue: every message its recipient has not
-//! been given is a row there. A note a wake limit holds is a row that wakes nobody and is bound by
-//! the Tag's next inbox turn, which binds messages from several Tags at once. A redelivered inbox
-//! Task presents the messages it bound and binds nothing new.
+//! been given is a row there. A message over a wake limit is a row due when the limit resets, and
+//! the Tag's next inbox turn binds messages from several Tags at once, oldest first. A redelivered
+//! inbox Task presents the messages it bound and binds nothing new.
 mod support;
 
 use sqlx::{AnyConnection, Connection, Executor};
@@ -104,23 +104,15 @@ impl Fixture {
             .unwrap();
     }
 
-    async fn send(
-        &self,
-        attempt: &InspectAttemptRequest,
-        to: &str,
-        text: &str,
-        kind: MessageKind,
-    ) -> String {
+    async fn send(&self, attempt: &InspectAttemptRequest, to: &str, text: &str) -> String {
         self.store
             .send_attempt_tag_message(
                 &AttemptAccess::new(&self.host, attempt),
                 &SendAttemptTagMessageRequest {
-                    kind: kind as i32,
                     operation_id: Uuid::new_v4().to_string(),
                     recipient_tag_id: to.into(),
                     text: text.into(),
-                    review: None,
-                    recipient_objective_id: String::new(),
+                    ..Default::default()
                 },
             )
             .await
@@ -253,101 +245,81 @@ async fn contract(url: &str) {
     };
     f.set_hourly("hourly", Some(1)).await;
 
-    // A note over the hourly limit is held: one row with no due time, which wakes nobody.
+    // A message over the hourly limit gets a deferred wake, due when the limit resets.
     let a0 = f.ordinary("a").await;
-    assert_eq!(f.send(&a0, "d", "First", MessageKind::Note).await, "");
+    assert_eq!(f.send(&a0, "d", "First").await, "");
     f.settle(DEBOUNCE_MS).await;
     let d1 = f.claim("d").await;
     f.finish(&d1).await;
     assert_eq!(
-        f.send(&a0, "d", "Held note", MessageKind::Note).await,
-        "Tag d was already woken once this hour by other Tags; Tag d will see this message in its next turn."
+        f.send(&a0, "d", "Over the limit").await,
+        "Tag d was already woken once this hour by other Tags; Tag d gets this message when the limit resets, within the hour."
     );
+    let reset = NOW + HOUR_MS;
     assert_eq!(
         f.rows("d", false).await,
-        [("inbox:d".into(), "tag:a".into(), None, None, 2, 2)]
+        [("inbox:d".into(), "tag:a".into(), Some(reset), None, 2, 2)]
     );
     f.settle(DEBOUNCE_MS).await;
-    assert!(f.try_claim().await.is_none(), "a held note wakes nobody");
-    assert_eq!(f.state_of("d", "Held note").await, TagMessageState::Pending);
+    assert!(
+        f.try_claim().await.is_none(),
+        "a deferred wake waits for the limit"
+    );
+    assert_eq!(
+        f.state_of("d", "Over the limit").await,
+        TagMessageState::Pending
+    );
     assert_eq!(
         f.counted("d").await,
         1,
-        "a held note counts toward no limit"
+        "a deferred wake counts toward no limit"
     );
     f.finish(&a0).await;
 
-    // The next hour a question in the same conversation pulls the held row forward: one row, one
-    // activation, and the turn shows both.
-    f.settle(HOUR_MS).await;
-    let a1 = f.ordinary("a").await;
-    assert_eq!(f.send(&a1, "d", "Ready?", MessageKind::Question).await, "");
-    let due = f.now() + DEBOUNCE_MS;
-    assert_eq!(
-        f.rows("d", false).await,
-        [("inbox:d".into(), "tag:a".into(), Some(due), None, 2, 3)]
-    );
+    // Other Tags' messages wait with it, and one turn takes them all when the limit resets,
+    // oldest first.
+    let b0 = f.ordinary("b").await;
+    let c0 = f.ordinary("c").await;
+    assert_ne!(f.send(&b0, "d", "From b").await, "");
+    assert_ne!(f.send(&c0, "d", "From c").await, "");
     assert_eq!(f.counted("d").await, 1);
-    f.settle(DEBOUNCE_MS).await;
+    let pending = f.rows("d", false).await;
+    assert_eq!(pending.len(), 3);
+    assert!(pending.iter().all(|row| row.2 == Some(reset)));
+    f.finish(&b0).await;
+    f.finish(&c0).await;
+    f.settle(HOUR_MS).await;
     let d2 = f.claim("d").await;
     let prompt = f.prompt(&d2).await;
-    assert!(prompt.contains("Held note") && prompt.contains("Ready?"));
+    let at = |text| prompt.find(text).unwrap();
+    assert!(
+        at("Over the limit") < at("From b") && at("From b") < at("From c"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("waited for a wake limit"), "{prompt}");
     assert!(
         !prompt.contains("First"),
         "delivered messages stay delivered"
     );
-    assert_eq!(f.bound_to(&d2.task_id).await, [("tag:a".into(), Some(due))]);
+    assert_eq!(f.bound_to(&d2.task_id).await.len(), 3);
+    assert!(f.rows("d", false).await.is_empty());
     assert!(f.try_claim().await.is_none());
     f.finish(&d2).await;
-    f.finish(&a1).await;
-    assert_eq!(f.state_of("d", "Held note").await, TagMessageState::Handled);
-    assert_eq!(f.counted("d").await, 1, "the question counted once");
-
-    // Held rows from two Tags. They count toward no limit, and are no turn already coming: the
-    // next hour a note wakes d and counts, and d's turn binds every Tag's messages, held last.
-    let b0 = f.ordinary("b").await;
-    let c0 = f.ordinary("c").await;
-    assert_ne!(f.send(&b0, "d", "From b", MessageKind::Note).await, "");
-    assert_ne!(f.send(&c0, "d", "From c", MessageKind::Note).await, "");
-    assert_eq!(f.counted("d").await, 1);
-    let pending = f.rows("d", false).await;
-    assert_eq!(pending.len(), 2);
-    assert!(pending.iter().all(|row| row.2.is_none()));
-    f.finish(&b0).await;
-    f.finish(&c0).await;
-    f.settle(HOUR_MS).await;
-    assert!(f.try_claim().await.is_none());
-    let b1 = f.ordinary("b").await;
     assert_eq!(
-        f.send(&b1, "d", "Again from b", MessageKind::Note).await,
-        ""
+        f.state_of("d", "Over the limit").await,
+        TagMessageState::Handled
     );
-    assert_eq!(f.counted("d").await, 1);
-    f.settle(DEBOUNCE_MS).await;
-    let d3 = f.claim("d").await;
-    let prompt = f.prompt(&d3).await;
-    let (again, from_c) = (
-        prompt.find("Again from b").unwrap(),
-        prompt.find("From c").unwrap(),
-    );
-    assert!(prompt.contains("From b") && again < from_c, "{prompt}");
-    let bound = f.bound_to(&d3.task_id).await;
-    assert_eq!(bound.len(), 2);
-    assert_eq!((bound[0].0.as_str(), bound[0].1.is_some()), ("tag:b", true));
-    assert_eq!(bound[1], ("tag:c".into(), None));
-    assert!(f.rows("d", false).await.is_empty());
-    f.finish(&d3).await;
-    f.finish(&b1).await;
 
     // A redelivered inbox Task presents what it bound and binds nothing new; later mail waits
     // for the next turn, and no second inbox Task is admitted while the first waits.
     f.set_hourly("default", None).await;
     f.settle(HOUR_MS).await;
     let b2 = f.ordinary("b").await;
-    assert_eq!(f.send(&b2, "d", "Urgent", MessageKind::Blocker).await, "");
+    assert_eq!(f.send(&b2, "d", "Earlier").await, "");
+    f.settle(DEBOUNCE_MS).await;
     let d4 = f.claim("d").await;
     let presented = f.prompt(&d4).await;
-    assert!(presented.contains("Urgent"));
+    assert!(presented.contains("Earlier"));
     let decision = f
         .store
         .reclaim_attempt(
@@ -362,7 +334,7 @@ async fn contract(url: &str) {
         .decision();
     assert_eq!(decision, AttemptDecision::Retry);
     let c1 = f.ordinary("c").await;
-    assert_eq!(f.send(&c1, "d", "Later", MessageKind::Note).await, "");
+    assert_eq!(f.send(&c1, "d", "Later").await, "");
     f.finish(&b2).await;
     f.finish(&c1).await;
     f.settle(DEBOUNCE_MS).await;
@@ -383,7 +355,7 @@ async fn contract(url: &str) {
     f.settle(0).await;
     let d5 = f.claim("d").await;
     let prompt = f.prompt(&d5).await;
-    assert!(prompt.contains("Later") && !prompt.contains("Urgent"));
+    assert!(prompt.contains("Later") && !prompt.contains("Earlier"));
     f.finish(&d5).await;
     f.store.close().await;
 }

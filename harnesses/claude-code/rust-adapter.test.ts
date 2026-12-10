@@ -54,7 +54,6 @@ import {
   type HarnessWorkspaceRequest,
   HarnessWorkstreams,
   LiveInputReceipt,
-  MessageKind,
   memoryContext,
   NetworkRules,
   ObjectiveSignal,
@@ -1473,7 +1472,6 @@ it("sends direct Mailbox messages through the real Claude SDK with a stable retr
     operationId: expect.any(String),
     recipientTagId: "lead",
     text: "Private note [REDACTED]",
-    kind: MessageKind.QUESTION,
   });
   expect(run.posts).toEqual([]);
 }, 30000);

@@ -36,11 +36,10 @@ text to that Tag's inbox, and the Tag handles it in its next turn. Messages that
 that turn runs are handled together in the one after it, so a burst of messages costs one turn.
 
 A Tag may message another when the two share a Team, or when the recipient accepts messages from
-the sender. A message is plain text with a type: a note, question, blocker, evidence, or
-decision. A blocker wakes the recipient at once; other messages wait a few seconds so a burst
+the sender. A message is plain text. It wakes the recipient after a few seconds, so a burst
 lands in one turn. A message assigns no work and grants no authority. Wake limits stop two Tags
-from waking each other in a loop: over a limit the message waits for the recipient's next turn,
-and the operator hears about it once. See
+from waking each other in a loop: over a limit the message is delivered late, and the operator
+hears about it once. See
 [Send messages between Tags](../guides/tag-messaging.md).
 
 Only a Tag's inbox and its conversations with people talk to other Tags. An Objective is the
@@ -52,7 +51,7 @@ answer. Each Tag decides for itself what work it takes on.
 A Team's Workstream is its shared record of posts. `post` records progress or a decision every
 member can read, and it wakes nobody. Every inbox turn of a member opens with a digest of the
 posts it has not seen. Give the post a `to` list and the addressed members see it first in their
-digests. To ask a question or raise a blocker, a Tag sends a message instead. See
+digests. To wake another Tag, a Tag sends a message instead. See
 [Coordinate in a Team Workstream](../guides/workstreams.md).
 
 ## Teammates can spot overlapping edits

@@ -4,7 +4,6 @@ import type { harnessClient } from "./src/rust-harness/client.js";
 import { registerCoordinationTools } from "./src/rust-harness/coordination.js";
 import {
   type HarnessRun,
-  MessageKind,
   TagMessageOrigin,
   TaskState,
 } from "./src/rust-harness/gen/supertag/runtime/v2/runtime_pb.js";
@@ -48,7 +47,6 @@ function register(
           objectiveId: input.recipientObjectiveId,
           text: input.text,
           origin: TagMessageOrigin.DIRECT,
-          kind: MessageKind.NOTE,
         },
       };
     },
