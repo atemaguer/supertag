@@ -245,6 +245,22 @@ async fn delivered_commit_review_survives_restart_and_notifies_owner_once(
     plane.kill().await?;
     (plane, _) = service(plane_command(public.trim_start_matches("http://"))).await?;
     assert_eq!(json(list()).await?["reviews"][0], pending[0]);
+    // The request wakes the reviewer like any message, once its wake is due.
+    timeout(WAIT, async {
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM supertag_v2_tasks WHERE tag_id='reviewer' AND session_id='inbox:reviewer'",
+            )
+            .fetch_one(&mut db)
+            .await?;
+            if waiting > 0 {
+                return Ok::<_, anyhow::Error>(());
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .context("the reviewer's inbox did not wake for the review request")??;
     success(credentials.worker_with_mode(
         &public,
         &root.join("reviewer"),
