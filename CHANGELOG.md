@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.38] - 2026-12-10
+
 ### Added
 
 - The TypeScript SDK's Gateway client (`supertag-ai/gateway-client`) has a `triggers` client for the `Triggers` service, so a program can declare, read and delete Triggers as `supertag apply` does.
@@ -2435,7 +2437,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.37...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.38...HEAD
+[0.3.38]: https://github.com/atemaguer/supertag/compare/v0.3.37...v0.3.38
 [0.3.37]: https://github.com/atemaguer/supertag/compare/v0.3.36...v0.3.37
 [0.3.36]: https://github.com/atemaguer/supertag/compare/v0.3.35...v0.3.36
 [0.3.35]: https://github.com/atemaguer/supertag/compare/v0.3.34...v0.3.35
