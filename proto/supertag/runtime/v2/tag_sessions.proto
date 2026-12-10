@@ -61,6 +61,56 @@ enum TagSessionAudience {
   TAG_SESSION_AUDIENCE_PRIVATE = 2;
 }
 
+// What a Session is. Since protocol 0.1.8.
+enum TagSessionKind {
+  TAG_SESSION_KIND_UNSPECIFIED = 0;
+  // One person's: an operator or client conversation, a direct chat, or a Session one person
+  // submitted Tasks to.
+  TAG_SESSION_KIND_CONVERSATION = 1;
+  // A collaboration surface's channel, thread, issue, or pull request.
+  TAG_SESSION_KIND_THREAD = 2;
+  // An Objective's own Session.
+  TAG_SESSION_KIND_OBJECTIVE = 3;
+  // A Work Session another of the Tag's Sessions started.
+  TAG_SESSION_KIND_WORK = 4;
+  // The Tag's inbox, where it handles what other Tags send it.
+  TAG_SESSION_KIND_INBOX = 5;
+}
+
+// Where a Session stands. Since protocol 0.1.8.
+enum TagSessionState {
+  TAG_SESSION_STATE_UNSPECIFIED = 0;
+  // A turn is at work, or queued and not held by a paused or limited Objective.
+  TAG_SESSION_STATE_RUNNING = 1;
+  // It waits on someone: see `waiting_on`.
+  TAG_SESSION_STATE_WAITING = 2;
+  // Idle, and takes more turns.
+  TAG_SESSION_STATE_OPEN = 3;
+  // A closed Work Session, or an Objective completed or cancelled.
+  TAG_SESSION_STATE_CLOSED = 4;
+}
+
+// Who a waiting Session waits on. Since protocol 0.1.8.
+enum TagSessionWaitingOn {
+  TAG_SESSION_WAITING_ON_UNSPECIFIED = 0;
+  // A person must answer its question.
+  TAG_SESSION_WAITING_ON_PERSON = 1;
+  // A person must decide an approval its turn asked for.
+  TAG_SESSION_WAITING_ON_APPROVAL = 2;
+  // The Session that started this Work Session must answer its question.
+  TAG_SESSION_WAITING_ON_TAG = 3;
+}
+
+// A commit a Session delivered to its branch, and what became of it. Since protocol 0.1.8.
+message TagSessionDelivery {
+  string workspace_id = 1;
+  string branch = 2;
+  string commit = 3;
+  int64 delivered_at_ms = 4;
+  // Its landing in words, such as `merged into main`; empty when none is recorded.
+  string landing = 5;
+}
+
 message TagSessionSummary {
   string session_id = 1;
   TagSessionAudience audience = 2;
@@ -70,14 +120,49 @@ message TagSessionSummary {
   // The Session's first request, at most 200 characters.
   string first_request = 5;
   int64 last_interaction_at_ms = 6;
+  // Since protocol 0.1.8: what the Session is, where it stands, what this turn may do with it,
+  // and what it produced.
+  TagSessionKind kind = 7;
+  // A Work Session's: the Session that started it.
+  string parent_session_id = 8;
+  // An Objective's Session's Objective, or the Objective a Work Session works for.
+  string objective_id = 9;
+  // A Work Session's title, an Objective's outcome, else the first request; at most 200
+  // characters.
+  string title = 10;
+  TagSessionState state = 11;
+  TagSessionWaitingOn waiting_on = 12;
+  // What a waiting Session waits for: the question, or the approval's summary; at most 500
+  // characters.
+  string waiting_for = 13;
+  // Why a closed Session closed, in words.
+  string closed_reason = 14;
+  // Whether this turn may call `continue_session` and `close_session` on it now. Spend and
+  // per-turn limits are checked only by the call.
+  bool may_continue = 15;
+  bool may_close = 16;
+  // The harness of its latest Task.
+  HarnessKind harness = 17;
+  // Its latest delivered commit, when it delivered one that changed something. One entry per
+  // repository.
+  repeated TagSessionDelivery deliveries = 18;
+  // `list_sessions`: its summary, at most 600 characters; `read_session` returns the whole
+  // text in its own field.
+  SessionSummary summary = 19;
 }
 
-// At most 20 per page (default 20).
+// At most 20 per page (default 20). Filters narrow the page; empty ones match any Session.
 message ListTagSessionsRequest {
   reserved 1;
   reserved "attempt";
   uint32 limit = 2;
   uint32 offset = 3;
+  // Since protocol 0.1.8.
+  repeated TagSessionKind kinds = 4;
+  repeated TagSessionState states = 5;
+  // Only the Sessions this turn's Session started: its Work Sessions, and the Objectives it
+  // created.
+  bool started_here = 6;
 }
 
 // Visible Sessions other than the caller's own, most recent activity first.

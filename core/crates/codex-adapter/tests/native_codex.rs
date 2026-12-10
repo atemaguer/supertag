@@ -684,7 +684,9 @@ impl HarnessTagSessions for HarnessFixture {
                 provider: String::new(),
                 scope: String::new(),
                 first_request: "Draft the tag-list-receipt".into(),
+                title: "Draft the tag-list-receipt".into(),
                 last_interaction_at_ms: 1_796_083_200_000,
+                ..Default::default()
             }],
         }))
     }
@@ -3622,7 +3624,7 @@ async fn native_tag_session_tools_read_and_carry_the_portfolio() -> Result<()> {
         // a fresh thread without them.
         assert_eq!(
             String::from_utf8_lossy(&saved.payload)
-                .contains(r#""tool_manifest":"none-v1+tag-sessions-v4""#),
+                .contains(r#""tool_manifest":"none-v1+tag-sessions-v5""#),
             read
         );
         if checkpoint.is_none() {

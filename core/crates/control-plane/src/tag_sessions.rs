@@ -10,6 +10,8 @@
 //! private to the turn's requester. Rust records no requester for a shared surface thread, so a
 //! turn in a shared Session sees only shared Sessions; a private Session with no recorded
 //! requester is visible only to itself. Neither widens what TypeScript showed.
+mod list;
+
 use crate::AttemptAccess;
 use std::collections::HashMap;
 
@@ -428,32 +430,21 @@ impl Audiences {
     }
 }
 
-/// One Session of the viewer's Tag as lists show it, from its grouped Task row.
-async fn summary_in(
-    tx: &mut Transaction<'_, Any>,
-    row: &sqlx::any::AnyRow,
-    audience: &Audience,
-) -> Result<TagSessionSummary> {
-    let first = task_by_order_in(tx, row.try_get("first_order")?).await?;
-    let (provider, scope) = origin(&first);
-    let accepted: Option<i64> = row.try_get("accepted_ms")?;
-    let completed: Option<i64> = row.try_get("completed_ms")?;
-    Ok(TagSessionSummary {
-        session_id: row.try_get("session_id")?,
-        audience: audience.wire() as i32,
-        provider,
-        scope,
-        first_request: shorten(first.prompt.trim(), FIRST_REQUEST_CHARS),
-        last_interaction_at_ms: accepted.max(completed).unwrap_or_default(),
-    })
-}
-
 /// Leaves out, in SQL, the conversations private to someone other than the viewer's requester
 /// (`$5`, empty when it has none), so a read does not derive their audience one by one. The rest
 /// of the rule is [`Viewer::sees`].
 const HIDDEN_CONVERSATIONS: &str = "NOT EXISTS (SELECT 1 FROM supertag_v2_conversation_sessions c WHERE c.session_id=supertag_v2_tasks.session_id AND c.tag_id=$1 AND (c.principal IS NULL OR c.principal<>$5))";
 
-const SESSION_GROUP: &str = "SELECT session_id,MIN(accepted_order) AS first_order,MAX(accepted_order) AS last_order,MAX(accepted_at_ms) AS accepted_ms,MAX(completed_at_ms) AS completed_ms FROM supertag_v2_tasks";
+/// Each Session's Task rows grouped: its first and latest Task, its last activity, and whether a
+/// Task is queued, or claimed or at work. The states bind at `$first` (queued) to `$first+2`.
+fn session_group(first: usize) -> String {
+    format!(
+        "SELECT session_id,MIN(accepted_order) AS first_order,MAX(accepted_order) AS last_order,MAX(accepted_at_ms) AS accepted_ms,MAX(completed_at_ms) AS completed_ms,CAST(MAX(CASE WHEN state=${} THEN 1 ELSE 0 END) AS BIGINT) AS queued,CAST(MAX(CASE WHEN state IN (${},${}) THEN 1 ELSE 0 END) AS BIGINT) AS busy FROM supertag_v2_tasks",
+        first,
+        first + 1,
+        first + 2
+    )
+}
 
 /// Open Objectives the viewer's Tag owns whose Session it may see, newest update first, and
 /// how many there are (TS `listVisibleOpenObjectives`). Every open Objective is considered, so
@@ -559,6 +550,26 @@ fn portfolio_line(objective: &TagObjectiveSummary) -> String {
 const DELIVERED_SHOWN: usize = 5;
 const DELIVERED_SCAN: i64 = 200;
 
+/// A landing's stored state in words.
+fn landing_words(state: i64, landing: &WorkspaceLanding) -> String {
+    let state = WorkspaceLandingState::try_from(state as i32).unwrap_or_default();
+    match (state, landing.mode()) {
+        (WorkspaceLandingState::Landed, WorkspaceLandingMode::Merge) => {
+            format!("merged into {}", landing.target)
+        }
+        (WorkspaceLandingState::Landed, WorkspaceLandingMode::Review) => {
+            match &landing.pull_request {
+                Some(pull) if !pull.url.is_empty() => format!("in review at {}", pull.url),
+                _ => "in review in a pull request".to_owned(),
+            }
+        }
+        (WorkspaceLandingState::Landed, _) => "pushed to the Workspace's remote".to_owned(),
+        (WorkspaceLandingState::Conflict, _) => format!("conflicts with {}", landing.target),
+        (WorkspaceLandingState::Held, _) => "landing held until someone acts".to_owned(),
+        _ => "landing pending".to_owned(),
+    }
+}
+
 /// What became of a delivered commit: its Objective's status, its landing, and its latest
 /// commit review, as far as any is recorded.
 async fn delivered_state_in(
@@ -608,25 +619,7 @@ async fn delivered_state_in(
     if let Some(row) = landing {
         let landing: WorkspaceLanding =
             crate::policy::decode(&row.try_get::<Vec<u8>, _>("payload")?)?;
-        let state = WorkspaceLandingState::try_from(row.try_get::<i64, _>("state")? as i32)
-            .unwrap_or_default();
-        states.push(match (state, landing.mode()) {
-            (WorkspaceLandingState::Landed, WorkspaceLandingMode::Merge) => {
-                format!("merged into {}", landing.target)
-            }
-            (WorkspaceLandingState::Landed, WorkspaceLandingMode::Review) => {
-                match &landing.pull_request {
-                    Some(pull) if !pull.url.is_empty() => format!("in review at {}", pull.url),
-                    _ => "in review in a pull request".to_owned(),
-                }
-            }
-            (WorkspaceLandingState::Landed, _) => "pushed to the Workspace's remote".to_owned(),
-            (WorkspaceLandingState::Conflict, _) => {
-                format!("conflicts with {}", landing.target)
-            }
-            (WorkspaceLandingState::Held, _) => "landing held until someone acts".to_owned(),
-            _ => "landing pending".to_owned(),
-        });
+        states.push(landing_words(row.try_get("state")?, &landing));
     }
     let review = sqlx::query(
         "SELECT reviewer_tag_id,decision FROM supertag_v2_commit_reviews WHERE commit_sha=$1 ORDER BY created_order DESC LIMIT 1",
@@ -844,56 +837,6 @@ impl Store {
         Err(StoreError::FailedPrecondition(WORK_TURN_REFUSAL.into()))
     }
 
-    /// `list_sessions`: visible Sessions other than the caller's own, most recent first.
-    pub async fn list_tag_sessions(
-        &self,
-        authority: &AttemptAccess,
-        input: &ListTagSessionsRequest,
-    ) -> Result<ListTagSessionsResponse> {
-        let host = authority.host();
-        let limit = page_limit(input.limit)?;
-        let offset = i64::from(input.offset);
-        let mut tx = self.pool.begin().await?;
-        let viewer = self
-            .tag_viewer_in(&mut tx, host, Some(authority.lease()), false)
-            .await?;
-        let mut audiences = Audiences::new();
-        let mut sessions = Vec::new();
-        let mut skipped = 0;
-        let mut read = 0;
-        'batches: loop {
-            let rows = sqlx::query(&format!("{SESSION_GROUP} WHERE tag_id=$1 AND session_id<>$2 AND {HIDDEN_CONVERSATIONS} GROUP BY session_id ORDER BY MAX(accepted_order) DESC LIMIT $3 OFFSET $4"))
-                .bind(viewer.tag())
-                .bind(viewer.session())
-                .bind(BATCH)
-                .bind(read)
-                .bind(viewer.requester.as_deref().unwrap_or_default())
-                .fetch_all(&mut *tx)
-                .await?;
-            let last = (rows.len() as i64) < BATCH;
-            read += rows.len() as i64;
-            for row in rows {
-                let session: String = row.try_get("session_id")?;
-                let Some(audience) = audiences.visible(&mut tx, &viewer, &session).await? else {
-                    continue;
-                };
-                if skipped < offset {
-                    skipped += 1;
-                    continue;
-                }
-                sessions.push(summary_in(&mut tx, &row, &audience).await?);
-                if sessions.len() as i64 == limit {
-                    break 'batches;
-                }
-            }
-            if last {
-                break;
-            }
-        }
-        tx.commit().await?;
-        Ok(ListTagSessionsResponse { sessions })
-    }
-
     /// `search_sessions`: succeeded Tasks of visible Sessions, other than the caller's own,
     /// whose request or result contains `query` (case-insensitive), most recent first.
     pub async fn search_tag_sessions(
@@ -1007,10 +950,14 @@ impl Store {
             .await?;
         let not_found = || StoreError::NotFound("Session not found or not visible".into());
         let group = sqlx::query(&format!(
-            "{SESSION_GROUP} WHERE tag_id=$1 AND session_id=$2 GROUP BY session_id"
+            "{} WHERE tag_id=$1 AND session_id=$2 GROUP BY session_id",
+            session_group(3)
         ))
         .bind(viewer.tag())
         .bind(&input.session_id)
+        .bind(TaskState::Queued as i64)
+        .bind(TaskState::Claimed as i64)
+        .bind(TaskState::Running as i64)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(not_found)?;
@@ -1018,7 +965,7 @@ impl Store {
             .visible(&mut tx, &viewer, &input.session_id)
             .await?
             .ok_or_else(not_found)?;
-        let session = summary_in(&mut tx, &group, &audience).await?;
+        let session = list::one_in(&mut tx, &viewer, &group, audience).await?;
         // The first page carries the Session's summary.
         let summary = match input.before {
             None => Some(

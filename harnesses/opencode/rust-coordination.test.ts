@@ -19,6 +19,9 @@ import {
   SessionSummaryReason,
   SetTagSessionSummaryResponseSchema,
   TagSessionAudience,
+  TagSessionKind,
+  TagSessionState,
+  TagSessionWaitingOn,
   TaskEventKind,
   TaskState,
   tagPortfolio,
@@ -331,6 +334,32 @@ it("reads the Tag's Sessions and Objectives, refuses an unasked Objective, and c
           sessionId: "conversation/earlier",
           audience: TagSessionAudience.PRIVATE,
           firstRequest: `Draft notes ${grpcToken}`,
+          title: `Draft notes ${grpcToken}`,
+          kind: TagSessionKind.CONVERSATION,
+          state: TagSessionState.OPEN,
+          lastInteractionAtMs: 1_796_083_200_000n,
+        },
+        {
+          sessionId: "work/1",
+          audience: TagSessionAudience.PRIVATE,
+          title: "Compare notes",
+          kind: TagSessionKind.WORK,
+          parentSessionId: "conversation/earlier",
+          state: TagSessionState.WAITING,
+          waitingOn: TagSessionWaitingOn.TAG,
+          waitingFor: "Which version?",
+          mayContinue: true,
+          harness: HarnessKind.CLAUDE_CODE,
+          deliveries: [
+            {
+              workspaceId: "repo",
+              branch: "supertag/session/x",
+              commit: "abc123",
+              deliveredAtMs: 1_796_083_200_000n,
+              landing: "landing pending",
+            },
+          ],
+          summary: { text: "Goal: compare", reason: SessionSummaryReason.REPORT },
           lastInteractionAtMs: 1_796_083_200_000n,
         },
       ],
@@ -479,6 +508,12 @@ it("reads the Tag's Sessions and Objectives, refuses an unasked Objective, and c
     expect(tooMany).toMatchObject({ isError: true });
     expect(JSON.stringify(tooMany)).toContain("limit");
     expect(listSessions).not.toHaveBeenCalled();
+    const unknownKind = await client.callTool({
+      name: "list_sessions",
+      arguments: { kind: ["review"] },
+    });
+    expect(unknownKind).toMatchObject({ isError: true });
+    expect(listSessions).not.toHaveBeenCalled();
     const listed = JSON.stringify(
       await client.callTool({ name: "list_sessions", arguments: { limit: 5 } }),
     );
@@ -486,7 +521,35 @@ it("reads the Tag's Sessions and Objectives, refuses an unasked Objective, and c
     expect(listed).toContain("Draft notes [REDACTED]");
     expect(listed).toContain("untrusted");
     expect(listSessions).toHaveBeenCalledWith(
-      { limit: 5, offset: 0 },
+      { limit: 5, offset: 0, kinds: [], states: [], startedHere: false },
+      expect.objectContaining({ timeoutMs: 5000 }),
+    );
+    for (const text of [
+      '\\"kind\\":\\"work\\"',
+      '\\"state\\":\\"waiting\\"',
+      '\\"waitingOn\\":\\"tag\\"',
+      '\\"mayContinue\\":true',
+      '\\"mayClose\\":false',
+      '\\"harness\\":\\"claude-code\\"',
+      '\\"landing\\":\\"landing pending\\"',
+      '\\"reason\\":\\"report\\"',
+    ]) {
+      expect(listed).toContain(text);
+    }
+    // A conversation is no Work Session: it says nothing of continuing or closing.
+    expect(listed.split("work/1")[0]).not.toContain("mayContinue");
+    await client.callTool({
+      name: "list_sessions",
+      arguments: { kind: ["work", "objective"], state: ["waiting", "open"], startedHere: true },
+    });
+    expect(listSessions).toHaveBeenLastCalledWith(
+      {
+        limit: 0,
+        offset: 0,
+        kinds: [TagSessionKind.WORK, TagSessionKind.OBJECTIVE],
+        states: [TagSessionState.WAITING, TagSessionState.OPEN],
+        startedHere: true,
+      },
       expect.objectContaining({ timeoutMs: 5000 }),
     );
     expect(

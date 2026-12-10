@@ -312,6 +312,17 @@ pub(crate) async fn close_objective_in(
     Ok(())
 }
 
+/// Why a Work Session closed, in words, from its stored `close_reason`.
+pub(crate) fn close_words(reason: i64) -> &'static str {
+    match WorkSessionCloseReason::try_from(reason as i32).unwrap_or_default() {
+        WorkSessionCloseReason::Tag | WorkSessionCloseReason::Operator => "closed to land",
+        WorkSessionCloseReason::ObjectiveClosed => "closed with its Objective",
+        WorkSessionCloseReason::Discarded => "discarded",
+        WorkSessionCloseReason::Idle => "closed while idle",
+        _ => "closed",
+    }
+}
+
 /// A Work Session's close and landing in words, for a reader with no field for them: "open",
 /// or why it closed and how its landing stands. `None` for a Session that is no Work Session.
 pub(crate) async fn standing_in(
@@ -330,16 +341,7 @@ pub(crate) async fn standing_in(
         return Ok(None);
     };
     let landing = crate::workspace_landings::landing_state_in(tx, tag_id, session_id).await?;
-    let closed = match closed_at
-        .map(|_| WorkSessionCloseReason::try_from(reason as i32).unwrap_or_default())
-    {
-        None => "open",
-        Some(WorkSessionCloseReason::Tag | WorkSessionCloseReason::Operator) => "closed to land",
-        Some(WorkSessionCloseReason::ObjectiveClosed) => "closed with its Objective",
-        Some(WorkSessionCloseReason::Discarded) => "discarded",
-        Some(WorkSessionCloseReason::Idle) => "closed while idle",
-        Some(_) => "closed",
-    };
+    let closed = closed_at.map_or("open", |_| close_words(reason));
     Ok(Some(match landing {
         Some(landing) if closed != "discarded" => format!("{closed}; landing: {landing}"),
         _ => closed.to_owned(),

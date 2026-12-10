@@ -5,6 +5,8 @@
 //! Each write replaces the last. Without a written summary, readers get one SuperTag builds from
 //! the Session's record on read, never stored. A summary has its Session's audience: every rule
 //! that hides the Session hides it.
+use std::collections::HashMap;
+
 use sqlx::{Any, Row, Transaction};
 use supertag_protocol::v2::{
     ObjectiveStatus, SessionSummary, SessionSummaryReason, SetTagSessionSummaryRequest,
@@ -133,28 +135,46 @@ pub(crate) async fn for_recap_in(
     Ok((same != 0).then(|| written.wire(written.text.clone())))
 }
 
-/// The Session's latest finished turn: its accepted order, request, and result.
-async fn latest_in(
+/// Binds `values` in order to `query`.
+fn bind_all<'q>(
+    mut query: sqlx::query::Query<'q, Any, sqlx::any::AnyArguments<'q>>,
+    values: &'q [&'q str],
+) -> sqlx::query::Query<'q, Any, sqlx::any::AnyArguments<'q>> {
+    for value in values {
+        query = query.bind(*value);
+    }
+    query
+}
+
+/// Each Session's latest delivered commit, by Session, and when it was delivered.
+pub(crate) async fn latest_deliveries_in(
     tx: &mut Transaction<'_, Any>,
     tag: &str,
-    session: &str,
-) -> Result<Option<(i64, String, String)>> {
-    sqlx::query(&format!("SELECT accepted_order,prompt,result FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2 AND {FINISHED} ORDER BY accepted_order DESC LIMIT 1"))
-        .bind(tag)
-        .bind(session)
-        .bind(TaskState::Succeeded as i64)
-        .bind(TaskState::Failed as i64)
-        .bind(TaskState::Cancelled as i64)
-        .fetch_optional(&mut **tx)
-        .await?
-        .map(|row| {
-            Ok((
-                row.try_get("accepted_order")?,
-                row.try_get("prompt")?,
-                row.try_get::<Option<String>, _>("result")?.unwrap_or_default(),
-            ))
-        })
-        .transpose()
+    sessions: &[&str],
+) -> Result<HashMap<String, (WorkspaceDeliveryReference, i64)>> {
+    let mut latest: HashMap<String, (WorkspaceDeliveryReference, i64)> = HashMap::new();
+    for chunk in sessions.chunks(crate::store::ID_BATCH) {
+        let sql = format!(
+            "SELECT h.session_id,d.reference,d.committed_at_ms FROM supertag_v2_workspace_heads h JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id WHERE h.tag_id=$1 AND d.committed_at_ms IS NOT NULL AND h.session_id IN ({})",
+            crate::store::placeholders(2, chunk.len())
+        );
+        for row in bind_all(sqlx::query(&sql).bind(tag), chunk)
+            .fetch_all(&mut **tx)
+            .await?
+        {
+            let session: String = row.try_get("session_id")?;
+            let at: i64 = row.try_get("committed_at_ms")?;
+            if latest.get(&session).is_some_and(|(_, newer)| *newer >= at) {
+                continue;
+            }
+            let reference = <WorkspaceDeliveryReference as prost::Message>::decode(
+                row.try_get::<Vec<u8>, _>("reference")?.as_slice(),
+            )
+            .map_err(|error| StoreError::from(sqlx::Error::Decode(Box::new(error))))?;
+            latest.insert(session, (reference, at));
+        }
+    }
+    Ok(latest)
 }
 
 /// The summary a reader of a Session it may see gets: the written one, with a line for the turn
@@ -164,116 +184,202 @@ pub(crate) async fn for_reader_in(
     tag: &str,
     session: &str,
 ) -> Result<SessionSummary> {
-    let latest = latest_in(tx, tag, session).await?;
-    if let Some(written) = written_in(tx, tag, session).await? {
-        let mut text = written.text.clone();
-        if let Some((order, request, result)) = &latest
-            && *order > written.through_order
+    Ok(for_readers_in(tx, tag, &[session])
+        .await?
+        .remove(session)
+        .unwrap_or_default())
+}
+
+/// What a built summary says of one Session.
+#[derive(Default)]
+struct Record {
+    title: Option<String>,
+    objective: Option<String>,
+    finished: i64,
+    open: bool,
+    question: Option<String>,
+    /// The latest finished turn: its accepted order, request, and result.
+    latest: Option<(i64, String, String)>,
+    delivery: Option<String>,
+}
+
+/// [`for_reader_in`] for several of a Tag's Sessions at once, in a fixed number of queries.
+pub(crate) async fn for_readers_in(
+    tx: &mut Transaction<'_, Any>,
+    tag: &str,
+    sessions: &[&str],
+) -> Result<HashMap<String, SessionSummary>> {
+    let mut records: HashMap<String, Record> = sessions
+        .iter()
+        .map(|session| ((*session).to_owned(), Record::default()))
+        .collect();
+    let mut written: HashMap<String, Written> = HashMap::new();
+    let mut latest_orders: Vec<i64> = Vec::new();
+    for chunk in sessions.chunks(crate::store::ID_BATCH) {
+        let ids = crate::store::placeholders(2, chunk.len());
+        let sql = format!(
+            "SELECT session_id,text,reason,harness_kind,task_id,through_order,written_at_ms FROM supertag_v2_session_summaries WHERE tag_id=$1 AND session_id IN ({ids})"
+        );
+        for row in bind_all(sqlx::query(&sql).bind(tag), chunk)
+            .fetch_all(&mut **tx)
+            .await?
         {
-            text.push_str(&format!(
-                "\n\nSince then: {} -> {}",
-                cut(request, REQUEST_CHARS),
-                cut(result, RESULT_CHARS)
+            written.insert(
+                row.try_get("session_id")?,
+                Written {
+                    text: row.try_get("text")?,
+                    reason: row.try_get::<i64, _>("reason")? as i32,
+                    harness: row.try_get::<i64, _>("harness_kind")? as i32,
+                    task_id: row.try_get("task_id")?,
+                    through_order: row.try_get("through_order")?,
+                    written_at_ms: row.try_get("written_at_ms")?,
+                },
+            );
+        }
+        let sql = format!(
+            "SELECT work_session_id,title FROM supertag_v2_work_sessions WHERE tag_id=$1 AND work_session_id IN ({ids})"
+        );
+        for row in bind_all(sqlx::query(&sql).bind(tag), chunk)
+            .fetch_all(&mut **tx)
+            .await?
+        {
+            if let Some(record) = records.get_mut(&row.try_get::<String, _>("work_session_id")?) {
+                record.title = Some(format!(
+                    "Work Session: {}",
+                    cut(&row.try_get::<String, _>("title")?, OUTCOME_CHARS)
+                ));
+            }
+        }
+        let sql = format!(
+            "SELECT session_id,objective_id,status,outcome FROM supertag_v2_objectives WHERE owner_tag_id=$1 AND session_id IN ({ids})"
+        );
+        for row in bind_all(sqlx::query(&sql).bind(tag), chunk)
+            .fetch_all(&mut **tx)
+            .await?
+        {
+            if let Some(record) = records.get_mut(&row.try_get::<String, _>("session_id")?) {
+                let status = ObjectiveStatus::try_from(row.try_get::<i64, _>("status")? as i32)
+                    .unwrap_or_default();
+                record.objective = Some(format!(
+                    "Objective {} [{}]: {}",
+                    row.try_get::<String, _>("objective_id")?,
+                    crate::tag_sessions::status_name(status),
+                    cut(&row.try_get::<String, _>("outcome")?, OUTCOME_CHARS)
+                ));
+            }
+        }
+        // Finished turns, the latest of them, and whether a turn is in progress, in one pass.
+        let ids = crate::store::placeholders(8, chunk.len());
+        let sql = format!(
+            "SELECT session_id,CAST(SUM(CASE WHEN {FINISHED} THEN 1 ELSE 0 END) AS BIGINT) AS finished,MAX(CASE WHEN {FINISHED} THEN accepted_order END) AS latest_order,CAST(MAX(CASE WHEN state IN ($2,$6,$7) THEN 1 ELSE 0 END) AS BIGINT) AS open FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id IN ({ids}) GROUP BY session_id"
+        );
+        let query = sqlx::query(&sql)
+            .bind(tag)
+            .bind(TaskState::Queued as i64)
+            .bind(TaskState::Succeeded as i64)
+            .bind(TaskState::Failed as i64)
+            .bind(TaskState::Cancelled as i64)
+            .bind(TaskState::Claimed as i64)
+            .bind(TaskState::Running as i64);
+        for row in bind_all(query, chunk).fetch_all(&mut **tx).await? {
+            if let Some(record) = records.get_mut(&row.try_get::<String, _>("session_id")?) {
+                record.finished = row.try_get("finished")?;
+                record.open = row.try_get::<i64, _>("open")? != 0;
+                if let Some(order) = row.try_get::<Option<i64>, _>("latest_order")? {
+                    latest_orders.push(order);
+                }
+            }
+        }
+    }
+    for chunk in latest_orders.chunks(crate::store::ID_BATCH) {
+        let sql = format!(
+            "SELECT session_id,accepted_order,prompt,result FROM supertag_v2_tasks WHERE accepted_order IN ({})",
+            crate::store::placeholders(1, chunk.len())
+        );
+        let mut query = sqlx::query(&sql);
+        for order in chunk {
+            query = query.bind(*order);
+        }
+        for row in query.fetch_all(&mut **tx).await? {
+            if let Some(record) = records.get_mut(&row.try_get::<String, _>("session_id")?) {
+                record.latest = Some((
+                    row.try_get("accepted_order")?,
+                    row.try_get("prompt")?,
+                    row.try_get::<Option<String>, _>("result")?
+                        .unwrap_or_default(),
+                ));
+            }
+        }
+    }
+    for (session, question) in crate::inbox::open_questions_in(tx, tag, sessions).await? {
+        if let Some(record) = records.get_mut(&session) {
+            record.question = Some(question.text);
+        }
+    }
+    for (session, (delivery, _)) in latest_deliveries_in(tx, tag, sessions).await? {
+        if delivery.head_commit != delivery.base_commit
+            && let Some(record) = records.get_mut(&session)
+        {
+            record.delivery = Some(format!(
+                "Latest delivery: commit {} on branch {}.",
+                delivery.head_commit,
+                supertag_protocol::session_branch(tag, &session)
             ));
         }
-        return Ok(written.wire(text));
     }
-    Ok(SessionSummary {
-        text: built_in(tx, tag, session, latest).await?,
-        ..SessionSummary::default()
-    })
+    Ok(records
+        .into_iter()
+        .map(|(session, record)| {
+            let summary = match written.remove(&session) {
+                Some(written) => {
+                    let mut text = written.text.clone();
+                    if let Some((order, request, result)) = &record.latest
+                        && *order > written.through_order
+                    {
+                        text.push_str(&format!(
+                            "\n\nSince then: {} -> {}",
+                            cut(request, REQUEST_CHARS),
+                            cut(result, RESULT_CHARS)
+                        ));
+                    }
+                    written.wire(text)
+                }
+                None => SessionSummary {
+                    text: built(record),
+                    ..SessionSummary::default()
+                },
+            };
+            (session, summary)
+        })
+        .collect())
 }
 
 /// A summary from the Session's record: what kind of Session it is, whether it waits, how many
 /// turns finished, the latest request and result, and its latest delivery.
-async fn built_in(
-    tx: &mut Transaction<'_, Any>,
-    tag: &str,
-    session: &str,
-    latest: Option<(i64, String, String)>,
-) -> Result<String> {
-    let mut lines = Vec::new();
-    let title: Option<String> = sqlx::query_scalar(
-        "SELECT title FROM supertag_v2_work_sessions WHERE work_session_id=$1 AND tag_id=$2",
-    )
-    .bind(session)
-    .bind(tag)
-    .fetch_optional(&mut **tx)
-    .await?;
-    if let Some(title) = title {
-        lines.push(format!("Work Session: {}", cut(&title, OUTCOME_CHARS)));
-    }
-    let objective = sqlx::query(
-        "SELECT objective_id,status,outcome FROM supertag_v2_objectives WHERE owner_tag_id=$1 AND session_id=$2",
-    )
-    .bind(tag)
-    .bind(session)
-    .fetch_optional(&mut **tx)
-    .await?;
-    if let Some(row) = objective {
-        let status =
-            ObjectiveStatus::try_from(row.try_get::<i64, _>("status")? as i32).unwrap_or_default();
-        lines.push(format!(
-            "Objective {} [{}]: {}",
-            row.try_get::<String, _>("objective_id")?,
-            crate::tag_sessions::status_name(status),
-            cut(&row.try_get::<String, _>("outcome")?, OUTCOME_CHARS)
-        ));
-    }
-    let finished: i64 = sqlx::query_scalar(&format!(
-        "SELECT COUNT(*) FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2 AND {FINISHED}"
-    ))
-    .bind(tag)
-    .bind(session)
-    .bind(TaskState::Succeeded as i64)
-    .bind(TaskState::Failed as i64)
-    .bind(TaskState::Cancelled as i64)
-    .fetch_one(&mut **tx)
-    .await?;
-    let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2 AND state IN ($3,$4,$5)")
-        .bind(tag)
-        .bind(session)
-        .bind(TaskState::Queued as i64)
-        .bind(TaskState::Claimed as i64)
-        .bind(TaskState::Running as i64)
-        .fetch_one(&mut **tx)
-        .await?;
+fn built(record: Record) -> String {
+    let mut lines: Vec<String> = record.title.into_iter().chain(record.objective).collect();
     lines.push(format!(
-        "{finished} finished turn{}{}.",
-        if finished == 1 { "" } else { "s" },
-        if open > 0 {
+        "{} finished turn{}{}.",
+        record.finished,
+        if record.finished == 1 { "" } else { "s" },
+        if record.open {
             "; a turn is in progress"
         } else {
             ""
         }
     ));
-    if let Some(question) = crate::inbox::open_question_in(tx, tag, session).await? {
+    if let Some(question) = record.question {
         lines.push(format!(
             "Waiting for an answer to: {}",
-            cut(&question.text, QUESTION_CHARS)
+            cut(&question, QUESTION_CHARS)
         ));
     }
-    if let Some((_, request, result)) = latest {
+    if let Some((_, request, result)) = record.latest {
         lines.push(format!("Latest request: {}", cut(&request, REQUEST_CHARS)));
         lines.push(format!("Latest result: {}", cut(&result, RESULT_CHARS)));
     }
-    let delivered: Option<Vec<u8>> = sqlx::query_scalar("SELECT d.reference FROM supertag_v2_workspace_heads h JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id WHERE h.tag_id=$1 AND h.session_id=$2 AND d.committed_at_ms IS NOT NULL ORDER BY d.committed_at_ms DESC LIMIT 1")
-        .bind(tag)
-        .bind(session)
-        .fetch_optional(&mut **tx)
-        .await?;
-    if let Some(reference) = delivered {
-        let delivery = <WorkspaceDeliveryReference as prost::Message>::decode(reference.as_slice())
-            .map_err(|error| StoreError::from(sqlx::Error::Decode(Box::new(error))))?;
-        if delivery.head_commit != delivery.base_commit {
-            lines.push(format!(
-                "Latest delivery: commit {} on branch {}.",
-                delivery.head_commit,
-                supertag_protocol::session_branch(tag, session)
-            ));
-        }
-    }
-    Ok(lines.join("\n"))
+    lines.extend(record.delivery);
+    lines.join("\n")
 }
 
 impl Store {

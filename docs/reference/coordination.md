@@ -595,7 +595,7 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 | `post` | `text` (up to 16,384 characters), optional `to` (up to 20 Tags) | Posts to the Team's Workstream |
 | `read_workstream` | `afterSequence` or `cursor`, `limit` (1–16, default 16) | Reads the Team's Workstream |
 | `read_review_patch` | a commit review | Reads the patch a [commit review](#commit-reviews) asks about |
-| `list_sessions` | `limit` (1–20, default 20), `offset` | Lists the Tag's other visible Sessions, most recent first |
+| `list_sessions` | optional `kind`, `state`, `startedHere`, `limit` (1–20, default 20), `offset` | Lists the Tag's other visible Sessions, most recent first: what each is, where it stands, whether this turn may continue or close it, what it delivered, and its summary. See [Listing Sessions](#listing-sessions) |
 | `search_sessions` | `query` (1–200 characters), `limit` (1–20) | Finds completed turns of visible Sessions whose request or result contains the query |
 | `read_session` | `sessionId`, `limit` (1–20), `before` | Reads one page of a visible Session's finished turns, oldest first; the first page also carries the Session's [summary](#session-summaries) |
 | `set_session_summary` | `text` (1–4,000 characters) | Replaces the turn's own Session's [summary](#session-summaries) |
@@ -734,8 +734,7 @@ portfolio is state, not instructions. Its Objectives are bounded to about 3,800 
   Sessions of other Tags are never visible.
 - `list_sessions` and `search_sessions` leave out the turn's own Session. `read_session` reads the
   turn's own Session too.
-- Each listed Session carries its ID, its audience, where it came from (such as `slack` and
-  `channel:C123`), its first request (up to 200 characters), and its last activity.
+- `list_sessions` describes each Session; see [Listing Sessions](#listing-sessions).
 - `search_sessions` matches completed turns, newest first, and returns up to 240 characters around
   the first match in the request and the result.
 - A work Session's own turns get only `read_session`, `read_turn`, `read_trace`, and
@@ -758,6 +757,55 @@ portfolio is state, not instructions. Its Objectives are bounded to about 3,800 
   changed.
 - Each read looks past Sessions it may not see until it has a full page, so older visible
   Sessions and turns are never left out, and `list_objectives` counts every open Objective.
+
+#### Listing Sessions
+
+`list_sessions` tells the Tag what each of its other Sessions is, where it stands, and what it
+produced, so it can decide which to read, continue, or close. Each entry carries:
+
+| Field | Meaning |
+| --- | --- |
+| `sessionId`, `audience`, `provider`, `scope` | The Session, who sees it, and the collaboration surface it came from, such as `slack` and `channel:C123` |
+| `kind` | `conversation` (one person's: a desktop, CLI, or direct chat), `thread` (a channel, thread, issue, or pull request), `objective` (an Objective's own Session), `work` (a work Session), or `inbox` |
+| `title` | A work Session's title, an Objective's outcome, or else the first request, up to 200 characters |
+| `parentSessionId`, `objectiveId` | The Session that started a work Session, and the Objective a Session works for |
+| `state` | `running` (a turn is at work or queued), `waiting`, `open` (idle; takes more turns), or `closed` |
+| `waitingOn`, `waitingFor` | For a waiting Session: `person` (its question), `approval` (an approval its turn asked for), or `tag` (a work Session's question to the Session that started it), and the question or approval, up to 500 characters |
+| `closedReason` | Why a work Session closed, or `completed` or `cancelled` for an Objective |
+| `mayContinue`, `mayClose` | For a work Session: whether this turn may call `continue_session` and `close_session` on it now. The calls still check spend and the per-turn limit |
+| `harness` | The harness of its latest Task, such as `codex` |
+| `deliveries` | Its latest delivered commit: the Workspace, the branch, the commit, when, and its `landing`, such as `merged into main` |
+| `lastInteractionAt` | Its last activity |
+| `summary` | Its [summary](#session-summaries), up to 600 characters; `read_session` returns all of it |
+
+A queued turn of a paused Objective, or of one at a limit, waits, so that Session reads as `open`.
+
+Filters narrow the list. `kind` and `state` take one or more values; `startedHere: true` keeps the
+work Sessions this Session started and the Objectives its `/goal` created. Memory review Sessions
+are not listed.
+
+```json
+{
+  "trust": "untrusted",
+  "sessions": [
+    {
+      "sessionId": "work/1ed2c531-904a-419e-b7af-332f10537ba2",
+      "kind": "work",
+      "title": "Compare notes",
+      "state": "waiting",
+      "waitingOn": "tag",
+      "waitingFor": "Compare against v1.2 or v1.3?",
+      "parentSessionId": "conversation/7c0e…",
+      "audience": "private",
+      "lastInteractionAt": "2026-12-09T10:02:00.000Z",
+      "mayContinue": true,
+      "mayClose": true,
+      "harness": "claude-code",
+      "summary": { "text": "Goal: compare the v1 and v2 notes…", "reason": "report" }
+    }
+  ]
+}
+```
 
 ### Session summaries
 

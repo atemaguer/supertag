@@ -136,8 +136,9 @@ the Worker Host's machine; to change one, they tell the Tag. See
 ### Other Sessions
 
 Different threads remain different Sessions, even when they invoke the same Tag. A Tag reads
-its other Sessions with `search_sessions` and `read_session`, but only shared
-Sessions and those private to the same person. A direct chat or a conversation in the desktop app
+its other Sessions with `list_sessions`, `search_sessions`, and `read_session`, but only shared
+Sessions and those private to the same person. `list_sessions` says what each one is, whether it
+runs, waits, or closed, whether this turn may continue or close it, and what it delivered. A direct chat or a conversation in the desktop app
 is private to that person. See
 [across Sessions](multiplayer.md#across-sessions-one-tag-many-conversations).
 

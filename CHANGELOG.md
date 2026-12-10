@@ -16,6 +16,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Changed
 
+- `list_sessions` says what each of the Tag's other Sessions is (a conversation, thread, Objective, work Session, or the inbox, with its title and parent), where it stands (running, waiting on a person, an approval, or the Tag, with the question; open; or closed, with why), whether this turn may `continue_session` or `close_session` it, its harness, the branch and commit it delivered and their landing, and its summary. It takes `kind`, `state`, and `startedHere` filters, and no longer returns `firstRequest`; `read_session`'s `session` carries the same fields. Memory review Sessions are no longer listed. Codex Sessions start fresh once after the upgrade, because their tools changed. Protocol 0.1.8.
 - Messages between Tags have no type. `send_message` no longer takes `type`, and inbox turns, `read_mailbox` and `supertag get message` no longer show one. Every message wakes its recipient after about 3 seconds, an inbox turn takes its messages oldest first, and a message over a wake limit is delivered when the limit resets instead of waiting for the recipient's next turn. A Tag with 64 wakes waiting gets no new wake for any message. The Control Plane ignores the type a Worker Host from an earlier release sends.
 
 ## [0.3.38] - 2026-12-10

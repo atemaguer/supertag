@@ -1229,11 +1229,39 @@ pub(crate) async fn open_question_in(
     tag_id: &str,
     session_id: &str,
 ) -> Result<Option<ObjectiveQuestion>> {
-    sqlx::query("SELECT q.* FROM supertag_v2_objective_questions q JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id LEFT JOIN supertag_v2_objectives o ON o.objective_id=q.objective_id WHERE t.tag_id=$1 AND t.session_id=$2 AND q.published_at_ms IS NOT NULL AND q.answer_task_id IS NULL AND q.closed_at_ms IS NULL AND t.state=$3 AND (q.objective_id IS NULL OR (o.status NOT IN ($4,$5) AND o.owner_tag_id=t.tag_id AND o.session_id=t.session_id)) ORDER BY q.published_order DESC LIMIT 1")
-        .bind(tag_id).bind(session_id).bind(TaskState::Succeeded as i64).bind(ObjectiveStatus::Completed as i64).bind(ObjectiveStatus::Cancelled as i64)
-        .fetch_optional(&mut **tx).await?
-        .map(|row| question_row(&row))
-        .transpose()
+    Ok(open_questions_in(tx, tag_id, &[session_id])
+        .await?
+        .remove(session_id))
+}
+
+/// [`open_question_in`] for several of a Tag's Sessions at once, by Session.
+pub(crate) async fn open_questions_in(
+    tx: &mut Transaction<'_, Any>,
+    tag_id: &str,
+    session_ids: &[&str],
+) -> Result<std::collections::HashMap<String, ObjectiveQuestion>> {
+    let mut questions = std::collections::HashMap::new();
+    for chunk in session_ids.chunks(crate::store::ID_BATCH) {
+        let sql = format!(
+            "SELECT q.*,t.session_id AS question_session_id FROM supertag_v2_objective_questions q JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id LEFT JOIN supertag_v2_objectives o ON o.objective_id=q.objective_id WHERE t.tag_id=$1 AND t.session_id IN ({}) AND q.published_at_ms IS NOT NULL AND q.answer_task_id IS NULL AND q.closed_at_ms IS NULL AND t.state=$2 AND (q.objective_id IS NULL OR (o.status NOT IN ($3,$4) AND o.owner_tag_id=t.tag_id AND o.session_id=t.session_id)) ORDER BY q.published_order DESC",
+            crate::store::placeholders(5, chunk.len())
+        );
+        let mut query = sqlx::query(&sql)
+            .bind(tag_id)
+            .bind(TaskState::Succeeded as i64)
+            .bind(ObjectiveStatus::Completed as i64)
+            .bind(ObjectiveStatus::Cancelled as i64);
+        for session in chunk {
+            query = query.bind(*session);
+        }
+        for row in query.fetch_all(&mut **tx).await? {
+            let session: String = row.try_get("question_session_id")?;
+            if let std::collections::hash_map::Entry::Vacant(entry) = questions.entry(session) {
+                entry.insert(question_row(&row)?);
+            }
+        }
+    }
+    Ok(questions)
 }
 
 /// A reported Objective status supersedes the owner's open question.

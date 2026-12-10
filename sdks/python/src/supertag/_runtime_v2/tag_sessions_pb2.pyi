@@ -15,33 +15,118 @@ class TagSessionAudience(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     TAG_SESSION_AUDIENCE_UNSPECIFIED: _ClassVar[TagSessionAudience]
     TAG_SESSION_AUDIENCE_SHARED: _ClassVar[TagSessionAudience]
     TAG_SESSION_AUDIENCE_PRIVATE: _ClassVar[TagSessionAudience]
+
+class TagSessionKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    TAG_SESSION_KIND_UNSPECIFIED: _ClassVar[TagSessionKind]
+    TAG_SESSION_KIND_CONVERSATION: _ClassVar[TagSessionKind]
+    TAG_SESSION_KIND_THREAD: _ClassVar[TagSessionKind]
+    TAG_SESSION_KIND_OBJECTIVE: _ClassVar[TagSessionKind]
+    TAG_SESSION_KIND_WORK: _ClassVar[TagSessionKind]
+    TAG_SESSION_KIND_INBOX: _ClassVar[TagSessionKind]
+
+class TagSessionState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    TAG_SESSION_STATE_UNSPECIFIED: _ClassVar[TagSessionState]
+    TAG_SESSION_STATE_RUNNING: _ClassVar[TagSessionState]
+    TAG_SESSION_STATE_WAITING: _ClassVar[TagSessionState]
+    TAG_SESSION_STATE_OPEN: _ClassVar[TagSessionState]
+    TAG_SESSION_STATE_CLOSED: _ClassVar[TagSessionState]
+
+class TagSessionWaitingOn(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    TAG_SESSION_WAITING_ON_UNSPECIFIED: _ClassVar[TagSessionWaitingOn]
+    TAG_SESSION_WAITING_ON_PERSON: _ClassVar[TagSessionWaitingOn]
+    TAG_SESSION_WAITING_ON_APPROVAL: _ClassVar[TagSessionWaitingOn]
+    TAG_SESSION_WAITING_ON_TAG: _ClassVar[TagSessionWaitingOn]
 TAG_SESSION_AUDIENCE_UNSPECIFIED: TagSessionAudience
 TAG_SESSION_AUDIENCE_SHARED: TagSessionAudience
 TAG_SESSION_AUDIENCE_PRIVATE: TagSessionAudience
+TAG_SESSION_KIND_UNSPECIFIED: TagSessionKind
+TAG_SESSION_KIND_CONVERSATION: TagSessionKind
+TAG_SESSION_KIND_THREAD: TagSessionKind
+TAG_SESSION_KIND_OBJECTIVE: TagSessionKind
+TAG_SESSION_KIND_WORK: TagSessionKind
+TAG_SESSION_KIND_INBOX: TagSessionKind
+TAG_SESSION_STATE_UNSPECIFIED: TagSessionState
+TAG_SESSION_STATE_RUNNING: TagSessionState
+TAG_SESSION_STATE_WAITING: TagSessionState
+TAG_SESSION_STATE_OPEN: TagSessionState
+TAG_SESSION_STATE_CLOSED: TagSessionState
+TAG_SESSION_WAITING_ON_UNSPECIFIED: TagSessionWaitingOn
+TAG_SESSION_WAITING_ON_PERSON: TagSessionWaitingOn
+TAG_SESSION_WAITING_ON_APPROVAL: TagSessionWaitingOn
+TAG_SESSION_WAITING_ON_TAG: TagSessionWaitingOn
+
+class TagSessionDelivery(_message.Message):
+    __slots__ = ("workspace_id", "branch", "commit", "delivered_at_ms", "landing")
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    BRANCH_FIELD_NUMBER: _ClassVar[int]
+    COMMIT_FIELD_NUMBER: _ClassVar[int]
+    DELIVERED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    LANDING_FIELD_NUMBER: _ClassVar[int]
+    workspace_id: str
+    branch: str
+    commit: str
+    delivered_at_ms: int
+    landing: str
+    def __init__(self, workspace_id: _Optional[str] = ..., branch: _Optional[str] = ..., commit: _Optional[str] = ..., delivered_at_ms: _Optional[int] = ..., landing: _Optional[str] = ...) -> None: ...
 
 class TagSessionSummary(_message.Message):
-    __slots__ = ("session_id", "audience", "provider", "scope", "first_request", "last_interaction_at_ms")
+    __slots__ = ("session_id", "audience", "provider", "scope", "first_request", "last_interaction_at_ms", "kind", "parent_session_id", "objective_id", "title", "state", "waiting_on", "waiting_for", "closed_reason", "may_continue", "may_close", "harness", "deliveries", "summary")
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     AUDIENCE_FIELD_NUMBER: _ClassVar[int]
     PROVIDER_FIELD_NUMBER: _ClassVar[int]
     SCOPE_FIELD_NUMBER: _ClassVar[int]
     FIRST_REQUEST_FIELD_NUMBER: _ClassVar[int]
     LAST_INTERACTION_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    PARENT_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    WAITING_ON_FIELD_NUMBER: _ClassVar[int]
+    WAITING_FOR_FIELD_NUMBER: _ClassVar[int]
+    CLOSED_REASON_FIELD_NUMBER: _ClassVar[int]
+    MAY_CONTINUE_FIELD_NUMBER: _ClassVar[int]
+    MAY_CLOSE_FIELD_NUMBER: _ClassVar[int]
+    HARNESS_FIELD_NUMBER: _ClassVar[int]
+    DELIVERIES_FIELD_NUMBER: _ClassVar[int]
+    SUMMARY_FIELD_NUMBER: _ClassVar[int]
     session_id: str
     audience: TagSessionAudience
     provider: str
     scope: str
     first_request: str
     last_interaction_at_ms: int
-    def __init__(self, session_id: _Optional[str] = ..., audience: _Optional[_Union[TagSessionAudience, str]] = ..., provider: _Optional[str] = ..., scope: _Optional[str] = ..., first_request: _Optional[str] = ..., last_interaction_at_ms: _Optional[int] = ...) -> None: ...
+    kind: TagSessionKind
+    parent_session_id: str
+    objective_id: str
+    title: str
+    state: TagSessionState
+    waiting_on: TagSessionWaitingOn
+    waiting_for: str
+    closed_reason: str
+    may_continue: bool
+    may_close: bool
+    harness: _runtime_pb2.HarnessKind
+    deliveries: _containers.RepeatedCompositeFieldContainer[TagSessionDelivery]
+    summary: _runtime_pb2.SessionSummary
+    def __init__(self, session_id: _Optional[str] = ..., audience: _Optional[_Union[TagSessionAudience, str]] = ..., provider: _Optional[str] = ..., scope: _Optional[str] = ..., first_request: _Optional[str] = ..., last_interaction_at_ms: _Optional[int] = ..., kind: _Optional[_Union[TagSessionKind, str]] = ..., parent_session_id: _Optional[str] = ..., objective_id: _Optional[str] = ..., title: _Optional[str] = ..., state: _Optional[_Union[TagSessionState, str]] = ..., waiting_on: _Optional[_Union[TagSessionWaitingOn, str]] = ..., waiting_for: _Optional[str] = ..., closed_reason: _Optional[str] = ..., may_continue: _Optional[bool] = ..., may_close: _Optional[bool] = ..., harness: _Optional[_Union[_runtime_pb2.HarnessKind, str]] = ..., deliveries: _Optional[_Iterable[_Union[TagSessionDelivery, _Mapping]]] = ..., summary: _Optional[_Union[_runtime_pb2.SessionSummary, _Mapping]] = ...) -> None: ...
 
 class ListTagSessionsRequest(_message.Message):
-    __slots__ = ("limit", "offset")
+    __slots__ = ("limit", "offset", "kinds", "states", "started_here")
     LIMIT_FIELD_NUMBER: _ClassVar[int]
     OFFSET_FIELD_NUMBER: _ClassVar[int]
+    KINDS_FIELD_NUMBER: _ClassVar[int]
+    STATES_FIELD_NUMBER: _ClassVar[int]
+    STARTED_HERE_FIELD_NUMBER: _ClassVar[int]
     limit: int
     offset: int
-    def __init__(self, limit: _Optional[int] = ..., offset: _Optional[int] = ...) -> None: ...
+    kinds: _containers.RepeatedScalarFieldContainer[TagSessionKind]
+    states: _containers.RepeatedScalarFieldContainer[TagSessionState]
+    started_here: bool
+    def __init__(self, limit: _Optional[int] = ..., offset: _Optional[int] = ..., kinds: _Optional[_Iterable[_Union[TagSessionKind, str]]] = ..., states: _Optional[_Iterable[_Union[TagSessionState, str]]] = ..., started_here: _Optional[bool] = ...) -> None: ...
 
 class ListTagSessionsResponse(_message.Message):
     __slots__ = ("sessions",)

@@ -91,9 +91,10 @@ explicit ways:
 - **Recall.** Each turn of a conversation, an Objective's conversation, or the Tag's inbox starts
   with the Tag's open Objectives, most recently updated first, and the work it delivered: each
   Session's branch and delivered commit and what became of them. When a request refers to earlier
-  work, the Tag searches and reads its other Sessions and their
+  work, the Tag lists, searches, and reads its other Sessions and their
   [summaries](../reference/coordination.md#session-summaries) with `list_sessions`,
-  `search_sessions`, and `read_session`, rereads what happened during a turn with `read_turn`, reads the turn's full
+  `search_sessions`, and `read_session`. The list says what each Session is, where it stands, and
+  what it delivered. It rereads what happened during a turn with `read_turn`, reads the turn's full
   trace with `read_trace`, searches those traces with `search_traces`, and reads an Objective
   with `read_objective`. It reads only the Sessions this
   turn may see, described below. The same rule scopes its [memory](../reference/coordination.md#memory):
