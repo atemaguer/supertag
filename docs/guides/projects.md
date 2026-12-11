@@ -255,17 +255,24 @@ supertag watch project usage-billing
 supertag describe project usage-billing
 ```
 
-`describe` lists the Project's conversation and every Session beneath it under **Work**, with
-each one's latest turn:
+`describe` answers "where are we?" under **Work**: the Project's conversation and every Session
+beneath it, grouped by where each stands, with the first line of its summary:
 
 ```text
 Work: 3 Sessions
-  waiting    lead  Project conversation  (2 Tasks, latest Task 3a7d1f92-5c08-4b21-ae6f-1d94c2b70e35)
-  succeeded  lead  Meter API calls per customer  (1 Task, latest Task 2f1c…)
-  running    lead  Add the usage tables  (1 Task, latest Task 9ab3…)
+  Waiting on a person:
+    Project conversation (lead): waits on an operator to answer "Which plans should the first invoice run cover?" (2 Tasks, latest Task 3a7d1f92-5c08-4b21-ae6f-1d94c2b70e35)
+  Working:
+    Add the usage tables (lead): running (1 Task, latest Task 9ab3…)
+  Landed:
+    Meter API calls per customer (lead): merged into main (1 Task, latest Task 2f1c…)
+      Counts calls per customer per hour, with a backfill.
 ```
 
-See [Check a Project's progress](project-overview.md) for the whole view.
+See [Check a Project's progress](project-overview.md) for the whole view. You can also ask the
+Tag in the Project's conversation: its `read_project` tool returns the same Sessions in one
+call, and its `list_sessions` tool lists the Project's own work Sessions, not everything else
+the Tag is doing.
 
 Three rules shape what the owner can do:
 

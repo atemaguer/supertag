@@ -3619,7 +3619,7 @@ async fn native_tag_session_tools_read_and_carry_the_portfolio() -> Result<()> {
         // a fresh thread without them.
         assert_eq!(
             String::from_utf8_lossy(&saved.payload)
-                .contains(r#""tool_manifest":"none-v1+tag-sessions-v5""#),
+                .contains(r#""tool_manifest":"none-v1+tag-sessions-v6""#),
             read
         );
         if checkpoint.is_none() {

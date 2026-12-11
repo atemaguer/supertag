@@ -31,18 +31,24 @@ Owner: lead
 Budget: $12.40 of $2,000.00 spent
 Deadline: 2027-03-31T23:00:00.000Z (about 138 days left)
 
-Delivered:
-  Meter API calls per customer (lead, Task 2f1c…)
-    Commit 0123456789ab on branch supertag/session/5e1d… in Workspace app, 4 changed files since fedcba987654
-
 Needs you:
   1 approval request waits for a decision.
     supertag get inbox-items --project usage-billing-7f3k
 
-Work: 3 Sessions
-  waiting    lead     Project conversation  (2 Tasks, latest Task 8d50…)
-  succeeded  lead     Meter API calls per customer  (1 Task, latest Task 2f1c…)
-  running    lead     Add the usage tables  (1 Task, latest Task 9ab3…)
+Work: 4 Sessions
+  Waiting on a person:
+    Project conversation (lead): waits on an operator to approve Run the billing migration (2 Tasks, latest Task 8d50…)
+      Metering is merged; the invoice run needs the migration.
+  Working:
+    Add the usage tables (lead): running (1 Task, latest Task 9ab3…)
+  In review:
+    Draft the invoice email (lead): in review at https://github.com/acme/app/pull/41 (1 Task, latest Task 77c0…)
+      Email template and its tests.
+      Commit 4567890abcde on branch supertag/session/a31f… in Workspace app, 2 changed files since fedcba987654
+  Landed:
+    Meter API calls per customer (lead): merged into main (1 Task, latest Task 2f1c…)
+      Counts calls per customer per hour, with a backfill.
+      Commit 0123456789ab on branch supertag/session/5e1d… in Workspace app, 4 changed files since fedcba987654
 
 Details:
   Revision: 7
@@ -55,19 +61,32 @@ Details:
 - **Budget** is unlimited, or how much of the pool is spent. One pool covers the Project's own
   conversation and every Session beneath it. Task Attempts with unknown cost are called out,
   because the budget cannot count them.
-- **Delivered** lists each Session's latest delivery: its commit, its branch, and changed files
-  in the Workspace. This commit replaces any commit the Tag made in its checkout, so a commit ID
-  in the Tag's own summary may not exist. A branch delivery is imported into your repository as the Session's branch under `supertag/session/`; see
-  [Workspaces](workspaces.md#3-see-the-branches-appear).
 - **Needs you** lists approval requests, questions, results submitted for review, pauses, and
   budget or deadline limits, each with the command that acts on it. A question appears in full.
   Answer it with `supertag question answer TASK_ID TEXT`.
-- **Work** lists the Project's conversation first, then each Session started beneath it, with
-  the status of its latest turn and the Tag that runs it. A turn shows `waiting` when it asked a
-  question or waits on an approval. Under a failed turn, the Control Plane explains why in its
-  own words, with the next command to run.
+- **Work** answers "where are we?". It groups the Project's conversation and each work Session
+  beneath it by where it stands:
+  - **Waiting on a person**: it asked a question a person must answer, or an approval request
+    waits for a decision. The line names who it waits on and what for.
+  - **Working**: a turn is queued or running, or a work Session asked the Project's
+    conversation a question.
+  - **In review**: what it delivered is in a pull request, or a commit review of it is undecided.
+  - **Landed**: what it delivered was merged into the Workspace's target.
+  - **Not working**: none of these, such as an idle, failed, or cancelled Session, or one whose
+    branch was pushed and not merged. The line gives its latest turn's status and its landing.
+
+  Under each Session comes the first line of its
+  [summary](../reference/coordination.md#session-summaries), then its latest delivery: its
+  commit, its branch, and changed files in the Workspace. This commit replaces any commit the
+  Tag made in its checkout, so a commit ID in the Tag's own summary may not exist. A branch
+  delivery is imported into your repository as the Session's branch under `supertag/session/`;
+  see [Workspaces](workspaces.md#3-see-the-branches-appear). Under a failed turn, the Control
+  Plane explains why in its own words, with the next command to run.
+
+  The Project's conversation gets the same answer in one call of its `read_project` tool, so
+  you can also ask the Tag where the Project is.
 - **Project conversation** lists the owner's turns with the first line of each reply.
-- **Details** carries the revision, notices such as budget and
+- **Details** carries the revision, the Project's instructions, notices such as budget and
   deadline warnings, and the commands that follow the Project.
 
 When a turn is queued but nothing runs it, ask why with

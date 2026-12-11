@@ -111,8 +111,32 @@ pub async fn exercise(
         ));
     }
     if task.prompt.starts_with("The Project just started") {
+        // The Project's conversation lists its own Work Sessions unless it asks for all.
+        let mut listed = Vec::new();
+        for all in [false, true] {
+            let sessions = client
+                .list_sessions(authenticated_request(
+                    ListTagSessionsRequest {
+                        all,
+                        ..Default::default()
+                    },
+                    token,
+                    None,
+                )?)
+                .await?
+                .into_inner()
+                .sessions;
+            listed.push(
+                sessions
+                    .into_iter()
+                    .map(|session| session.session_id)
+                    .collect::<Vec<_>>(),
+            );
+        }
         return Ok(Some(
             json!({
+                "sessions": listed[0],
+                "allSessions": listed[1],
                 "mayRead": capabilities.may_read_tag_sessions,
                 "readProject": read_project(&mut client, token, None).await?,
                 "readOther": read_project(&mut client, token, Some("elsewhere")).await?,

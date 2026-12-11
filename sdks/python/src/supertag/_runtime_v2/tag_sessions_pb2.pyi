@@ -115,18 +115,20 @@ class TagSessionSummary(_message.Message):
     def __init__(self, session_id: _Optional[str] = ..., audience: _Optional[_Union[TagSessionAudience, str]] = ..., provider: _Optional[str] = ..., scope: _Optional[str] = ..., first_request: _Optional[str] = ..., last_interaction_at_ms: _Optional[int] = ..., kind: _Optional[_Union[TagSessionKind, str]] = ..., parent_session_id: _Optional[str] = ..., project_id: _Optional[str] = ..., title: _Optional[str] = ..., state: _Optional[_Union[TagSessionState, str]] = ..., waiting_on: _Optional[_Union[TagSessionWaitingOn, str]] = ..., waiting_for: _Optional[str] = ..., closed_reason: _Optional[str] = ..., may_continue: _Optional[bool] = ..., may_close: _Optional[bool] = ..., harness: _Optional[_Union[_runtime_pb2.HarnessKind, str]] = ..., deliveries: _Optional[_Iterable[_Union[TagSessionDelivery, _Mapping]]] = ..., summary: _Optional[_Union[_runtime_pb2.SessionSummary, _Mapping]] = ...) -> None: ...
 
 class ListTagSessionsRequest(_message.Message):
-    __slots__ = ("limit", "offset", "kinds", "states", "started_here")
+    __slots__ = ("limit", "offset", "kinds", "states", "started_here", "all")
     LIMIT_FIELD_NUMBER: _ClassVar[int]
     OFFSET_FIELD_NUMBER: _ClassVar[int]
     KINDS_FIELD_NUMBER: _ClassVar[int]
     STATES_FIELD_NUMBER: _ClassVar[int]
     STARTED_HERE_FIELD_NUMBER: _ClassVar[int]
+    ALL_FIELD_NUMBER: _ClassVar[int]
     limit: int
     offset: int
     kinds: _containers.RepeatedScalarFieldContainer[TagSessionKind]
     states: _containers.RepeatedScalarFieldContainer[TagSessionState]
     started_here: bool
-    def __init__(self, limit: _Optional[int] = ..., offset: _Optional[int] = ..., kinds: _Optional[_Iterable[_Union[TagSessionKind, str]]] = ..., states: _Optional[_Iterable[_Union[TagSessionState, str]]] = ..., started_here: _Optional[bool] = ...) -> None: ...
+    all: bool
+    def __init__(self, limit: _Optional[int] = ..., offset: _Optional[int] = ..., kinds: _Optional[_Iterable[_Union[TagSessionKind, str]]] = ..., states: _Optional[_Iterable[_Union[TagSessionState, str]]] = ..., started_here: _Optional[bool] = ..., all: _Optional[bool] = ...) -> None: ...
 
 class ListTagSessionsResponse(_message.Message):
     __slots__ = ("sessions",)

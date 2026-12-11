@@ -127,6 +127,21 @@ enum ProjectSessionStatus {
   PROJECT_SESSION_STATUS_UNCERTAIN = 8;
 }
 
+// Where a Session's work stands for a person asking where the Project is.
+enum ProjectSessionStage {
+  // None of the others: idle, failed, closed with nothing landed, or delivered and not
+  // merged, such as a pushed branch. `status` and `landing` say which.
+  PROJECT_SESSION_STAGE_UNSPECIFIED = 0;
+  // It waits on a person: an open question, or an approval request. See `waiting_on`.
+  PROJECT_SESSION_STAGE_WAITING_ON_PERSON = 1;
+  // A turn is queued or at work, or it waits on the Project's conversation.
+  PROJECT_SESSION_STAGE_WORKING = 2;
+  // Its delivered commit is in a pull request, or a commit review of it is undecided.
+  PROJECT_SESSION_STAGE_IN_REVIEW = 3;
+  // Its delivered commit was merged into its Workspace's target.
+  PROJECT_SESSION_STAGE_LANDED = 4;
+}
+
 message ProjectSessionView {
   string session_id = 1;
   string tag_id = 2;
@@ -135,7 +150,8 @@ message ProjectSessionView {
   string title = 4;
   string parent_session_id = 5;
   ProjectSessionStatus status = 6;
-  // The question the latest turn waits on.
+  // The question the Session waits on: one a person must answer, which stays open through
+  // its later turns, or the one its latest turn asked the Session that started it.
   string question = 7;
   uint32 task_count = 8;
   string latest_task_id = 9;
@@ -148,6 +164,17 @@ message ProjectSessionView {
   optional int64 latest_completed_at_ms = 5402;
   // When the Session's first turn was accepted. Absent when not recorded.
   optional int64 started_at_ms = 5403;
+  ProjectSessionStage stage = 5404;
+  // The Session's summary, at most 600 characters: the one a turn wrote or, when none was
+  // written, its latest finished turn's result.
+  string summary = 5405;
+  // PROJECT_SESSION_STAGE_WAITING_ON_PERSON: who it waits on, such as `user alice`,
+  // `operator local`, or `an operator`.
+  string waiting_on = 5406;
+  // What it waits for besides `question`: a pending approval request's summary.
+  string approval = 5407;
+  // Its latest landing in words, such as `merged into main`; empty when none is recorded.
+  string landing = 5408;
 }
 
 message ProjectSessionDelivery {

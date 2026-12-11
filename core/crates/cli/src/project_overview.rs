@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use supertag_control_plane::project_limits::Timestamp;
 use supertag_protocol::v2::{
     HarnessKind, ProjectAttentionKind, ProjectBudgetMeasure, ProjectOverview,
-    ProjectSessionDelivery, ProjectSessionFailure, ProjectSessionStatus, ProjectSessionView,
-    ProjectStatus, ProjectTurn, TaskState,
+    ProjectSessionDelivery, ProjectSessionFailure, ProjectSessionStage, ProjectSessionStatus,
+    ProjectSessionView, ProjectStatus, ProjectTurn, TaskState,
 };
 
 use crate::observe::money;
@@ -174,36 +174,6 @@ pub(crate) fn text(view: &ProjectOverview) -> String {
             deadline.remaining
         ));
     }
-    if !project.instructions.is_empty() {
-        lines.push(format!(
-            "Instructions: {}",
-            block(&project.instructions, "  ")
-        ));
-    }
-
-    lines.push(String::new());
-    lines.push("Delivered:".into());
-    let delivered: Vec<_> = view
-        .sessions
-        .iter()
-        .filter_map(|session| {
-            session
-                .delivery
-                .as_ref()
-                .map(|delivery| (session, delivery))
-        })
-        .collect();
-    match (&project.completion_summary, status) {
-        (Some(summary), ProjectStatus::Completed) if !summary.trim().is_empty() => {
-            lines.push(format!("  {}", first_line(summary)))
-        }
-        _ if !delivered.is_empty() => {}
-        _ if closed => lines.push("  Nothing was delivered.".into()),
-        _ => lines.push("  Nothing yet.".into()),
-    }
-    for (session, delivery) in delivered {
-        lines.extend(delivery_lines(session, delivery));
-    }
 
     lines.push(String::new());
     lines.push("Needs you:".into());
@@ -228,39 +198,25 @@ pub(crate) fn text(view: &ProjectOverview) -> String {
         "Work: {}",
         plural(u64::from(view.total_sessions), "Session")
     ));
-    let status_width = view
-        .sessions
-        .iter()
-        .map(|session| session_words(session.status()).len())
-        .max()
-        .unwrap_or(0);
-    let tag_width = view
-        .sessions
-        .iter()
-        .map(|session| session.tag_id.len())
-        .max()
-        .unwrap_or(0);
-    for session in &view.sessions {
-        let label = session_label(session);
-        let latest = if session.latest_task_id.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "  ({}, latest Task {})",
-                plural(u64::from(session.task_count), "Task"),
-                session.latest_task_id
-            )
-        };
-        lines.push(format!(
-            "  {:status_width$}  {:tag_width$}  {label}{latest}",
-            session_words(session.status()),
-            session.tag_id
-        ));
-    }
-    // A failed or uncertain latest turn explains itself under its Session.
-    for session in &view.sessions {
-        if let Some(failure) = &session.failure {
-            lines.extend(failure_lines(session, failure));
+    // Where each Session stands, the ones that need a person first.
+    for (stage, heading) in [
+        (ProjectSessionStage::WaitingOnPerson, "Waiting on a person"),
+        (ProjectSessionStage::Working, "Working"),
+        (ProjectSessionStage::InReview, "In review"),
+        (ProjectSessionStage::Landed, "Landed"),
+        (ProjectSessionStage::Unspecified, "Not working"),
+    ] {
+        let sessions: Vec<_> = view
+            .sessions
+            .iter()
+            .filter(|session| session.stage() == stage)
+            .collect();
+        if sessions.is_empty() {
+            continue;
+        }
+        lines.push(format!("  {heading}:"));
+        for session in sessions {
+            lines.extend(session_lines(session));
         }
     }
     if view.total_sessions as usize > view.sessions.len() {
@@ -296,6 +252,12 @@ pub(crate) fn text(view: &ProjectOverview) -> String {
     lines.push(format!("  Revision: {}", project.revision));
     if project.ongoing {
         lines.push("  Ongoing: only an operator ends it".into());
+    }
+    if !project.instructions.is_empty() {
+        lines.push(format!(
+            "  Instructions: {}",
+            block(&project.instructions, "    ")
+        ));
     }
     if let Some(paused) = project.paused_at_ms {
         lines.push(format!("  Paused: {}", time(paused)));
@@ -384,22 +346,63 @@ pub(crate) fn delivery_summary(delivery: &ProjectSessionDelivery) -> String {
     }
 }
 
-fn delivery_lines(session: &ProjectSessionView, delivery: &ProjectSessionDelivery) -> Vec<String> {
-    vec![
+/// One Session under its stage: what it is and where it stands, then its one-line summary,
+/// what it delivered, and why its latest turn failed.
+fn session_lines(session: &ProjectSessionView) -> Vec<String> {
+    let stands = match session.stage() {
+        ProjectSessionStage::WaitingOnPerson => {
+            let what = if !session.approval.is_empty() {
+                format!("to approve {}", first_line(&session.approval))
+            } else if !session.question.is_empty() {
+                format!("to answer \"{}\"", first_line(&session.question))
+            } else {
+                "to decide an approval request".to_owned()
+            };
+            format!("waits on {} {what}", session.waiting_on)
+        }
+        ProjectSessionStage::Working if session.status() == ProjectSessionStatus::Waiting => {
+            format!(
+                "asks the Project conversation \"{}\"",
+                first_line(&session.question)
+            )
+        }
+        ProjectSessionStage::InReview if session.landing.is_empty() => {
+            "commit review requested".to_owned()
+        }
+        ProjectSessionStage::InReview | ProjectSessionStage::Landed => session.landing.clone(),
+        _ if session.landing.is_empty() => session_words(session.status()),
+        _ => format!("{}; {}", session_words(session.status()), session.landing),
+    };
+    let latest = if session.latest_task_id.is_empty() {
+        String::new()
+    } else {
         format!(
-            "  {} ({}, Task {})",
-            session_label(session),
-            session.tag_id,
-            delivery.task_id
-        ),
-        format!("    {}", delivery_summary(delivery)),
-    ]
+            " ({}, latest Task {})",
+            plural(u64::from(session.task_count), "Task"),
+            session.latest_task_id
+        )
+    };
+    let mut lines = vec![format!(
+        "    {} ({}): {stands}{latest}",
+        session_label(session),
+        session.tag_id
+    )];
+    let summary = first_line(session.summary.trim_start_matches(['#', ' ']));
+    if !summary.is_empty() {
+        lines.push(format!("      {summary}"));
+    }
+    if let Some(delivery) = &session.delivery {
+        lines.push(format!("      {}", delivery_summary(delivery)));
+    }
+    if let Some(failure) = &session.failure {
+        lines.extend(failure_lines(failure));
+    }
+    lines
 }
 
-fn failure_lines(session: &ProjectSessionView, failure: &ProjectSessionFailure) -> Vec<String> {
+fn failure_lines(failure: &ProjectSessionFailure) -> Vec<String> {
     let mut lines = vec![format!(
-        "    {}: Task {} {}{}",
-        session_label(session),
+        "      Task {} {}{}",
         failure.task_id,
         task_words(failure.state()),
         match failure.harness_kind() {
@@ -408,10 +411,10 @@ fn failure_lines(session: &ProjectSessionView, failure: &ProjectSessionFailure) 
         }
     )];
     if !failure.message.trim().is_empty() {
-        lines.push(format!("      {}", block(&failure.message, "      ")));
+        lines.push(format!("        {}", block(&failure.message, "        ")));
     }
     for action in &failure.next_actions {
-        lines.push(format!("      {action}"));
+        lines.push(format!("        {action}"));
     }
     lines
 }
@@ -469,6 +472,11 @@ pub(crate) fn json(view: &ProjectOverview) -> Value {
             "task_count": session.task_count,
             "latest_task_id": session.latest_task_id,
             "latest_completed_at_ms": session.latest_completed_at_ms,
+            "stage": session.stage().as_str_name(),
+            "waiting_on": session.waiting_on,
+            "approval": session.approval,
+            "landing": session.landing,
+            "summary": session.summary,
             "delivery": session.delivery.as_ref().map(|delivery| json!({
                 "task_id": delivery.task_id,
                 "workspace_id": delivery.workspace_id,
@@ -556,8 +564,13 @@ mod tests {
             text.contains("Owner: planner\nWorkspace: docs (branch main); reads api\n"),
             "{text}"
         );
+        // Instructions sit with the details, below where the work stands.
         assert!(
-            text.contains("Instructions: Cite the API.\n  Keep pages short.\n"),
+            text.contains("  Instructions: Cite the API.\n    Keep pages short.\n"),
+            "{text}"
+        );
+        assert!(
+            text.find("Work: 1 Session").unwrap() < text.find("Instructions:").unwrap(),
             "{text}"
         );
     }
@@ -599,14 +612,10 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_project_says_nothing_was_delivered_and_keeps_the_record_command() {
+    fn a_closed_project_keeps_the_record_command() {
         let mut cancelled = view(ProjectStatus::Cancelled);
         cancelled.project.as_mut().unwrap().cancelled_at_ms = Some(1_794_009_720_000);
         let text = text(&cancelled);
-        assert!(
-            text.contains("Delivered:\n  Nothing was delivered."),
-            "{text}"
-        );
         assert!(text.contains("Needs you:\n  Nothing right now."), "{text}");
         assert!(text.contains("Cancelled: 2026-11-07T00:02:00"), "{text}");
         assert!(text.contains("Full record: supertag describe project ship-sso --output json"));
@@ -667,13 +676,13 @@ mod tests {
         let text = text(&working);
         assert!(
             text.contains(
-                "Delivered:\n  Build the exporter (builder, Task t2)\n    Commit 0123456789ab on branch supertag/session/5e55 in Workspace product, 3 changed files since fedcba987654\n"
+                "    Build the exporter (builder): succeeded (1 Task, latest Task t2)\n      Commit 0123456789ab on branch supertag/session/5e55 in Workspace product, 3 changed files since fedcba987654\n"
             ),
             "{text}"
         );
         assert!(
             text.contains(
-                "    Project conversation: Task t1 failed on codex\n      The harness is not signed in. [2J\n      supertag task events t1\n"
+                "    Project conversation (planner): failed (1 Task, latest Task t1)\n      Task t1 failed on codex\n        The harness is not signed in. [2J\n        supertag task events t1\n"
             ),
             "{text}"
         );
@@ -696,6 +705,62 @@ mod tests {
         assert_eq!(
             delivery_summary(&uncommitted),
             "Uncommitted changes in Workspace product, 1 changed file"
+        );
+    }
+
+    #[test]
+    fn groups_sessions_by_where_they_stand_with_a_one_line_summary() {
+        let work = |id: &str, title: &str, stage: ProjectSessionStage| ProjectSessionView {
+            session_id: id.into(),
+            tag_id: "planner".into(),
+            title: title.into(),
+            status: ProjectSessionStatus::Succeeded as i32,
+            stage: stage as i32,
+            ..Default::default()
+        };
+        let mut view = view(ProjectStatus::Working);
+        view.sessions[0].stage = ProjectSessionStage::Working as i32;
+        let mut landed = work("w1", "Add the login page", ProjectSessionStage::Landed);
+        landed.landing = "merged into main".into();
+        landed.summary = "## Login page\nShipped behind a flag.".into();
+        let mut review = work("w2", "Add SAML", ProjectSessionStage::InReview);
+        review.landing = "in review at https://example.com/pull/7".into();
+        let mut asked = work(
+            "w3",
+            "Rotate the keys",
+            ProjectSessionStage::WaitingOnPerson,
+        );
+        asked.waiting_on = "user alice or an operator".into();
+        asked.approval = "Run `vault rotate`".into();
+        let mut question = work(
+            "w4",
+            "Pick a provider",
+            ProjectSessionStage::WaitingOnPerson,
+        );
+        question.waiting_on = "an operator".into();
+        question.question = "Okta or Entra?\nEither works.".into();
+        let mut child = work("w5", "Write the docs", ProjectSessionStage::Working);
+        child.status = ProjectSessionStatus::Waiting as i32;
+        child.question = "Which audience?".into();
+        let mut idle = work("w6", "Spike on SCIM", ProjectSessionStage::Unspecified);
+        idle.landing = "landing held until someone acts".into();
+        view.sessions
+            .extend([landed, review, asked, question, child, idle]);
+        view.total_sessions = 7;
+        let text = text(&view);
+        let work = &text[text.find("Work: 7 Sessions").unwrap()..];
+        assert!(
+            work.starts_with(
+                "Work: 7 Sessions\n  Waiting on a person:\n    Rotate the keys (planner): waits on user alice or an operator to approve Run `vault rotate`\n    Pick a provider (planner): waits on an operator to answer \"Okta or Entra?\"\n  Working:\n    Project conversation (planner): running (1 Task, latest Task t1)\n    Write the docs (planner): asks the Project conversation \"Which audience?\"\n  In review:\n    Add SAML (planner): in review at https://example.com/pull/7\n  Landed:\n    Add the login page (planner): merged into main\n      Login page\n  Not working:\n    Spike on SCIM (planner): succeeded; landing held until someone acts\n"
+            ),
+            "{work}"
+        );
+        let json = json(&view);
+        assert_eq!(json["sessions"][1]["stage"], "PROJECT_SESSION_STAGE_LANDED");
+        assert_eq!(json["sessions"][1]["landing"], "merged into main");
+        assert_eq!(
+            json["sessions"][3]["waiting_on"],
+            "user alice or an operator"
         );
     }
 

@@ -669,6 +669,56 @@ pub(crate) async fn task_waits_in(tx: &mut Transaction<'_, Any>, task_id: &str) 
     Ok(count > 0)
 }
 
+/// The pending approval request the Task `task_id` waits on, if any: one its running Attempt
+/// asked for, or one its Attempt ended to wait for. The earliest when it asked for several.
+pub(crate) async fn pending_for_task_in(
+    tx: &mut Transaction<'_, Any>,
+    task_id: &str,
+) -> Result<Option<Approval>> {
+    let id: Option<String> = sqlx::query_scalar(
+        "SELECT a.approval_id FROM supertag_v2_approvals a JOIN supertag_v2_tasks t ON t.task_id=a.task_id AND t.attempt_id=a.attempt_id
+         WHERE a.state=$1 AND NOT EXISTS (SELECT 1 FROM supertag_v2_approval_coverage c WHERE c.approval_id=a.approval_id)
+           AND (t.state=$2 OR EXISTS (SELECT 1 FROM supertag_v2_approval_waits w WHERE w.task_id=t.task_id AND w.continuation_task_id IS NULL))
+           AND a.task_id=$3 ORDER BY a.requested_order LIMIT 1",
+    )
+    .bind(ApprovalState::Pending as i64)
+    .bind(TaskState::Running as i64)
+    .bind(task_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    match id {
+        Some(id) => Ok(Some(load_in(tx, &id).await?)),
+        None => Ok(None),
+    }
+}
+
+/// Who a decision waits on, in words: the people `approvers` names and the Tag's Sponsor, or
+/// any operator when none is named. A question, which names nobody, passes no approvers.
+pub(crate) async fn waits_on_in(
+    tx: &mut Transaction<'_, Any>,
+    tag_id: &str,
+    approvers: &[String],
+) -> Result<String> {
+    let mut people: Vec<String> = approvers
+        .iter()
+        .map(|approver| match approver.strip_prefix("user:") {
+            Some(user) => format!("user {user}"),
+            None => format!("operator {approver}"),
+        })
+        .collect();
+    let sponsor = tag_sponsor_in(tx, tag_id).await?;
+    if !sponsor.is_empty() {
+        let sponsor = format!("user {sponsor}");
+        if !people.contains(&sponsor) {
+            people.push(sponsor);
+        }
+    }
+    if approvers.is_empty() {
+        people.push("an operator".to_owned());
+    }
+    Ok(people.join(" or "))
+}
+
 /// Whether any turn of the Session still waits for approval decisions.
 pub(crate) async fn session_waits_in(
     tx: &mut Transaction<'_, Any>,

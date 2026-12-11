@@ -661,7 +661,7 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 | `post` | `text` (up to 16,384 characters), optional `to` (up to 20 Tags) | Posts to the Team's Workstream |
 | `read_workstream` | `afterSequence` or `cursor`, `limit` (1–16, default 16) | Reads the Team's Workstream |
 | `read_review_patch` | a commit review | Reads the patch a [commit review](#commit-reviews) asks about |
-| `list_sessions` | optional `kind`, `state`, `startedHere`, `limit` (1–20, default 20), `offset` | Lists the Tag's other visible Sessions, most recent first: what each is, where it stands, whether this turn may continue or close it, what it delivered, and its summary. See [Listing Sessions](#listing-sessions) |
+| `list_sessions` | optional `kind`, `state`, `startedHere`, `all`, `limit` (1–20, default 20), `offset` | Lists the Tag's other visible Sessions, most recent first: what each is, where it stands, whether this turn may continue or close it, what it delivered, and its summary. In a Project's conversation it lists that Project's work Sessions unless `all` is set. See [Listing Sessions](#listing-sessions) |
 | `search_sessions` | `query` (1–200 characters), `limit` (1–20) | Finds completed turns of visible Sessions whose request or result contains the query |
 | `read_session` | `sessionId`, `limit` (1–20), `before` | Reads one page of a visible Session's finished turns, oldest first; the first page also carries the Session's [summary](#session-summaries) |
 | `set_session_summary` | `text` (1–4,000 characters) | Replaces the turn's own Session's [summary](#session-summaries) |
@@ -669,7 +669,7 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 | `read_trace` | `taskId`, `limit` (1–50, default 20), `after`, optional `attemptId`, `trajectoryId` | Reads a range of the steps of a visible finished turn's [trace](control-plane.md#turn-traces): the reasoning, each tool call with its input and output, and what the harness said. See [Reading a turn's trace](#reading-a-turns-trace) |
 | `search_traces` | `query` (1–200 characters), optional `sessionId`, `harness`, `since`, `until`, `limit` (1–50, default 20), `before` | Finds steps in the traces `read_trace` reads that hold every word of the query, most recent first. See [Searching traces](#searching-traces) |
 | `list_projects` | `limit` (1–20), `offset` | Lists the Tag's open Projects it may see |
-| `read_project` | optional `projectId` | Reads a Project's status, limits, budget pool, and Sessions, with each Session's delivered commit and branch |
+| `read_project` | optional `projectId` | Reads a Project's status, limits, budget pool, and Sessions: where each stands, its landing, its summary, and its delivered commit and branch. One call answers "where are we?" |
 | `schedule` | `note` (up to 4,000 characters), and `at` or `every`, optional `timeZone` | When the turn succeeds, creates a [Schedule](#schedules) that wakes the Tag later in this Session |
 | `cancel_schedule` | `scheduleId` | Cancels one of the Tag's Schedules in this Session |
 | `stay_quiet` | `note` (up to 500 characters) | Ends the turn without posting anything; see [Quiet results](#quiet-results) |
@@ -818,9 +818,12 @@ portfolio is state, not instructions. Its Projects are bounded to about 3,800 ch
   it belongs to, whether `read_trace` can read it (`readable`), and its `stepCount`.
 - `read_project` without `projectId` reads the Project this turn works for. A Project's
   own turn reads only its own Project; another turn reads a Project the Tag owns whose
-  Session it may see. It returns no turn prompts, results, or failure text. Each Session carries
-  its latest delivery: the Workspace, the delivered commit, its branch, and how many files it
-  changed.
+  Session it may see. It returns no turn prompts or failure text. Each Session carries its
+  `stage`, as [the overview](#overview-fields) groups it (`waiting_on_person` with `waitingOn`
+  and the `question` or `approval`, `working`, `in_review`, or `landed`), its `landing`, its
+  `summary` of up to 600 characters, and its latest delivery: the Workspace, the delivered
+  commit, its branch, and how many files it changed. A Tag asked where a Project is answers
+  from this one call.
 - Each read looks past Sessions it may not see until it has a full page, so older visible
   Sessions and turns are never left out, and `list_projects` counts every open Project.
 
@@ -849,6 +852,12 @@ A queued turn of a paused Project, or of one at a limit, waits, so that Session 
 Filters narrow the list. `kind` and `state` take one or more values; `startedHere: true` keeps the
 work Sessions this Session started and the Projects its `/goal` created. Memory review Sessions
 are not listed.
+
+In a turn of a Project's conversation, `list_sessions` lists that Project's work Sessions, open
+and closed, so the list stays short however much else the Tag does. `all: true` lists every
+Session of the Tag the turn may see, as a turn outside a Project gets. The scope only narrows:
+a Session the turn may not see appears in neither list. Outside a Project `all` changes
+nothing, and each Session that belongs to a Project names it in `projectId`.
 
 ```json
 {
@@ -1722,7 +1731,7 @@ skipped.
 | `pool` | The budget pool: its measure, currency, limit, spend, what is left, any overrun, and the Task Attempts with unknown or estimated cost |
 | `deadline` | The deadline, the time left or since it passed, and the end of its grace period |
 | `attention` | Approval, question, review, pause, budget and deadline items needing a person, each with its next commands |
-| `sessions` | Each of the Project's Sessions with the Tag running it, its status, its latest Task's delivery, and the failure of a failed latest turn |
+| `sessions` | Each of the Project's Sessions with the Tag running it, its status, its `stage`, who and what it waits on, its `landing`, its `summary`, its latest Task's delivery, and the failure of a failed latest turn |
 | `total_sessions` | The number of Sessions, including any the view leaves out |
 | `conversation` | The newest turns of the Project's conversation |
 | `tasks`, `total_tasks`, `next_offset` | One page of Tasks, the number on all pages, and the offset of the next page |
@@ -1730,6 +1739,22 @@ skipped.
 | `pending_approvals` | The number of the Project's approval requests waiting for a decision |
 
 `supertag watch project ID` prints the Project's progress as a timeline until it closes.
+
+### Session stages
+
+Each Session has one `stage`, which says where its work stands. The first that applies wins:
+
+| Stage | The Session |
+| --- | --- |
+| `PROJECT_SESSION_STAGE_WAITING_ON_PERSON` | Waits on a person: a question a person must answer, which stays open through the Session's later turns, or an approval request its latest turn asked for. `waiting_on` names who: the people the approval names and the Tag's Sponsor, such as `user alice`, or `an operator` |
+| `PROJECT_SESSION_STAGE_WORKING` | Has a turn queued or at work, or is a work Session whose question waits on the Project's conversation |
+| `PROJECT_SESSION_STAGE_IN_REVIEW` | Delivered a commit that is in a pull request, or whose [commit review](#commit-reviews) no reviewer has decided |
+| `PROJECT_SESSION_STAGE_LANDED` | Delivered a commit that was merged into its Workspace's target |
+| `PROJECT_SESSION_STAGE_UNSPECIFIED` | None of these: idle, failed, cancelled, or delivered without merging, such as a pushed branch. `status` and `landing` say which |
+
+`summary` is the Session's [summary](#session-summaries), up to 600 characters. For a Session
+whose turns wrote none, it is the latest finished turn's result. `read_project` returns the same
+`sessions` to a Tag's turn, without failure text.
 
 ### Allocation and usage
 

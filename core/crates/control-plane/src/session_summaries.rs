@@ -321,7 +321,7 @@ pub(crate) async fn for_readers_in(
             && let Some(record) = records.get_mut(&session)
         {
             record.delivery = Some(format!(
-                "Latest delivery: commit {} on branch {}.",
+                "{LATEST_DELIVERY}commit {} on branch {}.",
                 delivery.head_commit,
                 supertag_protocol::session_branch(tag, &session)
             ));
@@ -354,6 +354,23 @@ pub(crate) async fn for_readers_in(
         .collect())
 }
 
+const LATEST_RESULT: &str = "Latest result: ";
+const LATEST_DELIVERY: &str = "Latest delivery: ";
+
+/// What a summary says beyond the Session's own fields, for a reader that already has its
+/// title, state, question, and delivery: a written summary whole, a built one's latest result.
+pub(crate) fn brief(summary: &SessionSummary) -> &str {
+    if summary.reason() == SessionSummaryReason::Unspecified {
+        let Some((_, result)) = summary.text.split_once(LATEST_RESULT) else {
+            return "";
+        };
+        return result
+            .rsplit_once(&format!("\n{LATEST_DELIVERY}"))
+            .map_or(result, |(result, _)| result);
+    }
+    &summary.text
+}
+
 /// A summary from the Session's record: what kind of Session it is, whether it waits, how many
 /// turns finished, the latest request and result, and its latest delivery.
 fn built(record: Record) -> String {
@@ -376,7 +393,7 @@ fn built(record: Record) -> String {
     }
     if let Some((_, request, result)) = record.latest {
         lines.push(format!("Latest request: {}", cut(&request, REQUEST_CHARS)));
-        lines.push(format!("Latest result: {}", cut(&result, RESULT_CHARS)));
+        lines.push(format!("{LATEST_RESULT}{}", cut(&result, RESULT_CHARS)));
     }
     lines.extend(record.delivery);
     lines.join("\n")

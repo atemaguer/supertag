@@ -707,7 +707,9 @@ pub(super) async fn one_in(
 
 impl Store {
     /// `list_sessions`: visible Sessions other than the caller's own, most recent first, that
-    /// match the request's filters.
+    /// match the request's filters. A turn of a Project's conversation lists its Project's
+    /// Work Sessions unless it asks for all: the scope narrows what the turn may see, and
+    /// never adds to it.
     pub async fn list_tag_sessions(
         &self,
         authority: &AttemptAccess,
@@ -721,12 +723,22 @@ impl Store {
         let viewer = self
             .tag_viewer_in(&mut tx, host, Some(authority.lease()), false)
             .await?;
+        let project = viewer.project.as_deref().filter(|_| !input.all);
+        let scope = if project.is_some() {
+            " AND session_id IN (SELECT work_session_id FROM supertag_v2_work_sessions WHERE project_id=$9 AND tag_id=$1)"
+        } else {
+            ""
+        };
+        let sql = format!(
+            "{} WHERE tag_id=$1 AND session_id<>$2 AND {HIDDEN_CONVERSATIONS}{scope} GROUP BY session_id ORDER BY MAX(accepted_order) DESC LIMIT $3 OFFSET $4",
+            session_group(6)
+        );
         let mut audiences = Audiences::new();
         let mut picked = Vec::new();
         let mut skipped = 0;
         let mut read = 0;
         'batches: loop {
-            let rows = sqlx::query(&format!("{} WHERE tag_id=$1 AND session_id<>$2 AND {HIDDEN_CONVERSATIONS} GROUP BY session_id ORDER BY MAX(accepted_order) DESC LIMIT $3 OFFSET $4", session_group(6)))
+            let mut query = sqlx::query(&sql)
                 .bind(viewer.tag())
                 .bind(viewer.session())
                 .bind(BATCH)
@@ -734,9 +746,11 @@ impl Store {
                 .bind(viewer.requester.as_deref().unwrap_or_default())
                 .bind(TaskState::Queued as i64)
                 .bind(TaskState::Claimed as i64)
-                .bind(TaskState::Running as i64)
-                .fetch_all(&mut *tx)
-                .await?;
+                .bind(TaskState::Running as i64);
+            if let Some(project) = project {
+                query = query.bind(project);
+            }
+            let rows = query.fetch_all(&mut *tx).await?;
             let last = (rows.len() as i64) < BATCH;
             read += rows.len() as i64;
             // A memory review is no Session of the Tag's work: it posts nothing.

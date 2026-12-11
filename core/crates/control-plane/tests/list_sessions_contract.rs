@@ -38,6 +38,38 @@ async fn claim(store: &Store, host: &HostAuthority, id: &str) -> InspectAttemptR
     attempt
 }
 
+/// Claims and starts Task `id`, finishing the turns queued ahead of it, such as a Project's
+/// report or idle turn.
+async fn reach(store: &Store, host: &HostAuthority, id: &str) -> InspectAttemptRequest {
+    loop {
+        let assignment = store
+            .claim_task(host, &Uuid::new_v4().to_string())
+            .await
+            .unwrap()
+            .unwrap_or_else(|| panic!("Task {id} was never queued"));
+        let attempt = InspectAttemptRequest {
+            task_id: assignment.task.unwrap().task_id,
+            attempt_id: assignment.attempt_id,
+            lease_token: assignment.lease_token,
+        };
+        store
+            .start_task(
+                host,
+                &StartTaskRequest {
+                    task_id: attempt.task_id.clone(),
+                    attempt_id: attempt.attempt_id.clone(),
+                    lease_token: attempt.lease_token.clone(),
+                },
+            )
+            .await
+            .unwrap();
+        if attempt.task_id == id {
+            return attempt;
+        }
+        finish(store, host, &attempt, "Noted").await;
+    }
+}
+
 async fn finish(
     store: &Store,
     host: &HostAuthority,
@@ -362,6 +394,216 @@ async fn contract(url: &str) {
     store.close().await;
 }
 
+/// A turn of a Project's conversation lists that Project's Work Sessions; `all` lists what
+/// the turn saw before the scope existed, and nothing more.
+async fn project_scope(url: &str) {
+    let store = Store::open(url).await.unwrap();
+    store
+        .put_tag("owner", "Help the team", vec!["files:read".into()])
+        .await
+        .unwrap();
+    let host = support::register_host(&store, "scope-host").await;
+    let project = |id: &'static str| {
+        let store = store.clone();
+        async move {
+            store
+                .create_project(
+                    "operator:carol",
+                    &CreateProjectRequest {
+                        operation_id: id.into(),
+                        project_id: id.into(),
+                        owner_tag_id: "owner".into(),
+                        outcome: format!("Keep {id} current"),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+        }
+    };
+    let work = |attempt: InspectAttemptRequest, title: &'static str| {
+        let (store, host) = (store.clone(), host.clone());
+        async move {
+            store
+                .start_work_session(
+                    &AttemptAccess::new(&host, &attempt),
+                    &StartWorkSessionRequest {
+                        operation_id: title.into(),
+                        title: title.into(),
+                        instruction: title.into(),
+                        harness: None,
+                    },
+                )
+                .await
+                .unwrap()
+        }
+    };
+
+    // Alice's private conversation and its Work Session.
+    let a1 = say(&store, ALICE, "Compare the notes").await;
+    let alice = a1.session_id.clone();
+    let a1 = reach(&store, &host, &a1.task_id).await;
+    let private = work(a1.clone(), "Compare notes").await;
+    finish(&store, &host, &a1, "Started a comparison").await;
+    let child = reach(&store, &host, &private.latest_task_id).await;
+    finish(&store, &host, &child, "Compared").await;
+    let report = store
+        .get_work_session(ALICE, &private.work_session_id)
+        .await
+        .unwrap()
+        .report_task_id
+        .unwrap();
+    let report = reach(&store, &host, &report).await;
+    finish(&store, &host, &report, "Notes compared").await;
+
+    // Another Project with a Work Session of its own.
+    let api = project("api").await;
+    let api_turn = reach(&store, &host, &api.starting_task_id).await;
+    let api_work = work(api_turn.clone(), "Regenerate the reference").await;
+    finish(&store, &host, &api_turn, "Started the reference").await;
+    let child = reach(&store, &host, &api_work.latest_task_id).await;
+    finish(&store, &host, &child, "Reference regenerated").await;
+    let report = store
+        .get_work_session(ALICE, &api_work.work_session_id)
+        .await
+        .unwrap()
+        .report_task_id
+        .unwrap();
+    let report = reach(&store, &host, &report).await;
+    finish(&store, &host, &report, "Reference done").await;
+
+    // The docs Project: one Work Session closed, one open.
+    let docs = project("docs").await;
+    let docs_turn = reach(&store, &host, &docs.starting_task_id).await;
+    let audit = work(docs_turn.clone(), "Audit the links").await;
+    let guide = work(docs_turn.clone(), "Write the guide").await;
+    finish(&store, &host, &docs_turn, "Started two Sessions").await;
+    let child = reach(&store, &host, &audit.latest_task_id).await;
+    finish(&store, &host, &child, "Links audited: 3 fixed").await;
+    let child = reach(&store, &host, &guide.latest_task_id).await;
+    finish(&store, &host, &child, "Guide drafted").await;
+    let report = store
+        .get_work_session(ALICE, &audit.work_session_id)
+        .await
+        .unwrap()
+        .report_task_id
+        .unwrap();
+    let turn = reach(&store, &host, &report).await;
+    store
+        .close_attempt_work_session(
+            &AttemptAccess::new(&host, &turn),
+            &CloseAttemptWorkSessionRequest {
+                work_session_id: audit.work_session_id.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let listing = |attempt: InspectAttemptRequest, all: bool| {
+        let (store, host) = (store.clone(), host.clone());
+        async move {
+            store
+                .list_tag_sessions(
+                    &AttemptAccess::new(&host, &attempt),
+                    &ListTagSessionsRequest {
+                        all,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+                .sessions
+        }
+    };
+    // In the docs conversation: its own Work Sessions, closed and open, and nothing else.
+    let scoped = listing(turn.clone(), false).await;
+    assert_eq!(
+        ids(&scoped),
+        [
+            guide.work_session_id.as_str(),
+            audit.work_session_id.as_str()
+        ]
+    );
+    let closed = find(&scoped, &audit.work_session_id);
+    assert_eq!(closed.kind(), TagSessionKind::Work);
+    assert_eq!(closed.project_id, "docs");
+    assert_eq!(closed.state(), TagSessionState::Closed);
+    assert_eq!(closed.closed_reason, "closed to land");
+    assert!(
+        closed
+            .summary
+            .as_ref()
+            .is_some_and(|summary| summary.text.contains("Links audited: 3 fixed")),
+        "{closed:?}"
+    );
+    let open = find(&scoped, &guide.work_session_id);
+    assert_eq!(open.parent_session_id, docs.session_id);
+    assert!(open.may_close);
+    // The filters narrow the scoped listing as they narrow the wider one.
+    assert_eq!(
+        ids(
+            &list(&store, &host, &turn, &[], &[TagSessionState::Closed], false)
+                .await
+                .unwrap()
+        ),
+        [audit.work_session_id.as_str()]
+    );
+
+    // `all` is the Tag's listing as before: the shared Sessions, never Alice's conversation or
+    // its Work Session, which this turn could not see before either.
+    let wide = listing(turn.clone(), true).await;
+    assert_eq!(
+        ids(&wide),
+        [
+            guide.work_session_id.as_str(),
+            audit.work_session_id.as_str(),
+            api.session_id.as_str(),
+            api_work.work_session_id.as_str(),
+        ]
+    );
+    assert_eq!(find(&wide, &api_work.work_session_id).project_id, "api");
+    for hidden in [alice.as_str(), private.work_session_id.as_str()] {
+        assert!(!ids(&wide).contains(&hidden) && !ids(&scoped).contains(&hidden));
+    }
+    // Every scoped Session is one the wider listing has: the scope adds nothing.
+    assert!(ids(&scoped).iter().all(|id| ids(&wide).contains(id)));
+    finish(&store, &host, &turn, "Closed the audit").await;
+
+    // Outside a Project nothing changes: Alice's conversation lists the Tag's Sessions it may
+    // see, with or without `all`, and each Work Session of a Project names it.
+    let a2 = say(&store, ALICE, "Anything new?").await;
+    let a2 = reach(&store, &host, &a2.task_id).await;
+    let outside = listing(a2.clone(), false).await;
+    assert_eq!(ids(&outside), ids(&listing(a2.clone(), true).await));
+    assert!(ids(&outside).contains(&private.work_session_id.as_str()));
+    assert_eq!(find(&outside, &guide.work_session_id).project_id, "docs");
+    assert_eq!(find(&outside, &docs.session_id).project_id, "docs");
+    assert!(
+        find(&outside, &private.work_session_id)
+            .project_id
+            .is_empty()
+    );
+    finish(&store, &host, &a2, "Nothing").await;
+    store.close().await;
+}
+
+#[tokio::test]
+async fn sqlite_list_sessions_project_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    project_scope(&format!(
+        "sqlite://{}?mode=rwc",
+        dir.path().join("scope.db").display()
+    ))
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL test server"]
+async fn postgres_list_sessions_project_scope() {
+    postgres(|url| Box::pin(async move { project_scope(&url).await })).await;
+}
+
 #[tokio::test]
 async fn sqlite_list_sessions_contract() {
     let dir = tempfile::tempdir().unwrap();
@@ -372,9 +614,9 @@ async fn sqlite_list_sessions_contract() {
     .await;
 }
 
-#[tokio::test]
-#[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL test server"]
-async fn postgres_list_sessions_contract() {
+async fn postgres(
+    contract: fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>,
+) {
     let path = std::env::var_os("SUPERTAG_RUST_TEST_POSTGRES_URL_FILE").unwrap();
     let admin_url = std::fs::read_to_string(path).unwrap();
     let mut url = url::Url::parse(admin_url.trim()).unwrap();
@@ -387,7 +629,7 @@ async fn postgres_list_sessions_contract() {
     url.set_path(&name);
     let result = tokio::task::LocalSet::new()
         .run_until(async move {
-            tokio::task::spawn_local(async move { contract(url.as_str()).await }).await
+            tokio::task::spawn_local(async move { contract(url.to_string()).await }).await
         })
         .await;
     admin
@@ -396,4 +638,10 @@ async fn postgres_list_sessions_contract() {
         .unwrap();
     admin.close().await.unwrap();
     result.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL test server"]
+async fn postgres_list_sessions_contract() {
+    postgres(|url| Box::pin(async move { contract(&url).await })).await;
 }

@@ -296,7 +296,10 @@ async fn sessions(
     store
         .list_tag_sessions(
             &supertag_control_plane::AttemptAccess::new(host, attempt),
+            // Every Session the turn may see: a Project's conversation otherwise lists only
+            // its own Work Sessions.
             &ListTagSessionsRequest {
+                all: true,
                 ..Default::default()
             },
         )

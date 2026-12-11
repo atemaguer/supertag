@@ -519,7 +519,7 @@ it("reads the Tag's Sessions and Projects, refuses an unasked Project, and carri
     expect(listed).toContain("Draft notes [REDACTED]");
     expect(listed).toContain("untrusted");
     expect(listSessions).toHaveBeenCalledWith(
-      { limit: 5, offset: 0, kinds: [], states: [], startedHere: false },
+      { limit: 5, offset: 0, kinds: [], states: [], startedHere: false, all: false },
       expect.objectContaining({ timeoutMs: 5000 }),
     );
     for (const text of [
@@ -538,7 +538,12 @@ it("reads the Tag's Sessions and Projects, refuses an unasked Project, and carri
     expect(listed.split("work/1")[0]).not.toContain("mayContinue");
     await client.callTool({
       name: "list_sessions",
-      arguments: { kind: ["work", "project"], state: ["waiting", "open"], startedHere: true },
+      arguments: {
+        kind: ["work", "project"],
+        state: ["waiting", "open"],
+        startedHere: true,
+        all: true,
+      },
     });
     expect(listSessions).toHaveBeenLastCalledWith(
       {
@@ -547,6 +552,7 @@ it("reads the Tag's Sessions and Projects, refuses an unasked Project, and carri
         kinds: [TagSessionKind.WORK, TagSessionKind.PROJECT],
         states: [TagSessionState.WAITING, TagSessionState.OPEN],
         startedHere: true,
+        all: true,
       },
       expect.objectContaining({ timeoutMs: 5000 }),
     );

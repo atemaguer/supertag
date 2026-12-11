@@ -120,7 +120,8 @@ supertag describe project team-greeting
 
 ```text
 Work: 1 Session
-  succeeded  lead     Project conversation  (3 Tasks, latest Task 6c2b48d0-9e13-4a77-b5f2-80ad1e6c4932)
+  Not working:
+    Project conversation (lead): succeeded (3 Tasks, latest Task 6c2b48d0-9e13-4a77-b5f2-80ad1e6c4932)
 ```
 
 The builder's turns run in its own inbox Session, `inbox:builder`. Read them with

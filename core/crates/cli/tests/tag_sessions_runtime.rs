@@ -269,6 +269,15 @@ async fn tag_reads_its_sessions_and_the_project_its_goal_created(database: Strin
     assert_eq!(summary["mayRead"], true, "{summary}");
     assert_eq!(summary["readProject"], project);
     assert_eq!(summary["readOther"], "FailedPrecondition");
+    // Its listing is the Project's own Work Sessions, and it has started none; `all` is the
+    // Tag's other Sessions Alice's Project may see.
+    assert_eq!(summary["sessions"], json!([]), "{summary}");
+    assert!(
+        summary["allSessions"]
+            .as_array()
+            .is_some_and(|sessions| sessions.contains(&json!(notes.session_id))),
+        "{summary}"
+    );
     assert!(
         summary["portfolio"]
             .as_str()

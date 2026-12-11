@@ -1164,8 +1164,10 @@ async fn exercise(database_url: &str) -> Result<()> {
         ),
         "{described}"
     );
+    // The work follows what needs a person, grouped by where each Session stands.
     ensure!(
-        described.contains("\nDelivered:\n  Launched to all regions.\n"),
+        described
+            .contains("\nNeeds you:\n  Nothing right now.\n\nWork: 2 Sessions\n  Not working:\n"),
         "{described}"
     );
     ensure!(!described.contains("Follow it"), "{described}");

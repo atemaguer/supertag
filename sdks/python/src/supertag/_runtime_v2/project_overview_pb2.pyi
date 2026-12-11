@@ -37,6 +37,14 @@ class ProjectSessionStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     PROJECT_SESSION_STATUS_FAILED: _ClassVar[ProjectSessionStatus]
     PROJECT_SESSION_STATUS_CANCELLED: _ClassVar[ProjectSessionStatus]
     PROJECT_SESSION_STATUS_UNCERTAIN: _ClassVar[ProjectSessionStatus]
+
+class ProjectSessionStage(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    PROJECT_SESSION_STAGE_UNSPECIFIED: _ClassVar[ProjectSessionStage]
+    PROJECT_SESSION_STAGE_WAITING_ON_PERSON: _ClassVar[ProjectSessionStage]
+    PROJECT_SESSION_STAGE_WORKING: _ClassVar[ProjectSessionStage]
+    PROJECT_SESSION_STAGE_IN_REVIEW: _ClassVar[ProjectSessionStage]
+    PROJECT_SESSION_STAGE_LANDED: _ClassVar[ProjectSessionStage]
 PROJECT_BUDGET_MEASURE_UNSPECIFIED: ProjectBudgetMeasure
 PROJECT_BUDGET_MEASURE_UNLIMITED: ProjectBudgetMeasure
 PROJECT_BUDGET_MEASURE_UNMEASURED: ProjectBudgetMeasure
@@ -58,6 +66,11 @@ PROJECT_SESSION_STATUS_SUCCEEDED: ProjectSessionStatus
 PROJECT_SESSION_STATUS_FAILED: ProjectSessionStatus
 PROJECT_SESSION_STATUS_CANCELLED: ProjectSessionStatus
 PROJECT_SESSION_STATUS_UNCERTAIN: ProjectSessionStatus
+PROJECT_SESSION_STAGE_UNSPECIFIED: ProjectSessionStage
+PROJECT_SESSION_STAGE_WAITING_ON_PERSON: ProjectSessionStage
+PROJECT_SESSION_STAGE_WORKING: ProjectSessionStage
+PROJECT_SESSION_STAGE_IN_REVIEW: ProjectSessionStage
+PROJECT_SESSION_STAGE_LANDED: ProjectSessionStage
 
 class GetProjectOverviewRequest(_message.Message):
     __slots__ = ("project_id", "limit", "offset")
@@ -164,7 +177,7 @@ class ProjectAttention(_message.Message):
     def __init__(self, kind: _Optional[_Union[ProjectAttentionKind, str]] = ..., message: _Optional[str] = ..., next_actions: _Optional[_Iterable[str]] = ..., task_id: _Optional[str] = ..., tag_id: _Optional[str] = ...) -> None: ...
 
 class ProjectSessionView(_message.Message):
-    __slots__ = ("session_id", "tag_id", "owner", "title", "parent_session_id", "status", "question", "task_count", "latest_task_id", "delivery", "failure", "latest_completed_at_ms", "started_at_ms")
+    __slots__ = ("session_id", "tag_id", "owner", "title", "parent_session_id", "status", "question", "task_count", "latest_task_id", "delivery", "failure", "latest_completed_at_ms", "started_at_ms", "stage", "summary", "waiting_on", "approval", "landing")
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     OWNER_FIELD_NUMBER: _ClassVar[int]
@@ -178,6 +191,11 @@ class ProjectSessionView(_message.Message):
     FAILURE_FIELD_NUMBER: _ClassVar[int]
     LATEST_COMPLETED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     STARTED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    STAGE_FIELD_NUMBER: _ClassVar[int]
+    SUMMARY_FIELD_NUMBER: _ClassVar[int]
+    WAITING_ON_FIELD_NUMBER: _ClassVar[int]
+    APPROVAL_FIELD_NUMBER: _ClassVar[int]
+    LANDING_FIELD_NUMBER: _ClassVar[int]
     session_id: str
     tag_id: str
     owner: bool
@@ -191,7 +209,12 @@ class ProjectSessionView(_message.Message):
     failure: ProjectSessionFailure
     latest_completed_at_ms: int
     started_at_ms: int
-    def __init__(self, session_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., owner: _Optional[bool] = ..., title: _Optional[str] = ..., parent_session_id: _Optional[str] = ..., status: _Optional[_Union[ProjectSessionStatus, str]] = ..., question: _Optional[str] = ..., task_count: _Optional[int] = ..., latest_task_id: _Optional[str] = ..., delivery: _Optional[_Union[ProjectSessionDelivery, _Mapping]] = ..., failure: _Optional[_Union[ProjectSessionFailure, _Mapping]] = ..., latest_completed_at_ms: _Optional[int] = ..., started_at_ms: _Optional[int] = ...) -> None: ...
+    stage: ProjectSessionStage
+    summary: str
+    waiting_on: str
+    approval: str
+    landing: str
+    def __init__(self, session_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., owner: _Optional[bool] = ..., title: _Optional[str] = ..., parent_session_id: _Optional[str] = ..., status: _Optional[_Union[ProjectSessionStatus, str]] = ..., question: _Optional[str] = ..., task_count: _Optional[int] = ..., latest_task_id: _Optional[str] = ..., delivery: _Optional[_Union[ProjectSessionDelivery, _Mapping]] = ..., failure: _Optional[_Union[ProjectSessionFailure, _Mapping]] = ..., latest_completed_at_ms: _Optional[int] = ..., started_at_ms: _Optional[int] = ..., stage: _Optional[_Union[ProjectSessionStage, str]] = ..., summary: _Optional[str] = ..., waiting_on: _Optional[str] = ..., approval: _Optional[str] = ..., landing: _Optional[str] = ...) -> None: ...
 
 class ProjectSessionDelivery(_message.Message):
     __slots__ = ("task_id", "workspace_id", "base_commit", "head_commit", "committed", "changed_files", "patch", "branch")

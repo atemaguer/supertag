@@ -1280,6 +1280,199 @@ async fn review_contract(url: String) {
     store.close().await;
 }
 
+/// A Project's overview says where each of its Sessions stands: waiting on a person, working,
+/// or landed, each with its summary. `read_project` gives a turn of the Tag the same Sessions.
+async fn project_status_contract(url: String) {
+    let store = Store::open(&url).await.unwrap();
+    setup(
+        &store,
+        Some(workspace_land::Mode::Merge(WorkspaceLandMerge {
+            target: "drafts".into(),
+        })),
+    )
+    .await;
+    let host = support::register_host(&store, "docs-host").await;
+    support::hold_artifacts(&store, &host).await;
+    let project = store
+        .create_project(
+            OP,
+            &CreateProjectRequest {
+                operation_id: "handbook".into(),
+                project_id: "handbook".into(),
+                owner_tag_id: "engineer".into(),
+                outcome: "Bring the handbook up to date".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    pin_all(&store).await;
+    // The conversation starts two Work Sessions and asks a person a question.
+    let (first, _) = run(&store, &host, &project.starting_task_id).await;
+    let access = supertag_control_plane::AttemptAccess::new(&host, &first);
+    let mut started = Vec::new();
+    for title in ["Notes", "Glossary"] {
+        started.push(
+            store
+                .start_work_session(
+                    &access,
+                    &StartWorkSessionRequest {
+                        operation_id: title.into(),
+                        title: title.into(),
+                        instruction: format!("Write the {title}"),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap(),
+        );
+    }
+    let (notes, glossary) = (started.remove(0), started.remove(0));
+    store
+        .ask_question(
+            &access,
+            &AskQuestionRequest {
+                operation_id: "audience".into(),
+                text: "Who reads the handbook?".into(),
+            },
+        )
+        .await
+        .unwrap();
+    finish(&store, &host, first, BASE, BASE).await;
+    pin_all(&store).await;
+    // Notes delivers and reports; Glossary is still at work.
+    let head = "2".repeat(40);
+    let (child, _) = run(&store, &host, &notes.latest_task_id).await;
+    finish(&store, &host, child, BASE, &head).await;
+    let (_at_work, _) = run(&store, &host, &glossary.latest_task_id).await;
+    let report = store
+        .get_work_session(OP, &notes.work_session_id)
+        .await
+        .unwrap()
+        .report_task_id
+        .unwrap();
+    let (report, _) = run(&store, &host, &report).await;
+
+    let overview = |store: &Store| {
+        let store = store.clone();
+        async move {
+            store
+                .project_overview(
+                    OP,
+                    &GetProjectOverviewRequest {
+                        project_id: "handbook".into(),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+        }
+    };
+    let session = |view: &ProjectOverview, id: &str| {
+        view.sessions
+            .iter()
+            .find(|session| session.session_id == id)
+            .unwrap_or_else(|| panic!("{id} is not in the overview"))
+            .clone()
+    };
+    // Its branch was pushed, which lands nothing: delivered work that has not merged is in no
+    // stage yet.
+    let pushed = claim_landing(&store, LandingClaimer::Host(&host)).await;
+    record(
+        &store,
+        LandingClaimer::Host(&host),
+        &pushed,
+        RecordWorkspaceLandingRequest {
+            state: WorkspaceLandingState::Landed as i32,
+            landed_commit: head.clone(),
+            ..Default::default()
+        },
+    )
+    .await;
+    let view = overview(&store).await;
+    assert_eq!(view.total_sessions, 3);
+    let pushed = session(&view, &notes.work_session_id);
+    assert_eq!(pushed.stage(), ProjectSessionStage::Unspecified);
+    assert_eq!(pushed.landing, "pushed to the Workspace's remote");
+    assert_eq!(pushed.summary, "Changed the handbook");
+    assert_eq!(
+        session(&view, &glossary.work_session_id).stage(),
+        ProjectSessionStage::Working
+    );
+    // The conversation has later turns queued and at work, and its question still waits on a
+    // person: nobody is named, so on an operator.
+    let conversation = session(&view, &project.session_id);
+    assert!(conversation.owner);
+    assert_eq!(conversation.status(), ProjectSessionStatus::Queued);
+    assert_eq!(conversation.stage(), ProjectSessionStage::WaitingOnPerson);
+    assert_eq!(conversation.waiting_on, "an operator");
+    assert_eq!(conversation.question, "Who reads the handbook?");
+    // What needs a person names the question only once its turn can be answered.
+    assert!(
+        view.attention
+            .iter()
+            .all(|item| item.kind() != ProjectAttentionKind::Question)
+    );
+
+    // The same Sessions answer the Tag's own `read_project`, in one call.
+    let read = store
+        .read_tag_project(
+            &supertag_control_plane::AttemptAccess::new(&host, &report),
+            &ReadTagProjectRequest { project_id: None },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        read.sessions
+            .iter()
+            .map(|session| (session.session_id.as_str(), session.stage()))
+            .collect::<Vec<_>>(),
+        view.sessions
+            .iter()
+            .map(|session| (session.session_id.as_str(), session.stage()))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(read.sessions[1].summary, "Changed the handbook");
+    finish(&store, &host, report, BASE, BASE).await;
+
+    // Reported done, Notes merges into its target: landed. The conversation still waits on a
+    // person.
+    store
+        .close_work_session(
+            OP,
+            &CloseWorkSessionRequest {
+                work_session_id: notes.work_session_id.clone(),
+                delivery_pulled: false,
+                discard: false,
+            },
+        )
+        .await
+        .unwrap();
+    let claimed = claim_landing(&store, LandingClaimer::Host(&host)).await;
+    record(
+        &store,
+        LandingClaimer::Host(&host),
+        &claimed,
+        RecordWorkspaceLandingRequest {
+            state: WorkspaceLandingState::Landed as i32,
+            landed_commit: "6".repeat(40),
+            ..Default::default()
+        },
+    )
+    .await;
+    let view = overview(&store).await;
+    let landed = session(&view, &notes.work_session_id);
+    assert_eq!(landed.stage(), ProjectSessionStage::Landed);
+    assert_eq!(landed.landing, "merged into drafts");
+    let conversation = session(&view, &project.session_id);
+    assert_eq!(conversation.stage(), ProjectSessionStage::WaitingOnPerson);
+    assert_eq!(
+        session(&view, &glossary.work_session_id).stage(),
+        ProjectSessionStage::Working
+    );
+    store.close().await;
+}
+
 fn sqlite(directory: &tempfile::TempDir, name: &str) -> String {
     format!(
         "sqlite://{}?mode=rwc",
@@ -1386,4 +1579,16 @@ async fn postgres_branch_landing() {
 #[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE"]
 async fn postgres_merge_landing() {
     postgres(|url| Box::pin(merge_contract(url))).await;
+}
+
+#[tokio::test]
+async fn sqlite_project_status() {
+    let directory = tempfile::tempdir().unwrap();
+    Box::pin(project_status_contract(sqlite(&directory, "status.db"))).await;
+}
+
+#[tokio::test]
+#[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL test server"]
+async fn postgres_project_status() {
+    postgres(|url| Box::pin(project_status_contract(url))).await;
 }

@@ -551,7 +551,7 @@ const DELIVERED_SHOWN: usize = 5;
 const DELIVERED_SCAN: i64 = 200;
 
 /// A landing's stored state in words.
-fn landing_words(state: i64, landing: &WorkspaceLanding) -> String {
+pub(crate) fn landing_words(state: i64, landing: &WorkspaceLanding) -> String {
     let state = WorkspaceLandingState::try_from(state as i32).unwrap_or_default();
     match (state, landing.mode()) {
         (WorkspaceLandingState::Landed, WorkspaceLandingMode::Merge) => {

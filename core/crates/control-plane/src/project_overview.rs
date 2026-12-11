@@ -21,6 +21,7 @@ const CONVERSATION_TURNS: i64 = 20;
 const PROMPT_CHARS: usize = 2_000;
 const RESULT_CHARS: usize = 4_000;
 const QUESTION_CHARS: usize = 8_000;
+const SUMMARY_CHARS: usize = 600;
 
 /// A bounded excerpt that ends with an ellipsis when it was cut.
 fn excerpt(text: &str, chars: usize) -> String {
@@ -163,6 +164,45 @@ struct SessionState {
     latest_completed_at_ms: Option<i64>,
     delivery: Option<ProjectSessionDelivery>,
     failure: Option<ProjectSessionFailure>,
+    /// Who it waits on, when it waits on a person.
+    waiting_on: String,
+    /// The pending approval request's summary, when it waits on one.
+    approval: String,
+    /// Its latest landing in words.
+    landing: String,
+    stage: ProjectSessionStage,
+}
+
+/// Where a Session's work stands: a person it waits on comes first, then work under way, then
+/// what became of what it delivered.
+fn stage(
+    status: ProjectSessionStatus,
+    waits_on_person: bool,
+    landing: Option<(WorkspaceLandingState, WorkspaceLandingMode)>,
+    review_open: bool,
+) -> ProjectSessionStage {
+    if waits_on_person {
+        return ProjectSessionStage::WaitingOnPerson;
+    }
+    if matches!(
+        status,
+        ProjectSessionStatus::Queued
+            | ProjectSessionStatus::Running
+            | ProjectSessionStatus::Waiting
+    ) {
+        return ProjectSessionStage::Working;
+    }
+    match landing {
+        Some((WorkspaceLandingState::Landed, WorkspaceLandingMode::Review)) => {
+            ProjectSessionStage::InReview
+        }
+        Some((WorkspaceLandingState::Landed, WorkspaceLandingMode::Merge)) => {
+            ProjectSessionStage::Landed
+        }
+        // A pushed branch has merged nowhere, and neither has a landing that waits or conflicts.
+        _ if review_open => ProjectSessionStage::InReview,
+        _ => ProjectSessionStage::Unspecified,
+    }
 }
 
 /// Why a failed, uncertain, or uncleanly cancelled turn did not succeed, with the commands
@@ -241,11 +281,22 @@ async fn session_status(
             latest_completed_at_ms: None,
             delivery: None,
             failure: None,
+            waiting_on: String::new(),
+            approval: String::new(),
+            landing: String::new(),
+            stage: ProjectSessionStage::Unspecified,
         });
     };
     let task_id: String = latest.try_get("task_id")?;
     let state = task_state(&latest)?;
-    let mut question = String::new();
+    // A question to a person waits through the Session's later turns, at work or not.
+    let asked = crate::inbox::open_question_in(tx, tag_id, session_id).await?;
+    let mut question = asked
+        .as_ref()
+        .map(|question| excerpt(&question.text, QUESTION_CHARS))
+        .unwrap_or_default();
+    // A person must answer or decide before the Session goes on.
+    let mut person = asked.is_some();
     let status = match state {
         TaskState::Queued | TaskState::Claimed | TaskState::Unspecified => {
             ProjectSessionStatus::Queued
@@ -254,20 +305,16 @@ async fn session_status(
         TaskState::Failed => ProjectSessionStatus::Failed,
         TaskState::Cancelled => ProjectSessionStatus::Cancelled,
         TaskState::Uncertain => ProjectSessionStatus::Uncertain,
+        TaskState::Succeeded if person => ProjectSessionStatus::Waiting,
         TaskState::Succeeded => {
-            // A question waits through the Session's later turns.
-            let asked: Option<String> = if let Some(question) =
-                crate::inbox::open_question_in(tx, tag_id, session_id).await?
-            {
-                Some(question.text)
-            } else {
-                sqlx::query_scalar("SELECT q.text FROM supertag_v2_work_session_questions q JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id WHERE q.task_id=$1 AND q.published_at_ms IS NOT NULL AND q.answer_task_id IS NULL")
-                    .bind(&task_id).fetch_optional(&mut **tx).await?
-            };
+            // A Work Session's question to the Session that started it.
+            let asked: Option<String> = sqlx::query_scalar("SELECT q.text FROM supertag_v2_work_session_questions q JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id WHERE q.task_id=$1 AND q.published_at_ms IS NOT NULL AND q.answer_task_id IS NULL")
+                .bind(&task_id).fetch_optional(&mut **tx).await?;
             if let Some(text) = asked {
                 question = excerpt(&text, QUESTION_CHARS);
                 ProjectSessionStatus::Waiting
             } else if crate::approvals::session_waits_in(tx, tag_id, session_id).await? {
+                person = true;
                 ProjectSessionStatus::Waiting
             } else {
                 ProjectSessionStatus::Succeeded
@@ -294,7 +341,59 @@ async fn session_status(
         None => None,
     }
     .transpose()?;
+    // An approval request its latest turn asked for, at work or ended to wait.
+    let approval = match state {
+        TaskState::Running | TaskState::Succeeded => {
+            crate::approvals::pending_for_task_in(tx, &task_id).await?
+        }
+        _ => None,
+    };
+    let waiting_on = match &approval {
+        Some(approval) => crate::approvals::waits_on_in(tx, tag_id, &approval.operator_ids).await?,
+        None if person => crate::approvals::waits_on_in(tx, tag_id, &[]).await?,
+        None => String::new(),
+    };
+    let landed = sqlx::query(
+        "SELECT state,payload FROM supertag_v2_workspace_landings WHERE tag_id=$1 AND session_id=$2 AND state<>$3 ORDER BY created_order DESC LIMIT 1",
+    )
+    .bind(tag_id)
+    .bind(session_id)
+    .bind(WorkspaceLandingState::Superseded as i64)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let (landing, landing_state) = match landed {
+        Some(row) => {
+            let stored: i64 = row.try_get("state")?;
+            let landing: WorkspaceLanding =
+                crate::policy::decode(&row.try_get::<Vec<u8>, _>("payload")?)?;
+            (
+                crate::tag_sessions::landing_words(stored, &landing),
+                Some((
+                    WorkspaceLandingState::try_from(stored as i32).unwrap_or_default(),
+                    landing.mode(),
+                )),
+            )
+        }
+        None => (String::new(), None),
+    };
+    // A commit review of what it delivered that no reviewer has decided.
+    let review_open = match &delivery {
+        Some(delivery) => sqlx::query_scalar::<_, Option<i64>>(
+            "SELECT decision FROM supertag_v2_commit_reviews WHERE commit_sha=$1 ORDER BY created_order DESC LIMIT 1",
+        )
+        .bind(&delivery.head_commit)
+        .fetch_optional(&mut **tx)
+        .await?
+            == Some(None),
+        None => false,
+    };
     Ok(SessionState {
+        stage: stage(status, !waiting_on.is_empty(), landing_state, review_open),
+        waiting_on,
+        approval: approval
+            .map(|approval| approval.summary)
+            .unwrap_or_default(),
+        landing,
         status,
         question,
         latest_task_id: task_id,
@@ -318,6 +417,10 @@ fn session_view(session_id: String, tag_id: String, state: SessionState) -> Proj
         started_at_ms: state.started_at_ms,
         delivery: state.delivery,
         failure: state.failure,
+        stage: state.stage as i32,
+        waiting_on: state.waiting_on,
+        approval: state.approval,
+        landing: state.landing,
         ..Default::default()
     }
 }
@@ -356,7 +459,12 @@ pub(crate) async fn overview_in(
 
     // The owner's Session, then each Work Session under the Project.
     let owner = session_status(tx, &project.owner_tag_id, &project.session_id, now_ms).await?;
-    let owner_question = owner.question.clone();
+    // The question is acted on once the turn that carries it is the conversation's latest.
+    let owner_question = if owner.status == ProjectSessionStatus::Waiting {
+        owner.question.clone()
+    } else {
+        String::new()
+    };
     let owner_latest = owner.latest_task_id.clone();
     let mut sessions = vec![session_view(
         project.session_id.clone(),
@@ -379,6 +487,27 @@ pub(crate) async fn overview_in(
         view.title = row.try_get("title")?;
         view.parent_session_id = row.try_get("parent_session_id")?;
         sessions.push(view);
+    }
+
+    // Each Session's summary, read once for each Tag.
+    let mut by_tag: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for session in &sessions {
+        by_tag
+            .entry(session.tag_id.clone())
+            .or_default()
+            .push(session.session_id.clone());
+    }
+    for (tag, ids) in by_tag {
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let mut summaries = crate::session_summaries::for_readers_in(tx, &tag, &ids).await?;
+        for session in sessions.iter_mut().filter(|session| session.tag_id == tag) {
+            if let Some(summary) = summaries.remove(&session.session_id) {
+                session.summary = excerpt(
+                    crate::session_summaries::brief(&summary).trim(),
+                    SUMMARY_CHARS,
+                );
+            }
+        }
     }
 
     let pending_approvals: i64 = sqlx::query_scalar(
@@ -560,6 +689,53 @@ mod tests {
         let cut = excerpt(&"é".repeat(20), 10);
         assert_eq!(cut.chars().count(), 10);
         assert!(cut.ends_with('…'));
+    }
+
+    #[test]
+    fn a_stage_puts_a_person_first_then_work_then_what_became_of_a_delivery() {
+        use ProjectSessionStage as Stage;
+        use ProjectSessionStatus as Status;
+        use WorkspaceLandingMode as Mode;
+        use WorkspaceLandingState as Landing;
+        let merged = Some((Landing::Landed, Mode::Merge));
+        assert_eq!(
+            stage(Status::Running, true, merged, false),
+            Stage::WaitingOnPerson
+        );
+        for at_work in [Status::Queued, Status::Running, Status::Waiting] {
+            assert_eq!(stage(at_work, false, merged, true), Stage::Working);
+        }
+        assert_eq!(stage(Status::Succeeded, false, merged, true), Stage::Landed);
+        assert_eq!(
+            stage(
+                Status::Succeeded,
+                false,
+                Some((Landing::Landed, Mode::Review)),
+                false
+            ),
+            Stage::InReview
+        );
+        // An undecided commit review of a delivery that merged nowhere.
+        assert_eq!(
+            stage(
+                Status::Succeeded,
+                false,
+                Some((Landing::Landed, Mode::Branch)),
+                true
+            ),
+            Stage::InReview
+        );
+        for nowhere in [
+            None,
+            Some((Landing::Landed, Mode::Branch)),
+            Some((Landing::Conflict, Mode::Merge)),
+            Some((Landing::Held, Mode::Review)),
+        ] {
+            assert_eq!(
+                stage(Status::Failed, false, nowhere, false),
+                Stage::Unspecified
+            );
+        }
     }
 
     #[test]
