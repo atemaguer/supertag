@@ -140,7 +140,7 @@ not sign in the Worker Host, so every host that serves Cursor needs a key:
    ```
 
    Type or paste the key yourself in an editor. Keep it out of shell history, command flags,
-   Objective text, and messages to Tags. A key exported in the shell that runs `supertag up`
+   Project text, and messages to Tags. A key exported in the shell that runs `supertag up`
    also works, but a service unit does not inherit the shell.
 3. Run `supertag init`, or `supertag up` for an existing setup. `init` offers Cursor only when
    `CURSOR_API_KEY` is set in the environment it runs in, so export the key in that shell too.
@@ -168,7 +168,7 @@ and [Cursor models and pricing](https://cursor.com/docs/models-and-pricing.md).
 
 A **Context Set** selects reusable knowledge for a Tag. The Control Plane resolves
 `supertag/artifacts` selections into artifact summaries in Cursor's prompt. This selection applies
-only to Tasks from a collaboration surface, not internal Objective Tasks. Cursor does not load
+only to Tasks from a collaboration surface, not internal Project Tasks. Cursor does not load
 [Skills](../reference/context-resolution.md#skills): it finds Skills in the workspace and its home
 directory with no way to limit it to selected ones. A Cursor Task skips an optional Skill item and
 records the omission; a Task that requires a Skill waits for a host whose harness loads Skills.
@@ -181,7 +181,7 @@ Subagents and Cursor's built-in shell stay disabled. To run commands, grant both
 and `commands:execute`, and set `environment: local-vm` on the host service to run them in a
 container, or `allow-unsandboxed-commands: [cursor]` to run them on the host.
 With `allow-unsandboxed-commands`, the adapter runs those commands on the host, with the host's network access, so a package manager
-can fetch the version pinned by the project. Use a trusted repository for local command access,
+can fetch the version pinned by the repository. Use a trusted repository for local command access,
 or use a [remote environment](#cursor-with-a-remote-environment) to isolate its commands.
 
 SuperTag keeps Cursor's [OS sandbox](https://cursor.com/docs/agent/security/run-modes.md) enabled
@@ -196,7 +196,7 @@ client. Sandboxed SDK runs reject inline MCP server tools because they cannot as
 A Worklet run with `--local-vm`, `--modal-workspace-provider`, or `--workspace-provider` runs Cursor's
 SDK on the host and keeps the Workspace in a sandbox; see
 [Run a harness in a sandbox](../guides/workers.md#run-a-harness-in-a-sandbox). Its API key and native Session state stay there; provider keys never enter
-the sandbox's files, environment variables, or processes. Install your project's command
+the sandbox's files, environment variables, or processes. Install your repository's command
 dependencies in the sandbox image. It needs `python3` and POSIX shell tools, with no Cursor
 executable.
 
@@ -204,7 +204,7 @@ In this split mode, Cursor has no built-in tools. SDK custom tools provide read,
 glob, grep, ls, and commands in the sandbox, plus the Task's allowed external tools. Web search
 and subagents are unavailable. A **Permission Set** selects allowed actions: write and edit
 require `files:write`, and the command tool requires `files:write` and `commands:execute`.
-Commands run in the sandbox without network access, so install your project's dependencies in
+Commands run in the sandbox without network access, so install your repository's dependencies in
 the sandbox image or its devcontainer setup. Such a host cannot take
 `--allow-unsandboxed-commands`, and doesn't need it.
 
@@ -217,7 +217,7 @@ protection in split mode; the bridge checks file paths and permissions. See [Cur
 The SDK and local commands each get a private `HOME` and private XDG directories. Commands run
 from the Task checkout and use the Worker Host's `PATH`, with the adapter's Node directory first.
 They do not inherit `CURSOR_API_KEY`, `COREPACK_HOME`, `PNPM_HOME`, or `npm_config_*` variables.
-Run the Worklet with a Node version that meets the project's requirements and put the project’s
+Run the Worklet with a Node version that meets the repository's requirements and put the repository's
 package manager or a compatible Corepack shim on its `PATH`. For example, Corepack can use
 `"packageManager": "pnpm@10.15.1"` in `package.json` to install and run the pinned version.
 The private home keeps operator configuration and caches separate.

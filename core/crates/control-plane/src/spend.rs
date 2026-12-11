@@ -1,6 +1,6 @@
 //! Operator spend report. Each claimed Attempt is counted once, with its
 //! latest native usage receipt and its cumulative reported or estimated cost,
-//! matching the evidence that Objective budget accounting uses.
+//! matching the evidence that Project budget accounting uses.
 use std::collections::{BTreeMap, HashMap};
 
 use prost::Message;
@@ -86,7 +86,7 @@ impl Store {
         let by = match SpendGrouping::try_from(request.by)
             .map_err(|_| invalid("unknown spend grouping"))?
         {
-            SpendGrouping::Unspecified | SpendGrouping::Objective => SpendGrouping::Objective,
+            SpendGrouping::Unspecified | SpendGrouping::Project => SpendGrouping::Project,
             other => other,
         };
         if let Some(since) = request.since_ms
@@ -98,14 +98,14 @@ impl Store {
         // keyed lookup per Attempt through the native usage primary key.
         let rows = sqlx::query(
             "SELECT c.attempt_id, c.claimed_at_ms, c.attempt_execution, t.tag_id, tag.name AS tag_name, \
-             ot.objective_id, o.budget_limit_minor, o.budget_currency, \
+             ot.project_id, o.budget_limit_minor, o.budget_currency, \
              u.amount_minor, u.currency, u.estimated, \
              n.input_tokens, n.cached_input_tokens, n.output_tokens, n.observed_model, n.total_tokens \
              FROM supertag_v2_claims c \
              JOIN supertag_v2_tasks t ON t.task_id=c.task_id \
              JOIN supertag_v2_tags tag ON tag.tag_id=t.tag_id \
-             LEFT JOIN supertag_v2_objective_tasks ot ON ot.task_id=c.task_id \
-             LEFT JOIN supertag_v2_objectives o ON o.objective_id=ot.objective_id \
+             LEFT JOIN supertag_v2_project_tasks ot ON ot.task_id=c.task_id \
+             LEFT JOIN supertag_v2_projects o ON o.project_id=ot.project_id \
              LEFT JOIN supertag_v2_attempt_usage u ON u.attempt_id=c.attempt_id \
              LEFT JOIN supertag_v2_native_usage n ON n.attempt_id=c.attempt_id AND n.sequence=\
                (SELECT MAX(latest.sequence) FROM supertag_v2_native_usage latest WHERE latest.attempt_id=c.attempt_id) \
@@ -145,7 +145,7 @@ impl Store {
                     None => "undated".into(),
                 },
                 _ => row
-                    .try_get::<Option<String>, _>("objective_id")?
+                    .try_get::<Option<String>, _>("project_id")?
                     .unwrap_or_else(|| "unassigned".into()),
             };
             let group = groups.entry(key).or_default();
@@ -155,7 +155,7 @@ impl Store {
                         .try_get::<Option<String>, _>("tag_name")?
                         .unwrap_or_else(|| row.try_get("tag_id").unwrap_or_default());
                 }
-                if by == SpendGrouping::Objective
+                if by == SpendGrouping::Project
                     && let Some(limit) = row.try_get::<Option<i64>, _>("budget_limit_minor")?
                 {
                     group.budget = Some(SpendBudget {

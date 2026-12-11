@@ -1,4 +1,4 @@
-//! A Tag reads its other Sessions and Objectives, and creates an Objective on an explicit
+//! A Tag reads its other Sessions and Projects, and creates a Project on an explicit
 //! command, through separate Control Plane and Worklet processes and the harness tools
 //! (`HarnessTagSessions`) its adapter calls.
 #![cfg(feature = "test-fixtures")]
@@ -144,10 +144,10 @@ impl Operator {
 
 database_tests! {
     #[tokio::test]
-    tag_reads_its_sessions_and_the_objective_its_goal_created;
+    tag_reads_its_sessions_and_the_project_its_goal_created;
 }
 
-async fn tag_reads_its_sessions_and_the_objective_its_goal_created(database: String) -> Result<()> {
+async fn tag_reads_its_sessions_and_the_project_its_goal_created(database: String) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let service_token = supertag_protocol::new_secret(supertag_protocol::CREDENTIAL_SECRET_PREFIX);
     let alice_token = Uuid::new_v4().to_string();
@@ -229,29 +229,29 @@ async fn tag_reads_its_sessions_and_the_objective_its_goal_created(database: Str
         summary["read"],
         json!(["Release notes drafted: v2 adds search"])
     );
-    assert_eq!(summary["objectives"], json!([]));
-    assert_eq!(summary["readObjective"], "NotFound");
+    assert_eq!(summary["projects"], json!([]));
+    assert_eq!(summary["readProject"], "NotFound");
     assert!(
         summary["portfolio"]
             .as_str()
-            .is_some_and(|text| text.starts_with("Tag portfolio: this Tag owns no open Objectives")),
+            .is_some_and(|text| text.starts_with("Tag portfolio: this Tag owns no open Projects")),
         "{summary}"
     );
 
-    // `/goal` creates the Objective in the Control Plane, as Alice, and answers without a turn.
+    // `/goal` creates the Project in the Control Plane, as Alice, and answers without a turn.
     let command_turn = alice.say("/goal Publish the v2 release notes").await?;
     assert_eq!(command_turn.state(), TaskState::Succeeded);
     let answer = alice.result(&command_turn.task_id).await?;
-    let objective = answer
-        .strip_prefix("Created Objective ")
+    let project = answer
+        .strip_prefix("Created Project ")
         .and_then(|rest| rest.split(':').next())
         .with_context(|| answer.clone())?
         .to_owned();
-    assert!(objective.starts_with("publish-the-v2-"), "{answer}");
-    let record = objectives_client::ObjectivesClient::new(connected.clone())
-        .get_objective(authenticated_request(
-            GetObjectiveRequest {
-                objective_id: objective.clone(),
+    assert!(project.starts_with("publish-the-v2-"), "{answer}");
+    let record = projects_client::ProjectsClient::new(connected.clone())
+        .get_project(authenticated_request(
+            GetProjectRequest {
+                project_id: project.clone(),
             },
             &alice_token,
             None,
@@ -263,25 +263,25 @@ async fn tag_reads_its_sessions_and_the_objective_its_goal_created(database: Str
     assert_eq!(record.outcome, "Publish the v2 release notes");
     let started = record.starting_task_id;
 
-    // The Objective's own turn reads only its own Objective, and sees itself in its portfolio.
+    // The Project's own turn reads only its own Project, and sees itself in its portfolio.
     run_host(&public, &host_token, &host).await?;
     let summary: Value = serde_json::from_str(&alice.result(&started).await?)?;
     assert_eq!(summary["mayRead"], true, "{summary}");
-    assert_eq!(summary["readObjective"], objective);
+    assert_eq!(summary["readProject"], project);
     assert_eq!(summary["readOther"], "FailedPrecondition");
     assert!(
         summary["portfolio"]
             .as_str()
             .is_some_and(|text| text.contains(&format!(
-                "- {objective} [working] Publish the v2 release notes"
+                "- {project} [working] Publish the v2 release notes"
             ))),
         "{summary}"
     );
-    // Cancelled, the Objective queues no idle wake ahead of Bob's next turn.
-    objectives_client::ObjectivesClient::new(connected.clone())
-        .cancel_objective(authenticated_request(
-            ObjectiveActionRequest {
-                objective_id: objective.clone(),
+    // Cancelled, the Project queues no idle wake ahead of Bob's next turn.
+    projects_client::ProjectsClient::new(connected.clone())
+        .cancel_project(authenticated_request(
+            ProjectActionRequest {
+                project_id: project.clone(),
                 operation_id: "stop".into(),
                 reason: "Test complete".into(),
             },
@@ -290,13 +290,13 @@ async fn tag_reads_its_sessions_and_the_objective_its_goal_created(database: Str
         )?)
         .await?;
 
-    // Bob's turn sees neither Alice's conversations nor the Objective she created.
+    // Bob's turn sees neither Alice's conversations nor the Project she created.
     let bob_recall = bob.say("recall release").await?;
     run_host(&public, &host_token, &host).await?;
     let summary: Value = serde_json::from_str(&bob.result(&bob_recall.task_id).await?)?;
     assert_eq!(summary["sessions"], json!([]), "{summary}");
     assert_eq!(summary["matches"], json!([]), "{summary}");
-    assert_eq!(summary["objectives"], json!([]), "{summary}");
+    assert_eq!(summary["projects"], json!([]), "{summary}");
     plane.kill().await?;
     Ok(())
 }

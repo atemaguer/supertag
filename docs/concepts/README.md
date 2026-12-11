@@ -13,7 +13,7 @@ with success criteria, constraints, a budget, a deadline, and decisions that nee
 plans the work, hands pieces to other Tags on its Team, reviews what they report, and keeps going
 until the outcome is met or it needs a person's decision. Together, your Teams of
 Tags make up an **autonomous organization**: Teams may pursue different outcomes, called
-Objectives, but share one Control Plane (the service that stores and coordinates them), one set of
+Projects, but share one Control Plane (the service that stores and coordinates them), one set of
 rules, and one record of the work. This page calls it the organization.
 [The organizational model](organization.md) describes this structure in management terms.
 
@@ -26,9 +26,9 @@ communicate. SuperTag represents each of these directly and keeps them available
 sessions, process restarts, and the machines that execute work.
 
 ```text
-Objective: the outcome to achieve, owned by one Tag
+Project: the outcome to achieve, owned by one Tag
     |
-    +-- Session: one Tag's thread of work, started beneath the Objective
+    +-- Session: one Tag's thread of work, started beneath the Project
           |
           +-- Task: one turn of that Session
 
@@ -48,9 +48,9 @@ run another.
 A [Role](roles.md) describes a job, like a job description: its purpose, its responsibilities,
 how the Tag works in it, and what success looks like, with access through Permission Sets and
 knowledge through Context Sets. Release management and security review are examples. A Tag can
-hold several Roles, and the Tag reads them on every Task. The live, tracked work is an Objective.
-A Role's **standing** responsibilities become Objectives: each Tag that holds the Role owns one
-ongoing Objective per standing responsibility for as long as it holds the Role.
+hold several Roles, and the Tag reads them on every Task. The live, tracked work is a Project.
+A Role's **standing** responsibilities become Projects: each Tag that holds the Role owns one
+ongoing Project per standing responsibility for as long as it holds the Role.
 
 Each concept answers one question:
 
@@ -60,18 +60,18 @@ Each concept answers one question:
 | Role | What job do they hold: its purpose, responsibilities, ways of working, and success? |
 | Permission Set | What may they do? |
 | Context Set | What do they know? |
-| Objective | What outcome are they achieving or maintaining, and how is it going? |
+| Project | What outcome are they achieving or maintaining, and how is it going? |
 | Task | What are they doing right now? |
 
 ## Give the organization direction
 
-An [Objective](../guides/objectives.md) states an outcome and how the organization will judge
+A [Project](../guides/projects.md) states an outcome and how the organization will judge
 completion. It has a budget, a deadline, and a status. A **Session** is one Tag's thread of work,
 and a [Task](tasks.md) is one turn of a Session.
 
-A person directs an Objective from the CLI or its home thread. Its owner Tag asks the
+A person directs a Project from the CLI or its home thread. Its owner Tag asks the
 person a question when it needs a decision. The work happens in work Sessions of the owner Tag
-started beneath it. When the Objective needs another Tag, it asks its own Tag's inbox, which
+started beneath it. When the Project needs another Tag, it asks its own Tag's inbox, which
 messages that Tag.
 
 A [Team](../guides/teams.md) is a flat list of member Tags. Members may message each other and
@@ -118,4 +118,4 @@ Read [how SuperTag fits together](how-it-works.md) and the
 one organization use different agent systems without making any one of them its source of truth.
 
 When you are ready to use these pieces together, follow
-[Define and complete an Objective](../guides/objectives.md).
+[Define and complete a Project](../guides/projects.md).

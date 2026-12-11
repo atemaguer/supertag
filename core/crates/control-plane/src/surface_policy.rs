@@ -7,7 +7,7 @@ use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
 use crate::{
-    ControlPlane, StoreError, objectives, policy,
+    ControlPlane, StoreError, policy, projects,
     store::{Result, insert_surface_message_task, invalid, name},
 };
 
@@ -198,7 +198,7 @@ pub(crate) async fn admit_connector_task_in(
     let Some(surface) = connector_surface_in(tx, &verified).await? else {
         return Ok(None);
     };
-    objectives::objective_admission_in(tx, verified.tag_id, session_id, now_ms).await?;
+    projects::project_admission_in(tx, verified.tag_id, session_id, now_ms).await?;
     let mut task = insert_surface_message_task(
         tx,
         order,
@@ -209,7 +209,7 @@ pub(crate) async fn admit_connector_task_in(
     )
     .await?;
     crate::artifact_context::resolve_in(tx, &mut task, now_ms).await?;
-    objectives::objective_link_task_in(tx, &task).await?;
+    projects::project_link_task_in(tx, &task).await?;
     let own = surface_input_in(tx, &task, &verified, event_id, false, now_ms).await?;
     // A chat message sent while its thread's Session runs goes into that run. GitHub and Linear
     // events are separate events with their own context, so each keeps its own turn.
@@ -260,8 +260,8 @@ pub(crate) enum Admission {
 }
 
 impl Admission {
-    pub(crate) fn from_handled(handled: crate::surface_objectives::Handled) -> Option<Self> {
-        use crate::surface_objectives::Handled;
+    pub(crate) fn from_handled(handled: crate::surface_projects::Handled) -> Option<Self> {
+        use crate::surface_projects::Handled;
         match handled {
             Handled::Ordinary => None,
             Handled::Work(task) => Some(Self::Admitted(Box::new(task), false)),
@@ -272,7 +272,7 @@ impl Admission {
 }
 
 /// What a person is told when admission refused their message for a reason a redelivery cannot
-/// change: their thread's Objective takes no new work. `None` leaves the refusal for the provider
+/// change: their thread's Project takes no new work. `None` leaves the refusal for the provider
 /// to retry, such as a Context Set the operator can still fix.
 pub(crate) async fn refusal_in(
     tx: &mut Transaction<'_, Any>,
@@ -280,7 +280,7 @@ pub(crate) async fn refusal_in(
     session_id: &str,
     now_ms: i64,
 ) -> Result<Option<String>> {
-    objectives::admission_refusal_in(tx, tag_id, session_id, now_ms).await
+    projects::admission_refusal_in(tx, tag_id, session_id, now_ms).await
 }
 
 /// The refusal for a message mentioning one Tag in a thread another Tag answers.

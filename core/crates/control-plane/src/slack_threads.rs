@@ -155,7 +155,7 @@ impl Store {
             }
             Err(error) => return Err(error),
         };
-        let audit_call = crate::surface_objectives::audit_call_id(account, &input.event_id);
+        let audit_call = crate::surface_projects::audit_call_id(account, &input.event_id);
         let (task, answered) = match admitted {
             Admission::Admitted(task, answered) => (*task, answered),
             Admission::Refused(text) => {
@@ -237,7 +237,7 @@ impl Store {
         )
         .await?;
         if answered {
-            crate::surface_objectives::reply_in(&mut tx, &task).await?;
+            crate::surface_projects::reply_in(&mut tx, &task).await?;
         }
         supertag_protocol::crash_point("control-plane.slack-admission", "before-commit");
         tx.commit().await?;
@@ -246,7 +246,7 @@ impl Store {
     }
 }
 
-/// Runs the thread's Objective commands, then admits the message as work.
+/// Runs the thread's Project commands, then admits the message as work.
 async fn admit(
     tx: &mut Transaction<'_, Any>,
     order: i64,
@@ -256,10 +256,10 @@ async fn admit(
     session: &str,
     now_ms: i64,
 ) -> Result<Admission> {
-    let handled = Box::pin(crate::surface_objectives::handle_in(
+    let handled = Box::pin(crate::surface_projects::handle_in(
         tx,
         order,
-        crate::surface_objectives::Message {
+        crate::surface_projects::Message {
             origin,
             conversation_id: &input.channel_id,
             thread_id: &input.thread_ts,
@@ -270,7 +270,7 @@ async fn admit(
             command: input
                 .mention_tag_id
                 .as_ref()
-                .and_then(|_| crate::surface_objectives::parse_mentioned(&input.prompt)),
+                .and_then(|_| crate::surface_projects::parse_mentioned(&input.prompt)),
             actor,
             method: "/supertag.runtime.v2.Connector/AcceptSlackEvent",
         },

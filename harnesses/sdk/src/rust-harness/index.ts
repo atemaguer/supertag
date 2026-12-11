@@ -26,14 +26,14 @@ export {
   type CoordinationScope,
   MAILBOX_SEND_ACTION,
   memoryContext,
-  type ObjectiveReport,
+  type ProjectReport,
   registerCoordinationTools,
   TURN_GUIDANCE,
   tagPortfolio,
   validCoordinationArguments,
   WORKSTREAM_POST_ACTION,
   webAccessNote,
-  withObjectiveReport,
+  withProjectReport,
 } from "./coordination.js";
 export { startCoordinationHttp } from "./coordination-http.js";
 export { failureCause } from "./failure-cause.js";

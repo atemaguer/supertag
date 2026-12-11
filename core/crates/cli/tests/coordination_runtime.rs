@@ -1,5 +1,5 @@
 //! Coordination and safety features through separate Control Plane, Gateway, and Worker Host
-//! processes: Objective overlap warnings, Worker-managed effect receipts, and a Slack message
+//! processes: Project overlap warnings, Worker-managed effect receipts, and a Slack message
 //! that selects an authorized GitHub Workspace.
 #[path = "support/children.rs"]
 mod children;
@@ -193,11 +193,11 @@ async fn repository(root: &Path) -> Result<(PathBuf, String)> {
 
 database_tests! {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    overlapping_work_sessions_warn_their_objective_once;
+    overlapping_work_sessions_warn_their_project_once;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     worker_managed_effects_replay_and_stay_in_doubt_across_restart;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    an_owner_report_finishes_its_objective_through_the_worker_host;
+    an_owner_report_finishes_its_project_through_the_worker_host;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     a_tag_schedules_a_follow_up_that_the_sweep_fires;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -460,10 +460,10 @@ async fn a_tag_schedules_a_follow_up_that_the_sweep_fires(database: String) -> R
     services.stop().await
 }
 
-/// A built-in harness's `report_objective` call reaches the Control Plane through the
-/// Worker Host: the reported status finishes the Objective with the turn's result as its
+/// A built-in harness's `report_project` call reaches the Control Plane through the
+/// Worker Host: the reported status finishes the Project with the turn's result as its
 /// summary, and a turn that reports nothing leaves it working.
-async fn an_owner_report_finishes_its_objective_through_the_worker_host(
+async fn an_owner_report_finishes_its_project_through_the_worker_host(
     database: String,
 ) -> Result<()> {
     let directory = tempfile::tempdir()?;
@@ -481,18 +481,18 @@ async fn an_owner_report_finishes_its_objective_through_the_worker_host(
         "files:read",
     ]))
     .await?;
-    for (objective, status, expected) in [
+    for (project, status, expected) in [
         (
             "reviewed",
             "ready_for_review",
-            "OBJECTIVE_STATUS_READY_FOR_REVIEW",
+            "PROJECT_STATUS_READY_FOR_REVIEW",
         ),
-        ("shipped", "completed", "OBJECTIVE_STATUS_COMPLETED"),
+        ("shipped", "completed", "PROJECT_STATUS_COMPLETED"),
     ] {
         json(cli(&[
-            "objective",
+            "project",
             "create",
-            objective,
+            project,
             "--owner",
             "owner",
             "Ship the release notes",
@@ -500,24 +500,24 @@ async fn an_owner_report_finishes_its_objective_through_the_worker_host(
         .await?;
         success(credentials.worker(
             &public(&services),
-            &root.join(objective),
+            &root.join(project),
             None,
-            &[&format!("--report-objective={status}")],
+            &[&format!("--report-project={status}")],
         ))
         .await?;
-        let read = json(cli(&["get", "objective", objective])).await?;
+        let read = json(cli(&["get", "project", project])).await?;
         ensure!(
             read["status"] == expected,
-            "{objective} did not finish: {read}"
+            "{project} did not finish: {read}"
         );
         ensure!(
             read["completion_summary"]
                 .as_str()
                 .is_some_and(|summary| summary.contains("Ship the release notes")),
-            "{objective} summary is not the turn's result: {read}"
+            "{project} summary is not the turn's result: {read}"
         );
     }
-    // A turn outside any Objective may not report one; the fixture sends progress.
+    // A turn outside any Project may not report one; the fixture sends progress.
     json(cli(&[
         "task",
         "submit",
@@ -532,7 +532,7 @@ async fn an_owner_report_finishes_its_objective_through_the_worker_host(
         &public(&services),
         &root.join("plain"),
         None,
-        &["--report-objective=completed"],
+        &["--report-project=completed"],
     ))
     .await?;
     services.stop().await
@@ -540,7 +540,7 @@ async fn an_owner_report_finishes_its_objective_through_the_worker_host(
 
 /// TypeScript parity: `packages/control-plane/overlap-warnings.test.ts` and
 /// `tests/worker-host-changed-paths.test.ts`.
-async fn overlapping_work_sessions_warn_their_objective_once(database: String) -> Result<()> {
+async fn overlapping_work_sessions_warn_their_project_once(database: String) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let root = directory.path();
     let (source, base) = repository(root).await?;
@@ -563,8 +563,8 @@ async fn overlapping_work_sessions_warn_their_objective_once(database: String) -
         &base,
     ]))
     .await?;
-    let objective = json(cli(&[
-        "objective",
+    let project = json(cli(&[
+        "project",
         "create",
         "release",
         "--owner",
@@ -573,7 +573,7 @@ async fn overlapping_work_sessions_warn_their_objective_once(database: String) -
         "Ship the release notes",
     ]))
     .await?;
-    let session = field(&objective, "session_id")?.to_owned();
+    let session = field(&project, "session_id")?.to_owned();
     success(credentials.worker(
         &public(&services),
         &root.join("owner"),
@@ -637,7 +637,7 @@ async fn overlapping_work_sessions_warn_their_objective_once(database: String) -
     let mut db = database::connect(&database).await?;
     let notices = || {
         sqlx::query_scalar::<_, String>(
-            "SELECT task_id FROM supertag_v2_objective_notices WHERE objective_id='release' AND notice_key LIKE 'overlap:%' ORDER BY task_id",
+            "SELECT task_id FROM supertag_v2_project_notices WHERE project_id='release' AND notice_key LIKE 'overlap:%' ORDER BY task_id",
         )
     };
     // The fixture writes workspace.txt, then artifact.bin. A scan between the two writes shares
@@ -645,7 +645,7 @@ async fn overlapping_work_sessions_warn_their_objective_once(database: String) -
     // file. Either way each shared file is told exactly once.
     let overlaps = || {
         sqlx::query_scalar::<_, String>(
-            "SELECT path FROM supertag_v2_attempt_overlaps WHERE objective_id='release' ORDER BY path",
+            "SELECT path FROM supertag_v2_attempt_overlaps WHERE project_id='release' ORDER BY path",
         )
     };
     let waited = timeout(WAIT, async {
@@ -668,7 +668,7 @@ async fn overlapping_work_sessions_warn_their_objective_once(database: String) -
                 let output = host.wait_with_output().await?;
                 logs.push_str(&String::from_utf8_lossy(&output.stderr));
             }
-            anyhow::bail!("the Objective was not told about the overlap: {logs}");
+            anyhow::bail!("the Project was not told about the overlap: {logs}");
         }
     }
     let told = notices().fetch_all(&mut db).await?;
@@ -690,7 +690,7 @@ async fn overlapping_work_sessions_warn_their_objective_once(database: String) -
     // Each notice names the reporting Task first, so the order can differ between notices.
     let told_as = |files: &str, first: &str, second: &str| {
         format!(
-            "Tasks {first} and {second} of this Objective are both changing {files} in Workspace project. Coordinate them before their changes conflict: continue one work Session with what the other changes, or let one finish first."
+            "Tasks {first} and {second} of this Project are both changing {files} in Workspace project. Coordinate them before their changes conflict: continue one work Session with what the other changes, or let one finish first."
         )
     };
     let files_told = |prompt: &String| {

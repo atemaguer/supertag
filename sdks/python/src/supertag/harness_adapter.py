@@ -70,7 +70,7 @@ class HarnessConnection:
         self.mcp = mcp_pb2_grpc.HarnessMcpStub(channel)
         # Worker-managed effect receipts: begin before an external write, then complete or fail.
         self.effects = effects_pb2_grpc.HarnessEffectsStub(channel)
-        # A root turn reads its Tag's other Sessions and Objectives.
+        # A root turn reads its Tag's other Sessions and Projects.
         self.tag_sessions = tag_sessions_pb2_grpc.HarnessTagSessionsStub(channel)
 
 

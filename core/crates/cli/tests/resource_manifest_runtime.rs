@@ -85,7 +85,7 @@ async fn exercise(root: &Path, database_url: &str) -> Result<()> {
         &yaml,
         r#"
 apiVersion: supertag/v1
-kind: Objective
+kind: Project
 metadata: {name: release}
 spec: {ownerTagId: builder, outcome: "Prepare a release."}
 ---
@@ -183,7 +183,7 @@ spec: {source: "file:///var/lib/supertag/archive"}
         "create Team/engineering",
         "assign Role/engineer to Tag/builder",
         "grant Mailbox access from Tag/reviewer to Tag/builder",
-        "create Objective/release",
+        "create Project/release",
     ] {
         assert!(preview.contains(expected), "{preview}");
     }
@@ -222,10 +222,10 @@ spec: {source: "file:///var/lib/supertag/archive"}
         serde_json::from_str(&command(&gateway, &["get", "team", "engineering"], true).await?)?;
     assert_eq!(team["wake_limits"]["mutual_per_task"], 5, "{team}");
     assert!(team["wake_limits"]["per_tag_per_hour"].is_null(), "{team}");
-    let objective: Value =
-        serde_json::from_str(&command(&gateway, &["get", "objective", "release"], true).await?)?;
-    assert_eq!(objective["owner_tag_id"], "builder");
-    let task_id = objective["starting_task_id"]
+    let project: Value =
+        serde_json::from_str(&command(&gateway, &["get", "project", "release"], true).await?)?;
+    assert_eq!(project["owner_tag_id"], "builder");
+    let task_id = project["starting_task_id"]
         .as_str()
         .context("missing starting Task")?;
     let task = OperatorClient::new(protocol::dial(gateway.clone()).await?)
@@ -263,19 +263,19 @@ spec: {source: "file:///var/lib/supertag/archive"}
     std::fs::write(&yaml, revised)?;
     assert_eq!(
         command(&gateway, &["diff", "-f", path], true).await?.trim(),
-        "update Tag/builder\nupdate Objective/release"
+        "update Tag/builder\nupdate Project/release"
     );
     command(&gateway, &["apply", "-f", path], true).await?;
     assert_eq!(
         command(&gateway, &["diff", "-f", path], true).await?.trim(),
         "No changes."
     );
-    // An Objective names no Team, and a Team caps no Objective turns.
+    // A Project names no Team, and a Team caps no Project turns.
     let named = root.join("named-team.yaml");
     for (kind, manifest) in [
         (
-            "Objective",
-            "apiVersion: supertag/v1\nkind: Objective\nmetadata: {name: teamed}\nspec: {ownerTagId: builder, outcome: \"Teamed.\", team: engineering}\n",
+            "Project",
+            "apiVersion: supertag/v1\nkind: Project\nmetadata: {name: teamed}\nspec: {ownerTagId: builder, outcome: \"Teamed.\", team: engineering}\n",
         ),
         (
             "Team",
@@ -689,12 +689,12 @@ async fn resume_apply_set(root: &Path, gateway: &str) -> Result<()> {
     std::fs::create_dir(&set)?;
     let path = set.to_str().context("resume set path")?;
     let resources = set.join("resources.yaml");
-    // Only the Control Plane refuses to lower an Objective's budget, and an
-    // Objective is written last: an apply that lowers it fails after creating
+    // Only the Control Plane refuses to lower a Project's budget, and a
+    // Project is written last: an apply that lowers it fails after creating
     // every other resource.
     let goal = |budget: u64| {
         format!(
-            "apiVersion: supertag/v1\nkind: Objective\nmetadata: {{name: resume-goal}}\n\
+            "apiVersion: supertag/v1\nkind: Project\nmetadata: {{name: resume-goal}}\n\
              spec: {{ownerTagId: builder, outcome: \"Finish.\", budgetLimitMinor: {budget}, budgetCurrency: USD}}\n"
         )
     };
@@ -772,7 +772,7 @@ spec: {{members: [resume-worker]}}
     // This run creates every prunable resource, then fails.
     std::fs::write(&resources, manifest(100))?;
     let error = command(gateway, &["apply", "-f", path, "--set", "resume"], false).await?;
-    assert!(error.contains("Objective/resume-goal"), "{error}");
+    assert!(error.contains("Project/resume-goal"), "{error}");
     assert!(volume_exists(gateway, "resume-a").await?, "{error}");
     // It pruned nothing and still owns what it created.
     let partial = command(

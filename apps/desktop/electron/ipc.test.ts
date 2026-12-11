@@ -169,7 +169,7 @@ it("refuses an untrusted caller before any handler runs, and malformed arguments
 it("answers with the handler's value, or its own message, never an internal error", async () => {
   const fake = shell();
   const { call } = setup(handlers(fake, backend(), local()));
-  expect(await call("chooseProjectFolder", {})).toEqual({ ok: true, value: "/tmp/project" });
+  expect(await call("chooseSetupFolder", {})).toEqual({ ok: true, value: "/tmp/project" });
   // With no CLI, nothing local needs starting.
   expect(await call("localStartNeeded", {})).toEqual({ ok: true, value: false });
   // Before a connection, the Gateway channels refuse the call.

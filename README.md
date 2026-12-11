@@ -114,7 +114,7 @@ spec:
   members: [platform-lead, infra-builder, reviewer]
 ---
 apiVersion: supertag/v1
-kind: Objective
+kind: Project
 metadata: { name: account-data-export }
 spec:
   ownerTagId: lead
@@ -135,7 +135,7 @@ supertag apply -f organization.yaml
 | Knowledge and skills for the job | **Context Set**: the knowledge and Skills that may enter its work |
 | Teams, and a shared record of what they agreed | **Team** and its **Workstream** |
 | A way for workers to reach each other | **Mailbox**: Tags message each other directly |
-| Goals with evidence, a budget, and a deadline | **Objective**, one-off or ongoing |
+| Goals with evidence, a budget, and a deadline | **Project**, one-off or ongoing |
 | A calendar, and events that start work | **Schedule**, and events sent through the API or a work tool |
 | What was learned to carry forward | **Memory**, reviewed by the Tag itself every day |
 | Somewhere to work | **Workspace** (a repository) on a **Worker Host** (a machine you connect) |
@@ -167,20 +167,20 @@ main green, and the outcomes it delivers, such as moving 12 services to short-li
 | You check whether it worked | It brings the evidence: the checks it ran and what it verified |
 | Any coding agent session can take it | Has its own identity, permissions, and history |
 
-Each outcome is an **Objective**. It records the evidence you'll use to decide when it's done,
+Each outcome is a **Project**. It records the evidence you'll use to decide when it's done,
 and any constraints, budget, or deadline you set. The owning Tag decides what work to start,
 hands pieces to the other Tags on its **Team**, reviews what comes back, and brings you findings,
 branches, and the decisions that need your approval. You steer the owning Tag; you don't manage
 its coding agents.
 
-To move 12 services to short-lived credentials, give `lead` the rollout Objective. It coordinates
+To move 12 services to short-lived credentials, give `lead` the rollout Project. It coordinates
 Tags that update trust policy and service code, review tests and telemetry, and rehearse the
 cutover. You approve production cutovers and decide when to retire the shared keys.
 
 Give each Tag its own job and permissions. You could let `lead` coordinate, give a builder
 permission to edit the repository, and give a reviewer read-only access.
 
-[Write an Objective](docs/guides/write-an-objective.md) · [How you direct work](docs/concepts/interaction-model.md)
+[Write a Project](docs/guides/write-a-project.md) · [How you direct work](docs/concepts/interaction-model.md)
 
 ## What a job needs
 
@@ -193,7 +193,7 @@ infrastructure provides, whatever the job is.
 A job outlasts the session that started it. Your coding agents do a Tag's work one piece at a
 time, and the Tag is what persists between the pieces. The same Tag can investigate today's issue, review the results tomorrow, and answer
 questions about both next week, even when the next piece of work runs on another coding agent or
-machine. It can recall its earlier work and Objectives on its own.
+machine. It can recall its earlier work and Projects on its own.
 
 <a name="next-add-your-teams-chat"></a>
 
@@ -205,17 +205,17 @@ same Tag keeps the responsibilities you assigned it. [Connect a work tool](docs/
 
 Part of every job is noticing what needs doing. Give a Tag an ongoing responsibility, and it
 works to fulfill it without waiting to be asked.
-Each responsibility is an ongoing Objective, and related responsibilities belong to the same Tag.
-Say `reliability` keeps your service healthy. It owns four ongoing Objectives:
+Each responsibility is an ongoing Project, and related responsibilities belong to the same Tag.
+Say `reliability` keeps your service healthy. It owns four ongoing Projects:
 
-| Ongoing Objective | Wakes on | Does | Leaves to you |
+| Ongoing Project | Wakes on | Does | Leaves to you |
 | --- | --- | --- | --- |
 | Triage production errors | A new or regressed Sentry issue | Reproduces it, finds the change that caused it, and prepares a fix with a failing test | Merging and rolling back |
 | Watch the service | A PagerDuty, Datadog, or health-check alert | Builds a timeline from logs, recent deploys, and the error spike, and prepares a revert branch | Rolling back or escalating |
 | Keep main green | A failed CI run on main | Finds the breaking commit, tells a flaky test from a real failure, and prepares a fix or revert | Merging and quarantining tests |
-| Keep dependencies safe | A Dependabot or Snyk advisory | Checks whether the project is affected and prepares the upgrade with test results | Major upgrades and merging |
+| Keep dependencies safe | A Dependabot or Snyk advisory | Checks whether the repository is affected and prepares the upgrade with test results | Major upgrades and merging |
 
-When Sentry reports a new error, `reliability` takes it up under the first Objective. It decides
+When Sentry reports a new error, `reliability` takes it up under the first Project. It decides
 whether the error matters, starts work to reproduce and fix it, and brings you the branch, the
 test, and any decision that's yours. Because one Tag holds all four, it can recall what it learned
 under the others, such as the failing deploy it looked at an hour earlier. When nothing needs
@@ -227,7 +227,7 @@ Give a different kind of responsibility to another Tag when it needs different p
 being able to prepare reverts.
 
 You choose which events reach a Tag and what it may do in response. Forward alerts and reports
-to an Objective through the Control Plane API, or mention the Tag in Slack, GitHub, or Linear.
+to a Project through the Control Plane API, or mention the Tag in Slack, GitHub, or Linear.
 [Set up an ongoing responsibility](docs/guides/ongoing-responsibilities.md)
 
 ### Multiplayer
@@ -243,7 +243,7 @@ something from a teammate's Tag, it messages that Tag directly. They work out th
 themselves and record what they agreed in their Team's shared Workstream. You hear about it when a
 decision is yours. The Tags can run on different coding agents and machines, so
 a Tag on your laptop running Claude Code can work with one on a teammate's machine running Codex
-toward the same Objective.
+toward the same Project.
 
 ![You, Alex, and Sam direct your respective Tags alongside shared Tags for a team or organization, including shared specialists. The Tags coordinate with one another, and their work sessions run across Worker Hosts including your machine, teammates' machines, and VMs. One shared Control Plane coordinates the team.](assets/images/supertag-shared-control-plane.png)
 
@@ -295,7 +295,7 @@ latest commit of the branch you have checked out. `supertag message` sends your 
 `lead` and prints the reply as it arrives.
 
 Follow up in the same conversation with another `supertag message lead`. When you’re ready to give
-it part of a job, start an Objective like this.
+it part of a job, start a Project like this.
 
 ```sh
 supertag message lead "/goal Add a test for an uncovered edge case. Done when the new test and its suite pass. Ask me before changing application code."
@@ -307,15 +307,15 @@ condition as not checked; see
 [Let the lead run commands](docs/operations/cli.md#let-the-lead-run-commands).
 
 `supertag get inbox-item` lists the questions the Tag asks you; answer one with
-`supertag question answer TASK_ID "..."`. When the Objective is ready, `supertag status` shows it
+`supertag question answer TASK_ID "..."`. When the Project is ready, `supertag status` shows it
 as `review`. Each delivered change arrives in your
-repository as a `supertag/session/...` branch. Review it, then approve the Objective or ask for a
+repository as a `supertag/session/...` branch. Review it, then approve the Project or ask for a
 revision:
 
 ```sh
-supertag describe objective OBJECTIVE_ID
-supertag objective review OBJECTIVE_ID approve
-supertag objective review OBJECTIVE_ID request-changes --feedback "Also cover the empty case."
+supertag describe project PROJECT_ID
+supertag project review PROJECT_ID approve
+supertag project review PROJECT_ID request-changes --feedback "Also cover the empty case."
 ```
 
 Prefer a window to the terminal? On a Mac (Apple silicon or Intel) or Linux, [install the desktop app](docs/operations/install.md#install-the-desktop-app):
@@ -351,7 +351,7 @@ then share one Control Plane with your team; the parts are the same.
 ## Build your own
 
 Nothing above is specific to engineering. An autonomous organization has more than one function,
-and the same Control Plane and Worker Hosts, and the same Tags, Roles, Teams, Objectives,
+and the same Control Plane and Worker Hosts, and the same Tags, Roles, Teams, Projects,
 permissions, memory, schedules, and approvals, work for any of them. Choose the Roles, the
 tools, and the events for the function, and the same infrastructure runs it: a marketing
 organization that turns each release into launch copy and reports on the numbers every week, or
@@ -387,7 +387,7 @@ SuperTag is a layer in your stack. It sits above the coding agents that do the w
 the organization, or the product, you build on it.
 
 ```text
-your organization or product    the Tags, Roles, Teams, and Objectives you declare; your own interface
+your organization or product    the Tags, Roles, Teams, and Projects you declare; your own interface
 SuperTag                        identity, memory, scheduling, events, permissions, approvals, the record
 coding agents and models        Claude Code, Codex, Cursor, OpenCode, or your own harness adapter
 your machines                   laptops, servers, CI runners, cloud VMs

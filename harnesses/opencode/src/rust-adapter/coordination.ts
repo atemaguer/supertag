@@ -11,7 +11,7 @@ export async function startCoordination(
   run: HarnessRun,
   scope: CoordinationScope,
 ) {
-  const { server, waitingApprovalIds, objectiveReport, quietNote, close } =
+  const { server, waitingApprovalIds, projectReport, quietNote, close } =
     await startCoordinationHttp(bridge, run, scope, "opencode");
   return {
     tools: server
@@ -26,7 +26,7 @@ export async function startCoordination(
         ]
       : [],
     waitingApprovalIds,
-    objectiveReport,
+    projectReport,
     quietNote,
     close,
   };

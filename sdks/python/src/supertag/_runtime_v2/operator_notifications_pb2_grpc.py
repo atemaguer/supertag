@@ -32,7 +32,7 @@ class OperatorNotificationsStub:
 
     The Control Plane owns the durable outbox, one per operator principal. Each claim reads the
     calling operator's Inbox and records new item occurrences for the claiming Gateway's
-    destinations, at most one message per Objective per destination per window (a pending
+    destinations, at most one message per Project per destination per window (a pending
     approval, which a Session waits on, is sent at once), then leases the next due message of
     that operator. A message whose items were all resolved before delivery is settled unsent.
     Destinations stay in Gateway configuration: the Control Plane stores only their keys.
@@ -63,7 +63,7 @@ class OperatorNotificationsServicer:
 
     The Control Plane owns the durable outbox, one per operator principal. Each claim reads the
     calling operator's Inbox and records new item occurrences for the claiming Gateway's
-    destinations, at most one message per Objective per destination per window (a pending
+    destinations, at most one message per Project per destination per window (a pending
     approval, which a Session waits on, is sent at once), then leases the next due message of
     that operator. A message whose items were all resolved before delivery is settled unsent.
     Destinations stay in Gateway configuration: the Control Plane stores only their keys.
@@ -109,7 +109,7 @@ class OperatorNotifications:
 
     The Control Plane owns the durable outbox, one per operator principal. Each claim reads the
     calling operator's Inbox and records new item occurrences for the claiming Gateway's
-    destinations, at most one message per Objective per destination per window (a pending
+    destinations, at most one message per Project per destination per window (a pending
     approval, which a Session waits on, is sent at once), then leases the next due message of
     that operator. A message whose items were all resolved before delivery is settled unsent.
     Destinations stay in Gateway configuration: the Control Plane stores only their keys.

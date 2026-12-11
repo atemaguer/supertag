@@ -5,7 +5,7 @@ package supertag.runtime.v2;
 
 // A Worker Host reports the paths a running Attempt's local Workspace checkout has changed since
 // the Attempt's start commit. The Control Plane compares reports of running Attempts of one
-// Objective in one Workspace and tells the Objective's conversation about shared paths once.
+// Project in one Workspace and tells the Project's conversation about shared paths once.
 service AttemptChangedPaths {
   rpc Report(ReportChangedPathsRequest) returns (ReportChangedPathsResponse);
 }
@@ -20,8 +20,8 @@ message ReportChangedPathsRequest {
 }
 
 message ReportChangedPathsResponse {
-  // Running Attempts of the same Objective and Workspace whose reported paths overlap.
+  // Running Attempts of the same Project and Workspace whose reported paths overlap.
   repeated string overlapping_attempt_ids = 1;
-  // False when the Attempt has no Objective or no Workspace. Its host stops reporting.
+  // False when the Attempt has no Project or no Workspace. Its host stops reporting.
   bool compared = 2;
 }

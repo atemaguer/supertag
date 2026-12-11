@@ -539,16 +539,16 @@ async fn exercise(database_url: &str) -> Result<()> {
         "{text}"
     );
 
-    // Spend: one budgeted Objective Attempt with estimated cost and one
+    // Spend: one budgeted Project Attempt with estimated cost and one
     // unassigned Attempt with tokens for a model that reported no cost.
     let empty = ok(&home, &["--gateway", "local", "spend"], None).await?;
     assert_eq!(empty, "No Task Attempts.\n");
-    let objective = json_of(
+    let project = json_of(
         &home,
         &[
             "--gateway",
             "local",
-            "objective",
+            "project",
             "create",
             "launch",
             "--owner",
@@ -562,7 +562,7 @@ async fn exercise(database_url: &str) -> Result<()> {
         None,
     )
     .await?;
-    let objective_task = objective["starting_task_id"]
+    let project_task = project["starting_task_id"]
         .as_str()
         .context("starting Task")?
         .to_owned();
@@ -587,10 +587,10 @@ async fn exercise(database_url: &str) -> Result<()> {
         .into_inner();
     let mut attempts = Vec::new();
     let mut attempt_credentials = Vec::new();
-    // The objective Attempt and a plain Attempt run on an unspecified
+    // The project Attempt and a plain Attempt run on an unspecified
     // harness; the Codex Attempt runs on a harness that prices its usage.
     for (operation, session, harness) in [
-        ("claim-objective", None, HarnessKind::Unspecified),
+        ("claim-project", None, HarnessKind::Unspecified),
         ("claim-codex", Some("side"), HarnessKind::Codex),
         ("claim-plain", Some("plain"), HarnessKind::Unspecified),
     ] {
@@ -646,7 +646,7 @@ async fn exercise(database_url: &str) -> Result<()> {
         attempts.push(attempt);
         attempt_credentials.push(started.attempt_credential);
     }
-    assert_eq!(attempts[0].task_id, objective_task);
+    assert_eq!(attempts[0].task_id, project_task);
     let usage = |model: &str, cost: Option<u64>| ReportAttemptUsageRequest {
         sequence: 1,
         native_usage: Some(NativeTokenUsage {
@@ -682,15 +682,15 @@ async fn exercise(database_url: &str) -> Result<()> {
         )?)
         .await?;
 
-    let by_objective = json_of(
+    let by_project = json_of(
         &home,
         &["--gateway", "local", "spend", "--output", "json"],
         None,
     )
     .await?;
-    assert_eq!(by_objective["by"], "objective");
+    assert_eq!(by_project["by"], "project");
     assert_eq!(
-        by_objective["groups"],
+        by_project["groups"],
         json!([
             {
                 "key": "launch", "name": null, "attempts": 1,
@@ -844,32 +844,32 @@ async fn exercise(database_url: &str) -> Result<()> {
     );
     let task = ok(
         &home,
-        &["--gateway", "local", "describe", "task", &objective_task],
+        &["--gateway", "local", "describe", "task", &project_task],
         None,
     )
     .await?;
     ensure!(task.contains("\nState: TASK_STATE_RUNNING\n"), "{task}");
     ensure!(
-        task.contains(&format!("\nTask ID: {objective_task}\n")),
+        task.contains(&format!("\nTask ID: {project_task}\n")),
         "{task}"
     );
     let described = ok(
         &home,
-        &["--gateway", "local", "describe", "objective", "launch"],
+        &["--gateway", "local", "describe", "project", "launch"],
         None,
     )
     .await?;
-    // The Objective overview: status, outcome, owner, budget pool, and its work.
+    // The Project overview: status, outcome, owner, budget pool, and its work.
     ensure!(
         described.starts_with(
-            "Objective launch: working\nOutcome: Launch the release\nOwner: builder\nBudget: "
+            "Project launch: working\nOutcome: Launch the release\nOwner: builder\nBudget: "
         ),
         "{described}"
     );
     ensure!(described.contains(" of $5.00 spent"), "{described}");
     ensure!(described.contains("\nWork: 1 Session\n"), "{described}");
     ensure!(
-        described.contains("Full record: supertag describe objective launch --output json"),
+        described.contains("Full record: supertag describe project launch --output json"),
         "{described}"
     );
     let overview = json_of(
@@ -878,7 +878,7 @@ async fn exercise(database_url: &str) -> Result<()> {
             "--gateway",
             "local",
             "describe",
-            "objective",
+            "project",
             "launch",
             "--output",
             "json",
@@ -886,15 +886,15 @@ async fn exercise(database_url: &str) -> Result<()> {
         None,
     )
     .await?;
-    assert_eq!(overview["objective"]["outcome"], "Launch the release");
+    assert_eq!(overview["project"]["outcome"], "Launch the release");
     assert_eq!(overview["pool"]["limit_minor"], 500);
     assert_eq!(overview["pool"]["currency"], "USD");
     assert_eq!(overview["sessions"][0]["owner"], true);
     assert_eq!(
         overview["sessions"][0]["status"],
-        "OBJECTIVE_SESSION_STATUS_RUNNING"
+        "PROJECT_SESSION_STATUS_RUNNING"
     );
-    assert_eq!(overview["tasks"][0]["task_id"], objective_task.as_str());
+    assert_eq!(overview["tasks"][0]["task_id"], project_task.as_str());
     assert_eq!(overview["tasks"][0]["kind"], "start");
     let worker_host = ok(
         &home,
@@ -1109,7 +1109,7 @@ async fn exercise(database_url: &str) -> Result<()> {
         assert_eq!(described, json_of(&home, &args, None).await?, "{kind}");
     }
 
-    // An operator completes the Objective with an assessment from a file.
+    // An operator completes the Project with an assessment from a file.
     let summary = temporary.path().join("summary.md");
     let summary_path = summary.to_str().context("summary path")?;
     std::fs::write(&summary, "  \n")?;
@@ -1119,7 +1119,7 @@ async fn exercise(database_url: &str) -> Result<()> {
             &[
                 "--gateway",
                 "local",
-                "objective",
+                "project",
                 "complete",
                 "launch",
                 "--summary-file",
@@ -1140,27 +1140,27 @@ async fn exercise(database_url: &str) -> Result<()> {
     let complete = [
         "--gateway",
         "local",
-        "objective",
+        "project",
         "complete",
         "launch",
         "--summary-file",
         summary_path,
     ];
     let completed = json_of(&home, &complete, None).await?;
-    assert_eq!(completed["status"], "OBJECTIVE_STATUS_COMPLETED");
+    assert_eq!(completed["status"], "PROJECT_STATUS_COMPLETED");
     assert_eq!(
         completed["completion_summary"],
         "Launched to all regions.\nChecks: smoke tests passed."
     );
     let described = ok(
         &home,
-        &["--gateway", "local", "describe", "objective", "launch"],
+        &["--gateway", "local", "describe", "project", "launch"],
         None,
     )
     .await?;
     ensure!(
         described.starts_with(
-            "Objective launch: completed\nOutcome: Launch the release\nResult: Launched to all regions.\n  Checks: smoke tests passed.\n"
+            "Project launch: completed\nOutcome: Launch the release\nResult: Launched to all regions.\n  Checks: smoke tests passed.\n"
         ),
         "{described}"
     );
@@ -1172,7 +1172,7 @@ async fn exercise(database_url: &str) -> Result<()> {
     let (success, _, stderr) = run(&home, &complete, None).await?;
     ensure!(!success && stderr.contains("already completed"), "{stderr}");
 
-    // The per-Objective timeline: a closed Objective is replayed and the watch returns; its
+    // The per-Project timeline: a closed Project is replayed and the watch returns; its
     // owner's turn still runs, so a zero settle time ends the wait for its delivery.
     let timeline = ok(
         &home,
@@ -1180,7 +1180,7 @@ async fn exercise(database_url: &str) -> Result<()> {
             "--gateway",
             "local",
             "watch",
-            "objective",
+            "project",
             "launch",
             "--output",
             "json",
@@ -1196,16 +1196,15 @@ async fn exercise(database_url: &str) -> Result<()> {
         .collect::<std::result::Result<_, _>>()?;
     let first = events.first().context("no events")?;
     let last = events.last().context("no events")?;
-    assert_eq!(first["kind"], "objective.created", "{timeline}");
+    assert_eq!(first["kind"], "project.created", "{timeline}");
     assert_eq!(first["actor"], "operator");
-    assert_eq!(first["objective_id"], "launch");
-    assert_eq!(last["kind"], "objective.closed", "{timeline}");
+    assert_eq!(first["project_id"], "launch");
+    assert_eq!(last["kind"], "project.closed", "{timeline}");
     assert_eq!(last["status"], "completed");
     ensure!(
-        events
-            .iter()
-            .any(|event| event["kind"] == "task.status"
-                && event["task_id"] == objective_task.as_str()),
+        events.iter().any(
+            |event| event["kind"] == "task.status" && event["task_id"] == project_task.as_str()
+        ),
         "{timeline}"
     );
     let timeline = ok(
@@ -1214,7 +1213,7 @@ async fn exercise(database_url: &str) -> Result<()> {
             "--gateway",
             "local",
             "watch",
-            "objective",
+            "project",
             "launch",
             "--settle-seconds",
             "0",
@@ -1223,16 +1222,16 @@ async fn exercise(database_url: &str) -> Result<()> {
     )
     .await?;
     ensure!(
-        timeline.contains("operator      Objective launch created for builder: Launch the release"),
+        timeline.contains("operator      Project launch created for builder: Launch the release"),
         "{timeline}"
     );
     ensure!(
-        timeline.contains("Objective launch is completed.\nResult: Launched to all regions."),
+        timeline.contains("Project launch is completed.\nResult: Launched to all regions."),
         "{timeline}"
     );
     let (success, _, stderr) = run(
         &home,
-        &["--gateway", "local", "watch", "objective", "nobody"],
+        &["--gateway", "local", "watch", "project", "nobody"],
         None,
     )
     .await?;

@@ -39,7 +39,7 @@ pub(crate) fn report_milestone(
 #[cfg(feature = "test-fixtures")]
 const DROP_HARNESS_FINISHED_ENV: &str = "SUPERTAG_TEST_DROP_HARNESS_FINISHED";
 
-/// The harness finished the turn, with its reply, quiet flag and Objective signal when it
+/// The harness finished the turn, with its reply, quiet flag and Project signal when it
 /// succeeded and waits for no approval.
 pub(crate) fn report_harness_finished(
     host: &AttemptClient,
@@ -52,7 +52,7 @@ pub(crate) fn report_harness_finished(
     if std::env::var_os(DROP_HARNESS_FINISHED_ENV).is_some() {
         return;
     }
-    let (reply, quiet, objective_signal) = match reply {
+    let (reply, quiet, project_signal) = match reply {
         Some((text, quiet, signal)) => (Some(text), quiet, signal),
         None => (None, false, 0),
     };
@@ -64,7 +64,7 @@ pub(crate) fn report_harness_finished(
             milestone: supertag_protocol::v2::AttemptMilestone::HarnessFinished as i32,
             reply,
             quiet,
-            objective_signal,
+            project_signal,
         },
     );
     match report {

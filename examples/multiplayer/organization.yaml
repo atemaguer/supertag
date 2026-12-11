@@ -27,7 +27,7 @@
 # Before applying, replace `app` with your Workspace name and `main` with the branch new Sessions
 # start from. Then run:
 #   supertag apply -f organization.yaml
-# and, when you're ready for the work to start, objectives.yaml.
+# and, when you're ready for the work to start, projects.yaml.
 apiVersion: supertag/v1
 kind: PermissionSet
 metadata: { name: build-tools }
@@ -58,7 +58,7 @@ spec:
     Read the repository's contributing guide (AGENTS.md or CONTRIBUTING.md) first. Change only
     your own area. When an outcome needs a change in another area, message the Tag that owns it
     saying exactly what you need and why, such as an endpoint's request and response, and settle
-    the details with it directly. From an Objective's turn, ask your own inbox with ask_tag, and
+    the details with it directly. From a Project's turn, ask your own inbox with ask_tag, and
     send the message with send_message from your inbox turn. Have each agreement posted to the
     Team's Workstream before building on it. Bring your person only what is theirs to decide: scope,
     product trade-offs, and anything the outcome's constraints don't settle. Before reporting

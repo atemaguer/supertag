@@ -46,7 +46,7 @@ Each part of the example answers one question:
 | How does each function work? | A **Role** per function, with instructions, models, and efforts |
 | What may it do? | A **Permission Set** per function, a list of allowed actions |
 | Who talks to whom? | A **Team** per team, and grants between the leads |
-| What does it own? | **Objectives**: an outcome for the lead, ongoing responsibilities for reliability |
+| What does it own? | **Projects**: an outcome for the lead, ongoing responsibilities for reliability |
 | When does it act on its own? | A **Schedule** for the weekly release, and reports your systems send |
 
 ## Before you start
@@ -215,7 +215,7 @@ accepts messages from, and six that accept messages from it.
 
 ## 4. Add the ongoing responsibilities and the Schedule
 
-An **Objective** is an outcome a Tag owns, with a budget. `objectives.yaml` gives `reliability`
+A **Project** is an outcome a Tag owns, with a budget. `projects.yaml` gives `reliability`
 two ongoing ones, which only an operator ends:
 
 - `triage-production-errors`: triage every new Sentry issue within the hour, and prepare a fix
@@ -224,10 +224,10 @@ two ongoing ones, which only an operator ends:
   and prepare a fix, a revert, or the test to quarantine.
 
 Both rest until a report arrives. SuperTag doesn't poll Sentry or your CI. Forward each alert to
-the Objective's conversation with a small relay that calls the
+the Project's conversation with a small relay that calls the
 [Control Plane API](../reference/control-plane-api.md)'s `Conversations.SendMessage`. Use the
 alert's ID as the `operation_id`, so a retry never delivers it twice. See
-[Deliver evidence to the Objective](ongoing-responsibilities.md#2-deliver-evidence-to-the-objective).
+[Deliver evidence to the Project](ongoing-responsibilities.md#2-deliver-evidence-to-the-project).
 Users' bug reports reach `support` in Slack or Linear; it hands production errors to
 `reliability`, its teammate.
 
@@ -253,11 +253,11 @@ notes, and the check results to you there.
 **Check:** preview the file. Don't apply it yet:
 
 ```sh
-supertag diff -f supertag/objectives.yaml
+supertag diff -f supertag/projects.yaml
 ```
 
-It lists `create Objective/triage-production-errors`, `create Objective/keep-main-green`,
-`create Objective/account-data-export`, and `create Schedule/weekly-release`.
+It lists `create Project/triage-production-errors`, `create Project/keep-main-green`,
+`create Project/account-data-export`, and `create Schedule/weekly-release`.
 
 ## 5. Give the lead an outcome and follow it
 
@@ -265,7 +265,7 @@ The same file gives `lead` one outcome that needs both teams:
 
 ```yaml
 apiVersion: supertag/v1
-kind: Objective
+kind: Project
 metadata: { name: account-data-export }
 spec:
   ownerTagId: lead
@@ -276,19 +276,19 @@ spec:
   deadline: "2027-03-31T00:00:00Z"
 ```
 
-Rewrite it for your project: what must be true, how it will be checked, what must not change,
-and the budget. See [Write an Objective](write-an-objective.md). Then apply the file. That starts
+Rewrite it for your own work: what must be true, how it will be checked, what must not change,
+and the budget. See [Write a Project](write-a-project.md). Then apply the file. That starts
 the work:
 
 ```sh
-supertag apply -f supertag/objectives.yaml
-supertag watch objective account-data-export
+supertag apply -f supertag/projects.yaml
+supertag watch project account-data-export
 ```
 
 The outcome moves through the organization like this:
 
-1. **The lead plans.** The Objective's turn splits the outcome into a brief per team. An
-   Objective's turns reach no other Tag, so it asks `lead`'s own inbox with `ask_tag`.
+1. **The lead plans.** The Project's turn splits the outcome into a brief per team. A
+   Project's turns reach no other Tag, so it asks `lead`'s own inbox with `ask_tag`.
 2. **The lead's inbox sends the briefs.** It messages `platform-lead` and `product-lead`.
 3. **Each team lead splits its brief.** It posts the plan and the contract between the teams to
    its Workstream, and messages each builder its change. The two team leads settle the contract
@@ -299,7 +299,7 @@ The outcome moves through the organization like this:
    credentials or file paths to `security-reviewer` too. Findings go back to the builder.
 6. **Each team integrates.** The team lead integrates its reviewed branches, has `verifier` run
    the checks, and reports to `lead`.
-7. **The lead integrates and reports.** `lead`'s inbox answers the Objective, which integrates
+7. **The lead integrates and reports.** `lead`'s inbox answers the Project, which integrates
    both teams' branches. It asks for a commit review from `reviewer` and a full run from
    `verifier`. Then it reports `ready_for_review` with the commit and the evidence.
 
@@ -309,14 +309,14 @@ only to the Session that started it.
 **Check:**
 
 ```sh
-supertag describe objective account-data-export
+supertag describe project account-data-export
 supertag get workstream-post --team product
 supertag get message --mailbox platform-lead
 supertag watch message
 ```
 
-`describe objective` lists the Objective's conversation and its work Sessions. The Workstream
-shows the product team's plan, and the Mailbox shows the lead's brief. `supertag objective
+`describe project` lists the Project's conversation and its work Sessions. The Workstream
+shows the product team's plan, and the Mailbox shows the lead's brief. `supertag project
 commit-reviews account-data-export` shows each reviewer verdict on the integrated commit.
 
 ## Where people approve
@@ -325,15 +325,15 @@ The Tags prepare; people decide. In this example:
 
 | Decision | How you make it |
 | --- | --- |
-| Accept the lead's result | `supertag describe objective account-data-export`, then `supertag objective review account-data-export approve`, or `request-changes --feedback TEXT` |
+| Accept the lead's result | `supertag describe project account-data-export`, then `supertag project review account-data-export approve`, or `request-changes --feedback TEXT` |
 | Merge a branch | You merge it. Tags deliver to their own `supertag/session/...` branches, and the example sets no Workspace `land` that merges for you |
 | Ship a release | Reply to the release manager's report, then tag and publish the release yourself |
 | Act on a reliability fix | Merge, deploy, roll back, or quarantine yourself; `reliability` only prepares |
 | A question from a Tag | `supertag get question`, then `supertag question answer` |
-| An exhausted budget | `supertag objective set-limits OBJECTIVE --budget-minor AMOUNT` |
+| An exhausted budget | `supertag project set-limits PROJECT --budget-minor AMOUNT` |
 
 `supertag watch inbox-item` prints each item waiting on you as it appears. See
-[Respond to an Objective](objective-decisions.md).
+[Respond to a Project](project-decisions.md).
 
 To let the release manager merge a release pull request, but only with your approval, add
 `release-gate` to the `release-manager` Role. Each merge then waits for a recorded decision:
@@ -376,7 +376,7 @@ Session's branch is pushed. See
 - **It records the work.** `supertag describe task ID` shows what a turn did, the Workstreams
   hold each team's decisions, and `supertag audit` shows who changed the configuration.
 - **It remembers.** Each Tag keeps **Memory** across its Sessions by default. `reliability`
-  recalls under one Objective what it learned under the other.
+  recalls under one Project what it learned under the other.
 
 ## Going further
 
@@ -384,11 +384,11 @@ The same resources build other organizations. Change the Roles, the Permission S
 outcomes:
 
 - **A support desk.** A triage Tag in Slack, specialists per product area, and an ongoing
-  Objective your ticket system reports to. See
+  Project your ticket system reports to. See
   [Build your own organization: marketing](build-your-own.md) for another function.
 - **Research.** A lead that takes questions, researchers with `web:fetch` to the sources they
   may read, and a reviewer that checks each claim against its source.
-- **Operations.** Tags that own runbooks as ongoing Objectives, read your monitoring with
+- **Operations.** Tags that own runbooks as ongoing Projects, read your monitoring with
   host-held credentials, and prepare changes for the on-call person.
 
 To build on SuperTag itself:
@@ -403,8 +403,8 @@ To build on SuperTag itself:
 
 ## What doesn't work yet
 
-- **An Objective's budget covers only its owner.** Work the teams do from their own inboxes draws
-  on no Objective's budget. Watch it with `supertag spend`.
+- **A Project's budget covers only its owner.** Work the teams do from their own inboxes draws
+  on no Project's budget. Watch it with `supertag spend`.
 - **A Tag in several Teams has no Workstream until it has a home Team.** The specialists name
   none, so they answer only by message, and the leads use grants.
 - **A chain of messages passes through at most four inboxes.** A longer relay is refused, and the
@@ -431,10 +431,10 @@ To build on SuperTag itself:
 - **The Inbox says Tags hit a wake limit.** They woke each other more often than the Team allows.
   If they loop, give the work to one Tag. If the traffic is expected, raise the Team's
   `spec.wakeLimits`; see [Organize Tags into Teams](teams.md).
-- **The lead's Objective stopped.** `limited` means its budget is spent. Raise it with
-  `supertag objective set-limits account-data-export --budget-minor AMOUNT`.
-- **Apply refuses a change to an Objective.** `ownerTagId`, `outcome`, and `ongoing` are fixed.
-  Create a new Objective under a new name.
+- **The lead's Project stopped.** `limited` means its budget is spent. Raise it with
+  `supertag project set-limits account-data-export --budget-minor AMOUNT`.
+- **Apply refuses a change to a Project.** `ownerTagId`, `outcome`, and `ongoing` are fixed.
+  Create a new Project under a new name.
 
 ## Next
 
@@ -442,5 +442,5 @@ To build on SuperTag itself:
 - [Organize Tags into Teams](teams.md)
 - [Send messages between Tags](tag-messaging.md)
 - [Maintain an ongoing responsibility](ongoing-responsibilities.md)
-- [Respond to an Objective](objective-decisions.md)
+- [Respond to a Project](project-decisions.md)
 - [Resource model](../reference/resource-model.md)

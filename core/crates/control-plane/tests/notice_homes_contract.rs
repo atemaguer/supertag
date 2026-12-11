@@ -1,6 +1,6 @@
-//! Where an Objective's limit notices post, and their withdrawal before delivery, on both
-//! databases. TypeScript parity: `objectiveHome` and `BudgetNotifications` in
-//! `packages/control-plane/src/{objective-sessions,budget-notifications}.ts`,
+//! Where a Project's limit notices post, and their withdrawal before delivery, on both
+//! databases. TypeScript parity: `projectHome` and `BudgetNotifications` in
+//! `packages/control-plane/src/{project-sessions,budget-notifications}.ts`,
 //! `tests/budget-notification-delivery.test.ts` (`revoked=none|tag`), and the Inbox enricher's
 //! budget notice status.
 mod support;
@@ -25,7 +25,7 @@ const WITHDRAWN: &str =
     "Operator notification was superseded, resolved, or its destination is no longer verified";
 
 /// A plain mention by tag `helper` in a new Slack thread: a surface Task whose thread an
-/// operator can choose for an Objective's notices.
+/// operator can choose for a Project's notices.
 async fn thread_task(store: &Store, host: &HostAuthority, thread: &str) -> String {
     let task = store
         .accept_slack_event(
@@ -100,20 +100,20 @@ async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptReq
         .unwrap();
 }
 
-/// An Objective with a 100 USD budget whose first turn reported `spent` and is still running.
-async fn objective(
+/// A Project with a 100 USD budget whose first turn reported `spent` and is still running.
+async fn project(
     store: &Store,
     host: &HostAuthority,
     id: &str,
     notification_task: Option<&str>,
     spent: u64,
 ) -> InspectAttemptRequest {
-    let objective = store
-        .create_objective(
+    let project = store
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: format!("create-{id}"),
-                objective_id: id.into(),
+                project_id: id.into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Release the importer".into(),
                 budget_limit_minor: Some(100),
@@ -124,8 +124,8 @@ async fn objective(
         )
         .await
         .unwrap();
-    assert_eq!(objective.notification_task_id.as_deref(), notification_task);
-    let turn = claim(store, host, &objective.starting_task_id).await;
+    assert_eq!(project.notification_task_id.as_deref(), notification_task);
+    let turn = claim(store, host, &project.starting_task_id).await;
     report(store, host, &turn, 1, spent).await;
     turn
 }
@@ -154,7 +154,7 @@ async fn report(
         )
         .await
         .unwrap();
-    store.sweep_objectives().await.unwrap();
+    store.sweep_projects().await.unwrap();
 }
 
 /// Claims every reply the connector would deliver now, settles each delivered, and returns
@@ -194,7 +194,7 @@ async fn deliver(store: &Store) -> Vec<(Option<String>, String)> {
 fn notices(delivered: &[(Option<String>, String)], id: &str) -> Vec<(Option<String>, String)> {
     delivered
         .iter()
-        .filter(|(_, text)| text.starts_with(&format!("Objective {id:?}:")))
+        .filter(|(_, text)| text.starts_with(&format!("Project {id:?}:")))
         .cloned()
         .collect()
 }
@@ -204,7 +204,7 @@ async fn budget_status(store: &Store, id: &str) -> Vec<(InboxNotificationStatus,
         .list_inbox_items(
             OPERATOR,
             &ListInboxItemsRequest {
-                objective_id: id.into(),
+                project_id: id.into(),
                 ..Default::default()
             },
         )
@@ -215,7 +215,7 @@ async fn budget_status(store: &Store, id: &str) -> Vec<(InboxNotificationStatus,
         .filter(|item| {
             matches!(
                 item.kind(),
-                InboxItemKind::ObjectiveBudget | InboxItemKind::ObjectiveLimit
+                InboxItemKind::ProjectBudget | InboxItemKind::ProjectLimit
             )
         })
         .map(|item| {
@@ -226,7 +226,7 @@ async fn budget_status(store: &Store, id: &str) -> Vec<(InboxNotificationStatus,
 }
 
 /// Claims and settles every operator Slack notification due now, and returns whether any told
-/// the operator about this Objective's budget or limits (TS `objectiveThreadCarries`).
+/// the operator about this Project's budget or limits (TS `projectThreadCarries`).
 async fn slack_heard(store: &Store, id: &str) -> bool {
     let mut heard = false;
     loop {
@@ -246,8 +246,8 @@ async fn slack_heard(store: &Store, id: &str) -> bool {
             return heard;
         };
         heard |= notification.item_keys.iter().any(|key| {
-            key.starts_with(&format!("objective_budget:{id}:"))
-                || key.starts_with(&format!("objective_limit:{id}:"))
+            key.starts_with(&format!("project_budget:{id}:"))
+                || key.starts_with(&format!("project_limit:{id}:"))
         });
         store
             .settle_operator_notification(
@@ -293,11 +293,11 @@ async fn chosen_thread(store: &Store, url: &str, host: &HostAuthority, clock: &A
     // Only a surface Task that verifies may be chosen.
     for task in ["missing-task", "not a name"] {
         let refused = store
-            .create_objective(
+            .create_project(
                 OPERATOR,
-                &CreateObjectiveRequest {
+                &CreateProjectRequest {
                     operation_id: format!("refused-{}", task.len()),
-                    objective_id: "refused".into(),
+                    project_id: "refused".into(),
                     owner_tag_id: "owner".into(),
                     outcome: "Never created".into(),
                     notification_task_id: Some(task.into()),
@@ -322,11 +322,11 @@ async fn chosen_thread(store: &Store, url: &str, host: &HostAuthority, clock: &A
         .unwrap();
     connection.close().await.unwrap();
     let refused = store
-        .create_objective(
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: "refused-system".into(),
-                objective_id: "refused".into(),
+                project_id: "refused".into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Never created".into(),
                 notification_task_id: Some(copied),
@@ -340,56 +340,50 @@ async fn chosen_thread(store: &Store, url: &str, host: &HostAuthority, clock: &A
     );
     let thread = "1794470500.100000";
     let home = thread_task(store, host, thread).await;
-    let turn = objective(store, host, "chosen", Some(&home), 80).await;
+    let turn = project(store, host, "chosen", Some(&home), 80).await;
     // The budget warning is queued for the chosen thread and shows as pending in the Inbox.
     assert_eq!(
         budget_status(store, "chosen").await,
         [(
             InboxNotificationStatus::Pending,
-            "Waiting for Gateway delivery to the Objective's thread.".into()
+            "Waiting for Gateway delivery to the Project's thread.".into()
         )]
     );
     let posted = notices(&deliver(store).await, "chosen");
     assert_eq!(posted.len(), 1, "{posted:?}");
     assert_eq!(posted[0].0.as_deref(), Some(thread));
-    assert!(posted[0].1.contains("reached 80% of the Objective budget"));
+    assert!(posted[0].1.contains("reached 80% of the Project budget"));
     assert_eq!(
         budget_status(store, "chosen").await,
         [(
             InboxNotificationStatus::Delivered,
-            "via the Objective's thread".into()
+            "via the Project's thread".into()
         )]
     );
     // The chosen thread carries the item, so the operator's Slack is not told as well.
     assert!(!slack_heard(store, "chosen").await);
-    // The chosen thread directs the Objective: a pause there pauses it (TS
-    // `findObjectiveByHomeSession`), and a resume resumes it.
+    // The chosen thread directs the Project: a pause there pauses it (TS
+    // `findProjectByHomeSession`), and a resume resumes it.
     assert!(
         say(store, thread, "1794470501.100000", "<@UBOT1> pause")
             .await
             .is_some()
     );
-    let objective = store
-        .get_objective("operator:local", "chosen")
-        .await
-        .unwrap();
-    assert!(objective.paused_at_ms.is_some(), "{objective:?}");
+    let project = store.get_project("operator:local", "chosen").await.unwrap();
+    assert!(project.paused_at_ms.is_some(), "{project:?}");
     assert!(
         say(store, thread, "1794470502.100000", "<@UBOT1> resume")
             .await
             .is_some()
     );
-    let objective = store
-        .get_objective("operator:local", "chosen")
-        .await
-        .unwrap();
-    assert!(objective.paused_at_ms.is_none(), "{objective:?}");
+    let project = store.get_project("operator:local", "chosen").await.unwrap();
+    assert!(project.paused_at_ms.is_none(), "{project:?}");
     let answers = deliver(store).await;
     assert!(
         answers
             .iter()
             .any(|(at, text)| at.as_deref() == Some(thread)
-                && text.starts_with("Paused. Objective chosen")),
+                && text.starts_with("Paused. Project chosen")),
         "{answers:?}"
     );
 
@@ -399,22 +393,22 @@ async fn chosen_thread(store: &Store, url: &str, host: &HostAuthority, clock: &A
     // An approaching deadline is queued too; the operator then moves the deadline before the
     // Gateway delivers it, so that notice no longer applies.
     let deadline = NOW + 2 * 60 * 60 * 1000;
-    let set = |deadline: i64, operation: &'static str| SetObjectiveLimitsRequest {
-        objective_id: "chosen".into(),
+    let set = |deadline: i64, operation: &'static str| SetProjectLimitsRequest {
+        project_id: "chosen".into(),
         operation_id: operation.into(),
         deadline_ms: Some(deadline),
         ..Default::default()
     };
     store
-        .set_objective_limits(OPERATOR, &set(deadline, "deadline"))
+        .set_project_limits(OPERATOR, &set(deadline, "deadline"))
         .await
         .unwrap();
     clock.store(deadline - 60 * 60 * 1000, Ordering::SeqCst);
-    store.sweep_objectives().await.unwrap();
+    store.sweep_projects().await.unwrap();
     let approaching = queued_notice(url, "chosen").await;
     assert_ne!(approaching, exhausted);
     store
-        .set_objective_limits(OPERATOR, &set(deadline + 24 * 60 * 60 * 1000, "moved"))
+        .set_project_limits(OPERATOR, &set(deadline + 24 * 60 * 60 * 1000, "moved"))
         .await
         .unwrap();
     // Before delivery the chosen thread's Tag is retired, so the thread no longer verifies and
@@ -434,15 +428,15 @@ async fn chosen_thread(store: &Store, url: &str, host: &HostAuthority, clock: &A
     // The thread no longer carries the item, so the operator's Slack hears about it instead.
     assert!(slack_heard(store, "chosen").await);
     // A later sweep finds no home, so nothing is queued again.
-    store.sweep_objectives().await.unwrap();
+    store.sweep_projects().await.unwrap();
     assert!(notices(&deliver(store).await, "chosen").is_empty());
 }
 
-/// The newest pending notice reply of an Objective.
+/// The newest pending notice reply of a Project.
 async fn queued_notice(url: &str, id: &str) -> String {
     sqlx::any::install_default_drivers();
     let mut connection = sqlx::AnyConnection::connect(url).await.unwrap();
-    let reply: String = sqlx::query_scalar("SELECT r.reply_id FROM supertag_v2_replies r JOIN supertag_v2_objective_notices n ON n.task_id=r.task_id WHERE n.objective_id=$1 AND r.state=$2 ORDER BY r.ready_order DESC LIMIT 1")
+    let reply: String = sqlx::query_scalar("SELECT r.reply_id FROM supertag_v2_replies r JOIN supertag_v2_project_notices n ON n.task_id=r.task_id WHERE n.project_id=$1 AND r.state=$2 ORDER BY r.ready_order DESC LIMIT 1")
         .bind(id)
         .bind(ReplyState::Pending as i64)
         .fetch_one(&mut connection)
@@ -465,16 +459,16 @@ async fn assert_withdrawn(store: &Store, reply: &str) {
     );
 }
 
-/// An Objective with no chosen or start thread posts no notice; the Inbox says no destination
+/// A Project with no chosen or start thread posts no notice; the Inbox says no destination
 /// is configured.
 async fn no_thread(store: &Store, host: &HostAuthority) {
-    objective(store, host, "plain", None, 80).await;
+    project(store, host, "plain", None, 80).await;
     assert!(notices(&deliver(store).await, "plain").is_empty());
     assert_eq!(
         budget_status(store, "plain").await,
         [(
             InboxNotificationStatus::NotConfigured,
-            "The Objective has no thread and no operator notification destination is configured."
+            "The Project has no thread and no operator notification destination is configured."
                 .into()
         )]
     );
@@ -505,7 +499,7 @@ async fn contract(url: String, part: usize) {
 const PARTS: usize = 2;
 
 #[tokio::test]
-async fn sqlite_objective_notice_homes() {
+async fn sqlite_project_notice_homes() {
     for part in 0..PARTS {
         let dir = tempfile::tempdir().unwrap();
         contract(
@@ -539,12 +533,12 @@ async fn on_postgres<F: Future<Output = ()> + 'static>(run: impl FnOnce(String) 
         .await
         .unwrap();
     admin.close().await.unwrap();
-    outcome.expect("PostgreSQL Objective notice homes contract failed");
+    outcome.expect("PostgreSQL Project notice homes contract failed");
 }
 
 #[tokio::test]
 #[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL test server"]
-async fn postgres_objective_notice_homes() {
+async fn postgres_project_notice_homes() {
     for part in 0..PARTS {
         on_postgres(move |url| contract(url, part)).await;
     }

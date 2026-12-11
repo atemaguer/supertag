@@ -153,7 +153,7 @@ Worker Host. See [MCP tools](worker-tools.md).
 - Slack can deliver one message several times, and as both `app_mention` and `message`. The Tag
   still answers it once.
 - A message the Tag can't take gets one short answer in the thread that says why, for example when
-  the thread's Objective is paused, or when you mention another Tag in a thread that belongs to
+  the thread's Project is paused, or when you mention another Tag in a thread that belongs to
   this one. A redelivery of that message gets no second answer.
 - A redelivery under the same event ID with different content, and a malformed event, are
   acknowledged and never admitted. The Gateway log notes them.

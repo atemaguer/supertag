@@ -1,24 +1,24 @@
 import { describe, expect, it } from "vitest";
 import {
-  createdObjectiveId,
+  createdProjectId,
   formatMoney,
   goalOutcome,
-  newObjectiveId,
-  type Objective,
-  objectiveDetail,
-  objectiveHold,
-  objectiveHomeLine,
+  newProjectId,
+  type Project,
   parseBudget,
+  projectDetail,
+  projectHold,
+  projectHomeLine,
   shortMoney,
   type WorkSession,
   workState,
 } from "./coordination";
 import { newTagNotes, newTagRules, offeredHarnesses } from "./tag-admin";
 
-const objective = (change: Partial<Objective> = {}): Objective => ({
-  objectiveId: "ship-sso",
+const project = (change: Partial<Project> = {}): Project => ({
+  projectId: "ship-sso",
   ownerTagId: "lead",
-  sessionId: "objective/ship-sso",
+  sessionId: "project/ship-sso",
   outcome: "Ship single sign-on",
   status: "working",
   revision: 1,
@@ -52,48 +52,44 @@ describe("money", () => {
   });
 });
 
-describe("Objectives", () => {
+describe("Projects", () => {
   it("says why an open one is held, or its spend against its budget", () => {
-    expect(objectiveHold(objective({ status: "blocked" }))).toBe("blocked");
-    expect(objectiveHold(objective({ status: "ready_for_review" }))).toBe("review");
-    expect(objectiveHold(objective({ pausedAtMs: 1 }))).toBe("paused");
-    expect(objectiveHold(objective())).toBeUndefined();
+    expect(projectHold(project({ status: "blocked" }))).toBe("blocked");
+    expect(projectHold(project({ status: "ready_for_review" }))).toBe("review");
+    expect(projectHold(project({ pausedAtMs: 1 }))).toBe("paused");
+    expect(projectHold(project())).toBeUndefined();
     expect(
-      objectiveDetail(objective({ budget: { minor: 30_000, currency: "USD" }, spentMinor: 1250 })),
+      projectDetail(project({ budget: { minor: 30_000, currency: "USD" }, spentMinor: 1250 })),
     ).toBe("$12.50 of $300");
-    expect(objectiveDetail(objective({ status: "limited" }))).toBe("limited");
-    expect(objectiveDetail(objective())).toBe("");
+    expect(projectDetail(project({ status: "limited" }))).toBe("limited");
+    expect(projectDetail(project())).toBe("");
   });
 
-  it("finds the Objective a /goal reply created, and what its home line says", () => {
+  it("finds the Project a /goal reply created, and what its home line says", () => {
     expect(
-      createdObjectiveId("Created Objective ship-sso: Ship SSO\nlead owns it, and its first turn"),
+      createdProjectId("Created Project ship-sso: Ship SSO\nlead owns it, and its first turn"),
     ).toBe("ship-sso");
-    expect(createdObjectiveId("Created Objective : nothing")).toBeUndefined();
-    expect(createdObjectiveId("I created Objective x: no")).toBeUndefined();
-    expect(objectiveHomeLine(objective())).toBeUndefined();
+    expect(createdProjectId("Created Project : nothing")).toBeUndefined();
+    expect(createdProjectId("I created Project x: no")).toBeUndefined();
+    expect(projectHomeLine(project())).toBeUndefined();
     expect(
-      objectiveHomeLine(
-        objective({ status: "ready_for_review", completionSummary: "Live.\nMore" }),
-      ),
+      projectHomeLine(project({ status: "ready_for_review", completionSummary: "Live.\nMore" })),
     ).toBe(
-      "Objective ship-sso is ready for your review: Live. · open it under Objectives to approve or request changes",
+      "Project ship-sso is ready for your review: Live. · open it under Projects to approve or request changes",
     );
-    expect(objectiveHomeLine(objective({ status: "completed" }))).toBe(
-      "Objective ship-sso is complete",
-    );
-    expect(objectiveHomeLine(objective({ status: "cancelled" }))).toBe(
-      "Objective ship-sso was cancelled.",
+    expect(projectHomeLine(project({ status: "completed" }))).toBe("Project ship-sso is complete");
+    expect(projectHomeLine(project({ status: "cancelled" }))).toBe(
+      "Project ship-sso was cancelled.",
     );
   });
 
-  it("reads /goal and names new Objectives from their outcome", () => {
+  it("reads /goal and names new Projects from their outcome", () => {
     expect(goalOutcome("/goal")).toBe("");
     expect(goalOutcome("  /goal   Ship it  ")).toBe("Ship it");
     expect(goalOutcome("/goals")).toBeUndefined();
     expect(goalOutcome("hello")).toBeUndefined();
-    expect(newObjectiveId("Ship SSO to all customers!", () => 0.5)).toBe("ship-sso-to-88888888");
-    expect(newObjectiveId("!!!", () => 0)).toBe("objective-00000000");
+    expect(newProjectId("Ship SSO to all customers!", () => 0.5)).toBe("ship-sso-to-88888888");
+    expect(newProjectId("!!!", () => 0)).toBe("project-00000000");
   });
 });
 

@@ -403,12 +403,12 @@ async fn login_contract(store: &Store) {
         .await
         .unwrap();
     grant(store, "login-tag", &["docs/search"]).await;
-    let objective = store
-        .create_objective(
+    let project = store
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
-                operation_id: "objective".into(),
-                objective_id: "docs-objective".into(),
+            &CreateProjectRequest {
+                operation_id: "project".into(),
+                project_id: "docs-project".into(),
                 owner_tag_id: "login-tag".into(),
                 outcome: "Answer from the docs".into(),
                 ..Default::default()
@@ -449,11 +449,11 @@ async fn login_contract(store: &Store) {
         .unwrap()
         .items;
     assert_eq!(items.len(), 1, "{items:?}");
-    assert_eq!(items[0].task_id, objective.starting_task_id);
-    assert_eq!(items[0].objective_id, "docs-objective");
+    assert_eq!(items[0].task_id, project.starting_task_id);
+    assert_eq!(items[0].project_id, "docs-project");
     assert_eq!(
         items[0].key,
-        format!("mcp_login:{}:docs", objective.starting_task_id)
+        format!("mcp_login:{}:docs", project.starting_task_id)
     );
     assert!(items[0].reason.contains("supertag mcp login docs"));
     let since = items[0].actionable_since_ms;
@@ -514,7 +514,7 @@ async fn login_contract(store: &Store) {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claimed.task.unwrap().task_id, objective.starting_task_id);
+    assert_eq!(claimed.task.unwrap().task_id, project.starting_task_id);
 }
 
 async fn contract(url: &str) {

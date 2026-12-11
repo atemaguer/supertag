@@ -20,7 +20,7 @@ fn send(operation: &str, recipient: &str, text: &str) -> SendAttemptTagMessageRe
         recipient_tag_id: recipient.into(),
         text: text.into(),
         review: None,
-        recipient_objective_id: String::new(),
+        recipient_project_id: String::new(),
         reply_to: String::new(),
     }
 }
@@ -329,7 +329,7 @@ async fn submit_direct_messages(
     assert_eq!(message.source_task_id, source.task_id);
     assert_eq!(message.hops, 0);
     assert_eq!(message.text, first.text.trim());
-    assert!(message.objective_id.is_none());
+    assert!(message.project_id.is_none());
     assert!(matches!(
         store
             .send_attempt_tag_message(

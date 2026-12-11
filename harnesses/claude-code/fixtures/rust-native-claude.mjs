@@ -349,32 +349,32 @@ async function inspectSkillPackage() {
   return "fixture verified Skill package";
 }
 
-async function objectiveQuestion(allowed) {
+async function projectQuestion(allowed) {
   const name = "mcp__supertag__ask";
   const metadata = { mcp_server: { name: "supertag", source: "sdk" } };
   const valid = { text: `  Confirm the target branch. ${process.env.ANTHROPIC_API_KEY}  ` };
   if (!allowed) {
     if (sdkServers.length || (await hook(name, valid, metadata)))
-      throw new Error("Unadmitted Objective question was enabled");
-    return "Objective question unavailable";
+      throw new Error("Unadmitted Project question was enabled");
+    return "Project question unavailable";
   }
-  if (sdkServers.join() !== "supertag") throw new Error("Objective question server missing");
+  if (sdkServers.join() !== "supertag") throw new Error("Project question server missing");
   const list = await sdkMcp("tools/list", {});
   if (
-    list.result?.tools?.map(({ name }) => name).join() !== "ask,report_objective" ||
+    list.result?.tools?.map(({ name }) => name).join() !== "ask,report_project" ||
     list.result.tools[0].inputSchema.additionalProperties !== false
   )
-    throw new Error("SDK exposed an unexpected Objective tool or argument schema");
+    throw new Error("SDK exposed an unexpected Project tool or argument schema");
 
   for (const [tool, args, origin] of [
     [name, { text: "   " }, metadata],
-    [name, { ...valid, objective_id: "other" }, metadata],
+    [name, { ...valid, project_id: "other" }, metadata],
     [name, valid, { ...metadata, agent_id: "child" }],
     [name, valid, { mcp_server: { name: "supertag", source: "user" } }],
     [name, valid, {}],
     ["mcp__supertag__other", valid, metadata],
   ]) {
-    if (await hook(tool, args, origin)) throw new Error("Unsupported Objective tool was allowed");
+    if (await hook(tool, args, origin)) throw new Error("Unsupported Project tool was allowed");
   }
   const malformed = await sdkMcp("tools/call", {
     name: "ask",
@@ -384,7 +384,7 @@ async function objectiveQuestion(allowed) {
     throw new Error("SDK accepted unexpected arguments");
 
   async function ask(input) {
-    if (!(await hook(name, input, metadata))) throw new Error("Admitted Objective question denied");
+    if (!(await hook(name, input, metadata))) throw new Error("Admitted Project question denied");
     return sdkMcp("tools/call", { name: "ask", arguments: input });
   }
   const first = (await ask(valid)).result;
@@ -394,31 +394,31 @@ async function objectiveQuestion(allowed) {
     first?.content?.[0]?.text !== "Question recorded." ||
     JSON.stringify(first) !== JSON.stringify(second)
   )
-    throw new Error("An exact Objective question replay did not return the same acknowledgment");
+    throw new Error("An exact Project question replay did not return the same acknowledgment");
   const conflict = (await ask({ text: "A different question" })).result;
   if (!conflict?.isError || JSON.stringify(conflict).includes("private refusal details"))
-    throw new Error("Objective question conflict was not returned safely");
+    throw new Error("Project question conflict was not returned safely");
   return first.content[0].text;
 }
 
-async function objectiveReport(afterQuestion) {
-  const name = "mcp__supertag__report_objective";
+async function projectReport(afterQuestion) {
+  const name = "mcp__supertag__report_project";
   const metadata = { mcp_server: { name: "supertag", source: "sdk" } };
   async function report(input) {
-    if (!(await hook(name, input, metadata))) throw new Error("Admitted Objective report denied");
-    return (await sdkMcp("tools/call", { name: "report_objective", arguments: input })).result;
+    if (!(await hook(name, input, metadata))) throw new Error("Admitted Project report denied");
+    return (await sdkMcp("tools/call", { name: "report_project", arguments: input })).result;
   }
   for (const args of [
     { status: "progress", summary: "Working" },
     { status: "completed", summary: "   " },
-    { status: "completed", summary: "Done", objective_id: "other" },
+    { status: "completed", summary: "Done", project_id: "other" },
   ]) {
-    if (await hook(name, args, metadata)) throw new Error("Invalid Objective report was allowed");
+    if (await hook(name, args, metadata)) throw new Error("Invalid Project report was allowed");
   }
   if (afterQuestion) {
     await sdkMcp("tools/call", { name: "ask", arguments: { text: "Which branch?" } });
     const refused = await report({ status: "completed", summary: "Done" });
-    if (!refused?.isError) throw new Error("An Objective report followed a question");
+    if (!refused?.isError) throw new Error("A Project report followed a question");
     return "Asked which branch.";
   }
   const blocked = await report({ status: "blocked", summary: "Waiting on staging" });
@@ -426,10 +426,10 @@ async function objectiveReport(afterQuestion) {
     status: "ready_for_review",
     summary: `  Shipped the fix ${process.env.ANTHROPIC_API_KEY}. `,
   });
-  if (blocked?.isError || ready?.isError) throw new Error("Objective report was refused");
+  if (blocked?.isError || ready?.isError) throw new Error("Project report was refused");
   const question = (await sdkMcp("tools/call", { name: "ask", arguments: { text: "Next?" } }))
     .result;
-  if (!question?.isError) throw new Error("A question followed an Objective report");
+  if (!question?.isError) throw new Error("A question followed a Project report");
   return "Final native reply";
 }
 
@@ -583,7 +583,7 @@ async function approvalAndQuestion(order) {
   const post = () => coordinationCall("post", { text: "Pending post" });
   if (order === "ask-first") {
     if ((await ask())?.content?.[0]?.text !== "Question recorded." || !(await post())?.isError)
-      throw new Error("A Workstream approval was possible after asking an Objective question");
+      throw new Error("A Workstream approval was possible after asking a Project question");
   } else {
     const first = await post();
     if (
@@ -591,7 +591,7 @@ async function approvalAndQuestion(order) {
       JSON.parse(first.content[0].text).status !== "pending" ||
       !(await ask())?.isError
     )
-      throw new Error("An Objective question was possible while a Workstream approval was pending");
+      throw new Error("A Project question was possible while a Workstream approval was pending");
   }
   const work = await coordinationCall("start_session", {
     title: "Blocked",
@@ -774,10 +774,10 @@ async function turn(message) {
       },
     });
   }
-  if (prompt.startsWith("objective-question"))
-    result = await objectiveQuestion(prompt === "objective-question");
-  if (prompt.startsWith("objective-report"))
-    result = await objectiveReport(prompt === "objective-report-after-question");
+  if (prompt.startsWith("project-question"))
+    result = await projectQuestion(prompt === "project-question");
+  if (prompt.startsWith("project-report"))
+    result = await projectReport(prompt === "project-report-after-question");
   if (prompt.startsWith("coordination-"))
     result = await coordinationTools(prompt === "coordination-tools");
   if (prompt === "direct-mailbox") result = await directMailbox();

@@ -78,13 +78,13 @@ const messages = new Map<string, Message[]>([
       sample(
         "ci-health-1",
         "Can you look at the PostgreSQL deadline test? It counted two aborts in the last CI run.",
-        "I traced both aborts to the same Objective. Its deadline and the worker’s cancellation path each recorded an abort. The fix is to make the terminal transition atomic so only the first writer can record it.",
+        "I traced both aborts to the same Project. Its deadline and the worker’s cancellation path each recorded an abort. The fix is to make the terminal transition atomic so only the first writer can record it.",
         26 * 60,
       ),
       sample(
         "ci-health-2",
         "Check whether the same race can affect SQLite.",
-        "SQLite uses the same cancellation path. I’d cover both databases with one test:\n\n1. Release the deadline and cancellation paths together.\n2. Check that **one** abort was recorded in `objective_events`.\n\n```sh\nSUPERTAG_RUST_TEST_POSTGRES_URL_FILE=/tmp/pg-url cargo test -p supertag-control-plane --test objective_overview_contract -- --include-ignored postgres_objective_completion_and_overview\n```\n\n| Database | Aborts recorded | Expected |\n| --- | --- | --- |\n| SQLite | 1 | 1 |\n| PostgreSQL | 2 | 1 |",
+        "SQLite uses the same cancellation path. I’d cover both databases with one test:\n\n1. Release the deadline and cancellation paths together.\n2. Check that **one** abort was recorded in `project_events`.\n\n```sh\nSUPERTAG_RUST_TEST_POSTGRES_URL_FILE=/tmp/pg-url cargo test -p supertag-control-plane --test project_overview_contract -- --include-ignored postgres_project_completion_and_overview\n```\n\n| Database | Aborts recorded | Expected |\n| --- | --- | --- |\n| SQLite | 1 | 1 |\n| PostgreSQL | 2 | 1 |",
         26 * 60 - 8,
         "finch",
         134,
@@ -150,7 +150,7 @@ let harnessMemories: HarnessMemory[] = [
     private: false,
     kind: "fact",
     title: "Flaky deadline tests",
-    text: "Flaky deadline tests usually mean the clock is read twice; check objective_sweep first.",
+    text: "Flaky deadline tests usually mean the clock is read twice; check project_sweep first.",
     truncated: false,
     trust: "proposed-only",
     status: "proposed",
@@ -216,7 +216,7 @@ export const previewGateway: Gateway = {
       .map((approval) => ({
         key: approval.approvalId,
         kind: "approval" as const,
-        objectiveId: "",
+        projectId: "",
         taskId: "moss-1",
         reason: "",
         actionableSinceMs: Date.now() - 60_000,
@@ -271,9 +271,9 @@ export const previewGateway: Gateway = {
           answered: 2,
           quiet: 19,
           startRate: { starts: 10, perMs: 60 * 60 * 1000, inWindow: 3 },
-          idleObjectives: [
+          idleProjects: [
             {
-              objectiveId: "ship-sso",
+              projectId: "ship-sso",
               outcome: "Ship SSO for the admin console",
               idleSinceMs: Date.now() - 40 * 60 * 1000,
             },

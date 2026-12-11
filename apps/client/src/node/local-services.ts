@@ -5,7 +5,7 @@
  * Later launches: when this user's SuperTag is set up but its services are stopped, a front end
  * starts them with `supertag up`, then connects. When the local Gateway runs an older release, it
  * offers to restart it with its own CLI: `supertag down`, then `supertag up`, which migrates the
- * database. First launch: it checks a project folder and the harnesses with
+ * database. First launch: it checks a folder and the harnesses with
  * `supertag init --check --json`, then runs `supertag init --yes`, so no front end repeats init's
  * logic.
  */
@@ -312,7 +312,7 @@ export async function checkSetup(
   return { ...value, cli };
 }
 
-/** Sets SuperTag up for the project in `directory` with `harness`, and starts it. */
+/** Sets SuperTag up for the folder `directory` with `harness`, and starts it. */
 export async function setUpLocal(
   cli: string,
   environment: CliEnvironment,

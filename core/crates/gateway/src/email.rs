@@ -436,7 +436,7 @@ impl Connector {
         match answer {
             Ok(Ok(_)) => Ok(true),
             Ok(Err(status)) if crate::settled_without_admission("Email", &status) => Ok(true),
-            // The thread takes no new work, for example because its Objective is closed.
+            // The thread takes no new work, for example because its Project is closed.
             Ok(Err(status)) if status.code() == tonic::Code::FailedPrecondition => {
                 self.log(&format!(
                     "message {event_id} refused by the Control Plane: {}",

@@ -1,7 +1,7 @@
-//! Only a Tag's inbox Session reaches other Tags. An Objective's Session has no `send_message`,
+//! Only a Tag's inbox Session reaches other Tags. A Project's Session has no `send_message`,
 //! Mailbox, or Workstream, and nothing about other Tags reaches its instructions; it asks its own
 //! Tag's inbox Session with `ask_tag`. The ask wakes the inbox Session, whose answer to the
-//! Objective runs as the Objective's next turn, and a turn that asked waits for it instead of
+//! Project runs as the Project's next turn, and a turn that asked waits for it instead of
 //! being woken as idle. The inbox Session and person conversations keep messaging other Tags.
 mod support;
 
@@ -85,10 +85,10 @@ fn message(operation: &str, to: &str, text: &str) -> SendAttemptTagMessageReques
     }
 }
 
-fn answer(operation: &str, objective: &str, text: &str) -> SendAttemptTagMessageRequest {
+fn answer(operation: &str, project: &str, text: &str) -> SendAttemptTagMessageRequest {
     SendAttemptTagMessageRequest {
         operation_id: operation.into(),
-        recipient_objective_id: objective.into(),
+        recipient_project_id: project.into(),
         text: text.into(),
         ..Default::default()
     }
@@ -122,12 +122,12 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    let objective = store
-        .create_objective(
+    let project = store
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: "goal".into(),
-                objective_id: "goal".into(),
+                project_id: "goal".into(),
                 owner_tag_id: "lead".into(),
                 outcome: "Ship the exporter".into(),
                 ..Default::default()
@@ -136,13 +136,13 @@ async fn contract(url: &str) {
         .await
         .unwrap();
 
-    // The Objective's own turn reaches no other Tag, and its instructions name none.
-    let (turn, first) = start(&store, &host, &objective.session_id).await;
+    // The Project's own turn reaches no other Tag, and its instructions name none.
+    let (turn, first) = start(&store, &host, &project.session_id).await;
     let access = AttemptAccess::new(&host, &first);
     let capabilities = store.attempt_capabilities(&access).await.unwrap();
     assert!(capabilities.may_ask_tag);
     assert!(capabilities.may_start_work_session);
-    assert!(capabilities.may_ask_objective_question);
+    assert!(capabilities.may_ask_project_question);
     assert!(!capabilities.may_send_tag_message);
     assert!(!capabilities.may_read_mailbox);
     assert!(!capabilities.may_use_workstream);
@@ -187,7 +187,7 @@ async fn contract(url: &str) {
             .await,
         Err(StoreError::PermissionDenied)
     ));
-    // Only the inbox Session answers an Objective.
+    // Only the inbox Session answers a Project.
     assert!(matches!(
         store
             .send_attempt_tag_message(&access, &answer("self", "goal", "Answering myself"))
@@ -219,18 +219,16 @@ async fn contract(url: &str) {
     ));
     // The turn ends with nothing running: it waits for the answer and is not woken as idle.
     finish(&store, &host, &first).await;
-    let waiting = store.get_objective(OPERATOR, "goal").await.unwrap();
+    let waiting = store.get_project(OPERATOR, "goal").await.unwrap();
     assert_eq!(waiting.idle_since_ms, None);
-    assert_eq!(waiting.status(), ObjectiveStatus::Working);
+    assert_eq!(waiting.status(), ProjectStatus::Working);
 
-    // After the debounce the ask wakes the inbox Session, which sees which Objective asked.
+    // After the debounce the ask wakes the inbox Session, which sees which Project asked.
     clock.fetch_add(5_000, Ordering::SeqCst);
     store.sweep_mailbox().await.unwrap();
     let (inbox, inbox_attempt) = start(&store, &host, "inbox:lead").await;
     assert!(
-        inbox
-            .prompt
-            .contains("<objective-message objective=\"goal\""),
+        inbox.prompt.contains("<project-message project=\"goal\""),
         "{}",
         inbox.prompt
     );
@@ -254,7 +252,7 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     assert_eq!(sent.message.unwrap().recipient_tag_id, "helper");
-    // It answers the Objective: the answer names the Objective and no recipient Tag.
+    // It answers the Project: the answer names the Project and no recipient Tag.
     let answered = store
         .send_attempt_tag_message(
             &inbox_access,
@@ -264,7 +262,7 @@ async fn contract(url: &str) {
         .unwrap();
     let answer_message = answered.message.unwrap();
     assert_eq!(answer_message.recipient_tag_id, "");
-    assert_eq!(answer_message.objective_id.as_deref(), Some("goal"));
+    assert_eq!(answer_message.project_id.as_deref(), Some("goal"));
     assert_eq!(answer_message.sender_tag_id, "lead");
     assert!(answer_message.task_id.is_some());
     let replayed = store
@@ -275,7 +273,7 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     assert!(replayed.duplicate);
-    // Nothing else waits for an answer, and another Tag's Objective is not this inbox's to answer.
+    // Nothing else waits for an answer, and another Tag's Project is not this inbox's to answer.
     assert!(matches!(
         store
             .send_attempt_tag_message(&inbox_access, &answer("again", "goal", "More"))
@@ -290,8 +288,8 @@ async fn contract(url: &str) {
     ));
     finish(&store, &host, &inbox_attempt).await;
 
-    // The answer runs as the Objective's next turn.
-    let (next, next_attempt) = start(&store, &host, &objective.session_id).await;
+    // The answer runs as the Project's next turn.
+    let (next, next_attempt) = start(&store, &host, &project.session_id).await;
     assert!(next.prompt.contains("<tag-answer>"), "{}", next.prompt);
     assert!(
         next.prompt.contains("Helper approved it"),
@@ -331,9 +329,9 @@ async fn contract(url: &str) {
     );
     finish(&store, &host, &next_attempt).await;
     // With the answer in and nothing asked, the next quiet turn is idle again.
-    let idle = store.get_objective(OPERATOR, "goal").await.unwrap();
+    let idle = store.get_project(OPERATOR, "goal").await.unwrap();
     assert!(idle.idle_since_ms.is_some());
-    let (idle_turn, idle_attempt) = start(&store, &host, &objective.session_id).await;
+    let (idle_turn, idle_attempt) = start(&store, &host, &project.session_id).await;
     assert!(
         idle_turn
             .prompt
@@ -341,7 +339,7 @@ async fn contract(url: &str) {
     );
     finish(&store, &host, &idle_attempt).await;
 
-    // A person's turn outside any Objective keeps reaching other Tags.
+    // A person's turn outside any Project keeps reaching other Tags.
     let person = store
         .submit_task(
             OPERATOR,
@@ -374,7 +372,7 @@ async fn contract(url: &str) {
                 &person_access,
                 &AskAttemptTagRequest {
                     operation_id: "person-ask".into(),
-                    text: "Not an Objective".into(),
+                    text: "Not a Project".into(),
                 },
             )
             .await,
@@ -384,19 +382,19 @@ async fn contract(url: &str) {
     store.close().await;
 }
 
-/// An Objective whose owner turn failed gets one more turn that says so, rather than staying
+/// A Project whose owner turn failed gets one more turn that says so, rather than staying
 /// working with nothing queued; a second failure in a row leaves it idle for a person.
 async fn failed_owner_turn_contract(url: &str) {
     let clock = Arc::new(AtomicI64::new(NOW));
     let store = open(url, &clock).await;
     let host = support::register_host(&store, "boundaries").await;
     store.put_tag("lead", "Do the work", vec![]).await.unwrap();
-    let objective = store
-        .create_objective(
+    let project = store
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: "failing".into(),
-                objective_id: "failing".into(),
+                project_id: "failing".into(),
                 owner_tag_id: "lead".into(),
                 outcome: "Ship the importer".into(),
                 ..Default::default()
@@ -424,9 +422,9 @@ async fn failed_owner_turn_contract(url: &str) {
                 .unwrap();
         }
     };
-    let (_, first) = start(&store, &host, &objective.session_id).await;
+    let (_, first) = start(&store, &host, &project.session_id).await;
     fail(first).await;
-    let (retry, retry_attempt) = start(&store, &host, &objective.session_id).await;
+    let (retry, retry_attempt) = start(&store, &host, &project.session_id).await;
     assert!(
         retry
             .prompt
@@ -435,7 +433,7 @@ async fn failed_owner_turn_contract(url: &str) {
         retry.prompt
     );
     fail(retry_attempt).await;
-    let idle = store.get_objective(OPERATOR, "failing").await.unwrap();
+    let idle = store.get_project(OPERATOR, "failing").await.unwrap();
     assert!(
         idle.idle_since_ms.is_some(),
         "a second failure waits for a person"

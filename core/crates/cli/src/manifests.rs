@@ -58,7 +58,7 @@ enum Kind {
     Tag,
     Team,
     SurfaceLocation,
-    Objective,
+    Project,
     Schedule,
     Trigger,
 }
@@ -221,7 +221,7 @@ struct TeamSpec {
 struct WakeLimitsSpec {
     mutual_per_task: Option<u32>,
     per_tag_per_hour: Option<u32>,
-    per_objective_per_hour: Option<u32>,
+    per_project_per_hour: Option<u32>,
 }
 
 /// A recurring Schedule that wakes a Tag in the applying operator's conversation with it.
@@ -265,7 +265,7 @@ enum TriggerSecretSpec {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct ObjectiveSpec {
+struct ProjectSpec {
     owner_tag_id: String,
     outcome: String,
     #[serde(default)]
@@ -288,7 +288,7 @@ enum Resource {
     Tag(Box<TagSpec>),
     Team(TeamSpec),
     SurfaceLocation(SurfaceLocation),
-    Objective(ObjectiveSpec),
+    Project(ProjectSpec),
     Schedule(ScheduleSpec),
     Trigger(TriggerSpec),
 }
@@ -458,7 +458,7 @@ fn manifest(value: Value, source: &str, directory: Option<&Path>) -> Result<Mani
             value.location_id.clone_from(&name);
             Resource::SurfaceLocation(value.into())
         }
-        Kind::Objective => Resource::Objective(typed(spec, kind)?),
+        Kind::Project => Resource::Project(typed(spec, kind)?),
         Kind::Schedule => Resource::Schedule(typed(spec, kind)?),
         Kind::Trigger => {
             let mut value: TriggerSpec = typed(spec, kind)?;
@@ -806,7 +806,7 @@ mod tests {
                        "scope": {"provider": "microsoft_teams", "teamId": "x", "channelId": "y"},
                        "enabled": true, "permissionSets": ["a"], "contextSets": []}),
             ),
-            ("Objective", json!({"ownerTagId": "t", "outcome": "o"})),
+            ("Project", json!({"ownerTagId": "t", "outcome": "o"})),
             ("Tag", json!({"execution": {"models": ["m"]}})),
             (
                 "Tag",
@@ -857,7 +857,7 @@ mod tests {
                 json!({"account_id": "a", "connectorAccountId": "c", "tagId": "t",
                        "scope": {"provider": "slack", "channelId": "C"}, "enabled": true}),
             ),
-            ("Objective", json!({"ownerTag": "t", "outcome": "o"})),
+            ("Project", json!({"ownerTag": "t", "outcome": "o"})),
             (
                 "Tag",
                 json!({"workspace": {"id": "web", "references": [{"workspaceId": "api"}]}}),

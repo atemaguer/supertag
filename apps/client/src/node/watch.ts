@@ -1,6 +1,6 @@
 /**
  * The Gateway Watch: tells the window which views to read again as Tags, conversations,
- * Schedules, Objectives, Teams and Work Sessions change. It resumes from its last token
+ * Schedules, Projects, Teams and Work Sessions change. It resumes from its last token
  * after the stream drops, and starts over when the Gateway no longer knows the token.
  */
 
@@ -30,7 +30,7 @@ const KINDS = [
   WatchKind.CONVERSATION_MESSAGE,
   WatchKind.TASK,
   WatchKind.SCHEDULE,
-  WatchKind.OBJECTIVE,
+  WatchKind.PROJECT,
   WatchKind.TEAM,
   WatchKind.WORKSTREAM_POST,
 ];
@@ -42,17 +42,17 @@ export function invalidation(change: WatchChange): WatchUpdate | undefined {
       return { kind: "tag" };
     case WatchKind.SCHEDULE:
       return change.tagId === "" ? undefined : { kind: "schedule", tagId: change.tagId };
-    case WatchKind.OBJECTIVE:
-      return change.objectiveId === "" && change.id === ""
+    case WatchKind.PROJECT:
+      return change.projectId === "" && change.id === ""
         ? undefined
-        : { kind: "objective", objectiveId: change.objectiveId || change.id };
+        : { kind: "project", projectId: change.projectId || change.id };
     case WatchKind.TEAM:
     case WatchKind.WORKSTREAM_POST:
       return change.teamId === "" ? undefined : { kind: "team", teamId: change.teamId };
     case WatchKind.CONVERSATION_MESSAGE:
       break;
     case WatchKind.TASK:
-      // A Task outside a conversation is a Work Session's or an Objective's turn.
+      // A Task outside a conversation is a Work Session's or a Project's turn.
       if (!change.sessionId.startsWith(CONVERSATION_SESSION)) {
         return change.tagId === "" || change.sessionId === ""
           ? undefined

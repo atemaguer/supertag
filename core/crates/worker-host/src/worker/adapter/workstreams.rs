@@ -132,7 +132,7 @@ impl HarnessMailbox for Bridge {
             recipient_tag_id: input.recipient_tag_id,
             text: self.redact(&input.text),
             review: input.review,
-            recipient_objective_id: input.recipient_objective_id,
+            recipient_project_id: input.recipient_project_id,
             reply_to: input.reply_to,
         };
         let sent = self

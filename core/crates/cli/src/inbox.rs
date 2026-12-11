@@ -23,8 +23,8 @@ impl From<Kind> for InboxItemKind {
     fn from(kind: Kind) -> Self {
         match kind {
             Kind::Question => Self::Question,
-            Kind::Budget => Self::ObjectiveBudget,
-            Kind::Limit => Self::ObjectiveLimit,
+            Kind::Budget => Self::ProjectBudget,
+            Kind::Limit => Self::ProjectLimit,
             Kind::TaskAttention => Self::TaskAttention,
             Kind::Approval => Self::Approval,
             Kind::McpLogin => Self::McpLogin,
@@ -38,9 +38,9 @@ impl From<Kind> for InboxItemKind {
 // Options for `supertag get inbox-items`.
 #[derive(Args)]
 pub struct ItemListArgs {
-    /// Only items for this Objective.
+    /// Only items for this Project.
     #[arg(long, default_value = "")]
-    objective: String,
+    project: String,
     /// Only items of this kind.
     #[arg(long)]
     kind: Option<Kind>,
@@ -55,9 +55,9 @@ pub struct ItemListArgs {
 // Options for `supertag get approval`.
 #[derive(Args)]
 pub struct ApprovalListArgs {
-    /// Only approvals for this Objective.
+    /// Only approvals for this Project.
     #[arg(long, default_value = "", conflicts_with = "id")]
-    objective: String,
+    project: String,
     /// Only approvals requested by this Task.
     #[arg(long, default_value = "", conflicts_with = "id")]
     task: String,
@@ -75,7 +75,7 @@ pub struct ApprovalListArgs {
 /// `supertag question VERB`.
 #[derive(Subcommand)]
 pub enum QuestionCommand {
-    /// Answer an Objective question in the owner's Session.
+    /// Answer a Project question in the owner's Session.
     Answer {
         /// The Task that asked.
         task_id: String,
@@ -90,12 +90,12 @@ pub enum QuestionCommand {
 /// `supertag approval VERB`.
 #[derive(Subcommand)]
 pub enum ApprovalCommand {
-    /// Approve the exact requested action once or for its Objective.
+    /// Approve the exact requested action once or for its Project.
     Approve {
         approval_id: String,
-        /// Also allow this Tag's later requests for the same action and resource in this Objective. Not for GitHub publications.
+        /// Also allow this Tag's later requests for the same action and resource in this Project. Not for GitHub publications.
         #[arg(long)]
-        objective_scope: bool,
+        project_scope: bool,
         /// End of the approval, in milliseconds since the Unix epoch. Omit for no end.
         #[arg(long)]
         valid_until_ms: Option<i64>,
@@ -127,7 +127,7 @@ pub(crate) async fn list_items(connection: Connection, args: ItemListArgs) -> Re
     let page = client(channel)
         .list_items(request(
             ListInboxItemsRequest {
-                objective_id: args.objective,
+                project_id: args.project,
                 kind: args
                     .kind
                     .map_or(InboxItemKind::Unspecified, Into::into)
@@ -152,7 +152,7 @@ pub(crate) async fn list_items(connection: Connection, args: ItemListArgs) -> Re
     }))
 }
 
-/// The full question an Objective Task asked.
+/// The full question a Project Task asked.
 pub(crate) async fn fetch_question(
     channel: ProtocolChannel,
     token: &str,
@@ -164,7 +164,7 @@ pub(crate) async fn fetch_question(
         .into_inner();
     Ok(json!({
         "task_id": question.task_id,
-        "objective_id": question.objective_id,
+        "project_id": question.project_id,
         "attempt_id": question.attempt_id,
         "text": question.text,
         "asked_at_ms": question.asked_at_ms,
@@ -203,7 +203,7 @@ pub(crate) async fn list_approvals(
     let page = client(channel)
         .list_approvals(request(
             ListApprovalsRequest {
-                objective_id: args.objective,
+                project_id: args.project,
                 task_id: args.task,
                 state: state.into(),
                 limit: args.limit,
@@ -254,15 +254,15 @@ pub async fn run_approval(connection: Connection, command: ApprovalCommand) -> R
     let decision = match command {
         ApprovalCommand::Approve {
             approval_id,
-            objective_scope,
+            project_scope,
             valid_until_ms,
             operation_id,
         } => DecideApprovalRequest {
             approval_id,
             operation_id: receipt_id(operation_id),
             approve: true,
-            scope: if objective_scope {
-                ApprovalScope::Objective
+            scope: if project_scope {
+                ApprovalScope::Project
             } else {
                 ApprovalScope::Once
             }
@@ -301,7 +301,7 @@ fn approval_json(approval: Approval) -> Value {
         "attempt_id": approval.attempt_id,
         "tag_id": approval.tag_id,
         "session_id": approval.session_id,
-        "objective_id": approval.objective_id,
+        "project_id": approval.project_id,
         "action": approval.action,
         "resource": approval.resource,
         "arguments_digest": approval.arguments_digest,
@@ -333,7 +333,7 @@ fn item_json(item: InboxItem) -> Value {
         "key": item.key,
         "occurrence": item.occurrence,
         "kind": kind,
-        "objective_id": item.objective_id,
+        "project_id": item.project_id,
         "task_id": item.task_id,
         "attempt_id": item.attempt_id,
         "operator_eligible": item.operator_eligible,
@@ -394,7 +394,7 @@ const WATCH_PAGES: usize = 20;
 
 /// What `watch inbox-item` follows.
 pub(crate) struct WatchItems {
-    pub objective: String,
+    pub project: String,
     pub kind: Option<Kind>,
     pub json: bool,
     /// Stop after printing this many items.
@@ -465,7 +465,7 @@ async fn read_all(
         let page = client
             .list_items(request(
                 ListInboxItemsRequest {
-                    objective_id: args.objective.clone(),
+                    project_id: args.project.clone(),
                     kind: args
                         .kind
                         .map_or(InboxItemKind::Unspecified, Into::into)
@@ -497,7 +497,7 @@ fn item_line(item: &InboxItem) -> String {
             |value| value.get_name().to_owned(),
         );
     let mut line = format!("{kind} {}", crate::terminal::text(&item.key));
-    for (name, value) in [("objective", &item.objective_id), ("task", &item.task_id)] {
+    for (name, value) in [("project", &item.project_id), ("task", &item.task_id)] {
         if !value.is_empty() {
             line += &format!(" {name}={}", crate::terminal::text(value));
         }
@@ -529,7 +529,7 @@ mod tests {
         let item = InboxItem {
             key: "question:task-1".into(),
             kind: InboxItemKind::Question as i32,
-            objective_id: "launch".into(),
+            project_id: "launch".into(),
             task_id: "task-1".into(),
             question: Some(InboxQuestion {
                 text: "Which region?\u{1b}[2J\nSecond line".into(),
@@ -539,7 +539,7 @@ mod tests {
         };
         assert_eq!(
             item_line(&item),
-            "question question:task-1 objective=launch task=task-1: Which region? [2J"
+            "question question:task-1 project=launch task=task-1: Which region? [2J"
         );
         let item = InboxItem {
             key: "approval:a1".into(),
@@ -554,7 +554,7 @@ mod tests {
         assert_eq!(item_line(&item), "approval approval:a1: Push to main");
         let item = InboxItem {
             key: "limit:launch".into(),
-            kind: InboxItemKind::ObjectiveLimit as i32,
+            kind: InboxItemKind::ProjectLimit as i32,
             reason: "budget reached".into(),
             ..Default::default()
         };

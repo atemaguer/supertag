@@ -231,13 +231,13 @@ async fn exercise(url: &str) {
         .await
         .unwrap();
     team(&store, "replaced", &["builder"]).await;
-    // An open Objective owned by the Tag keeps it in use.
-    let objective = store
-        .create_objective(
+    // An open Project owned by the Tag keeps it in use.
+    let project = store
+        .create_project(
             OP,
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: op(),
-                objective_id: "release".into(),
+                project_id: "release".into(),
                 owner_tag_id: "builder".into(),
                 outcome: "Ship the release.".into(),
                 ..Default::default()
@@ -282,13 +282,13 @@ async fn exercise(url: &str) {
             .is_none()
     );
 
-    // Once the Objective closes, the kept members are removed together, in dependency order.
+    // Once the Project closes, the kept members are removed together, in dependency order.
     store
-        .cancel_objective(
+        .cancel_project(
             OP,
-            &ObjectiveActionRequest {
+            &ProjectActionRequest {
                 operation_id: op(),
-                objective_id: objective.objective_id,
+                project_id: project.project_id,
                 reason: "Removed from the organization.".into(),
             },
         )
@@ -420,7 +420,7 @@ async fn exercise(url: &str) {
                 OP,
                 &ReconcileApplySetRequest {
                     apply_set: "team-a".into(),
-                    declared: vec![declared("Objective", "release", 1, true)],
+                    declared: vec![declared("Project", "release", 1, true)],
                     ..Default::default()
                 },
             )

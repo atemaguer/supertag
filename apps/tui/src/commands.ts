@@ -89,8 +89,8 @@ const panel = (
 export const COMMANDS: readonly Command[] = [
   {
     id: "goal",
-    title: "Create Objective",
-    description: "An Objective the Tag owns; alone, the form",
+    title: "Create Project",
+    description: "A Project the Tag owns; alone, the form",
     slash: { name: "goal", argument: { hint: "<outcome>", message: true } },
     available: withTag,
     run: (actions) => actions.open("goal"),

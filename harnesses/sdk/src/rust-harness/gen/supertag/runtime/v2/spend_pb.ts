@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file supertag/runtime/v2/spend.proto.
  */
 export const file_supertag_runtime_v2_spend: GenFile = /*@__PURE__*/
-  fileDesc("Ch9zdXBlcnRhZy9ydW50aW1lL3YyL3NwZW5kLnByb3RvEhNzdXBlcnRhZy5ydW50aW1lLnYyImUKD0dldFNwZW5kUmVxdWVzdBIuCgJieRgBIAEoDjIiLnN1cGVydGFnLnJ1bnRpbWUudjIuU3BlbmRHcm91cGluZxIVCghzaW5jZV9tcxgCIAEoA0gAiAEBQgsKCV9zaW5jZV9tcyI1CgtTcGVuZEFtb3VudBIQCghjdXJyZW5jeRgBIAEoCRIUCgxhbW91bnRfbWlub3IYAiABKAQiNQoSU3BlbmRVbnByaWNlZE1vZGVsEg0KBW1vZGVsGAEgASgJEhAKCGF0dGVtcHRzGAIgASgEIkYKC1NwZW5kQnVkZ2V0EhMKC2xpbWl0X21pbm9yGAEgASgEEhUKCGN1cnJlbmN5GAIgASgJSACIAQFCCwoJX2N1cnJlbmN5IuUDCgpTcGVuZEdyb3VwEgsKA2tleRgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCGF0dGVtcHRzGAMgASgEEjcKDXJlcG9ydGVkX2Nvc3QYBCADKAsyIC5zdXBlcnRhZy5ydW50aW1lLnYyLlNwZW5kQW1vdW50Eh0KFXVua25vd25fY29zdF9hdHRlbXB0cxgFIAEoBBIfChdlc3RpbWF0ZWRfY29zdF9hdHRlbXB0cxgGIAEoBBJACg91bnByaWNlZF9tb2RlbHMYByADKAsyJy5zdXBlcnRhZy5ydW50aW1lLnYyLlNwZW5kVW5wcmljZWRNb2RlbBIXCg91bnByaWNlZF90b2tlbnMYCCABKAQSHAoPcmVwb3J0ZWRfdG9rZW5zGAkgASgESACIAQESHgoWdW5rbm93bl90b2tlbl9hdHRlbXB0cxgKIAEoBBI1CgZidWRnZXQYCyABKAsyIC5zdXBlcnRhZy5ydW50aW1lLnYyLlNwZW5kQnVkZ2V0SAGIAQESDgoGcGFyZW50GAwgASgJEjIKCXJvbGxlZF91cBgNIAEoCzIfLnN1cGVydGFnLnJ1bnRpbWUudjIuU3BlbmRHcm91cEISChBfcmVwb3J0ZWRfdG9rZW5zQgkKB19idWRnZXQikgEKC1NwZW5kUmVwb3J0Ei4KAmJ5GAEgASgOMiIuc3VwZXJ0YWcucnVudGltZS52Mi5TcGVuZEdyb3VwaW5nEhUKCHNpbmNlX21zGAIgASgDSACIAQESLwoGZ3JvdXBzGAMgAygLMh8uc3VwZXJ0YWcucnVudGltZS52Mi5TcGVuZEdyb3VwQgsKCV9zaW5jZV9tcyqWAQoNU3BlbmRHcm91cGluZxIeChpTUEVORF9HUk9VUElOR19VTlNQRUNJRklFRBAAEhwKGFNQRU5EX0dST1VQSU5HX09CSkVDVElWRRABEhYKElNQRU5EX0dST1VQSU5HX1RBRxACEhYKElNQRU5EX0dST1VQSU5HX0RBWRADEhcKE1NQRU5EX0dST1VQSU5HX1RFQU0QBDJbCgVTcGVuZBJSCghHZXRTcGVuZBIkLnN1cGVydGFnLnJ1bnRpbWUudjIuR2V0U3BlbmRSZXF1ZXN0GiAuc3VwZXJ0YWcucnVudGltZS52Mi5TcGVuZFJlcG9ydGIGcHJvdG8z");
+  fileDesc("Ch9zdXBlcnRhZy9ydW50aW1lL3YyL3NwZW5kLnByb3RvEhNzdXBlcnRhZy5ydW50aW1lLnYyImUKD0dldFNwZW5kUmVxdWVzdBIuCgJieRgBIAEoDjIiLnN1cGVydGFnLnJ1bnRpbWUudjIuU3BlbmRHcm91cGluZxIVCghzaW5jZV9tcxgCIAEoA0gAiAEBQgsKCV9zaW5jZV9tcyI1CgtTcGVuZEFtb3VudBIQCghjdXJyZW5jeRgBIAEoCRIUCgxhbW91bnRfbWlub3IYAiABKAQiNQoSU3BlbmRVbnByaWNlZE1vZGVsEg0KBW1vZGVsGAEgASgJEhAKCGF0dGVtcHRzGAIgASgEIkYKC1NwZW5kQnVkZ2V0EhMKC2xpbWl0X21pbm9yGAEgASgEEhUKCGN1cnJlbmN5GAIgASgJSACIAQFCCwoJX2N1cnJlbmN5IuUDCgpTcGVuZEdyb3VwEgsKA2tleRgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCGF0dGVtcHRzGAMgASgEEjcKDXJlcG9ydGVkX2Nvc3QYBCADKAsyIC5zdXBlcnRhZy5ydW50aW1lLnYyLlNwZW5kQW1vdW50Eh0KFXVua25vd25fY29zdF9hdHRlbXB0cxgFIAEoBBIfChdlc3RpbWF0ZWRfY29zdF9hdHRlbXB0cxgGIAEoBBJACg91bnByaWNlZF9tb2RlbHMYByADKAsyJy5zdXBlcnRhZy5ydW50aW1lLnYyLlNwZW5kVW5wcmljZWRNb2RlbBIXCg91bnByaWNlZF90b2tlbnMYCCABKAQSHAoPcmVwb3J0ZWRfdG9rZW5zGAkgASgESACIAQESHgoWdW5rbm93bl90b2tlbl9hdHRlbXB0cxgKIAEoBBI1CgZidWRnZXQYCyABKAsyIC5zdXBlcnRhZy5ydW50aW1lLnYyLlNwZW5kQnVkZ2V0SAGIAQESDgoGcGFyZW50GAwgASgJEjIKCXJvbGxlZF91cBgNIAEoCzIfLnN1cGVydGFnLnJ1bnRpbWUudjIuU3BlbmRHcm91cEISChBfcmVwb3J0ZWRfdG9rZW5zQgkKB19idWRnZXQikgEKC1NwZW5kUmVwb3J0Ei4KAmJ5GAEgASgOMiIuc3VwZXJ0YWcucnVudGltZS52Mi5TcGVuZEdyb3VwaW5nEhUKCHNpbmNlX21zGAIgASgDSACIAQESLwoGZ3JvdXBzGAMgAygLMh8uc3VwZXJ0YWcucnVudGltZS52Mi5TcGVuZEdyb3VwQgsKCV9zaW5jZV9tcyqUAQoNU3BlbmRHcm91cGluZxIeChpTUEVORF9HUk9VUElOR19VTlNQRUNJRklFRBAAEhoKFlNQRU5EX0dST1VQSU5HX1BST0pFQ1QQARIWChJTUEVORF9HUk9VUElOR19UQUcQAhIWChJTUEVORF9HUk9VUElOR19EQVkQAxIXChNTUEVORF9HUk9VUElOR19URUFNEAQyWwoFU3BlbmQSUgoIR2V0U3BlbmQSJC5zdXBlcnRhZy5ydW50aW1lLnYyLkdldFNwZW5kUmVxdWVzdBogLnN1cGVydGFnLnJ1bnRpbWUudjIuU3BlbmRSZXBvcnRiBnByb3RvMw");
 
 /**
  * @generated from message supertag.runtime.v2.GetSpendRequest
@@ -112,7 +112,7 @@ export const SpendBudgetSchema: GenMessage<SpendBudget> = /*@__PURE__*/
  */
 export type SpendGroup = Message<"supertag.runtime.v2.SpendGroup"> & {
   /**
-   * Objective ID ("unassigned" for Tasks outside an Objective), Tag ID,
+   * Project ID ("unassigned" for Tasks outside a Project), Tag ID,
    * YYYY-MM-DD ("undated" for Attempts claimed before claim times were recorded),
    * or Team ID ("no-home-team" for Tags with no home Team).
    *
@@ -177,7 +177,7 @@ export type SpendGroup = Message<"supertag.runtime.v2.SpendGroup"> & {
   unknownTokenAttempts: bigint;
 
   /**
-   * Objective grouping only: the Objective's budget, when it has one.
+   * Project grouping only: the Project's budget, when it has one.
    *
    * @generated from field: optional supertag.runtime.v2.SpendBudget budget = 11;
    */
@@ -244,16 +244,16 @@ export const SpendReportSchema: GenMessage<SpendReport> = /*@__PURE__*/
  */
 export enum SpendGrouping {
   /**
-   * Treated as SPEND_GROUPING_OBJECTIVE.
+   * Treated as SPEND_GROUPING_PROJECT.
    *
    * @generated from enum value: SPEND_GROUPING_UNSPECIFIED = 0;
    */
   UNSPECIFIED = 0,
 
   /**
-   * @generated from enum value: SPEND_GROUPING_OBJECTIVE = 1;
+   * @generated from enum value: SPEND_GROUPING_PROJECT = 1;
    */
-  OBJECTIVE = 1,
+  PROJECT = 1,
 
   /**
    * @generated from enum value: SPEND_GROUPING_TAG = 2;

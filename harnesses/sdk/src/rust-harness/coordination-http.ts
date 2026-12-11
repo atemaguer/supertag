@@ -51,7 +51,7 @@ export async function startCoordinationHttp(
   const {
     tools: operations,
     waitingApprovalIds,
-    objectiveReport,
+    projectReport,
     quietNote,
   } = registerCoordinationTools(
     protocol,
@@ -69,7 +69,7 @@ export async function startCoordinationHttp(
       server: undefined,
       secrets: [],
       waitingApprovalIds,
-      objectiveReport,
+      projectReport,
       quietNote,
       async close() {},
     };
@@ -144,7 +144,7 @@ export async function startCoordinationHttp(
       },
       secrets: [authorization, bearer],
       waitingApprovalIds,
-      objectiveReport,
+      projectReport,
       quietNote,
       close,
     };

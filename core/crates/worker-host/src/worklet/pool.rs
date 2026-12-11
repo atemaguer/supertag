@@ -851,7 +851,7 @@ mod tests {
         let lease = Duration::from_secs(30);
         assert_eq!(local.lost_lease(lease), lease);
         assert_eq!(remote.lost_lease(lease), lease + stop);
-        // A lease shorter than the stop grace, as an Objective's deadline caps it, gets the grace.
+        // A lease shorter than the stop grace, as a Project's deadline caps it, gets the grace.
         assert_eq!(local.lost_lease(Duration::from_secs(1)), STOP_GRACE);
     }
 }

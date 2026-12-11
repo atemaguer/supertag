@@ -282,7 +282,7 @@ pub(crate) struct ResumeCaptures {
 pub(crate) struct Completion {
     pub(crate) result: String,
     pub(crate) succeeded: bool,
-    pub(crate) objective_signal: i32,
+    pub(crate) project_signal: i32,
     pub(crate) waiting_approval_ids: Vec<String>,
     pub(crate) quiet: bool,
 }
@@ -292,7 +292,7 @@ impl Completion {
         Self {
             result: outcome.result.clone(),
             succeeded: outcome.succeeded,
-            objective_signal: outcome.objective_signal,
+            project_signal: outcome.project_signal,
             waiting_approval_ids: outcome.waiting_approval_ids.clone(),
             quiet: outcome.quiet,
         }

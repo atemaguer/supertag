@@ -79,7 +79,7 @@ the Tag, before the Gateway replies.
 - Several quick mentions in a thread get one answer. A message sent while the Tag works goes into
   its current turn when the harness supports that; otherwise the next turn reads every message
   waiting in the thread. See [messages while work is running](../concepts/tasks.md#messages-while-work-is-running).
-- A message the thread's Objective refuses, for example because it is paused, gets one short
+- A message the thread's Project refuses, for example because it is paused, gets one short
   answer in the thread that says why. A redelivered activity gets no second answer. A redelivered
   activity with different content is acknowledged and never admitted.
 - A Teams account answers for one Tag, the one its first admitted message reached. When the

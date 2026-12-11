@@ -131,7 +131,7 @@ tag, or a remote-tracking branch.
 The Worklet that starts a Session's first Task looks the branch up in its host's checkout of the
 Workspace and records the commit it names. Once the Session has delivered a commit, every later
 Task of it works from that same commit and its own branch, even after the branch moves. Until
-then, each Task looks the branch up again, so a long-lived conversation or Objective that only
+then, each Task looks the branch up again, so a long-lived conversation or Project that only
 directs work sees where the branch is now. The next new Session looks the branch up again too. A Work
 Session a turn starts is a new Session too: it starts from the branch's current commit, not from
 the commit its parent's Session recorded.
@@ -212,7 +212,7 @@ workspaces:
 ```
 
 A Session merges once its work is reported done: its Tag or an operator closes its
-[Work Session](../reference/coordination.md#open-work-sessions), or its Objective closes. A Work
+[Work Session](../reference/coordination.md#open-work-sessions), or its Project closes. A Work
 Session closed with `supertag session close ID --discard`, or by its Tag with `discard`, never
 merges. `supertag up` also looks for closed Work Sessions it has not merged when it starts and
 about once a minute, so a Session still lands if `supertag up` was stopped or lost its connection
@@ -253,12 +253,12 @@ succeeds, the Session is merged and checked again by itself: the Tag does not cl
 Session gets no fourth: `supertag logs` says the merge waits for a person. Continue the Work
 Session with instructions, and its next delivery starts the count again.
 
-When the Session is a Work Session for an **Objective** (a goal its Tag works toward until it is
-met), the Objective's owner hears how its landing ended: once the Session merges, and when it
+When the Session is a Work Session for a **Project** (a goal its Tag works toward until it is
+met), the Project's owner hears how its landing ended: once the Session merges, and when it
 stops and waits for a person. The news starts the owner's next turn, also when it reported
 itself blocked waiting for the merge. A follow-up that fixes a conflict or a failed check sends
 the owner no report of its own. Discarding the Work Session cancels its follow-up and merges
-nothing. `read_objective` shows each Work Session's close and landing after its title, such as
+nothing. `read_project` shows each Work Session's close and landing after its title, such as
 `[closed to land; landing: landed at commit SHA]`.
 
 Like `setup`, the check runs on your machine outside any harness sandbox, with only `PATH`,

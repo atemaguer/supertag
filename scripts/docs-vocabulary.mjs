@@ -2,11 +2,11 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-// Parallel Objectives own these pages. Remove exclusions when their vocabulary fixes land.
+// Parallel Projects own these pages. Remove exclusions when their vocabulary fixes land.
 export const deferredVocabularyPages = new Set([
   "docs/guides/workers.md",
   "docs/guides/deploy-modal.md",
-  "docs/guides/objective-overview.md",
+  "docs/guides/project-overview.md",
   "docs/reference/artifacts.md",
   "docs/reference/supertag-yaml.md",
 ]);

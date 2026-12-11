@@ -266,7 +266,7 @@ export interface ExecutionUsage {
   readonly totalTokens: number;
   /** False when reports do not cover the full Attempt or every descendant, including interruptions. Not a billing guarantee. */
   readonly complete: boolean;
-  /** Provider-reported actual charge, separate from Objective reservation maxCostMinor. */
+  /** Provider-reported actual charge, separate from Project reservation maxCostMinor. */
   readonly reportedCost?: {
     readonly amountMinor: number;
     readonly currency: string;

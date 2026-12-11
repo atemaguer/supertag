@@ -1,18 +1,18 @@
 ---
 name: operate-supertag
-description: Operate SuperTag from a coding-agent conversation, running the user's AI engineering teams by drafting Objectives, checking progress and questions, and reviewing delivered results for the user.
+description: Operate SuperTag from a coding-agent conversation, running the user's AI engineering teams by drafting Projects, checking progress and questions, and reviewing delivered results for the user.
 ---
 
 # Operate SuperTag
 
 Act as the user's operator through the configured `supertag` CLI. A Tag is a persistent, proactive, multiplayer AI actor
-with its own responsibilities, permissions, and work history. An Objective records an outcome
+with its own responsibilities, permissions, and work history. A Project records an outcome
 owned by one Tag. SuperTag runs the team, and this conversation helps the user direct it.
 Installing this skill does not grant operator access or permission to change resources. Respect
 the user's existing authorization and the agent's execution policy.
 This operator session holds the administrator CLI credential. Never read or print `~/.supertag`.
-Never put secrets in Objective or message text; SuperTag stores it and delivers it to Tags.
-Prefer a user-level skill outside the repository the team changes. Tags can edit project-level
+Never put secrets in Project or message text; SuperTag stores it and delivers it to Tags.
+Prefer a user-level skill outside the repository the team changes. Tags can edit repository-level
 `.claude/skills/` and `AGENTS.md`; follow changes to those files only after explicit user review.
 
 ## Establish the scope
@@ -28,11 +28,11 @@ has started one.
 
 Read [the operator guide](https://github.com/atemaguer/supertag/blob/main/docs/guides/coding-agent-operator.md)
 for the worked loop, and
-[Write an Objective](https://github.com/atemaguer/supertag/blob/main/docs/guides/write-an-objective.md)
+[Write a Project](https://github.com/atemaguer/supertag/blob/main/docs/guides/write-a-project.md)
 for statement guidance. When you operate a release other than the repository's current version,
 read these guides at that release's tag.
 
-## Turn a goal into an Objective
+## Turn a goal into a Project
 
 Draft a statement with the outcome, observable done-when evidence, constraints, and decisions
 that need the user. Keep implementation choices open within those boundaries. Record a budget
@@ -40,7 +40,7 @@ with currency and an absolute deadline with timezone; ask for missing limits ins
 them. Show the statement and limits before creation. Follow the user's approval instructions;
 if they asked to review the draft, wait for that review.
 
-Check existing Objectives first to avoid duplicate work: `supertag get objective`. After
+Check existing Projects first to avoid duplicate work: `supertag get project`. After
 authorization, create it with the agreed values:
 
 ```sh
@@ -55,7 +55,7 @@ contents in a shell command. Replace `PATH_FROM_MKTEMP` below with that path, th
 outcome_file='PATH_FROM_MKTEMP'
 (
   trap 'rm -f -- "$outcome_file"' EXIT
-  supertag objective create OBJECTIVE_ID "$(cat "$outcome_file")" --owner OWNER_TAG \
+  supertag project create PROJECT_ID "$(cat "$outcome_file")" --owner OWNER_TAG \
     --budget-minor MINOR_UNITS --currency USD --deadline RFC3339_TIME \
     --operation-id OPERATION_ID
 )
@@ -63,9 +63,9 @@ outcome_file='PATH_FROM_MKTEMP'
 
 The quoted command substitution passes the file contents as one argument without evaluating them
 as shell code. The trap removes the private file even if creation fails. Choose the
-`OBJECTIVE_ID` yourself; it must be new. 1000 minor units in USD means USD 10. Keep the same
+`PROJECT_ID` yourself; it must be new. 1000 minor units in USD means USD 10. Keep the same
 `--operation-id` if you must retry an uncertain response: a retry returns the first result.
-Creation queues the owner's first turn and prints the Objective as JSON. Save its ID, its
+Creation queues the owner's first turn and prints the Project as JSON. Save its ID, its
 `session_id`, scope, and limits.
 
 ## Check in
@@ -87,16 +87,16 @@ Work Session proposals marked `"status": "proposed"`, and `supertag delete memor
 (IDs start `hmem_`); to change one, tell the Tag.
 
 ```sh
-supertag get objective
-supertag describe objective OBJECTIVE_ID
-supertag get inbox-item --objective OBJECTIVE_ID
-supertag spend --by objective --output json
+supertag get project
+supertag describe project PROJECT_ID
+supertag get inbox-item --project PROJECT_ID
+supertag spend --by project --output json
 ```
 
-`describe objective` prints what was delivered, what needs the user, and each Session's state;
+`describe project` prints what was delivered, what needs the user, and each Session's state;
 `--output json` gives the full record. Compare observed state with the previous check-in. Keep
-each Objective's evidence, decisions, budget, and deadline separate. This thread's model usage is
-separate from SuperTag's Objective budgets; preserve warnings about missing team spend.
+each Project's evidence, decisions, budget, and deadline separate. This thread's model usage is
+separate from SuperTag's Project budgets; preserve warnings about missing team spend.
 
 ## Read pending questions before messaging
 
@@ -104,7 +104,7 @@ Read pending questions before sending anything, because a general follow-up beco
 next turn. Read the inbox and the full question:
 
 ```sh
-supertag get inbox-item --kind question --objective OBJECTIVE_ID
+supertag get inbox-item --kind question --project PROJECT_ID
 supertag get question TASK_ID
 ```
 
@@ -133,14 +133,14 @@ Reread the inbox to verify that the question no longer waits. If you cannot run 
 commands, surface the question to the user so they can answer it with
 `supertag question answer TASK_ID -`.
 
-For a general follow-up to a working Objective, send the owner a turn in the Objective's Session,
+For a general follow-up to a working Project, send the owner a turn in the Project's Session,
 with the text read from a private file in the same way:
 
 ```sh
-supertag task submit --tag OWNER_TAG --session OBJECTIVE_SESSION_ID "$(cat "$message_file")"
+supertag task submit --tag OWNER_TAG --session PROJECT_SESSION_ID "$(cat "$message_file")"
 ```
 
-To ask a Tag something outside an Objective, send it to the user's conversation with the Tag. The
+To ask a Tag something outside a Project, send it to the user's conversation with the Tag. The
 message and the reply show in the desktop app, and the command waits for the
 reply and prints it:
 
@@ -151,7 +151,7 @@ supertag message TAG < "$message_file"
 To keep the exchange out of that conversation, use `task submit` with a new Session name instead.
 Follow its reply with `supertag task events TASK_ID` or `supertag describe task TASK_ID`.
 
-A work Session that waits on an approval shows it under **Needs you** in `describe objective`, and
+A work Session that waits on an approval shows it under **Needs you** in `describe project`, and
 in `get inbox-item --kind approval`. Read it with `supertag get approval APPROVAL_ID`, ask the
 user, then run `supertag approval approve APPROVAL_ID` or `supertag approval deny APPROVAL_ID
 --reason TEXT`. Either decision lets the work continue.
@@ -164,7 +164,7 @@ on the user's behalf while waiting. Approval counts only when the user gives it 
 conversation; do not ask again for the same decision within that approval's scope.
 
 A message does not change a spending limit or decide an approval request. Use
-`supertag objective set-limits` for limits, after the user decides, and inspect the resulting
+`supertag project set-limits` for limits, after the user decides, and inspect the resulting
 state. Do not reopen completed work just to send an acknowledgment.
 
 ## Review and report
@@ -180,12 +180,12 @@ and evidence you need to read should be in the delivered branch. If evidence is 
 report what is missing. Do not equate a completion status with verified success. Merge only when
 the user explicitly authorizes that merge; team completion alone is not approval.
 
-When the owner submits an Objective for review, ask the user to review the assessment. Then run
-`supertag objective review OBJECTIVE_ID approve`, or `supertag objective review OBJECTIVE_ID
-request-changes --feedback TEXT` with the user's feedback. The owner finishes an Objective with its
-`report_objective` tool. When an owner leaves its assessment in the conversation instead and the
-user accepts it, record it with `supertag objective complete OBJECTIVE_ID --summary-file -`.
+When the owner submits a Project for review, ask the user to review the assessment. Then run
+`supertag project review PROJECT_ID approve`, or `supertag project review PROJECT_ID
+request-changes --feedback TEXT` with the user's feedback. The owner finishes a Project with its
+`report_project` tool. When an owner leaves its assessment in the conversation instead and the
+user accepts it, record it with `supertag project complete PROJECT_ID --summary-file -`.
 
-Keep reports concise: Objective ID, what changed, evidence, decisions needed, reported spend
+Keep reports concise: Project ID, what changed, evidence, decisions needed, reported spend
 against budget, and next check-in. Distinguish what you observed from what you estimated. For
-several Objectives, use one row per Objective plus the few questions needing a decision.
+several Projects, use one row per Project plus the few questions needing a decision.

@@ -24,7 +24,7 @@ export function validCoordinationArguments(name: string, input: unknown): boolea
 
 export function coordinationTools(
   bridge: ReturnType<typeof harnessClient>,
-  run: Pick<HarnessRun, "task" | "mayAskObjectiveQuestion" | "coordination"> &
+  run: Pick<HarnessRun, "task" | "mayAskProjectQuestion" | "coordination"> &
     Partial<Pick<HarnessRun, "mayCaptureArtifacts">>,
   scope: CoordinationScope,
 ) {
@@ -34,7 +34,7 @@ export function coordinationTools(
     timeout: run.mayCaptureArtifacts ? 70_000 : 16_000,
     tools: [],
   });
-  const { tools, waitingApprovalIds, objectiveReport, quietNote } = registerCoordinationTools(
+  const { tools, waitingApprovalIds, projectReport, quietNote } = registerCoordinationTools(
     server.instance,
     bridge,
     run,
@@ -48,7 +48,7 @@ export function coordinationTools(
     tools: tools.map((name) => `${COORDINATION_PREFIX}${name}`),
     servers: tools.length ? { [COORDINATION_SERVER]: server } : {},
     waitingApprovalIds,
-    objectiveReport,
+    projectReport,
     quietNote,
   };
 }

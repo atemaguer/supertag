@@ -16,8 +16,8 @@ use crate::v2::{HarnessExecutionProfile, HarnessKind};
 pub enum Class {
     /// Enforces a Permission Set or approval rule. Missing, the Tag's Tasks don't run.
     Security,
-    /// Holds a ceiling a person asked for. Missing, a Task that asks for it is refused, and an
-    /// Objective's pool is counted without a per-turn cap.
+    /// Holds a ceiling a person asked for. Missing, a Task that asks for it is refused, and a
+    /// Project's pool is counted without a per-turn cap.
     Limit,
     /// Does something a Task may need. Missing, only a Task that needs it waits.
     Function,

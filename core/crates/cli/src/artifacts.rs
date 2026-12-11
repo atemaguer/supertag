@@ -88,7 +88,7 @@ fn capture_summary(summary: &ArtifactSummary) -> Value {
             "attempt_id": value.attempt_id,
             "tag_id": value.tag_id,
             "session_id": value.session_id,
-            "objective_id": value.objective_id,
+            "project_id": value.project_id,
             "harness": value.harness_kind().as_str_name(),
             "native_session_id": value.native_session_id,
         })),

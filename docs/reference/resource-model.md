@@ -16,7 +16,7 @@ manage and execute them.
 
 CLI resource commands name a kind in lowercase and singular, such as `tag`, `permission-set`,
 `context-set`, `role`, `surface-account`, `host`, `task`, `session`, `volume`, `workspace`,
-`auth-key`, `operator-token`, and `objective`; `supertag get` also accepts the plural. For
+`auth-key`, `operator-token`, and `project`; `supertag get` also accepts the plural. For
 example, `supertag get permission-set` lists [Permission Sets](#configuration-resources). The
 [CLI reference](cli.md#supertag-get) lists every kind. Manifest kinds retain
 PascalCase names such as `PermissionSet`.
@@ -87,17 +87,17 @@ scheduler then chooses a compatible harness and model on one of those hosts. Non
   operator names one for any other Tag, and a Tag with neither answers to the nearest User who
   leads its home Team or a Team above it. A Tag with no Sponsor answers to the operators. See
   [Sponsors](#sponsors).
-- **Objective** — an outcome a Tag owns, with a budget, a deadline, a status and an explicit
+- **Project** — an outcome a Tag owns, with a budget, a deadline, a status and an explicit
   completion assessment. It is a conversation with a goal: it talks in the thread it was created
   in, and the work happens in Sessions started beneath it. Set `ongoing: true` for a continuing
-  responsibility that only an operator can end. An Objective names no Team: its conversation
+  responsibility that only an operator can end. A Project names no Team: its conversation
   reaches other Tags only by asking its own Tag's inbox. See
-  [Objective coordination](coordination.md#objectives).
+  [Project coordination](coordination.md#projects).
 - **Team** is a unit of the organization: member Tags, member Users, an optional lead, and an
   optional parent Team, in a tree at most three levels deep. Member Tags may message one another
   and share the Team's Workstream, from their inbox and their conversations with people. A Tag
   in several Teams has one as its home Team. An operator may halt a Team, which stops the
-  work of its member Tags and of the Tags in the Teams under it, and pauses their open Objectives,
+  work of its member Tags and of the Tags in the Teams under it, and pauses their open Projects,
   until it resumes. See [Teams](coordination.md#teams).
 - **Workstream** is a Team's shared record of posts. Every member reads it. A post has no type and
   wakes nobody; every inbox turn of a member opens with the posts it has not seen, the ones that
@@ -143,11 +143,11 @@ credential binds the connection to that Worker Host. Rotation and
 revocation block older connections without exposing credentials through ordinary resource reads.
 A **connection generation** is the increasing number that identifies the current connection.
 
-Most of these records are inspectable but not declaratively applied. An Objective may also be
-declared in a manifest; see [Declared Objectives](#declared-objectives). So
+Most of these records are inspectable but not declaratively applied. A Project may also be
+declared in a manifest; see [Declared Projects](#declared-projects). So
 may a recurring Schedule; see [Declared Schedules](#declared-schedules). A Trigger is only
 declared; see [Declared Triggers](#declared-triggers).
-Otherwise an Objective comes from `supertag objective create` or a person's `/goal` message,
+Otherwise a Project comes from `supertag project create` or a person's `/goal` message,
 a Team from `supertag team create`, a Schedule from a Tag's `schedule` tool or
 `supertag schedule create`, and a Tag's Memory from its harness. A Team's Workstream exists with the Team. Status is never
 declared: owners and operators record it explicitly. The execution records report what the service
@@ -221,7 +221,7 @@ Kubernetes: 1–63 lowercase ASCII letters, digits, and `-`, starting and ending
 digit. `10x`, `security-reviewer`, and a generated UUID are IDs. `Security Reviewer`,
 `release_manager`, and `app.v2` are not.
 
-The rule covers Tags, Roles, Permission Sets, Context Sets, Teams, Objectives, Schedules, Triggers,
+The rule covers Tags, Roles, Permission Sets, Context Sets, Teams, Projects, Schedules, Triggers,
 Workspaces, Workspace Credentials, Volumes, Surface Accounts, Tag locations, Worker Hosts, Auth
 Keys, and Operator Tokens. A manifest's `metadata.name` is the resource's ID. The Control Plane
 checks the rule whenever a resource is created or replaced, and whenever one names another, such
@@ -336,7 +336,7 @@ supertag get user alice
 The invite key is a reusable Auth Key, valid for 7 days unless `--expires-in-seconds` says
 otherwise (at most 90 days). `supertag connect` with it enrolls each of the User's devices as
 `client:NAME`; `supertag host enroll` with it enrolls a Worker Host that belongs to them. Every
-device acts for the User as `user:NAME`: an approver entry, a conversation, an Objective a device
+device acts for the User as `user:NAME`: an approver entry, a conversation, a Project a device
 created, and its Tasks belong to the User, while the audit log records the device that acted.
 Inviting an existing User with only their name issues another key; revoke a key with
 `supertag auth-key revoke NAME-invite-N`, and one device with `supertag client revoke NAME`.
@@ -361,7 +361,7 @@ supertag user remove bob --transfer-to casey
 ```
 
 It revokes every device, Worker Host, and invite key of Bob's at once, and moves his personal
-Tags and unfinished Objectives to Casey, whose Worker Hosts then run those Tags. Running work
+Tags and unfinished Projects to Casey, whose Worker Hosts then run those Tags. Running work
 settles under the new owner. Without `--transfer-to`, it is refused while Bob owns anything, and
 says what; retire his Tag first if no one should take it over. Bob stays in `supertag get users`
 with `removed_at_ms`, and his name is never reused.
@@ -439,7 +439,7 @@ with the person the Tag asked, and with the operators, until the Tag has a Spons
 
 Being a Sponsor grants nothing else. It does not let the Sponsor start a conversation with the
 Tag, change it, or see other people's conversations with it. A Tag with no Sponsor works as
-before: operators decide its approval requests, and it cannot ask a person outside an Objective.
+before: operators decide its approval requests, and it cannot ask a person outside a Project.
 
 `supertag get org` prints who answers for each Tag:
 
@@ -529,7 +529,7 @@ The admin token and Operator Tokens differ in one way:
 | Credential | Can |
 | --- | --- |
 | Admin token | Everything, including creating, listing, rotating, and revoking Operator Tokens. Changes are recorded under the Control Plane's configured operator ID, such as `local`. |
-| Operator Token | Everything else the admin token can: apply and delete resources, create Auth Keys, create and direct Objectives, decide approvals, message, cancel, and read. Changes are recorded as `token:NAME`. |
+| Operator Token | Everything else the admin token can: apply and delete resources, create Auth Keys, create and direct Projects, decide approvals, message, cancel, and read. Changes are recorded as `token:NAME`. |
 
 The rules:
 
@@ -599,7 +599,7 @@ on another Worker Host, such as one serving Codex, or waits. See
 
 `runsOn` is set in a Tag manifest or with `supertag placement runs-on TAG LABEL...`. Each label is its own
 entry under the [field manager rules](#field-managers-and-apply-sets), so a label that one apply
-set adds survives another set's apply. Per-Objective and per-Task labels are not supported yet.
+set adds survives another set's apply. Per-Project and per-Task labels are not supported yet.
 
 ## Role responsibilities
 
@@ -610,7 +610,7 @@ under "How you work". An entry is plain text, or an object with these fields:
 | Field | Value | Meaning |
 | --- | --- | --- |
 | `text` | Up to 1,000 characters | The duty. Required, and unique within the Role. |
-| `standing` | `true` or `false` (default) | Each Tag that holds the Role owns an ongoing Objective for it. |
+| `standing` | `true` or `false` (default) | Each Tag that holds the Role owns an ongoing Project for it. |
 | `id` | A [resource ID](#resource-ids) | The responsibility's key within the Role. Unique. |
 
 ```yaml
@@ -619,7 +619,7 @@ kind: Role
 metadata:
   name: maintainer
 spec:
-  purpose: Keep the project healthy.
+  purpose: Keep the repository healthy.
   responsibilities:
     - Answer new issues within a day.
     - id: main-green
@@ -631,15 +631,15 @@ spec:
 
 A Role takes at most 64 responsibilities, and `success` at most 8 KiB.
 
-For each Tag that holds an active Role, the Control Plane keeps one open, ongoing Objective per
+For each Tag that holds an active Role, the Control Plane keeps one open, ongoing Project per
 standing responsibility, owned by the Tag and created by whoever changed the Role or its holders.
 It reconciles in the same transaction as the change: assigning or removing the Role, putting or
-applying the Role, and retiring the Tag. A new standing responsibility opens an Objective, and one
-that is removed or no longer standing has its Objective cancelled, which keeps it as history.
-The Control Plane links each Objective to the Role's ID and the responsibility's `id`, so repeating
+applying the Role, and retiring the Tag. A new standing responsibility opens a Project, and one
+that is removed or no longer standing has its Project cancelled, which keeps it as history.
+The Control Plane links each Project to the Role's ID and the responsibility's `id`, so repeating
 a change opens nothing new. A standing responsibility without an `id` gets the first 12 hex digits
 of the SHA-256 of its text, which `supertag get role` shows; rewording it then replaces its
-Objective, so give it an `id` to keep one. An open standing Objective does not block retiring its
+Project, so give it an `id` to keep one. An open standing Project does not block retiring its
 Tag; retiring cancels it. The `role-responsibilities` capability in `GetServerInfo` says a Control
 Plane supports these fields.
 
@@ -764,7 +764,7 @@ Session works from that commit once it has delivered one of its own; until then 
 branch up again. See
 [Follow a branch instead of a commit](../guides/workspaces.md#follow-a-branch-instead-of-a-commit).
 A remote Workspace omits both. `mcp` selects servers from the `.mcp.json` at the base commit. The Tag's Tasks run only on
-hosts that serve the Workspace. An Objective has no Workspace of its own: its turns work in the
+hosts that serve the Workspace. A Project has no Workspace of its own: its turns work in the
 Workspaces of the Tags that run them.
 
 `references` lists up to eight other Workspaces the Tag's Tasks read, each as
@@ -825,7 +825,7 @@ the landing's `reason` says so. That detects such a change but cannot prevent it
 | `held` | Refused until someone acts, such as a branch changed outside SuperTag, a missing credential, or Git LFS |
 | `superseded` | A newer delivery of the same Session replaced it before it landed |
 
-`merge` lands a Work Session when its Tag or an operator closes it or its Objective closes, and
+`merge` lands a Work Session when its Tag or an operator closes it or its Project closes, and
 again when a merge follow-up Task succeeds. `review` pushes every delivered Task's branch, then
 opens the Session's draft pull request or updates its title and description; it never merges,
 closes, reopens, or marks it ready, and holds the landing when the pull request was closed or the
@@ -1003,14 +1003,14 @@ and keeps, and reports, a member that is still in use. A kept member stays in th
 `apply` refuses it. See
 [supertag.yaml and local state](supertag-yaml.md).
 
-## Declared Objectives
+## Declared Projects
 
-An Objective manifest declares standing work, such as an ongoing responsibility, beside the Tags
+A Project manifest declares standing work, such as an ongoing responsibility, beside the Tags
 that do it.
 
 ```yaml
 apiVersion: supertag/v1
-kind: Objective
+kind: Project
 metadata:
   name: dependency-upkeep
 spec:
@@ -1025,7 +1025,7 @@ spec:
 
 | Field | Meaning |
 | --- | --- |
-| `metadata.name` | The Objective ID. |
+| `metadata.name` | The Project ID. |
 | `spec.ownerTagId` | Required. The owner Tag. |
 | `spec.outcome` | Required. One natural-language statement of the outcome. |
 | `spec.ongoing` | `true` for a responsibility that only an operator ends. Default `false`. |
@@ -1033,10 +1033,10 @@ spec:
 | `spec.deadline` or `spec.deadlineMs` | An RFC 3339 time with a time zone, or milliseconds since the epoch. |
 | `spec.runtimeActions` | Runtime actions its turns may receive. Omitted: what the owner's Permission Sets allow when it is created. |
 
-Applying an Objective that does not exist creates it and queues its owner's first turn, as
-`supertag objective create` does. Applying it again leaves it alone: change a running Objective
-with `objective set-limits`, `set-runtime-actions`, `pause`, `resume`, `cancel`, or `complete`.
-`supertag get objective ID` returns the full Objective record as JSON.
+Applying a Project that does not exist creates it and queues its owner's first turn, as
+`supertag project create` does. Applying it again leaves it alone: change a running Project
+with `project set-limits`, `set-runtime-actions`, `pause`, `resume`, `cancel`, or `complete`.
+`supertag get project ID` returns the full Project record as JSON.
 
 ## Declared Schedules
 
@@ -1164,7 +1164,7 @@ fields. `supertag get surface-account NAME` returns the account as JSON.
 ## Deletion
 
 `supertag delete` removes a Team, Permission Set, Context Set, Volume, Workspace, Trigger, or
-surface location. Tags and Roles are retired instead, and Objectives and Schedules cancelled; none is
+surface location. Tags and Roles are retired instead, and Projects and Schedules cancelled; none is
 erased. Deletion
 never erases history, and it refuses a resource that is still in use:
 
@@ -1176,7 +1176,7 @@ never erases history, and it refuses a resource that is still in use:
 | A surface location | Given an out-of-date `--expected-revision` |
 
 `supertag tag retire TAG` retires a Tag, and putting a Role with `status: retired` retires the
-Role. A **retired** Tag keeps its row, so Tasks, Sessions, approval requests, Objectives, and
+Role. A **retired** Tag keeps its row, so Tasks, Sessions, approval requests, Projects, and
 artifacts keep pointing at it. It receives no work, cannot be messaged, and Auth Keys that name it
 can no longer join. `get tag` without an ID omits retired Tags; `get tag ID` still returns one. A
 new Tag may reuse a retired Tag's name; it gets a new ID.
@@ -1189,12 +1189,12 @@ that the input no longer declares, by the same rules.
 
 Each Tag has one Mailbox: plain-text messages from other Tags, handled together in one turn of
 the Tag's inbox. Mailboxes are not separately configured. Only a Tag's inbox and its
-conversations with people send messages; an Objective's conversation asks its own Tag's inbox
+conversations with people send messages; a Project's conversation asks its own Tag's inbox
 with `ask_tag`. Tags in one Team message each other without a grant; across Teams, a grant records that a recipient accepts messages from a sender.
 Delivery grants no execution authority. See [Mailbox](coordination.md#mailbox) and
 [Send messages between Tags](../guides/tag-messaging.md).
 
-A message from the CLI or a reply in the Objective's home thread delivers its next
+A message from the CLI or a reply in the Project's home thread delivers its next
 turn. The owner uses `ask` to put a question to a person. A message grants no authority and
 changes no budget. See
 [Operator messages](coordination.md#operator-messages).

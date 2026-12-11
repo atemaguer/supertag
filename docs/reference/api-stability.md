@@ -97,8 +97,9 @@ The answering service also says what it thinks of the connecting peer's version:
 | Unsupported | Below the minimum version the service accepts. It is refused at connect with an error naming the minimum. |
 
 Releases before protocol versions, SuperTag 0.3.32 and earlier, numbered the protocol with a
-legacy major and minor, 8.8 at the end. Protocol `0.1.x` still speaks legacy major 8, so those
-releases connect to it and it to them. The legacy major changes only when the unit does. Before
+legacy major and minor, 8.8 at the end. Protocol `0.1.x` still spoke legacy major 8, so those
+releases connected to it and it to them. The legacy major changes only when the unit does:
+protocol `0.2.x` speaks legacy major 9, and no earlier release connects to it. Before
 then, SuperTag 0.3.0 spoke legacy protocol 2, 0.3.1 spoke 5, 0.3.2 spoke 6, 0.3.3 through 0.3.16
 spoke 7, and 0.3.17 through 0.3.32 spoke 8. Releases on different legacy majors do not connect.
 

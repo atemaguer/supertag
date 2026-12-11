@@ -451,7 +451,7 @@ pub(crate) async fn bind_session_ref_in(
     };
     // A Session that delivered no commit of its own has nothing to continue from, so its next
     // Task follows the branch where it is now instead of where the Session first found it: a
-    // long-lived conversation or Objective would otherwise work on its first day's code forever.
+    // long-lived conversation or Project would otherwise work on its first day's code forever.
     let head: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT d.reference FROM supertag_v2_workspace_heads h
            JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id

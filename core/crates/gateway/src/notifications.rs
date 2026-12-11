@@ -368,7 +368,7 @@ impl Senders {
             .map(|key| self.redact(key))
             .collect();
         let mut request = self.http.post(&destination.target).json(&json!({
-            "objectiveId": self.redact(&notification.objective_id),
+            "projectId": self.redact(&notification.project_id),
             "kinds": notification.kinds.iter().map(|kind| self.redact(kind)).collect::<Vec<_>>(),
             "count": item_keys.len(),
             "title": TITLE,
@@ -598,16 +598,16 @@ impl OperatorNotificationTest for TestNotifications {
     ) -> Result<Response<SendTestNotificationResponse>, Status> {
         // Any authenticated operator may send the harmless sample.
         self.auth.authenticate(&request, CALL_TIMEOUT).await?;
-        let objective = request.into_inner().objective_id.trim().to_owned();
-        if objective.len() > 256 || objective.chars().any(char::is_control) {
+        let project = request.into_inner().project_id.trim().to_owned();
+        if project.len() > 256 || project.chars().any(char::is_control) {
             return Err(Status::invalid_argument(
-                "Objective ID must contain at most 256 bytes without control characters",
+                "Project ID must contain at most 256 bytes without control characters",
             ));
         }
-        let command = if objective.is_empty() {
+        let command = if project.is_empty() {
             "supertag get inbox-items".to_owned()
         } else {
-            format!("supertag describe objective {objective}")
+            format!("supertag describe project {project}")
         };
         let notifier = &self.notifier.0;
         {
@@ -623,9 +623,9 @@ impl OperatorNotificationTest for TestNotifications {
             let sample = OperatorNotification {
                 notification_id: "test-notification".into(),
                 destination_key: destination.key.clone(),
-                objective_id: objective.clone(),
+                project_id: project.clone(),
                 text: format!("SuperTag test notification\n`{command}`"),
-                item_keys: vec![format!("test:{objective}")],
+                item_keys: vec![format!("test:{project}")],
                 kinds: vec!["test".into()],
                 command: command.clone(),
                 attempt_count: 1,

@@ -52,14 +52,14 @@ pub enum UserCommand {
         all_tags: bool,
     },
     /// Remove a User: revoke every device, Worker Host, and invite key of theirs at once, and
-    /// move their personal Tags, the Tags they sponsor, and unfinished Objectives to another
+    /// move their personal Tags, the Tags they sponsor, and unfinished Projects to another
     /// User. Refused while they own anything and --transfer-to names no one; a Tag they only
     /// sponsor then has no Sponsor. Their name is never reused.
     Remove {
         /// The User to remove.
         name: String,
         /// The User who takes over their personal Tags, the Tags they sponsor, and unfinished
-        /// Objectives.
+        /// Projects.
         #[arg(long)]
         transfer_to: Option<String>,
     },
@@ -167,7 +167,7 @@ pub async fn run(connection: Connection, command: UserCommand) -> Result<()> {
             json!({
                 "user": removed.user.as_ref().map(view),
                 "transferred_tag_ids": removed.transferred_tag_ids,
-                "transferred_objective_ids": removed.transferred_objective_ids,
+                "transferred_project_ids": removed.transferred_project_ids,
                 "sponsored_tag_ids": removed.sponsored_tag_ids,
                 "led_team_ids": removed.led_team_ids,
                 "revoked_principals": removed.revoked_principals,

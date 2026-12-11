@@ -9,7 +9,7 @@ use sqlx::{Connection, Executor};
 use supertag_control_plane::{Store, StoreError};
 use supertag_protocol::v2::{
     AppendEventRequest, Assignment, AttemptDecision, ExecutionLimits, FinishTaskRequest,
-    HarnessKind, InspectAttemptRequest, ObjectiveSignal, PutTagRequest, ReportedCostLimit,
+    HarnessKind, InspectAttemptRequest, ProjectSignal, PutTagRequest, ReportedCostLimit,
     ResolveAttemptRequest, StartTaskRequest, SubmitTaskRequest, TaskEventKind, TaskState,
 };
 use uuid::Uuid;
@@ -230,7 +230,7 @@ fn finish(identity: &InspectAttemptRequest) -> FinishTaskRequest {
         lease_token: identity.lease_token.clone(),
         result: "Native turn completed".into(),
         succeeded: true,
-        objective_signal: ObjectiveSignal::Progress.into(),
+        project_signal: ProjectSignal::Progress.into(),
         checkpoint_sha256: None,
         quiet: false,
     }

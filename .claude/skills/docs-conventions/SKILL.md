@@ -47,7 +47,7 @@ implements**. Everything else is lowercase prose.
 Configuration resources: **Tag, Role, Permission Set, Context Set, Workspace, Volume, Surface
 Account**.
 
-Operational resources: **Objective, Team, Workstream, Mailbox, Session, Schedule, Memory, Task,
+Operational resources: **Project, Team, Workstream, Mailbox, Session, Schedule, Memory, Task,
 Task Attempt, Worker Host, Auth Key, Operator Token, User**.
 
 One relation: **Sponsor**, the person accountable for a Tag.

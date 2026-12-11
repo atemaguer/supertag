@@ -1,7 +1,7 @@
 //! What deserves a person's attention: the one decision the reply outbox, the conversation views,
 //! and the unread counts share.
 //!
-//! A turn no person is waiting on (a Schedule fire, an Objective notice, a memory review, or an
+//! A turn no person is waiting on (a Schedule fire, a Project notice, a memory review, or an
 //! inbox turn) may finish quietly with `stay_quiet`: it posts nothing and its conversation does not
 //! show it, though its Task, events, and result stay in the Tag's history. A person's message is
 //! always answered: a quiet finish from any other turn, including one a person's message joined,
@@ -18,9 +18,9 @@
 //! the newest in full under a list of the earlier ones' first lines. A person's message to the
 //! Tag there releases them at once, before the Tag answers. Only Schedule fires are paced in a
 //! conversation, since clients show no other unprompted turn before it finishes; on a surface
-//! every unprompted turn is. A reported Objective status or a wait for approvals never waits.
+//! every unprompted turn is. A reported Project status or a wait for approvals never waits.
 use sqlx::{Any, Transaction};
-use supertag_protocol::v2::{AttentionSummary, FinishTaskRequest, ObjectiveSignal, Task};
+use supertag_protocol::v2::{AttentionSummary, FinishTaskRequest, ProjectSignal, Task};
 
 use crate::store::Result;
 
@@ -57,7 +57,7 @@ enum Turn {
     Person,
     /// A Work Session's own or report turn: the report is the point.
     WorkSession,
-    /// A Schedule fire, an Objective notice, or another Tag's reply returned to the Session that
+    /// A Schedule fire, a Project notice, or another Tag's reply returned to the Session that
     /// asked: it may reach a person, and nobody waits on it.
     Unprompted,
     /// A memory review or inbox turn, which reaches no one.
@@ -79,7 +79,7 @@ async fn turn_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<Turn> {
     }
     let unprompted: Option<i64> = sqlx::query_scalar(
         "SELECT 1 FROM supertag_v2_schedule_fires WHERE task_id=$1
-         UNION ALL SELECT 1 FROM supertag_v2_objective_notices WHERE task_id=$1
+         UNION ALL SELECT 1 FROM supertag_v2_project_notices WHERE task_id=$1
          UNION ALL SELECT 1 FROM supertag_v2_message_asks WHERE answer_task_id=$1",
     )
     .bind(&task.task_id)
@@ -115,7 +115,7 @@ pub(crate) async fn may_stay_quiet_in(tx: &mut Transaction<'_, Any>, task: &Task
     ))
 }
 
-/// Whether a running turn's successful finish is quiet. A reported Objective status or a wait for
+/// Whether a running turn's successful finish is quiet. A reported Project status or a wait for
 /// approvals always posts, and so does every turn a person is waiting on.
 pub(crate) async fn quiet_finish_in(
     tx: &mut Transaction<'_, Any>,
@@ -125,7 +125,7 @@ pub(crate) async fn quiet_finish_in(
     if !input.quiet || !input.succeeded {
         return Ok(false);
     }
-    if input.objective_signal == ObjectiveSignal::Progress as i32
+    if input.project_signal == ProjectSignal::Progress as i32
         && input.waiting_approval_ids.is_empty()
         && may_stay_quiet_in(tx, task).await?
     {
@@ -175,7 +175,7 @@ pub(crate) async fn finish_in(
             // can wait there; a reported change or a wait for approvals always goes out.
             let paced = !task.quiet
                 && (fired.is_some() || conversation.is_none())
-                && input.objective_signal == ObjectiveSignal::Progress as i32
+                && input.project_signal == ProjectSignal::Progress as i32
                 && input.waiting_approval_ids.is_empty();
             let held_until = if paced {
                 held_until_in(tx, &task.tag_id, &audience, now).await?
@@ -298,7 +298,7 @@ pub(crate) async fn release_in(
                 .execute(&mut **tx)
                 .await?;
             }
-            sqlx::query("INSERT INTO supertag_v2_watch_append SELECT 3, 1, task_id, tag_id, session_id, objective_id, '', conversation, owner FROM supertag_v2_watch_tasks WHERE task_id=$1")
+            sqlx::query("INSERT INTO supertag_v2_watch_append SELECT 3, 1, task_id, tag_id, session_id, project_id, '', conversation, owner FROM supertag_v2_watch_tasks WHERE task_id=$1")
                 .bind(task_id).execute(&mut **tx).await?;
         }
     } else {

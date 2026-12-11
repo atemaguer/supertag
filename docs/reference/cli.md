@@ -17,7 +17,7 @@ Commands:
   up                Start local services or configured Worker Hosts in the background and return when ready
   tui               Open the terminal UI; plain supertag opens it too
   message           Send a message to your conversation with a Tag and print its reply
-  status            Show Worker Hosts, Tags, unfinished Objectives, and the operator inbox
+  status            Show Worker Hosts, Tags, unfinished Projects, and the operator inbox
   ps                List this machine's SuperTag services and the Workers each Worklet runs
   logs              Print this machine's service logs
   down              Stop this machine's SuperTag services, draining local Worker Hosts first
@@ -38,7 +38,7 @@ Commands:
   surface-location  Bind a connector account's locations to a Tag and its policy
   host              Enroll, drain, resume, bind, and revoke Worker Hosts, and rotate their credentials
   placement         Choose which labelled Worker Hosts run a Tag, and explain waiting Tasks
-  question          Answer questions Objective Tasks ask the operator
+  question          Answer questions Project Tasks ask the operator
   approval          Approve or deny actions waiting on an operator, or on you for your own personal Tag
   mcp               List this host's catalog MCP servers and log in to OAuth servers
   mailbox-grant     Manage permission to send direct messages between Tags
@@ -68,13 +68,13 @@ Commands:
   trigger           Test a Trigger with a signed event, or list its recent deliveries. Declare Triggers with apply
   input             Resolve a message whose delivery to a running Task is uncertain
   test              Check operator settings by sending a sample
-  spend             Report recorded spend by Objective, Tag, day, or Team
+  spend             Report recorded spend by Project, Tag, day, or Team
   metrics           Read an operational snapshot: resource and Task counts, usage, Worker Host capacity, Mailbox and reply backlogs, and how Tags' memory is used on this machine's Worker Hosts
   get               Read one resource by kind and ID, or list a kind, as JSON
   describe          Describe one resource in readable text
   delete            Delete one resource by kind and ID
   watch             Stream change notices, reconnecting from the last resume token
-  objective         Manage an Objective and inspect its owner's work
+  project           Manage a Project and inspect its owner's work
   help              Print this message or the help of the given subcommand(s)
 
 Options:
@@ -195,7 +195,7 @@ Options:
 ## `supertag status`
 
 ```text
-Show Worker Hosts, Tags, unfinished Objectives, and the operator inbox
+Show Worker Hosts, Tags, unfinished Projects, and the operator inbox
 
 Usage: supertag status [OPTIONS]
 
@@ -1686,7 +1686,7 @@ Options:
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --work-sessions-of <TAG>
-          A Tag whose Work Sessions the host runs, and nothing else of that Tag: not its conversations, inbox, or Objectives. Repeat for more Tags
+          A Tag whose Work Sessions the host runs, and nothing else of that Tag: not its conversations, inbox, or Projects. Repeat for more Tags
       --operation-id <OPERATION_ID>
           Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
   -h, --help
@@ -1844,12 +1844,12 @@ Options:
 ## `supertag question`
 
 ```text
-Answer questions Objective Tasks ask the operator
+Answer questions Project Tasks ask the operator
 
 Usage: supertag question [OPTIONS] <COMMAND>
 
 Commands:
-  answer  Answer an Objective question in the owner's Session
+  answer  Answer a Project question in the owner's Session
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1864,7 +1864,7 @@ Options:
 ## `supertag question answer`
 
 ```text
-Answer an Objective question in the owner's Session
+Answer a Project question in the owner's Session
 
 Usage: supertag question answer [OPTIONS] <TASK_ID> <TEXT>
 
@@ -1891,7 +1891,7 @@ Approve or deny actions waiting on an operator, or on you for your own personal 
 Usage: supertag approval [OPTIONS] <COMMAND>
 
 Commands:
-  approve  Approve the exact requested action once or for its Objective
+  approve  Approve the exact requested action once or for its Project
   deny     Deny a pending approval request
   help     Print this message or the help of the given subcommand(s)
 
@@ -1907,7 +1907,7 @@ Options:
 ## `supertag approval approve`
 
 ```text
-Approve the exact requested action once or for its Objective
+Approve the exact requested action once or for its Project
 
 Usage: supertag approval approve [OPTIONS] <APPROVAL_ID>
 
@@ -1917,8 +1917,8 @@ Arguments:
 Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
-      --objective-scope
-          Also allow this Tag's later requests for the same action and resource in this Objective. Not for GitHub publications
+      --project-scope
+          Also allow this Tag's later requests for the same action and resource in this Project. Not for GitHub publications
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --valid-until-ms <VALID_UNTIL_MS>
@@ -2188,8 +2188,8 @@ Usage: supertag team [OPTIONS] <COMMAND>
 Commands:
   create  Create a Team of existing Tags and Users
   update  Replace the selected fields of a Team
-  halt    Halt a Team: its Tags start no Task Attempt, their running Attempts stop and run again after resume, and their open Objectives pause
-  resume  Resume a halted Team, unpausing only the Objectives its halt paused
+  halt    Halt a Team: its Tags start no Task Attempt, their running Attempts stop and run again after resume, and their open Projects pause
+  resume  Resume a halted Team, unpausing only the Projects its halt paused
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2268,7 +2268,7 @@ Options:
 ## `supertag team halt`
 
 ```text
-Halt a Team: its Tags start no Task Attempt, their running Attempts stop and run again after resume, and their open Objectives pause
+Halt a Team: its Tags start no Task Attempt, their running Attempts stop and run again after resume, and their open Projects pause
 
 Usage: supertag team halt [OPTIONS] <TEAM>
 
@@ -2289,7 +2289,7 @@ Options:
 ## `supertag team resume`
 
 ```text
-Resume a halted Team, unpausing only the Objectives its halt paused
+Resume a halted Team, unpausing only the Projects its halt paused
 
 Usage: supertag team resume [OPTIONS] <TEAM>
 
@@ -2946,7 +2946,7 @@ Options:
           Host keys: a Tag the host may run. Repeat for more Tags
 
       --work-sessions-of <TAG>
-          Host keys: a Tag whose Work Sessions the host runs, and nothing else of that Tag: not its conversations, inbox, or Objectives. For a machine that helps a lead Tag without running the lead. Repeat for more Tags
+          Host keys: a Tag whose Work Sessions the host runs, and nothing else of that Tag: not its conversations, inbox, or Projects. For a machine that helps a lead Tag without running the lead. Repeat for more Tags
 
       --all-tags
           Every Tag. On a gateway key, it lets the Gateway serve connector accounts that no Surface Account names, which admit work on any Tag, and deliver the admin operator's notifications
@@ -2984,7 +2984,7 @@ Usage: supertag user [OPTIONS] <COMMAND>
 Commands:
   invite    Admit a person as a User and print an invite key that joins all their devices and Worker Hosts. Invite an existing User again, with only their name, for another key
   set-tags  Replace the shared Tags a User's devices may talk to. Their personal Tags and the Tags they sponsor stay theirs. With neither --tag nor --all-tags, they reach no shared Tag
-  remove    Remove a User: revoke every device, Worker Host, and invite key of theirs at once, and move their personal Tags, the Tags they sponsor, and unfinished Objectives to another User. Refused while they own anything and --transfer-to names no one; a Tag they only sponsor then has no Sponsor. Their name is never reused
+  remove    Remove a User: revoke every device, Worker Host, and invite key of theirs at once, and move their personal Tags, the Tags they sponsor, and unfinished Projects to another User. Refused while they own anything and --transfer-to names no one; a Tag they only sponsor then has no Sponsor. Their name is never reused
   help      Print this message or the help of the given subcommand(s)
 
 Options:
@@ -3051,7 +3051,7 @@ Options:
 ## `supertag user remove`
 
 ```text
-Remove a User: revoke every device, Worker Host, and invite key of theirs at once, and move their personal Tags, the Tags they sponsor, and unfinished Objectives to another User. Refused while they own anything and --transfer-to names no one; a Tag they only sponsor then has no Sponsor. Their name is never reused
+Remove a User: revoke every device, Worker Host, and invite key of theirs at once, and move their personal Tags, the Tags they sponsor, and unfinished Projects to another User. Refused while they own anything and --transfer-to names no one; a Tag they only sponsor then has no Sponsor. Their name is never reused
 
 Usage: supertag user remove [OPTIONS] <NAME>
 
@@ -3062,7 +3062,7 @@ Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --transfer-to <TRANSFER_TO>
-          The User who takes over their personal Tags, the Tags they sponsor, and unfinished Objectives
+          The User who takes over their personal Tags, the Tags they sponsor, and unfinished Projects
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
   -h, --help
@@ -3326,7 +3326,7 @@ Options:
       --outputs <OUTPUTS>
           Read declared output requirements from a JSON file
       --artifact-input <ARTIFACT_ID:PATH>
-          Include one submitted artifact file from the same Objective. Repeat for more files
+          Include one submitted artifact file from the same Project. Repeat for more files
   -h, --help
           Print help
 ```
@@ -3941,8 +3941,8 @@ Options:
           Gateway URL; reads SUPERTAG_OPERATOR_TOKEN. Without it, the local Gateway
       --state-directory <STATE_DIRECTORY>
           Local state directory (default: ~/.supertag or SUPERTAG_STATE_DIR)
-      --objective <OBJECTIVE>
-          Link the sample to this Objective [default: ""]
+      --project <PROJECT>
+          Link the sample to this Project [default: ""]
   -h, --help
           Print help
 ```
@@ -3950,7 +3950,7 @@ Options:
 ## `supertag spend`
 
 ```text
-Report recorded spend by Objective, Tag, day, or Team
+Report recorded spend by Project, Tag, day, or Team
 
 Usage: supertag spend [OPTIONS]
 
@@ -3960,7 +3960,7 @@ Options:
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --by <BY>
-          Group Attempts by Objective (default), Tag, UTC day claimed, or the Tag's home Team as membership stands now [default: objective] [possible values: objective, tag, day, team]
+          Group Attempts by Project (default), Tag, UTC day claimed, or the Tag's home Team as membership stands now [default: project] [possible values: project, tag, day, team]
       --since <SINCE>
           Only Attempts claimed at or after this RFC 3339 time
       --output <OUTPUT>
@@ -3997,7 +3997,7 @@ Usage: supertag get [OPTIONS] <COMMAND>
 Commands:
   tag               Read a Tag by its permanent ID, including after retirement, or list active Tags [alias: tags]
   task              Read a Task, or list recent Tasks, newest first [alias: tasks]
-  objective         Read one Objective, or list Objectives [alias: objectives]
+  project           Read one Project, or list Projects [alias: projects]
   team              Read one Team by ID or name, or list Teams, optionally for one member Tag [alias: teams]
   host              Read one Worker Host, or list Worker Hosts and their readiness [alias: hosts]
   gateway           Read one enrolled Gateway, or list them, revoked ones included [alias: gateways]
@@ -4024,7 +4024,7 @@ Commands:
   message           List the messages sent to or from a Tag [alias: messages]
   workstream-post   List a Team's newest Workstream posts, or those after a sequence [alias: workstream-posts]
   approval          Read the action, resource, and exact arguments an approval requests, or list approval history [alias: approvals]
-  question          Read the full question an Objective Task asked [alias: questions]
+  question          Read the full question a Project Task asked [alias: questions]
   inbox-item        List the questions and work waiting for an operator [alias: inbox-items]
   schedule          Read one Schedule: its next time, recurrence, missed occurrences, and latest turn, or list the Schedules that have not finished [alias: schedules]
   trigger           Read one Trigger: the Tag it wakes, its prompt, filter, and deduplication, or list them [alias: triggers]
@@ -4094,21 +4094,21 @@ Options:
           Print help
 ```
 
-## `supertag get objective`
+## `supertag get project`
 
 ```text
-Read one Objective, or list Objectives
+Read one Project, or list Projects
 
-Usage: supertag get objective [OPTIONS] [ID]
+Usage: supertag get project [OPTIONS] [ID]
 
 Arguments:
-  [ID]  Objective ID. Omit to list
+  [ID]  Project ID. Omit to list
 
 Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --limit <LIMIT>
-          Most Objectives to return on one page, up to 100. A page holds fewer when more would not fit in one response [default: 20]
+          Most Projects to return on one page, up to 100. A page holds fewer when more would not fit in one response [default: 20]
       --cursor <CURSOR>
           Continue from the cursor the previous page returned [default: ""]
       --state-directory <STATE_DIRECTORY>
@@ -4723,8 +4723,8 @@ Arguments:
 Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
-      --objective <OBJECTIVE>
-          Only approvals for this Objective [default: ""]
+      --project <PROJECT>
+          Only approvals for this Project [default: ""]
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --task <TASK>
@@ -4742,7 +4742,7 @@ Options:
 ## `supertag get question`
 
 ```text
-Read the full question an Objective Task asked
+Read the full question a Project Task asked
 
 Usage: supertag get question [OPTIONS] <ID>
 
@@ -4768,8 +4768,8 @@ Usage: supertag get inbox-item [OPTIONS]
 Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
-      --objective <OBJECTIVE>
-          Only items for this Objective [default: ""]
+      --project <PROJECT>
+          Only items for this Project [default: ""]
       --kind <KIND>
           Only items of this kind [possible values: question, budget, limit, task-attention, approval, mcp-login, wake-limit, team-halt, credential-expiry]
       --state-directory <STATE_DIRECTORY>
@@ -4889,7 +4889,7 @@ Describe one resource in readable text
 Usage: supertag describe [OPTIONS] <KIND> <ID>
 
 Arguments:
-  <KIND>  The kind of resource. Only kinds read by ID can be described [possible values: tag, task, objective, team, host, gateway, client, session, role, permission-set, context-set, volume, volume-copy, workspace-volume, workspace, auth-key, user, operator-token, artifact, landing, reply, input, surface-account, surface-location, approval, question, schedule, trigger, memory]
+  <KIND>  The kind of resource. Only kinds read by ID can be described [possible values: tag, task, project, team, host, gateway, client, session, role, permission-set, context-set, volume, volume-copy, workspace-volume, workspace, auth-key, user, operator-token, artifact, landing, reply, input, surface-account, surface-location, approval, question, schedule, trigger, memory]
   <ID>    The resource's ID or name
 
 Options:
@@ -4911,7 +4911,7 @@ Delete one resource by kind and ID
 Usage: supertag delete [OPTIONS] <COMMAND>
 
 Commands:
-  team              Delete a Team and its Workstream after its Objectives close [alias: teams]
+  team              Delete a Team and its Workstream after its Projects close [alias: teams]
   permission-set    Delete an unused Permission Set [alias: permission-sets]
   context-set       Delete an unused Context Set [alias: context-sets]
   volume            Remove a Volume's metadata when no reserved or verified copies depend on it [alias: volumes]
@@ -4934,7 +4934,7 @@ Options:
 ## `supertag delete team`
 
 ```text
-Delete a Team and its Workstream after its Objectives close
+Delete a Team and its Workstream after its Projects close
 
 Usage: supertag delete team [OPTIONS] <ID>
 
@@ -5152,19 +5152,19 @@ Stream change notices, reconnecting from the last resume token
 Usage: supertag watch [OPTIONS] [KIND]...
 
 Arguments:
-  [KIND]...  Only these kinds of change; omit for every kind. `watch objective ID` follows one Objective's progress as a timeline until it closes. `watch inbox-item` prints each item waiting on a person once, as it appears [possible values: tag, task, conversation-message, objective, team, message, workstream-post, inbox-item, schedule]
+  [KIND]...  Only these kinds of change; omit for every kind. `watch project ID` follows one Project's progress as a timeline until it closes. `watch inbox-item` prints each item waiting on a person once, as it appears [possible values: tag, task, conversation-message, project, team, message, workstream-post, inbox-item, schedule]
 
 Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
-      --objective <OBJECTIVE>
-          With `watch inbox-item`: only items for this Objective
+      --project <PROJECT>
+          With `watch inbox-item`: only items for this Project
       --kind <KIND>
           With `watch inbox-item`: only items of this kind [possible values: question, budget, limit, task-attention, approval, mcp-login, wake-limit, team-halt, credential-expiry]
       --settle-seconds <SETTLE_SECONDS>
-          With `watch objective ID`: seconds to wait after the Objective closes for its running Sessions to record their turns [default: 10]
+          With `watch project ID`: seconds to wait after the Project closes for its running Sessions to record their turns [default: 10]
       --resume-token <RESUME_TOKEN>
           Continue after the last notice a previous watch printed
       --limit <LIMIT>
@@ -5177,23 +5177,23 @@ Options:
           Print help
 ```
 
-## `supertag objective`
+## `supertag project`
 
 ```text
-Manage an Objective and inspect its owner's work
+Manage a Project and inspect its owner's work
 
-Usage: supertag objective [OPTIONS] <COMMAND>
+Usage: supertag project [OPTIONS] <COMMAND>
 
 Commands:
-  create               Record an Objective and queue the owner's first Task
-  commit-reviews       List commit review requests and recorded verdicts for an Objective
+  create               Record a Project and queue the owner's first Task
+  commit-reviews       List commit review requests and recorded verdicts for a Project
   set-limits           Change the deadline or monetary limit
-  set-runtime-actions  Replace the runtime-action ceiling for future Objective turns
-  pause                Pause the Objective. Resuming it later queues an owner turn that reports what happened
-  resume               Resume a paused Objective
-  cancel               Cancel the Objective and its open Tasks
-  review               Approve the owner's assessment of an Objective ready for review, or request changes with feedback the owner works from
-  complete             Complete an open Objective, ongoing or not, with an assessment of its outcome and the results that support it. Its open Tasks are cancelled
+  set-runtime-actions  Replace the runtime-action ceiling for future Project turns
+  pause                Pause the Project. Resuming it later queues an owner turn that reports what happened
+  resume               Resume a paused Project
+  cancel               Cancel the Project and its open Tasks
+  review               Approve the owner's assessment of a Project ready for review, or request changes with feedback the owner works from
+  complete             Complete an open Project, ongoing or not, with an assessment of its outcome and the results that support it. Its open Tasks are cancelled
   help                 Print this message or the help of the given subcommand(s)
 
 Options:
@@ -5205,22 +5205,22 @@ Options:
           Print help
 ```
 
-## `supertag objective create`
+## `supertag project create`
 
 ```text
-Record an Objective and queue the owner's first Task
+Record a Project and queue the owner's first Task
 
-Usage: supertag objective create [OPTIONS] --owner <OWNER> <OBJECTIVE_ID> <OUTCOME>
+Usage: supertag project create [OPTIONS] --owner <OWNER> <PROJECT_ID> <OUTCOME>
 
 Arguments:
-  <OBJECTIVE_ID>  
-  <OUTCOME>       
+  <PROJECT_ID>  
+  <OUTCOME>     
 
 Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --owner <OWNER>
-          Tag that owns the Objective until it is met
+          Tag that owns the Project until it is met
       --ongoing
           An ongoing responsibility with no finish, instead of an outcome that completes
       --state-directory <STATE_DIRECTORY>
@@ -5236,22 +5236,22 @@ Options:
       --runtime-action <RUNTIME_ACTIONS>
           Narrow runtime actions to this list; repeat for each allowed action
       --no-runtime-actions
-          Create the Objective with no runtime actions
+          Create the Project with no runtime actions
       --notification-task <NOTIFICATION_TASK>
-          Post the Objective's limit notices and completion report in the thread of this surface Task, in place of its start thread
+          Post the Project's limit notices and completion report in the thread of this surface Task, in place of its start thread
   -h, --help
           Print help
 ```
 
-## `supertag objective commit-reviews`
+## `supertag project commit-reviews`
 
 ```text
-List commit review requests and recorded verdicts for an Objective
+List commit review requests and recorded verdicts for a Project
 
-Usage: supertag objective commit-reviews [OPTIONS] <OBJECTIVE_ID>
+Usage: supertag project commit-reviews [OPTIONS] <PROJECT_ID>
 
 Arguments:
-  <OBJECTIVE_ID>  
+  <PROJECT_ID>  
 
 Options:
       --gateway <URL|NAME>
@@ -5266,15 +5266,15 @@ Options:
           Print help
 ```
 
-## `supertag objective set-limits`
+## `supertag project set-limits`
 
 ```text
 Change the deadline or monetary limit
 
-Usage: supertag objective set-limits [OPTIONS] <OBJECTIVE_ID>
+Usage: supertag project set-limits [OPTIONS] <PROJECT_ID>
 
 Arguments:
-  <OBJECTIVE_ID>  
+  <PROJECT_ID>  
 
 Options:
       --deadline <DEADLINE>
@@ -5299,15 +5299,15 @@ Options:
           Print help
 ```
 
-## `supertag objective set-runtime-actions`
+## `supertag project set-runtime-actions`
 
 ```text
-Replace the runtime-action ceiling for future Objective turns
+Replace the runtime-action ceiling for future Project turns
 
-Usage: supertag objective set-runtime-actions [OPTIONS] <OBJECTIVE_ID>
+Usage: supertag project set-runtime-actions [OPTIONS] <PROJECT_ID>
 
 Arguments:
-  <OBJECTIVE_ID>  
+  <PROJECT_ID>  
 
 Options:
       --gateway <URL|NAME>
@@ -5326,21 +5326,21 @@ Options:
           Print help
 ```
 
-## `supertag objective pause`
+## `supertag project pause`
 
 ```text
-Pause the Objective. Resuming it later queues an owner turn that reports what happened
+Pause the Project. Resuming it later queues an owner turn that reports what happened
 
-Usage: supertag objective pause [OPTIONS] <OBJECTIVE_ID>
+Usage: supertag project pause [OPTIONS] <PROJECT_ID>
 
 Arguments:
-  <OBJECTIVE_ID>  
+  <PROJECT_ID>  
 
 Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --reason <REASON>
-          Why, recorded in the Objective history [default: ""]
+          Why, recorded in the Project history [default: ""]
       --operation-id <OPERATION_ID>
           Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
       --state-directory <STATE_DIRECTORY>
@@ -5349,21 +5349,21 @@ Options:
           Print help
 ```
 
-## `supertag objective resume`
+## `supertag project resume`
 
 ```text
-Resume a paused Objective
+Resume a paused Project
 
-Usage: supertag objective resume [OPTIONS] <OBJECTIVE_ID>
+Usage: supertag project resume [OPTIONS] <PROJECT_ID>
 
 Arguments:
-  <OBJECTIVE_ID>  
+  <PROJECT_ID>  
 
 Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --reason <REASON>
-          Why, recorded in the Objective history [default: ""]
+          Why, recorded in the Project history [default: ""]
       --operation-id <OPERATION_ID>
           Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
       --state-directory <STATE_DIRECTORY>
@@ -5372,21 +5372,21 @@ Options:
           Print help
 ```
 
-## `supertag objective cancel`
+## `supertag project cancel`
 
 ```text
-Cancel the Objective and its open Tasks
+Cancel the Project and its open Tasks
 
-Usage: supertag objective cancel [OPTIONS] <OBJECTIVE_ID>
+Usage: supertag project cancel [OPTIONS] <PROJECT_ID>
 
 Arguments:
-  <OBJECTIVE_ID>  
+  <PROJECT_ID>  
 
 Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --reason <REASON>
-          Why, recorded in the Objective history [default: ""]
+          Why, recorded in the Project history [default: ""]
       --operation-id <OPERATION_ID>
           Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
       --state-directory <STATE_DIRECTORY>
@@ -5395,16 +5395,16 @@ Options:
           Print help
 ```
 
-## `supertag objective review`
+## `supertag project review`
 
 ```text
-Approve the owner's assessment of an Objective ready for review, or request changes with feedback the owner works from
+Approve the owner's assessment of a Project ready for review, or request changes with feedback the owner works from
 
-Usage: supertag objective review [OPTIONS] <OBJECTIVE_ID> <DECISION>
+Usage: supertag project review [OPTIONS] <PROJECT_ID> <DECISION>
 
 Arguments:
-  <OBJECTIVE_ID>  
-  <DECISION>      [possible values: approve, request-changes]
+  <PROJECT_ID>  
+  <DECISION>    [possible values: approve, request-changes]
 
 Options:
       --feedback <FEEDBACK>
@@ -5419,15 +5419,15 @@ Options:
           Print help
 ```
 
-## `supertag objective complete`
+## `supertag project complete`
 
 ```text
-Complete an open Objective, ongoing or not, with an assessment of its outcome and the results that support it. Its open Tasks are cancelled
+Complete an open Project, ongoing or not, with an assessment of its outcome and the results that support it. Its open Tasks are cancelled
 
-Usage: supertag objective complete [OPTIONS] --summary-file <SUMMARY_FILE> <OBJECTIVE_ID>
+Usage: supertag project complete [OPTIONS] --summary-file <SUMMARY_FILE> <PROJECT_ID>
 
 Arguments:
-  <OBJECTIVE_ID>  
+  <PROJECT_ID>  
 
 Options:
       --gateway <URL|NAME>
@@ -5435,7 +5435,7 @@ Options:
       --summary-file <SUMMARY_FILE>
           File holding the assessment; `-` reads standard input
       --expected-revision <EXPECTED_REVISION>
-          Refuse when the Objective changed since this revision
+          Refuse when the Project changed since this revision
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --operation-id <OPERATION_ID>

@@ -10,7 +10,7 @@
 //! its members in the digest of their next turn.
 //!
 //! Only Tags' messages come through here, so only they count toward the wake limits: mutual wakes
-//! per pair of Tags per originating Task, and Tag-originated wakes per woken Tag and per Objective
+//! per pair of Tags per originating Task, and Tag-originated wakes per woken Tag and per Project
 //! per hour. A wake counts only when it would start an activation, meaning the Tag has no pending
 //! wake already; coalesced wakes are free, and held rows count toward neither the limits nor the
 //! backlog. Over a limit, a message gets a deferred wake. A wake the pair limit deferred while its
@@ -37,11 +37,11 @@ pub(crate) const HOUR_MS: i64 = 3_600_000;
 /// The defaults a Team's `spec.wakeLimits` overrides.
 pub(crate) const DEFAULT_MUTUAL_PER_TASK: i64 = 3;
 pub(crate) const DEFAULT_PER_TAG_PER_HOUR: i64 = 20;
-pub(crate) const DEFAULT_PER_OBJECTIVE_PER_HOUR: i64 = 60;
+pub(crate) const DEFAULT_PER_PROJECT_PER_HOUR: i64 = 60;
 
 /// `supertag_v2_wake_limit_trips.scope` (and `supertag_v2_wake_counts.scope` for 1 and 2).
 pub(crate) const LIMIT_TAG: i64 = 1;
-pub(crate) const LIMIT_OBJECTIVE: i64 = 2;
+pub(crate) const LIMIT_PROJECT: i64 = 2;
 pub(crate) const LIMIT_PAIR: i64 = 3;
 
 pub(crate) struct WakeRequest<'a> {
@@ -53,7 +53,7 @@ pub(crate) struct WakeRequest<'a> {
     pub seq: i64,
     pub hops: i64,
     pub origin_task_id: Option<&'a str>,
-    pub objective_id: Option<&'a str>,
+    pub project_id: Option<&'a str>,
     /// The Team whose wake limits apply, if any.
     pub team_id: Option<&'a str>,
     pub now: i64,
@@ -73,7 +73,7 @@ pub(crate) struct WakeOutcome {
 pub(crate) struct Limits {
     pub mutual_per_task: i64,
     pub per_tag_per_hour: i64,
-    pub per_objective_per_hour: i64,
+    pub per_project_per_hour: i64,
 }
 
 impl Default for Limits {
@@ -81,7 +81,7 @@ impl Default for Limits {
         Self {
             mutual_per_task: DEFAULT_MUTUAL_PER_TASK,
             per_tag_per_hour: DEFAULT_PER_TAG_PER_HOUR,
-            per_objective_per_hour: DEFAULT_PER_OBJECTIVE_PER_HOUR,
+            per_project_per_hour: DEFAULT_PER_PROJECT_PER_HOUR,
         }
     }
 }
@@ -96,16 +96,16 @@ pub(crate) async fn limits_in(
         return Ok(limits);
     };
     let row: Option<(Option<i64>, Option<i64>, Option<i64>)> = sqlx::query_as(
-        "SELECT wake_mutual_limit,wake_tag_hourly_limit,wake_objective_hourly_limit
+        "SELECT wake_mutual_limit,wake_tag_hourly_limit,wake_project_hourly_limit
          FROM supertag_v2_teams WHERE team_id=$1",
     )
     .bind(team_id)
     .fetch_optional(&mut **tx)
     .await?;
-    if let Some((mutual, tag, objective)) = row {
+    if let Some((mutual, tag, project)) = row {
         limits.mutual_per_task = mutual.unwrap_or(limits.mutual_per_task);
         limits.per_tag_per_hour = tag.unwrap_or(limits.per_tag_per_hour);
-        limits.per_objective_per_hour = objective.unwrap_or(limits.per_objective_per_hour);
+        limits.per_project_per_hour = project.unwrap_or(limits.per_project_per_hour);
     }
     Ok(limits)
 }
@@ -158,7 +158,7 @@ async fn counted_in(
     Ok(wakes.unwrap_or(0))
 }
 
-/// The first limit this wake would pass: the pair's, then the woken Tag's, then the Objective's.
+/// The first limit this wake would pass: the pair's, then the woken Tag's, then the Project's.
 async fn trip_in(
     tx: &mut Transaction<'_, Any>,
     request: &WakeRequest<'_>,
@@ -216,20 +216,19 @@ async fn trip_in(
             ),
         }));
     }
-    if let Some(objective) = request.objective_id
-        && counted_in(tx, LIMIT_OBJECTIVE, objective, window).await?
-            >= limits.per_objective_per_hour
+    if let Some(project) = request.project_id
+        && counted_in(tx, LIMIT_PROJECT, project, window).await? >= limits.per_project_per_hour
     {
         return Ok(Some(Trip {
-            scope: LIMIT_OBJECTIVE,
-            scope_id: objective.to_owned(),
+            scope: LIMIT_PROJECT,
+            scope_id: project.to_owned(),
             window_start_ms: window,
-            limit: limits.per_objective_per_hour,
+            limit: limits.per_project_per_hour,
             until_ms: window + HOUR_MS,
             release_task_id: None,
             reason: format!(
-                "Objective {objective} already woke its Tags {} this hour",
-                times(limits.per_objective_per_hour)
+                "Project {project} already woke its Tags {} this hour",
+                times(limits.per_project_per_hour)
             ),
         }));
     }
@@ -255,8 +254,8 @@ async fn count_in(tx: &mut Transaction<'_, Any>, request: &WakeRequest<'_>) -> R
     }
     let window = window_start(request.now);
     let mut scopes = vec![(LIMIT_TAG, request.tag_id)];
-    if let Some(objective) = request.objective_id {
-        scopes.push((LIMIT_OBJECTIVE, objective));
+    if let Some(project) = request.project_id {
+        scopes.push((LIMIT_PROJECT, project));
     }
     for (scope, id) in scopes {
         sqlx::query(
@@ -281,7 +280,7 @@ async fn record_trip_in(
 ) -> Result<()> {
     sqlx::query(
         "INSERT INTO supertag_v2_wake_limit_trips
-            (scope,scope_id,window_start_ms,team_id,objective_id,sender_tag_id,recipient_tag_id,
+            (scope,scope_id,window_start_ms,team_id,project_id,sender_tag_id,recipient_tag_id,
              wake_limit,held,tripped_at_ms)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,$9)
          ON CONFLICT(scope,scope_id,window_start_ms)
@@ -291,7 +290,7 @@ async fn record_trip_in(
     .bind(&trip.scope_id)
     .bind(trip.window_start_ms)
     .bind(request.team_id)
-    .bind(request.objective_id)
+    .bind(request.project_id)
     .bind(request.sender_tag_id)
     .bind(request.tag_id)
     .bind(trip.limit)
@@ -365,7 +364,7 @@ pub(crate) async fn wake_in(
         "INSERT INTO supertag_v2_session_inputs
             (input_id,tag_id,session_id,position,kind,source_key,requester,audience,
              conversation_id,first_seq,last_seq,hops,
-             origin_task_id,objective_id,not_before_ms,deferred_reason,release_task_id,
+             origin_task_id,project_id,not_before_ms,deferred_reason,release_task_id,
              created_at_ms)
          VALUES ($1,$2,$3,$4,4,$5,$6,'',$7,$8,$8,$9,$10,$11,$12,$13,$14,$15)
          ON CONFLICT(tag_id,conversation_id) WHERE task_id IS NULL AND conversation_id IS NOT NULL
@@ -397,7 +396,7 @@ pub(crate) async fn wake_in(
     .bind(request.seq)
     .bind(request.hops)
     .bind(request.origin_task_id)
-    .bind(request.objective_id)
+    .bind(request.project_id)
     .bind(not_before)
     .bind(deferred_reason)
     .bind(release_task_id)
@@ -455,7 +454,7 @@ pub(crate) async fn release_in(
 }
 
 /// Releases the deferred wakes of every originating Task that has ended, for a Task that ended
-/// without passing through [`release_in`], such as one its Objective cancelled.
+/// without passing through [`release_in`], such as one its Project cancelled.
 pub(crate) async fn release_ended_in(tx: &mut Transaction<'_, Any>, now: i64) -> Result<()> {
     sqlx::query(
         "UPDATE supertag_v2_session_inputs SET release_task_id=NULL,

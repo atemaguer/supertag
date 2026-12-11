@@ -122,7 +122,7 @@ programs with an AppArmor profile, so the package installs one for the app,
 `/etc/apparmor.d/supertag-desktop`, and removes it when you uninstall. There is no AppImage: its
 sandbox can't start under that restriction. Without `apt`, use the CLI.
 
-On first launch the app's setup screen asks for your project folder and coding agent, then sets
+On first launch the app's setup screen asks for the folder your Tags work in and your coding agent, then sets
 SuperTag up and opens your conversation with `lead`. On later launches it connects to your local
 SuperTag, and when its services are stopped it shows "Starting SuperTag…" and starts them with
 `supertag up`. If they can't start, it shows what `supertag up` printed and where the logs are.

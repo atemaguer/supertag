@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use supertag_control_plane::{
     normalize_manifest_context, normalize_manifest_permission, normalize_manifest_role,
     normalize_tag_execution, validate_manifest_account, validate_manifest_location,
-    validate_manifest_objective, validate_manifest_workspace,
+    validate_manifest_project, validate_manifest_workspace,
 };
 use supertag_protocol::negotiation::ProtocolChannel;
 use supertag_protocol::{MAX_MESSAGE_BYTES, TriggerSecret, v2::*};
@@ -26,7 +26,7 @@ pub(super) struct Catalog<'a> {
     volumes: artifact_volumes_client::ArtifactVolumesClient<ProtocolChannel>,
     workspaces: workspaces_client::WorkspacesClient<ProtocolChannel>,
     teams: teams_client::TeamsClient<ProtocolChannel>,
-    objectives: objectives_client::ObjectivesClient<ProtocolChannel>,
+    projects: projects_client::ProjectsClient<ProtocolChannel>,
     relationships: manifest_relationships_client::ManifestRelationshipsClient<ProtocolChannel>,
     placement: placement_client::PlacementClient<ProtocolChannel>,
     schedules: schedules_client::SchedulesClient<ProtocolChannel>,
@@ -68,9 +68,9 @@ struct Declared {
     applied: bool,
 }
 
-/// Kinds an apply set can prune; Surface Accounts and Objectives are never members.
+/// Kinds an apply set can prune; Surface Accounts and Projects are never members.
 fn prunable(kind: Kind) -> bool {
-    !matches!(kind, Kind::SurfaceAccount | Kind::Objective)
+    !matches!(kind, Kind::SurfaceAccount | Kind::Project)
 }
 
 enum Write {
@@ -86,8 +86,8 @@ enum Write {
     Team(CreateTeamRequest),
     UpdateTeam(UpdateTeamRequest),
     Location(PutSurfaceLocationRequest),
-    Objective(CreateObjectiveRequest),
-    ObjectiveLimits(SetObjectiveLimitsRequest),
+    Project(CreateProjectRequest),
+    ProjectLimits(SetProjectLimitsRequest),
     Relationships(ReconcileTagRelationshipsRequest),
     RunsOn(SetTagRunsOnRequest),
     Schedule(PutScheduleRequest),
@@ -217,7 +217,7 @@ impl<'a> Catalog<'a> {
             volumes: client!(artifact_volumes_client, ArtifactVolumesClient),
             workspaces: client!(workspaces_client, WorkspacesClient),
             teams: client!(teams_client, TeamsClient),
-            objectives: client!(objectives_client, ObjectivesClient),
+            projects: client!(projects_client, ProjectsClient),
             relationships: client!(manifest_relationships_client, ManifestRelationshipsClient),
             placement: client!(placement_client, PlacementClient),
             schedules: client!(schedules_client, SchedulesClient),
@@ -295,7 +295,7 @@ impl<'a> Catalog<'a> {
                 let insert_at = changes.iter().position(|change| {
                     matches!(
                         change.write,
-                        Write::Team(_) | Write::Location(_) | Write::Objective(_)
+                        Write::Team(_) | Write::Location(_) | Write::Project(_)
                     )
                 });
                 let index = insert_at.unwrap_or(changes.len());
@@ -311,14 +311,11 @@ impl<'a> Catalog<'a> {
                 );
             }
         }
-        // Assignments affect the policy frozen on an Objective's first Task.
-        let objectives = changes.partition_point(|change| {
-            !matches!(
-                change.write,
-                Write::Objective(_) | Write::ObjectiveLimits(_)
-            )
+        // Assignments affect the policy frozen on a Project's first Task.
+        let projects = changes.partition_point(|change| {
+            !matches!(change.write, Write::Project(_) | Write::ProjectLimits(_))
         });
-        changes.splice(objectives..objectives, followups);
+        changes.splice(projects..projects, followups);
         if let Some(roles) = changes
             .iter()
             .position(|change| matches!(change.write, Write::Role(_)))
@@ -917,8 +914,8 @@ impl<'a> Catalog<'a> {
                     )
                 })
             }
-            Resource::Objective(spec) => {
-                return self.plan_objective(spec, name, declarations).await;
+            Resource::Project(spec) => {
+                return self.plan_project(spec, name, declarations).await;
             }
             Resource::Schedule(spec) => {
                 let prior = lookup(self.schedules.get(request(
@@ -1785,14 +1782,14 @@ impl<'a> Catalog<'a> {
             .map(|limits| TeamWakeLimits {
                 mutual_per_task: limits.mutual_per_task,
                 per_tag_per_hour: limits.per_tag_per_hour,
-                per_objective_per_hour: limits.per_objective_per_hour,
+                per_project_per_hour: limits.per_project_per_hour,
             })
             .unwrap_or_default();
         ensure!(
             [
                 wakes.mutual_per_task,
                 wakes.per_tag_per_hour,
-                wakes.per_objective_per_hour
+                wakes.per_project_per_hour
             ]
             .into_iter()
             .flatten()
@@ -1924,9 +1921,9 @@ impl<'a> Catalog<'a> {
                 limit(wakes.per_tag_per_hour),
             ),
             field(
-                "spec.wakeLimits.perObjectivePerHour",
-                old.map(|v| limit(v.wake_limits.and_then(|w| w.per_objective_per_hour))),
-                limit(wakes.per_objective_per_hour),
+                "spec.wakeLimits.perProjectPerHour",
+                old.map(|v| limit(v.wake_limits.and_then(|w| w.per_project_per_hour))),
+                limit(wakes.per_project_per_hour),
             ),
         ]
         .into_iter()
@@ -1977,15 +1974,15 @@ impl<'a> Catalog<'a> {
         Ok(change)
     }
 
-    async fn plan_objective(
+    async fn plan_project(
         &mut self,
-        mut spec: super::ObjectiveSpec,
+        mut spec: super::ProjectSpec,
         name: &str,
         declarations: &Declarations,
     ) -> Result<Option<(bool, Write)>> {
-        let prior = lookup(self.objectives.get_objective(request(
-            GetObjectiveRequest {
-                objective_id: name.into(),
+        let prior = lookup(self.projects.get_project(request(
+            GetProjectRequest {
+                project_id: name.into(),
             },
             self.token,
         )?))
@@ -2001,7 +1998,7 @@ impl<'a> Catalog<'a> {
         let deadline_ms = spec.deadline_ms.or(spec
             .deadline
             .as_deref()
-            .map(crate::objectives::deadline)
+            .map(crate::projects::deadline)
             .transpose()?);
         if let Some(actions) = &mut spec.runtime_actions {
             sorted(actions)?;
@@ -2009,9 +2006,9 @@ impl<'a> Catalog<'a> {
         let actions = spec
             .runtime_actions
             .map(|actions| RuntimeActions { actions });
-        let value = CreateObjectiveRequest {
+        let value = CreateProjectRequest {
             operation_id: id(),
-            objective_id: name.into(),
+            project_id: name.into(),
             owner_tag_id: spec.owner_tag_id,
             outcome: spec.outcome,
             ongoing: spec.ongoing,
@@ -2021,7 +2018,7 @@ impl<'a> Catalog<'a> {
             runtime_actions: actions,
             notification_task_id: None,
         };
-        validate_manifest_objective(&value)?;
+        validate_manifest_project(&value)?;
         if let Some(prior) = prior {
             ensure!(
                 prior.owner_tag_id == value.owner_tag_id
@@ -2031,7 +2028,7 @@ impl<'a> Catalog<'a> {
                         .runtime_actions
                         .as_ref()
                         .is_none_or(|actions| prior.runtime_actions.as_ref() == Some(actions)),
-                "existing Objective identity or actions differ"
+                "existing Project identity or actions differ"
             );
             let deadline_changed =
                 value.deadline_ms.is_some() && prior.deadline_ms != value.deadline_ms;
@@ -2047,22 +2044,22 @@ impl<'a> Catalog<'a> {
             ensure!(
                 !matches!(
                     prior.status(),
-                    ObjectiveStatus::Completed | ObjectiveStatus::Cancelled
+                    ProjectStatus::Completed | ProjectStatus::Cancelled
                 ),
-                "cannot change limits on a closed Objective"
+                "cannot change limits on a closed Project"
             );
-            let limits = SetObjectiveLimitsRequest {
+            let limits = SetProjectLimitsRequest {
                 operation_id: id(),
-                objective_id: name.into(),
+                project_id: name.into(),
                 deadline_ms: value.deadline_ms.filter(|_| deadline_changed),
                 budget_limit_minor: value.budget_limit_minor.filter(|_| budget_changed),
                 budget_currency: value.budget_currency.filter(|_| budget_changed),
                 expected_revision: Some(prior.revision),
                 ..Default::default()
             };
-            return Ok(Some((true, Write::ObjectiveLimits(limits))));
+            return Ok(Some((true, Write::ProjectLimits(limits))));
         }
-        Ok(Some((false, Write::Objective(value))))
+        Ok(Some((false, Write::Project(value))))
     }
 
     pub(super) async fn apply(&mut self, change: Change, report: bool) -> Result<()> {
@@ -2129,13 +2126,13 @@ impl<'a> Catalog<'a> {
                 .put_surface_location(request(input, token)?)
                 .await
                 .map(|value| Some(value.into_inner().revision)),
-            Write::Objective(input) => self
-                .objectives
-                .create_objective(request(input, token)?)
+            Write::Project(input) => self
+                .projects
+                .create_project(request(input, token)?)
                 .await
                 .map(|_| None),
-            Write::ObjectiveLimits(input) => self
-                .objectives
+            Write::ProjectLimits(input) => self
+                .projects
                 .set_limits(request(input, token)?)
                 .await
                 .map(|_| None),

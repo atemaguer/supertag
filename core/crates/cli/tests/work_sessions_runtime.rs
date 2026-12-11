@@ -147,7 +147,7 @@ database_tests! {
     #[tokio::test]
     private_child_question_continues_once_and_keeps_both_parent_reports;
     #[tokio::test]
-    objective_pool_allocates_real_attempt_reports_and_reopens_when_raised;
+    project_pool_allocates_real_attempt_reports_and_reopens_when_raised;
 }
 
 async fn private_harness_work_session_reports_once_after_service_restart(
@@ -811,7 +811,7 @@ async fn private_child_question_continues_once_and_keeps_both_parent_reports(
     Ok(())
 }
 
-async fn objective_pool_allocates_real_attempt_reports_and_reopens_when_raised(
+async fn project_pool_allocates_real_attempt_reports_and_reopens_when_raised(
     database: String,
 ) -> Result<()> {
     let directory = tempfile::tempdir()?;
@@ -842,7 +842,7 @@ async fn objective_pool_allocates_real_attempt_reports_and_reopens_when_raised(
     .await?;
     let created = cli(
         &[
-            "objective",
+            "project",
             "--gateway",
             &public,
             "create",
@@ -861,10 +861,10 @@ async fn objective_pool_allocates_real_attempt_reports_and_reopens_when_raised(
     .await?;
     let session = created["session_id"]
         .as_str()
-        .context("Objective Session ID")?;
+        .context("Project Session ID")?;
     let start = created["starting_task_id"]
         .as_str()
-        .context("Objective starting Task ID")?;
+        .context("Project starting Task ID")?;
     let list = [
         "get",
         "--gateway",
@@ -990,7 +990,7 @@ async fn objective_pool_allocates_real_attempt_reports_and_reopens_when_raised(
         }
     }
     let before = cli(
-        &["get", "--gateway", &public, "objective", "budgeted"],
+        &["get", "--gateway", &public, "project", "budgeted"],
         &operator_token,
     )
     .await?;
@@ -1012,7 +1012,7 @@ async fn objective_pool_allocates_real_attempt_reports_and_reopens_when_raised(
     assert!(format!("{denied:#}").contains("budget"), "{denied:#}");
     cli(
         &[
-            "objective",
+            "project",
             "--gateway",
             &public,
             "set-limits",

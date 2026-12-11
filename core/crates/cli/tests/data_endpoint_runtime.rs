@@ -156,7 +156,7 @@ async fn a_workers_data_calls_reach_the_control_plane_through_the_gateway(
     ]))
     .await?;
     json(services.cli(&[
-        "objective",
+        "project",
         "create",
         "release",
         "--owner",
@@ -172,7 +172,7 @@ async fn a_workers_data_calls_reach_the_control_plane_through_the_gateway(
                 &[
                     // An event, streamed text, and a question, each a data call.
                     "--adapter-arg=--conversation-fixture=10",
-                    "--adapter-arg=--objective-question",
+                    "--adapter-arg=--project-question",
                 ],
             )
             .status(),

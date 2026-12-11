@@ -2,7 +2,7 @@
 
 None of SuperTag's infrastructure is specific to engineering. **Tags** are persistent, proactive, multiplayer AI actors,
 each with its own identity, responsibilities, permissions, and work history. **Roles**,
-**Teams**, **Objectives**, permissions, **Memory**, **Schedules**, events, and approvals work the
+**Teams**, **Projects**, permissions, **Memory**, **Schedules**, events, and approvals work the
 same way for any kind of work. You adapt SuperTag to a function by choosing four things:
 
 | Choose | For marketing |
@@ -35,7 +35,7 @@ directs the others by message, and you direct the lead.
 
 | Tag | Role | May | Standing work |
 | --- | --- | --- | --- |
-| `marketing-lead` | Marketing Lead | Read and edit the repository, set its own follow-ups | A campaign Objective, the weekly report |
+| `marketing-lead` | Marketing Lead | Read and edit the repository, set its own follow-ups | A campaign Project, the weekly report |
 | `content` | Content Writer | Read and edit the repository | Requests from the team |
 | `product-marketing` | Product Marketer | Read and edit the repository, read the web | Launch copy for each release |
 | `growth` | Growth Analyst | Read and edit the repository | Analytics reports and experiments |
@@ -102,7 +102,7 @@ Write the instructions for the kind of turn that reads them. A Tag works in seve
 
 | Session | Reaches other Tags | So the instructions say |
 | --- | --- | --- |
-| An Objective's conversation | Only by asking its own Tag with `ask_tag` | "From your Objective, ask your own Tag to post the brief" |
+| A Project's conversation | Only by asking its own Tag with `ask_tag` | "From your Project, ask your own Tag to post the brief" |
 | The Tag's inbox, where messages arrive | With `send_message` and `post` | "Reply to the Tag that asked with the branch" |
 | A work Session | Not at all; it reports to the Session that started it | "Start a work Session that writes the page" |
 
@@ -142,7 +142,7 @@ decide one. SuperTag has no built-in publishing tool: `social` is an MCP server 
 example leaves this set off the `social-drafter` Role, so `social` drafts and a person posts.
 [Publish with approval](#publish-with-approval) adds it.
 
-No Tag holds a tool that spends money, so no Tag can buy ads or change prices. Each Objective's
+No Tag holds a tool that spends money, so no Tag can buy ads or change prices. Each Project's
 budget caps what its model turns cost.
 
 **Check:** nothing yet. You apply the file in step 3.
@@ -210,12 +210,12 @@ happy; nothing reaches the site before you do.
 
 ## 5. Add the weekly report and the competitor watch
 
-`objectives.yaml` holds the standing work. An **Objective** is an outcome a Tag owns, with a
+`projects.yaml` holds the standing work. A **Project** is an outcome a Tag owns, with a
 budget. `ongoing: true` makes it a responsibility that only an operator ends:
 
 ```yaml
 apiVersion: supertag/v1
-kind: Objective
+kind: Project
 metadata: { name: competitor-watch }
 spec:
   ownerTagId: research
@@ -230,7 +230,7 @@ spec:
 ```
 
 `research` holds `schedule:create`, so its first turn sets its own weekly **Schedule**, a
-wake-up, in the Objective's conversation. Each week's turn counts against the Objective's
+wake-up, in the Project's conversation. Each week's turn counts against the Project's
 budget, here USD 100.00. It asks its own Tag to post each brief to the Workstream, where the
 team reads it.
 
@@ -251,25 +251,25 @@ spec:
 
 A declared Schedule fires in your own conversation with the Tag. `growth` posts the week's
 numbers to the Workstream, so the report reads them there. The file also holds `launch-copy`,
-`track-experiments`, and a campaign Objective with a deadline, `spring-launch`. Rewrite each
+`track-experiments`, and a campaign Project with a deadline, `spring-launch`. Rewrite each
 outcome for your company, then apply it. Applying starts the Tags:
 
 ```sh
-supertag apply -f marketing/objectives.yaml
+supertag apply -f marketing/projects.yaml
 ```
 
 **Check:** `supertag describe schedule marketing-weekly` shows the cron expression, the time zone,
-and `Next due at`. `supertag describe objective competitor-watch` shows `working`. After its
+and `Next due at`. `supertag describe project competitor-watch` shows `working`. After its
 first turn, `supertag get schedule` lists the weekly Schedule research set for itself.
 
 ## 6. Send releases and analytics as events
 
 SuperTag doesn't poll your release pipeline or your analytics tool. A small relay of your own
 decides when something happened and sends it. Each event becomes the next turn of an ongoing
-Objective's conversation. Find the conversation's ID:
+Project's conversation. Find the conversation's ID:
 
 ```sh
-supertag get objective launch-copy
+supertag get project launch-copy
 ```
 
 Note `session_id`. Send each event there, with an operation ID built from the event's own ID:
@@ -289,11 +289,11 @@ this work. It uses `--gateway URL` and an **Operator Token** of its own in
 application can call the [Control Plane API](../reference/control-plane-api.md) directly instead:
 `Conversations.SendMessage` with `tag_id`, `conversation` set to the `session_id`, the event's
 `text`, and the same `operation_id`. See
-[Deliver evidence to the Objective](ongoing-responsibilities.md#2-deliver-evidence-to-the-objective).
+[Deliver evidence to the Project](ongoing-responsibilities.md#2-deliver-evidence-to-the-project).
 
-**Check:** `supertag describe objective launch-copy` lists the release under
-**Objective conversation**. Submitting the same command again prints the same `task_id`.
-`supertag watch objective launch-copy` shows the turn start when a Worker Host is free.
+**Check:** `supertag describe project launch-copy` lists the release under
+**Project conversation**. Submitting the same command again prints the same `task_id`.
+`supertag watch project launch-copy` shows the turn start when a Worker Host is free.
 
 ## 7. Work with engineering's Tags
 
@@ -331,9 +331,9 @@ release, `supertag get message --mailbox product-marketing` shows the announceme
 | --- | --- | --- |
 | Anything reaching the site | A branch, or a draft pull request | Merge it, or ask for changes |
 | Publishing a social post | An approval request, once you [add publishing](#publish-with-approval) | `supertag get approval`, then `supertag approval approve ID` or `supertag approval deny ID --reason TEXT` |
-| Launch dates, positioning, budget, unsourced claims | A question from an Objective | `supertag get inbox-item`, then `supertag question answer TASK_ID TEXT` |
+| Launch dates, positioning, budget, unsourced claims | A question from a Project | `supertag get inbox-item`, then `supertag question answer TASK_ID TEXT` |
 | An experiment that spends money or changes prices | A proposal in a report | You run it yourself; no Tag holds a tool for it |
-| More budget for an Objective | A `limited` Objective | `supertag objective set-limits NAME --budget-minor AMOUNT` |
+| More budget for a Project | A `limited` Project | `supertag project set-limits NAME --budget-minor AMOUNT` |
 
 ## Publish with approval
 
@@ -389,7 +389,7 @@ Each uses the same machinery with other Roles, tools, and events.
   differences. Payments stay with people; the Tag prepares them for approval.
 - **Recruiting.** A Tag screens each application against the role's written criteria and
   schedules follow-ups. People make every hiring decision.
-- **Research.** A Tag owns a question as an Objective, reads sources, and keeps a living report
+- **Research.** A Tag owns a question as a Project, reads sources, and keeps a living report
   in a repository. Each revision arrives as a branch you review.
 
 ## Going further
@@ -420,18 +420,18 @@ Each uses the same machinery with other Roles, tools, and events.
   start the host that serves it.
 - **`release-manager`'s message is refused as not permitted.** The grant is missing. Run
   `supertag mailbox-grant allow release-manager product-marketing`.
-- **An Objective lacks a permission you added.** An Objective keeps the runtime actions its
-  owner had when it was created. `supertag get objective NAME` lists them as `runtime_actions`.
-  Replace the list with `supertag objective set-runtime-actions NAME --runtime-action ACTION`,
+- **A Project lacks a permission you added.** A Project keeps the runtime actions its
+  owner had when it was created. `supertag get project NAME` lists them as `runtime_actions`.
+  Replace the list with `supertag project set-runtime-actions NAME --runtime-action ACTION`,
   repeated for every action it should have.
 - **The weekly report has no numbers.** `growth` posts them only after an analytics event. Check
   `supertag get workstream-post --team marketing`.
 - **The same release was written up twice.** It arrived both from the relay and from
   `release-manager`. Use one path.
-- **An Objective stopped.** `limited` means its budget is spent. Raise it with
-  `supertag objective set-limits NAME --budget-minor AMOUNT`.
-- **Apply refuses a change to an Objective.** `ownerTagId`, `outcome`, and `ongoing` are fixed.
-  Create a new Objective under a new name.
+- **A Project stopped.** `limited` means its budget is spent. Raise it with
+  `supertag project set-limits NAME --budget-minor AMOUNT`.
+- **Apply refuses a change to a Project.** `ownerTagId`, `outcome`, and `ongoing` are fixed.
+  Create a new Project under a new name.
 
 ## Next
 

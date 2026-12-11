@@ -137,7 +137,7 @@ async fn contract(url: &str) {
         .unwrap();
     let host = support::register_host(&store, "list-sessions-host").await;
 
-    // Alice's ad hoc Session, Bob's conversation, and an operator's Objective.
+    // Alice's ad hoc Session, Bob's conversation, and an operator's Project.
     let adhoc = submit(&store, "alice-adhoc", "Check the search index").await;
     let attempt = claim(&store, &host, &adhoc.task_id).await;
     finish(&store, &host, &attempt, "Search index healthy").await;
@@ -145,11 +145,11 @@ async fn contract(url: &str) {
     let attempt = claim(&store, &host, &b1.task_id).await;
     finish(&store, &host, &attempt, "Hiring plan drafted").await;
     let docs = store
-        .create_objective(
+        .create_project(
             "operator:carol",
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: "docs".into(),
-                objective_id: "docs".into(),
+                project_id: "docs".into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Keep the docs current".into(),
                 ..Default::default()
@@ -160,10 +160,10 @@ async fn contract(url: &str) {
     let attempt = claim(&store, &host, &docs.starting_task_id).await;
     finish(&store, &host, &attempt, "Docs audit done").await;
     store
-        .pause_objective(
+        .pause_project(
             ALICE,
-            &ObjectiveActionRequest {
-                objective_id: "docs".into(),
+            &ProjectActionRequest {
+                project_id: "docs".into(),
                 operation_id: "pause-docs".into(),
                 reason: String::new(),
             },
@@ -240,12 +240,12 @@ async fn contract(url: &str) {
         "{}",
         summary.text
     );
-    let objective = find(&all, &docs.session_id);
-    assert_eq!(objective.kind(), TagSessionKind::Objective);
-    assert_eq!(objective.objective_id, "docs");
-    assert_eq!(objective.title, "Keep the docs current");
-    assert_eq!(objective.state(), TagSessionState::Open);
-    assert!(!objective.may_continue && !objective.may_close);
+    let project = find(&all, &docs.session_id);
+    assert_eq!(project.kind(), TagSessionKind::Project);
+    assert_eq!(project.project_id, "docs");
+    assert_eq!(project.title, "Keep the docs current");
+    assert_eq!(project.state(), TagSessionState::Open);
+    assert!(!project.may_continue && !project.may_close);
     let adhoc_entry = find(&all, "alice-adhoc");
     assert_eq!(adhoc_entry.kind(), TagSessionKind::Conversation);
     assert_eq!(adhoc_entry.title, "Check the search index");
@@ -265,7 +265,7 @@ async fn contract(url: &str) {
             &store,
             &host,
             &a2,
-            &[TagSessionKind::Objective, TagSessionKind::Conversation],
+            &[TagSessionKind::Project, TagSessionKind::Conversation],
             &[TagSessionState::Open],
             false
         )

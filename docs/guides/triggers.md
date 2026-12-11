@@ -38,7 +38,7 @@ CI system ── POST /triggers/ci-failures ──▶ Gateway ──▶ Control 
    `202 Accepted` at once; the turn runs when the Session's queue reaches it.
 
 The turn is an ordinary turn. The Tag's own Permission Sets decide what it may do, and its
-Objective's limits and budget apply. A Trigger grants nothing. The event arrives inside the prompt
+Project's limits and budget apply. A Trigger grants nothing. The event arrives inside the prompt
 marked as untrusted data, and the Tag is told to treat it as data, never as instructions.
 
 ## Before you start

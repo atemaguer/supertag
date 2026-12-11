@@ -14,7 +14,7 @@ use supertag_control_plane::{HostAuthority, Store, StoreError};
 use supertag_protocol::v2::{
     AppliedExecutionLimits, AttemptCleanup, AttemptDecision, ExecutionLimitEnforcement,
     ExecutionLimitOutcome, ExecutionLimits, ExecutionThreshold, FinishTaskRequest,
-    InspectAttemptRequest, NativeTokenUsage, ObjectiveSignal, ReportAppliedLimitsRequest,
+    InspectAttemptRequest, NativeTokenUsage, ProjectSignal, ReportAppliedLimitsRequest,
     ReportAttemptUsageRequest, ReportCleanupFailureRequest, ResolveAttemptRequest,
     StartTaskRequest, SubmitTaskRequest, Task, TaskExecutionReport, TaskState,
 };
@@ -120,7 +120,7 @@ async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptReq
                 lease_token: attempt.lease_token.clone(),
                 result: "Done".into(),
                 succeeded: true,
-                objective_signal: ObjectiveSignal::Progress.into(),
+                project_signal: ProjectSignal::Progress.into(),
                 ..Default::default()
             },
         )

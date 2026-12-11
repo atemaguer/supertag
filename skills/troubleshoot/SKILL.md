@@ -158,7 +158,7 @@ TASK_ID` before asking the Tag again. Rules: `docs/reference/scheduling-and-reco
 
 ```sh
 supertag task cancel TASK_ID
-supertag objective cancel OBJECTIVE_ID --reason TEXT
+supertag project cancel PROJECT_ID --reason TEXT
 ```
 
 ## State and isolation gotchas

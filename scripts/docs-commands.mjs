@@ -18,7 +18,6 @@ const foreignFlags = new Set([
   "--detach",
   "--build",
   "--no-cache",
-  "--project",
   "--profile",
   "--sandbox",
 ]);

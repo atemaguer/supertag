@@ -7,7 +7,7 @@ use supertag_protocol::v2::{
 
 use crate::{
     Store, StoreError,
-    objectives::{objective_admission_in, objective_link_task_in},
+    projects::{project_admission_in, project_link_task_in},
     session_inputs::{self, InputKind, InputRow, NewInput},
     store::{
         HostAuthority, Result, insert_task, invalid, lease_is_live, name, owned, task_in, text,
@@ -99,7 +99,7 @@ impl Store {
             .as_ref()
             .is_none_or(|scope| scope.kind != crate::work_sessions::CHILD)
         {
-            objective_admission_in(&mut tx, &tag_id, &session_id, now).await?;
+            project_admission_in(&mut tx, &tag_id, &session_id, now).await?;
         }
         let mut follower = if child_scope
             .as_ref()
@@ -117,7 +117,7 @@ impl Store {
         } else {
             insert_task(&mut tx, order, &tag_id, &session_id, &request.text).await?
         };
-        objective_link_task_in(&mut tx, &follower).await?;
+        project_link_task_in(&mut tx, &follower).await?;
         if let Some(scope) = child_scope
             && scope.kind == crate::work_sessions::CHILD
         {
@@ -137,24 +137,24 @@ impl Store {
             .bind(&scope.work_session_id)
             .execute(&mut *tx)
             .await?;
-            sqlx::query("INSERT INTO supertag_v2_objective_tasks (task_id,objective_id,kind) SELECT $1,objective_id,'work' FROM supertag_v2_work_sessions WHERE work_session_id=$2 AND objective_id IS NOT NULL ON CONFLICT(task_id) DO NOTHING")
+            sqlx::query("INSERT INTO supertag_v2_project_tasks (task_id,project_id,kind) SELECT $1,project_id,'work' FROM supertag_v2_work_sessions WHERE work_session_id=$2 AND project_id IS NOT NULL ON CONFLICT(task_id) DO NOTHING")
                 .bind(&follower.task_id).bind(&scope.work_session_id).execute(&mut *tx).await?;
-            let objective: Option<String> = sqlx::query_scalar(
-                "SELECT objective_id FROM supertag_v2_work_sessions WHERE work_session_id=$1",
+            let project: Option<String> = sqlx::query_scalar(
+                "SELECT project_id FROM supertag_v2_work_sessions WHERE work_session_id=$1",
             )
             .bind(&scope.work_session_id)
             .fetch_one(&mut *tx)
             .await?;
-            if objective.is_some() {
+            if project.is_some() {
                 let owner_session: String = sqlx::query_scalar("SELECT parent_session_id FROM supertag_v2_work_sessions WHERE work_session_id=$1")
                     .bind(&scope.work_session_id).fetch_one(&mut *tx).await?;
-                objective_admission_in(&mut tx, &tag_id, &owner_session, now).await?;
+                project_admission_in(&mut tx, &tag_id, &owner_session, now).await?;
             }
             let active = task_in(&mut tx, &request.task_id).await?;
             let allocation = crate::budget_pool::child_in(
                 &mut tx,
                 &active,
-                objective.as_deref(),
+                project.as_deref(),
                 active.execution_limits.as_ref(),
             )
             .await?;

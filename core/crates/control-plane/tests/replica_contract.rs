@@ -197,12 +197,12 @@ async fn claim_reads_the_inbox_under_its_lock(url: &str) {
     )
     .await
     .unwrap();
-    let objective = b
-        .create_objective(
+    let project = b
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: "create".into(),
-                objective_id: "release".into(),
+                project_id: "release".into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Ship the fix".into(),
                 ..Default::default()
@@ -215,11 +215,11 @@ async fn claim_reads_the_inbox_under_its_lock(url: &str) {
         .claim_task(&host, "claim")
         .await
         .unwrap()
-        .expect("the Objective's first Task");
+        .expect("the Project's first Task");
     b.start_task(
         &host,
         &StartTaskRequest {
-            task_id: objective.starting_task_id.clone(),
+            task_id: project.starting_task_id.clone(),
             attempt_id: assignment.attempt_id.clone(),
             lease_token: assignment.lease_token.clone(),
         },

@@ -9,7 +9,7 @@ import {
   harnessClient,
   ListTagSessionsResponseSchema,
   memoryContext,
-  ObjectiveSignal,
+  ProjectSignal,
   ReadTagSessionResponseSchema,
   ReadTagTraceResponseSchema,
   ReadTagTurnResponseSchema,
@@ -29,7 +29,7 @@ import {
   WorkSessionQuestionSchema,
   WorkSessionSchema,
   webAccessNote,
-  withObjectiveReport,
+  withProjectReport,
 } from "@supertag/worker-sdk/internal/rust-harness";
 import { expect, it, vi } from "vitest";
 import { startCoordination } from "./src/rust-adapter/coordination.js";
@@ -106,7 +106,7 @@ it("exposes only admitted tools to the authenticated Attempt and redacts both cr
   }
 });
 
-it("offers report_objective only to an Objective's owner and applies only a successful report", async () => {
+it("offers report_project only to a Project's owner and applies only a successful report", async () => {
   const bridge = harnessClient("http://127.0.0.1:1", grpcToken);
   const scope = {
     taskId,
@@ -118,19 +118,19 @@ it("offers report_objective only to an Objective's owner and applies only a succ
   };
   const plain = await startCoordination(
     bridge,
-    create(HarnessRunSchema, { task: { taskId, tagId, sessionId: "objective" }, attemptId }),
+    create(HarnessRunSchema, { task: { taskId, tagId, sessionId: "project" }, attemptId }),
     scope,
   );
   expect(plain.tools).toEqual([]);
-  expect(await plain.objectiveReport()).toBeUndefined();
+  expect(await plain.projectReport()).toBeUndefined();
   await plain.close();
 
   const service = await startCoordination(
     bridge,
     create(HarnessRunSchema, {
-      task: { taskId, tagId, sessionId: "objective" },
+      task: { taskId, tagId, sessionId: "project" },
       attemptId,
-      coordination: { mayAskObjectiveQuestion: true },
+      coordination: { mayAskProjectQuestion: true },
     }),
     scope,
   );
@@ -138,7 +138,7 @@ it("offers report_objective only to an Objective's owner and applies only a succ
   try {
     const [tool] = service.tools;
     if (!tool) throw new Error("expected private MCP binding");
-    expect(tool.operations).toEqual(["ask", "report_objective"]);
+    expect(tool.operations).toEqual(["ask", "report_project"]);
     await client.connect(
       new StreamableHTTPClientTransport(new URL(tool.url), {
         requestInit: { headers: tool.headers },
@@ -147,40 +147,38 @@ it("offers report_objective only to an Objective's owner and applies only a succ
     for (const args of [
       { status: "working", summary: "Still going" },
       { status: "completed", summary: "   " },
-      { status: "completed", summary: "Done", objectiveId: "other" },
+      { status: "completed", summary: "Done", projectId: "other" },
     ])
-      expect(await client.callTool({ name: "report_objective", arguments: args })).toMatchObject({
+      expect(await client.callTool({ name: "report_project", arguments: args })).toMatchObject({
         isError: true,
       });
-    expect(await service.objectiveReport()).toBeUndefined();
+    expect(await service.projectReport()).toBeUndefined();
     await client.callTool({
-      name: "report_objective",
+      name: "report_project",
       arguments: { status: "blocked", summary: "Waiting on staging" },
     });
     const recorded = await client.callTool({
-      name: "report_objective",
+      name: "report_project",
       arguments: { status: "completed", summary: `  Shipped ${grpcToken}. ` },
     });
     expect(recorded.isError).toBeFalsy();
-    const report = await service.objectiveReport();
-    expect(report).toEqual({ signal: ObjectiveSignal.COMPLETED, summary: "Shipped [REDACTED]." });
+    const report = await service.projectReport();
+    expect(report).toEqual({ signal: ProjectSignal.COMPLETED, summary: "Shipped [REDACTED]." });
     expect(
       await client.callTool({ name: "ask", arguments: { text: "Which branch?" } }),
     ).toMatchObject({ isError: true });
 
     const succeeded = { succeeded: true, result: "Final reply", waitingApprovalIds: [] };
-    expect(withObjectiveReport(succeeded, report)).toEqual({
+    expect(withProjectReport(succeeded, report)).toEqual({
       ...succeeded,
       result: "Shipped [REDACTED].",
-      objectiveSignal: ObjectiveSignal.COMPLETED,
+      projectSignal: ProjectSignal.COMPLETED,
     });
-    expect(withObjectiveReport({ ...succeeded, waitingApprovalIds: ["approval"] }, report)).toEqual(
-      {
-        ...succeeded,
-        waitingApprovalIds: ["approval"],
-      },
-    );
-    expect(withObjectiveReport({ succeeded: false, result: "Failed" }, report)).toEqual({
+    expect(withProjectReport({ ...succeeded, waitingApprovalIds: ["approval"] }, report)).toEqual({
+      ...succeeded,
+      waitingApprovalIds: ["approval"],
+    });
+    expect(withProjectReport({ succeeded: false, result: "Failed" }, report)).toEqual({
       succeeded: false,
       result: "Failed",
     });
@@ -190,14 +188,14 @@ it("offers report_objective only to an Objective's owner and applies only a succ
   }
 });
 
-it("offers an ongoing Objective's owner no completion and refuses one without ending the turn", async () => {
+it("offers an ongoing Project's owner no completion and refuses one without ending the turn", async () => {
   const bridge = harnessClient("http://127.0.0.1:1", grpcToken);
   const service = await startCoordination(
     bridge,
     create(HarnessRunSchema, {
-      task: { taskId, tagId, sessionId: "objective" },
+      task: { taskId, tagId, sessionId: "project" },
       attemptId,
-      coordination: { mayAskObjectiveQuestion: true, objectiveOngoing: true },
+      coordination: { mayAskProjectQuestion: true, projectOngoing: true },
     }),
     {
       taskId,
@@ -217,25 +215,25 @@ it("offers an ongoing Objective's owner no completion and refuses one without en
         requestInit: { headers: tool.headers },
       }),
     );
-    const listed = (await client.listTools()).tools.find(({ name }) => name === "report_objective");
+    const listed = (await client.listTools()).tools.find(({ name }) => name === "report_project");
     expect(listed?.description).toContain("never completes");
     expect(
       (listed?.inputSchema.properties?.status as { enum?: string[] } | undefined)?.enum,
     ).toEqual(["ready_for_review", "blocked"]);
     const refused = await client.callTool({
-      name: "report_objective",
+      name: "report_project",
       arguments: { status: "completed", summary: "Done" },
     });
     expect(refused.isError).toBe(true);
     expect(JSON.stringify(refused.content)).toContain("never completes");
-    expect(await service.objectiveReport()).toBeUndefined();
+    expect(await service.projectReport()).toBeUndefined();
     const ready = await client.callTool({
-      name: "report_objective",
+      name: "report_project",
       arguments: { status: "ready_for_review", summary: "Assessment ready" },
     });
     expect(ready.isError).toBeFalsy();
-    expect(await service.objectiveReport()).toEqual({
-      signal: ObjectiveSignal.READY_FOR_REVIEW,
+    expect(await service.projectReport()).toEqual({
+      signal: ProjectSignal.READY_FOR_REVIEW,
       summary: "Assessment ready",
     });
   } finally {
@@ -325,7 +323,7 @@ it("exposes scoped artifact reads and attachment only with their accepted capabi
   }
 });
 
-it("reads the Tag's Sessions and Objectives, refuses an unasked Objective, and carries the portfolio", async () => {
+it("reads the Tag's Sessions and Projects, refuses an unasked Project, and carries the portfolio", async () => {
   const bridge = harnessClient("http://127.0.0.1:1", grpcToken);
   const listSessions = vi.spyOn(bridge.tagSessions, "listSessions").mockImplementation(async () =>
     create(ListTagSessionsResponseSchema, {
@@ -438,11 +436,11 @@ it("reads the Tag's Sessions and Objectives, refuses an unasked Objective, and c
     attemptId,
     coordination: {
       mayReadTagSessions: true,
-      tagPortfolio: "Tag portfolio: this Tag owns no open Objectives you can see.",
+      tagPortfolio: "Tag portfolio: this Tag owns no open Projects you can see.",
     },
   });
   expect(tagPortfolio(run)).toBe(
-    "SuperTag context:\nTag portfolio: this Tag owns no open Objectives you can see.",
+    "SuperTag context:\nTag portfolio: this Tag owns no open Projects you can see.",
   );
   expect(tagPortfolio(create(HarnessRunSchema, { coordination: {} }))).toBe("");
   // Every turn hears how its memory works, whether or not it has a harness memory of its own
@@ -500,8 +498,8 @@ it("reads the Tag's Sessions and Objectives, refuses an unasked Objective, and c
       "read_turn",
       "read_trace",
       "search_traces",
-      "list_objectives",
-      "read_objective",
+      "list_projects",
+      "read_project",
     ]);
     // An out-of-range limit is a tool error the agent can retry, not a failed turn.
     const tooMany = await client.callTool({ name: "list_sessions", arguments: { limit: 50 } });
@@ -540,13 +538,13 @@ it("reads the Tag's Sessions and Objectives, refuses an unasked Objective, and c
     expect(listed.split("work/1")[0]).not.toContain("mayContinue");
     await client.callTool({
       name: "list_sessions",
-      arguments: { kind: ["work", "objective"], state: ["waiting", "open"], startedHere: true },
+      arguments: { kind: ["work", "project"], state: ["waiting", "open"], startedHere: true },
     });
     expect(listSessions).toHaveBeenLastCalledWith(
       {
         limit: 0,
         offset: 0,
-        kinds: [TagSessionKind.WORK, TagSessionKind.OBJECTIVE],
+        kinds: [TagSessionKind.WORK, TagSessionKind.PROJECT],
         states: [TagSessionState.WAITING, TagSessionState.OPEN],
         startedHere: true,
       },
@@ -1116,23 +1114,23 @@ it("offers stay_quiet only to a turn no person waits on, and finishes it quietly
 
     // The note is the result, whatever text came first. A report or a failure posts.
     const succeeded = { succeeded: true, result: "I'll check CI.", waitingApprovalIds: [] };
-    expect(withObjectiveReport(succeeded, undefined, note)).toEqual({
+    expect(withProjectReport(succeeded, undefined, note)).toEqual({
       ...succeeded,
       result: "CI is green [REDACTED]",
       quiet: true,
     });
-    expect(withObjectiveReport({ ...succeeded, result: " " }, undefined, note)).toEqual({
+    expect(withProjectReport({ ...succeeded, result: " " }, undefined, note)).toEqual({
       ...succeeded,
       result: "CI is green [REDACTED]",
       quiet: true,
     });
-    const report = { signal: ObjectiveSignal.BLOCKED, summary: "Blocked on staging" };
-    expect(withObjectiveReport(succeeded, report, note)).toEqual({
+    const report = { signal: ProjectSignal.BLOCKED, summary: "Blocked on staging" };
+    expect(withProjectReport(succeeded, report, note)).toEqual({
       ...succeeded,
       result: "Blocked on staging",
-      objectiveSignal: ObjectiveSignal.BLOCKED,
+      projectSignal: ProjectSignal.BLOCKED,
     });
-    expect(withObjectiveReport({ succeeded: false, result: "Failed" }, undefined, note)).toEqual({
+    expect(withProjectReport({ succeeded: false, result: "Failed" }, undefined, note)).toEqual({
       succeeded: false,
       result: "Failed",
     });

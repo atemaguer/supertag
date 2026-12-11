@@ -291,7 +291,7 @@ fn an_unknown_command_is_short_and_points_at_help() -> Result<()> {
 
 #[test]
 fn a_missing_flag_names_the_flag_and_one_usage_line() -> Result<()> {
-    let output = supertag(&["objective", "create", "ship", "Ship it"])?;
+    let output = supertag(&["project", "create", "ship", "Ship it"])?;
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8(output.stderr)?;
     assert!(
@@ -306,7 +306,7 @@ fn a_missing_flag_names_the_flag_and_one_usage_line() -> Result<()> {
         .collect();
     assert_eq!(
         usage,
-        ["Usage: supertag objective create --owner <OWNER> <OBJECTIVE_ID> <OUTCOME>"]
+        ["Usage: supertag project create --owner <OWNER> <PROJECT_ID> <OUTCOME>"]
     );
     Ok(())
 }
@@ -317,7 +317,7 @@ fn usage_errors_filter_what_was_typed() -> Result<()> {
     let hostile = "visible\x1b[2J\x1b]0;hidden-title\x07\r\n\t\u{9b}\u{202e}end";
     for args in [
         vec![hostile],
-        vec!["get", "objectives", "--limit", hostile],
+        vec!["get", "projects", "--limit", hostile],
         vec!["--gateway", hostile, "health"],
     ] {
         let output = supertag(&args)?;

@@ -1,7 +1,7 @@
 /**
  * The rail, as a messaging app's thread list, in four sections: **Tags** (the lead pinned on top
  * with `★`, the others by latest activity; each with its name, bold while unread, a short time,
- * and a preview line: `working…` while the Tag works, `N new` for unread replies), **Objectives**
+ * and a preview line: `working…` while the Tag works, `N new` for unread replies), **Projects**
  * (the open ones, with spend against a budget or why one is held), **Waiting on you (N)** (`?` a
  * question, `!` an approval request) and **Teams** (with their member count). Only what fits
  * is mounted, and the list scrolls to keep the selected row in view. Folded, it shows the Tags'
@@ -12,8 +12,8 @@ import {
   type InboxItem,
   inboxLine,
   inboxMark,
-  type Objective,
-  objectiveDetail,
+  type Project,
+  projectDetail,
   type Tag,
   type TagSummary,
   type Team,
@@ -28,24 +28,24 @@ export interface RailRow {
   conversation?: Conversation;
 }
 
-/** One selectable row of the rail, by a key such as `tag:lead` or `objective:ship-sso`. */
+/** One selectable row of the rail, by a key such as `tag:lead` or `project:ship-sso`. */
 export type RailItem =
   | { key: string; kind: "tag"; row: RailRow; index: number }
-  | { key: string; kind: "objective"; objective: Objective }
+  | { key: string; kind: "project"; project: Project }
   | { key: string; kind: "inbox"; item: InboxItem }
   | { key: string; kind: "team"; team: Team };
 
 export const railKey = {
   tag: (tagId: string) => `tag:${tagId}`,
-  objective: (objectiveId: string) => `objective:${objectiveId}`,
+  project: (projectId: string) => `project:${projectId}`,
   inbox: (key: string) => `inbox:${key}`,
   team: (teamId: string) => `team:${teamId}`,
 };
 
-/** The rail's rows in order: Tags, then open Objectives, the inbox, and Teams. */
+/** The rail's rows in order: Tags, then open Projects, the inbox, and Teams. */
 export function railItems(
   rows: readonly RailRow[],
-  objectives: readonly Objective[],
+  projects: readonly Project[],
   inbox: readonly InboxItem[],
   teams: readonly Team[],
 ): RailItem[] {
@@ -56,10 +56,10 @@ export function railItems(
       row,
       index,
     })),
-    ...objectives.map((objective) => ({
-      key: railKey.objective(objective.objectiveId),
-      kind: "objective" as const,
-      objective,
+    ...projects.map((project) => ({
+      key: railKey.project(project.projectId),
+      kind: "project" as const,
+      project,
     })),
     ...inbox.map((item) => ({ key: railKey.inbox(item.key), kind: "inbox" as const, item })),
     ...teams.map((team) => ({ key: railKey.team(team.teamId), kind: "team" as const, team })),
@@ -77,7 +77,7 @@ function linesOf(items: readonly RailItem[], inboxCount: number): Line[] {
   for (const item of items) {
     if (item.kind !== section) {
       section = item.kind;
-      if (item.kind === "objective") lines.push({ kind: "header", text: "Objectives" });
+      if (item.kind === "project") lines.push({ kind: "header", text: "Projects" });
       else if (item.kind === "inbox")
         lines.push({ kind: "header", text: `Waiting on you (${inboxCount})` });
       else if (item.kind === "team") lines.push({ kind: "header", text: "Teams" });
@@ -216,9 +216,9 @@ function OtherRow({
   let mark = " ";
   let label: string;
   let detail = "";
-  if (item.kind === "objective") {
-    label = item.objective.outcome || item.objective.objectiveId;
-    detail = objectiveDetail(item.objective);
+  if (item.kind === "project") {
+    label = item.project.outcome || item.project.projectId;
+    detail = projectDetail(item.project);
   } else if (item.kind === "inbox") {
     mark = inboxMark(item.item);
     label = inboxLine(item.item);
@@ -236,7 +236,7 @@ function OtherRow({
       {pad}
       <span
         fg={
-          item.kind === "objective" && detail && !detail.includes(" of ")
+          item.kind === "project" && detail && !detail.includes(" of ")
             ? color.warning
             : color.muted
         }

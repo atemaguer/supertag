@@ -230,7 +230,7 @@ async fn durable_delivery(url: &str) {
     let recipient = support::register_host(&store, "recipient-host").await;
     let other = support::register_host(&store, "other-host").await;
     // Only the inbox Session and person conversations reach other Tags: the sender's mail
-    // comes from a root Session that is not an Objective's.
+    // comes from a root Session that is not a Project's.
     store
         .submit_task(
             OPERATOR,
@@ -283,7 +283,7 @@ async fn durable_delivery(url: &str) {
         Some(addressed.post.as_ref().unwrap().post_id.clone())
     );
     assert_eq!(initial[0].source_task_id, source.task_id);
-    assert_eq!(initial[0].objective_id, None);
+    assert_eq!(initial[0].project_id, None);
     assert_eq!(initial[0].sender_tag_id, "sender");
     assert_eq!(initial[0].recipient_tag_id, "recipient");
     assert_eq!(initial[0].state(), TagMessageState::Pending);
@@ -445,7 +445,7 @@ async fn durable_delivery(url: &str) {
             .unwrap()
             .is_none()
     );
-    // Mail never gives its recipient the right to complete an Objective or inherit the
+    // Mail never gives its recipient the right to complete a Project or inherit the
     // sender's Session and permissions.
     assert!(matches!(
         store
@@ -456,8 +456,8 @@ async fn durable_delivery(url: &str) {
                     attempt_id: first.attempt_id.clone(),
                     lease_token: first.lease_token.clone(),
                     succeeded: true,
-                    result: "I own no Objective here".into(),
-                    objective_signal: ObjectiveSignal::Completed as i32,
+                    result: "I own no Project here".into(),
+                    project_signal: ProjectSignal::Completed as i32,
                     ..Default::default()
                 }
             )

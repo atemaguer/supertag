@@ -28,7 +28,7 @@ import {
   TURN_GUIDANCE,
   tagPortfolio,
   webAccessNote,
-  withObjectiveReport,
+  withProjectReport,
   workerHostFailure,
 } from "@supertag/worker-sdk/internal/rust-harness";
 import {
@@ -555,7 +555,7 @@ export async function runAdapter(
   const run = await receipt(() => client.attach({}, options()));
   const task = activeTask(run);
   let outcome: Pick<HarnessCompleteRequest, "succeeded" | "result" | "waitingApprovalIds"> &
-    Partial<Pick<HarnessCompleteRequest, "objectiveSignal">>;
+    Partial<Pick<HarnessCompleteRequest, "projectSignal">>;
   let active = true;
   let started = false;
   // Values a failure reason must not carry; filled as the run learns them.
@@ -698,9 +698,9 @@ export async function runAdapter(
       const quiet = await coordination.quietNote();
       if (!result.trim() && quiet === undefined)
         throw new SafeOpenCodeFailure("OpenCode ended without a final response.");
-      outcome = withObjectiveReport(
+      outcome = withProjectReport(
         { succeeded: true, result, waitingApprovalIds: await coordination.waitingApprovalIds() },
-        await coordination.objectiveReport(),
+        await coordination.projectReport(),
         quiet,
       );
     } finally {

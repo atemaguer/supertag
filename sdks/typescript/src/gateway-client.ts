@@ -30,9 +30,9 @@ import {
   Mailbox,
   ManifestRelationships,
   NetworkLogs,
-  Objectives,
   Operator,
   OperatorEvents,
+  Projects,
   TaskFiles,
   Teams,
   WorkSessions,
@@ -84,12 +84,12 @@ const PROTOCOL_HEADER = "x-supertag-protocol";
  * The SuperTag protocol version this client speaks, `MAJOR.MINOR.PATCH`. Before 1.0.0, 0.MINOR
  * is the unit of compatibility; from 1.0.0, MAJOR is.
  */
-const PROTOCOL = "0.1.9";
+const PROTOCOL = "0.2.0";
 /**
  * The legacy major of this version's compatibility unit, which Gateways before protocol versions
  * read. It changes only when the unit does.
  */
-const LEGACY_PROTOCOL_MAJOR = 8;
+const LEGACY_PROTOCOL_MAJOR = 9;
 /** The legacy minor this client sends, frozen at the last legacy minor. */
 const LEGACY_PROTOCOL_MINOR = 8;
 const legacyProtocolVersions: readonly number[] = Object.freeze([LEGACY_PROTOCOL_MAJOR]);
@@ -779,7 +779,7 @@ export function createGatewayClient(options: GatewayClientOptions) {
     operator: createClient(Operator, transport),
     conversations: createClient(Conversations, transport),
     events: createClient(OperatorEvents, transport),
-    objectives: createClient(Objectives, transport),
+    projects: createClient(Projects, transport),
     inbox: createClient(Inbox, transport),
     workSessions: createClient(WorkSessions, transport),
     teams: createClient(Teams, transport),

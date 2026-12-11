@@ -1,5 +1,5 @@
 //! A client sees and directs only its own work, within its Auth Key's Tags: another principal's
-//! Objective questions, its completion, and Teams with members outside the key's Tags stay
+//! Project questions, its completion, and Teams with members outside the key's Tags stay
 //! hidden, on SQLite and PostgreSQL.
 mod support;
 
@@ -44,9 +44,9 @@ async fn enroll_client(store: &Store, name: &str, tags: &[&str]) {
         .unwrap();
 }
 
-fn objective(id: &str, tag: &str) -> CreateObjectiveRequest {
-    CreateObjectiveRequest {
-        objective_id: id.into(),
+fn project(id: &str, tag: &str) -> CreateProjectRequest {
+    CreateProjectRequest {
+        project_id: id.into(),
         operation_id: format!("create-{id}"),
         owner_tag_id: tag.into(),
         outcome: "Resolve the decision".into(),
@@ -54,7 +54,7 @@ fn objective(id: &str, tag: &str) -> CreateObjectiveRequest {
     }
 }
 
-/// Runs the Objective's starting Task to a published question.
+/// Runs the Project's starting Task to a published question.
 async fn ask(store: &Store, host: &HostAuthority, task_id: &str, text: &str) {
     let assignment = store
         .claim_task(host, &Uuid::new_v4().to_string())
@@ -111,7 +111,7 @@ async fn inbox(store: &Store, principal: &str) -> Vec<String> {
         .unwrap()
         .items
         .into_iter()
-        .map(|item| item.objective_id)
+        .map(|item| item.project_id)
         .collect()
 }
 
@@ -123,9 +123,9 @@ fn answer(task_id: &str, operation: &str) -> AnswerQuestionRequest {
     }
 }
 
-fn complete(id: &str) -> CompleteObjectiveRequest {
-    CompleteObjectiveRequest {
-        objective_id: id.into(),
+fn complete(id: &str) -> CompleteProjectRequest {
+    CompleteProjectRequest {
+        project_id: id.into(),
         operation_id: format!("complete-{id}"),
         summary: "Done".into(),
         expected_revision: None,
@@ -143,9 +143,9 @@ async fn contract(url: &str) {
     let host = support::register_host(&store, "scope-host").await;
     enroll_client(&store, "mallory", &["other"]).await;
 
-    // An operator's Objective on a Tag the client's key does not allow, waiting on a question.
+    // An operator's Project on a Tag the client's key does not allow, waiting on a question.
     let secret = store
-        .create_objective(OPERATOR, &objective("op-secret", "owner"))
+        .create_project(OPERATOR, &project("op-secret", "owner"))
         .await
         .unwrap();
     ask(
@@ -155,20 +155,20 @@ async fn contract(url: &str) {
         "Which credentials?",
     )
     .await;
-    // Choosing another conversation's thread for an Objective's notices is an operator's call: a
+    // Choosing another conversation's thread for a Project's notices is an operator's call: a
     // client is refused before the thread is even looked up, and nothing is created.
-    let chooses = CreateObjectiveRequest {
+    let chooses = CreateProjectRequest {
         notification_task_id: Some("operator-thread".into()),
-        ..objective("mine", "other")
+        ..project("mine", "other")
     };
-    let refused = store.create_objective(MALLORY, &chooses).await;
+    let refused = store.create_project(MALLORY, &chooses).await;
     assert!(
         matches!(refused, Err(StoreError::PermissionDenied)),
         "{refused:?}"
     );
-    // The client's own Objective, waiting on a question too.
+    // The client's own Project, waiting on a question too.
     let mine = store
-        .create_objective(MALLORY, &objective("mine", "other"))
+        .create_project(MALLORY, &project("mine", "other"))
         .await
         .unwrap();
     ask(&store, &host, &mine.starting_task_id, "Which branch?").await;
@@ -182,7 +182,7 @@ async fn contract(url: &str) {
         .list_inbox_items(
             MALLORY,
             &ListInboxItemsRequest {
-                objective_id: "op-secret".into(),
+                project_id: "op-secret".into(),
                 ..Default::default()
             },
         )
@@ -224,28 +224,28 @@ async fn contract(url: &str) {
         .unwrap();
     assert_eq!(answered.tag_id, "other");
 
-    // The client cannot complete the operator's Objective; it completes its own.
+    // The client cannot complete the operator's Project; it completes its own.
     assert!(matches!(
         store
-            .complete_objective(MALLORY, &complete("op-secret"))
+            .complete_project(MALLORY, &complete("op-secret"))
             .await,
         Err(StoreError::NotFound(_))
     ));
     assert_eq!(
         store
-            .get_objective(OPERATOR, "op-secret")
+            .get_project(OPERATOR, "op-secret")
             .await
             .unwrap()
             .status,
-        ObjectiveStatus::Working as i32
+        ProjectStatus::Working as i32
     );
     assert_eq!(
         store
-            .complete_objective(MALLORY, &complete("mine"))
+            .complete_project(MALLORY, &complete("mine"))
             .await
             .unwrap()
             .status,
-        ObjectiveStatus::Completed as i32
+        ProjectStatus::Completed as i32
     );
 
     // Teams: a client sees a Team only when every member is a Tag its key allows.

@@ -87,7 +87,7 @@ fn harness_finished(reply: Option<&str>, quiet: bool) -> ReportAttemptMilestoneR
         milestone: AttemptMilestone::HarnessFinished as i32,
         reply: reply.map(str::to_owned),
         quiet,
-        objective_signal: ObjectiveSignal::Progress as i32,
+        project_signal: ProjectSignal::Progress as i32,
     }
 }
 

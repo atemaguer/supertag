@@ -176,7 +176,7 @@ impl Store {
         let approval = gate.approval.ok_or(StoreError::PermissionDenied)?;
         if approval.state() == ApprovalState::Pending {
             let questions: i64 = sqlx::query_scalar(
-                "SELECT (SELECT COUNT(*) FROM supertag_v2_objective_questions WHERE attempt_id=$1)+(SELECT COUNT(*) FROM supertag_v2_work_session_questions WHERE attempt_id=$1)",
+                "SELECT (SELECT COUNT(*) FROM supertag_v2_project_questions WHERE attempt_id=$1)+(SELECT COUNT(*) FROM supertag_v2_work_session_questions WHERE attempt_id=$1)",
             ).bind(&attempt.attempt_id).fetch_one(&mut *tx).await?;
             if questions > 0 {
                 return Err(StoreError::FailedPrecondition(
@@ -390,8 +390,8 @@ impl Store {
 
 impl Store {
     /// Asks approval for one native tool call whose runtime action requires it, through the
-    /// approval path MCP tool calls use. A `once` decision covers these exact arguments; an
-    /// `objective` decision covers the tool's later calls of this action in the Objective.
+    /// approval path MCP tool calls use. A `once` decision covers these exact arguments; a
+    /// `project` decision covers the tool's later calls of this action in the Project.
     pub async fn gate_tool(
         &self,
         authority: &AttemptAccess,

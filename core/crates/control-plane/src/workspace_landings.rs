@@ -10,7 +10,7 @@
 //!   claims the landing and opens or updates the branch's draft pull request. The landing records
 //!   it, and its merge closes the Work Session.
 //! - `merge`: a Session lands once its work is reported done (its Work Session closes for its
-//!   Tag, an operator, or its Objective), and again after a merge follow-up Task succeeds. A
+//!   Tag, an operator, or its Project), and again after a merge follow-up Task succeeds. A
 //!   conflict is never resolved here: the landing ends in Conflict and the Session receives a
 //!   follow-up Task that merges the target and resolves it.
 use crate::{
@@ -285,7 +285,7 @@ pub(crate) async fn finish_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Res
     Ok(())
 }
 
-/// Whether the Work Session was closed to land: by its Tag, an operator, or its Objective. The
+/// Whether the Work Session was closed to land: by its Tag, an operator, or its Project. The
 /// close is a standing decision: its Workspace merges it, again after each landing follow-up
 /// delivers, until it lands or waits for a person.
 pub(crate) async fn closed_to_land_in(
@@ -302,7 +302,7 @@ pub(crate) async fn closed_to_land_in(
         [
             WorkSessionCloseReason::Tag,
             WorkSessionCloseReason::Operator,
-            WorkSessionCloseReason::ObjectiveClosed,
+            WorkSessionCloseReason::ProjectClosed,
         ]
         .iter()
         .any(|done| *done as i64 == reason)
@@ -560,7 +560,7 @@ async fn follow_up_in(
 ) -> Result<std::result::Result<String, String>> {
     let source = task_in(tx, &value.task_id).await?;
     let scope = sqlx::query(
-        "SELECT k.work_session_id,k.starter_task_id,w.objective_id FROM supertag_v2_work_session_tasks k
+        "SELECT k.work_session_id,k.starter_task_id,w.project_id FROM supertag_v2_work_session_tasks k
          JOIN supertag_v2_work_sessions w ON w.work_session_id=k.work_session_id WHERE k.task_id=$1 AND k.kind=1",
     )
     .bind(&source.task_id)
@@ -573,17 +573,17 @@ async fn follow_up_in(
     if discarded_in(tx, &session).await? {
         return Ok(Err("its Work Session was discarded".into()));
     }
-    // A closed Objective's Tasks never run: a follow-up for one would wait forever.
-    let objective_status: Option<i64> = sqlx::query_scalar(
-        "SELECT o.status FROM supertag_v2_objectives o JOIN supertag_v2_work_sessions w ON w.objective_id=o.objective_id WHERE w.work_session_id=$1",
+    // A closed Project's Tasks never run: a follow-up for one would wait forever.
+    let project_status: Option<i64> = sqlx::query_scalar(
+        "SELECT o.status FROM supertag_v2_projects o JOIN supertag_v2_work_sessions w ON w.project_id=o.project_id WHERE w.work_session_id=$1",
     )
     .bind(&session)
     .fetch_optional(&mut **tx)
     .await?;
-    if objective_status.is_some_and(|status| {
-        status == ObjectiveStatus::Completed as i64 || status == ObjectiveStatus::Cancelled as i64
+    if project_status.is_some_and(|status| {
+        status == ProjectStatus::Completed as i64 || status == ProjectStatus::Cancelled as i64
     }) {
-        return Ok(Err("its Objective closed".into()));
+        return Ok(Err("its Project closed".into()));
     }
     if check_failure.is_some() {
         // Check follow-ups since the Session's last Task of any other kind.
@@ -606,7 +606,7 @@ async fn follow_up_in(
         }
     }
     let starter_id: Option<String> = scope.try_get("starter_task_id")?;
-    let objective: Option<String> = scope.try_get("objective_id")?;
+    let project: Option<String> = scope.try_get("project_id")?;
     let starter = match &starter_id {
         Some(id) => task_in(tx, id).await?,
         None => source.clone(),
@@ -614,7 +614,7 @@ async fn follow_up_in(
     let limits = match crate::budget_pool::child_in(
         tx,
         &starter,
-        objective.as_deref(),
+        project.as_deref(),
         source.execution_limits.as_ref(),
     )
     .await
@@ -669,8 +669,14 @@ async fn follow_up_in(
             .execute(&mut **tx)
             .await?;
     }
-    if let Some(id) = objective {
-        sqlx::query("INSERT INTO supertag_v2_objective_tasks (task_id,objective_id,kind) VALUES ($1,$2,'work')").bind(&next.task_id).bind(id).execute(&mut **tx).await?;
+    if let Some(id) = project {
+        sqlx::query(
+            "INSERT INTO supertag_v2_project_tasks (task_id,project_id,kind) VALUES ($1,$2,'work')",
+        )
+        .bind(&next.task_id)
+        .bind(id)
+        .execute(&mut **tx)
+        .await?;
     }
     sqlx::query("UPDATE supertag_v2_work_sessions SET latest_task_id=$1 WHERE work_session_id=$2")
         .bind(&next.task_id)
@@ -680,9 +686,9 @@ async fn follow_up_in(
     Ok(Ok(next.task_id))
 }
 
-/// Tells the Objective that the Work Session behind `task_id` serves, if any, that its landing
+/// Tells the Project that the Work Session behind `task_id` serves, if any, that its landing
 /// settled, once per `key`. Returns whether an owner was told.
-async fn notify_objective_in(
+async fn notify_project_in(
     tx: &mut Transaction<'_, Any>,
     task_id: &str,
     key: &str,
@@ -690,7 +696,7 @@ async fn notify_objective_in(
     now_ms: i64,
 ) -> Result<bool> {
     let row = sqlx::query(
-        "SELECT w.work_session_id,w.title,w.objective_id FROM supertag_v2_work_session_tasks k
+        "SELECT w.work_session_id,w.title,w.project_id FROM supertag_v2_work_session_tasks k
          JOIN supertag_v2_work_sessions w ON w.work_session_id=k.work_session_id WHERE k.task_id=$1",
     )
     .bind(task_id)
@@ -699,24 +705,24 @@ async fn notify_objective_in(
     let Some(row) = row else {
         return Ok(false);
     };
-    let Some(objective) = row.try_get::<Option<String>, _>("objective_id")? else {
+    let Some(project) = row.try_get::<Option<String>, _>("project_id")? else {
         return Ok(false);
     };
     let session: String = row.try_get("work_session_id")?;
     let title: String = row.try_get("title")?;
     let prompt = news(&session, &title);
     let before: Option<String> = sqlx::query_scalar(
-        "SELECT task_id FROM supertag_v2_objective_notices WHERE objective_id=$1 AND notice_key=$2",
+        "SELECT task_id FROM supertag_v2_project_notices WHERE project_id=$1 AND notice_key=$2",
     )
-    .bind(&objective)
+    .bind(&project)
     .bind(key)
     .fetch_optional(&mut **tx)
     .await?;
-    crate::objectives::landing_notice_in(tx, &objective, key, &prompt, now_ms).await?;
+    crate::projects::landing_notice_in(tx, &project, key, &prompt, now_ms).await?;
     let after: Option<String> = sqlx::query_scalar(
-        "SELECT task_id FROM supertag_v2_objective_notices WHERE objective_id=$1 AND notice_key=$2",
+        "SELECT task_id FROM supertag_v2_project_notices WHERE project_id=$1 AND notice_key=$2",
     )
-    .bind(&objective)
+    .bind(&project)
     .bind(key)
     .fetch_optional(&mut **tx)
     .await?;
@@ -731,7 +737,7 @@ async fn notify_objective_in(
 
 fn landed_news(session: &str, title: &str, target: &str, commit: &str) -> String {
     format!(
-        "Work Session \"{title}\" ({session}) landed: {target} now names commit {commit}, which holds its changes. Continue the Objective from there."
+        "Work Session \"{title}\" ({session}) landed: {target} now names commit {commit}, which holds its changes. Continue the Project from there."
     )
 }
 
@@ -1073,7 +1079,7 @@ impl Store {
         match desired {
             WorkspaceLandingState::Landed => {
                 let (target, commit) = (value.target.clone(), value.landed_commit.clone());
-                notify_objective_in(
+                notify_project_in(
                     &mut tx,
                     &value.task_id,
                     &key,
@@ -1084,7 +1090,7 @@ impl Store {
             }
             WorkspaceLandingState::Held => {
                 let (target, reason) = (value.target.clone(), value.reason.clone());
-                notify_objective_in(
+                notify_project_in(
                     &mut tx,
                     &value.task_id,
                     &key,
@@ -1095,7 +1101,7 @@ impl Store {
             }
             WorkspaceLandingState::Conflict if value.follow_up_task_id.is_none() => {
                 let (target, reason) = (value.target.clone(), value.reason.clone());
-                notify_objective_in(
+                notify_project_in(
                     &mut tx,
                     &value.task_id,
                     &key,
@@ -1318,7 +1324,7 @@ impl Store {
     }
 
     /// A local Workspace's Session merged into its target, or stopped and waits for a person:
-    /// the Objective its Work Session serves is told, once per operation.
+    /// the Project its Work Session serves is told, once per operation.
     pub async fn record_local_landing(
         &self,
         principal: &str,
@@ -1370,7 +1376,7 @@ impl Store {
             .filter(|character| !character.is_control())
             .collect();
         let key = format!("local-landing:{}", input.operation_id);
-        let notified = notify_objective_in(
+        let notified = notify_project_in(
             &mut tx,
             &head,
             &key,

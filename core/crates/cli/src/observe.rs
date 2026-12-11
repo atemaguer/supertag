@@ -5,7 +5,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use clap::{Args, ValueEnum};
 use serde_json::{Value, json};
-use supertag_control_plane::objective_limits::Timestamp;
+use supertag_control_plane::project_limits::Timestamp;
 use supertag_protocol::{
     MAX_MESSAGE_BYTES, authenticated_request,
     v2::{
@@ -28,7 +28,7 @@ pub enum Output {
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum SpendBy {
-    Objective,
+    Project,
     Tag,
     Day,
     Team,
@@ -36,9 +36,9 @@ pub enum SpendBy {
 
 #[derive(Args)]
 pub struct SpendArgs {
-    /// Group Attempts by Objective (default), Tag, UTC day claimed, or the Tag's home Team as
+    /// Group Attempts by Project (default), Tag, UTC day claimed, or the Tag's home Team as
     /// membership stands now.
-    #[arg(long, value_enum, default_value = "objective")]
+    #[arg(long, value_enum, default_value = "project")]
     by: SpendBy,
     /// Only Attempts claimed at or after this RFC 3339 time.
     #[arg(long)]
@@ -59,7 +59,7 @@ pub async fn spend(connection: Connection, args: SpendArgs) -> Result<()> {
         })
         .transpose()?;
     let by = match args.by {
-        SpendBy::Objective => SpendGrouping::Objective,
+        SpendBy::Project => SpendGrouping::Project,
         SpendBy::Tag => SpendGrouping::Tag,
         SpendBy::Day => SpendGrouping::Day,
         SpendBy::Team => SpendGrouping::Team,
@@ -413,7 +413,7 @@ fn spend_json(report: &SpendReport) -> Value {
             SpendGrouping::Tag => "tag",
             SpendGrouping::Day => "day",
             SpendGrouping::Team => "team",
-            _ => "objective",
+            _ => "project",
         },
         "since": report.since_ms.and_then(Timestamp::from_millis).map(|at| at.to_string()),
         "groups": report.groups.iter().map(|group| {
@@ -463,7 +463,7 @@ fn spend_text(report: &SpendReport) -> String {
     if report.groups.is_empty() {
         return "No Task Attempts.\n".into();
     }
-    let objective = report.by() == SpendGrouping::Objective;
+    let project = report.by() == SpendGrouping::Project;
     // In the Team grouping a Team follows the one it is under, so its depth is known by then.
     let mut depths = std::collections::HashMap::<&str, usize>::new();
     let mut out = String::new();
@@ -479,7 +479,7 @@ fn spend_text(report: &SpendReport) -> String {
             line += &format!(" ({})", crate::terminal::text(&group.key));
         }
         line += &format!(" | {}", spend_totals_text(group));
-        if objective {
+        if project {
             line += &match &group.budget {
                 Some(budget) => match &budget.currency {
                     Some(currency) => format!(" | budget {}", money(budget.limit_minor, currency)),
@@ -719,8 +719,8 @@ pub enum WatchKindArg {
     Task,
     #[value(alias = "conversation-messages")]
     ConversationMessage,
-    #[value(alias = "objectives")]
-    Objective,
+    #[value(alias = "projects")]
+    Project,
     #[value(alias = "teams")]
     Team,
     #[value(alias = "messages")]
@@ -747,7 +747,7 @@ impl WatchKindArg {
             WatchKindArg::Tag => WatchKind::Tag,
             WatchKindArg::Task => WatchKind::Task,
             WatchKindArg::ConversationMessage => WatchKind::ConversationMessage,
-            WatchKindArg::Objective => WatchKind::Objective,
+            WatchKindArg::Project => WatchKind::Project,
             WatchKindArg::Team => WatchKind::Team,
             WatchKindArg::Message => WatchKind::MailboxMessage,
             WatchKindArg::WorkstreamPost => WatchKind::WorkstreamPost,
@@ -757,7 +757,7 @@ impl WatchKindArg {
     }
 }
 
-/// A `watch` argument: a kind of change, or the ID that follows `objective`.
+/// A `watch` argument: a kind of change, or the ID that follows `project`.
 #[derive(Clone)]
 pub enum WatchTarget {
     Kind(WatchKindArg),
@@ -800,18 +800,18 @@ impl clap::builder::TypedValueParser for WatchTargetParser {
 
 #[derive(Args)]
 pub struct WatchArgs {
-    /// Only these kinds of change; omit for every kind. `watch objective ID` follows one
-    /// Objective's progress as a timeline until it closes. `watch inbox-item` prints each item
+    /// Only these kinds of change; omit for every kind. `watch project ID` follows one
+    /// Project's progress as a timeline until it closes. `watch inbox-item` prints each item
     /// waiting on a person once, as it appears.
     #[arg(value_name = "KIND", value_parser = WatchTargetParser)]
     kinds: Vec<WatchTarget>,
-    /// With `watch inbox-item`: only items for this Objective.
+    /// With `watch inbox-item`: only items for this Project.
     #[arg(long)]
-    objective: Option<String>,
+    project: Option<String>,
     /// With `watch inbox-item`: only items of this kind.
     #[arg(long = "kind", value_name = "KIND", value_enum)]
     item_kind: Option<crate::inbox::Kind>,
-    /// With `watch objective ID`: seconds to wait after the Objective closes for its running
+    /// With `watch project ID`: seconds to wait after the Project closes for its running
     /// Sessions to record their turns.
     #[arg(long, default_value_t = 10)]
     settle_seconds: u64,
@@ -839,15 +839,15 @@ pub async fn watch(connection: Connection, args: WatchArgs) -> Result<()> {
         .iter()
         .any(|target| matches!(target, WatchTarget::Kind(WatchKindArg::InboxItem)));
     anyhow::ensure!(
-        inbox || (args.objective.is_none() && args.item_kind.is_none()),
-        "--objective and --kind apply only to watch inbox-item"
+        inbox || (args.project.is_none() && args.item_kind.is_none()),
+        "--project and --kind apply only to watch inbox-item"
     );
     if let [
-        WatchTarget::Kind(WatchKindArg::Objective),
+        WatchTarget::Kind(WatchKindArg::Project),
         WatchTarget::Id(id),
     ] = args.kinds.as_slice()
     {
-        return crate::objective_watch::watch(
+        return crate::project_watch::watch(
             connection,
             id.clone(),
             args.output,
@@ -867,7 +867,7 @@ pub async fn watch(connection: Connection, args: WatchArgs) -> Result<()> {
         return crate::inbox::watch_items(
             connection,
             crate::inbox::WatchItems {
-                objective: args.objective.unwrap_or_default(),
+                project: args.project.unwrap_or_default(),
                 kind: args.item_kind,
                 json: args.output == Output::Json,
                 limit: args.limit,
@@ -883,7 +883,7 @@ pub async fn watch(connection: Connection, args: WatchArgs) -> Result<()> {
                 Ok(kind.notices().expect("inbox items are watched above") as i32)
             }
             WatchTarget::Id(id) => Err(anyhow::anyhow!(
-                "unknown kind {}; to follow one Objective, run supertag watch objective ID",
+                "unknown kind {}; to follow one Project, run supertag watch project ID",
                 crate::terminal::text(id)
             )),
         })
@@ -980,7 +980,7 @@ fn kind_name(kind: WatchKind) -> &'static str {
         WatchKind::Tag => "tag",
         WatchKind::Task => "task",
         WatchKind::ConversationMessage => "conversation-message",
-        WatchKind::Objective => "objective",
+        WatchKind::Project => "project",
         WatchKind::Team => "team",
         WatchKind::WorkstreamPost => "workstream-post",
         WatchKind::Schedule => "schedule",
@@ -1015,7 +1015,7 @@ fn print_event(event: &WatchEvent, output: Output, announced: &mut bool) -> Resu
                 "id": change.id,
                 "tag_id": change.tag_id,
                 "session_id": change.session_id,
-                "objective_id": change.objective_id,
+                "project_id": change.project_id,
                 "team_id": change.team_id,
                 "changed_at": Timestamp::from_millis(change.changed_at_ms).map(|at| at.to_string()),
                 "resume_token": event.resume_token,
@@ -1053,7 +1053,7 @@ fn print_event(event: &WatchEvent, output: Output, announced: &mut bool) -> Resu
             for (name, value) in [
                 ("tag", &change.tag_id),
                 ("session", &change.session_id),
-                ("objective", &change.objective_id),
+                ("project", &change.project_id),
                 ("team", &change.team_id),
             ] {
                 if !value.is_empty() && value != &change.id {
@@ -1077,7 +1077,7 @@ mod tests {
     #[test]
     fn spend_text_matches_the_operator_format() {
         let report = SpendReport {
-            by: SpendGrouping::Objective as i32,
+            by: SpendGrouping::Project as i32,
             since_ms: None,
             groups: vec![
                 SpendGroup {

@@ -291,7 +291,7 @@ export function WorkSessions({
               <box flexDirection="column" paddingLeft={2}>
                 <text fg={color.muted}>
                   {clip(
-                    `Session ${work.workSessionId} · ${work.tagId}${work.objectiveId ? ` · Objective ${work.objectiveId}` : ""}`,
+                    `Session ${work.workSessionId} · ${work.tagId}${work.projectId ? ` · Project ${work.projectId}` : ""}`,
                     inner - 2,
                   )}
                 </text>

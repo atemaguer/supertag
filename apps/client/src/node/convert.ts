@@ -140,8 +140,8 @@ function closeReason(reason: WorkSessionCloseReason): string | undefined {
       return "by an operator";
     case WorkSessionCloseReason.DELIVERY_PULLED:
       return "delivery pulled";
-    case WorkSessionCloseReason.OBJECTIVE_CLOSED:
-      return "Objective closed";
+    case WorkSessionCloseReason.PROJECT_CLOSED:
+      return "Project closed";
     case WorkSessionCloseReason.UPGRADE:
       return "finished before the upgrade";
     case WorkSessionCloseReason.MERGED:

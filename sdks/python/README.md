@@ -106,7 +106,7 @@ SuperTag protocol version with the Gateway and raises `GatewayProtocolError` whe
 Gateway speaks an incompatible version. Compatibility follows the protocol version, never the
 release. A Control Plane's address raises `ReachedControlPlaneError`, whose `gateway_url` is
 where the deployment's Gateway typically answers: the same URL plus `/gateway`.
-`negotiation()` returns what was agreed, such as `version == "0.1.0"`, and what the Gateway
+`negotiation()` returns what was agreed, such as `version == "0.2.0"`, and what the Gateway
 says about this client's version: `status` is `current` or `deprecated`, with `sunset_at_ms`,
 `minimum_version`, and `upgrade_to`. A Gateway that no longer accepts this version raises
 `GatewayProtocolError` naming the minimum. Before a call that needs a newer legacy minor,

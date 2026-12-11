@@ -102,9 +102,9 @@ impl Store {
     ) -> Result<AttemptAuthority> {
         let (mut transaction, _) = self.write().await?;
         let now = self.execution_now_ms();
-        // A due Objective stop is a cancellation, even when its capped lease
+        // A due Project stop is a cancellation, even when its capped lease
         // expires at the same instant. Preserve its normal cleanup receipt path.
-        crate::objectives::task_objective_sweep_in(&mut transaction, &input.task_id, now).await?;
+        crate::projects::task_project_sweep_in(&mut transaction, &input.task_id, now).await?;
         let row = owned(
             &mut transaction,
             host,
@@ -117,7 +117,7 @@ impl Store {
         let mut valid_for_ms = 0;
         if task.state() == TaskState::Running {
             if lease_is_live(&row, now)? {
-                let deadline = crate::objectives::objective_lease_deadline_in(
+                let deadline = crate::projects::project_lease_deadline_in(
                     &mut transaction,
                     &task,
                     self.running_lease_deadline(now),
@@ -220,9 +220,9 @@ impl Store {
             ));
         }
 
-        // Persist Objective observations while the old Attempt identity is still
+        // Persist Project observations while the old Attempt identity is still
         // current, and apply any cancellation that was already due.
-        crate::objectives::task_objective_sweep_in(&mut transaction, &input.task_id, now).await?;
+        crate::projects::task_project_sweep_in(&mut transaction, &input.task_id, now).await?;
         let row = sqlx::query("SELECT * FROM supertag_v2_tasks WHERE task_id = $1")
             .bind(&input.task_id)
             .fetch_optional(&mut *transaction)
@@ -282,7 +282,7 @@ impl Store {
             .bind(i64::from(input.decision)).bind(&input.evidence).bind(i64::from(input.confirmed_stopped))
             .bind(now).execute(&mut *transaction).await?;
         if decision == AttemptDecision::Retry {
-            sqlx::query("UPDATE supertag_v2_tasks SET state = $1, result = NULL, attempt_id = NULL, host_principal = NULL, host_generation = NULL, lease_token = NULL, lease_expires_at_ms = NULL, cleanup_pending = 0, cleanup_observed = 0, cleanup_failure = NULL, event_sequence_base = 0, finish_objective_signal = 0 WHERE task_id = $2")
+            sqlx::query("UPDATE supertag_v2_tasks SET state = $1, result = NULL, attempt_id = NULL, host_principal = NULL, host_generation = NULL, lease_token = NULL, lease_expires_at_ms = NULL, cleanup_pending = 0, cleanup_observed = 0, cleanup_failure = NULL, event_sequence_base = 0, finish_project_signal = 0 WHERE task_id = $2")
                 .bind(TaskState::Queued as i64).bind(&input.task_id).execute(&mut *transaction).await?;
         } else {
             let state = if cancelled {
@@ -294,7 +294,7 @@ impl Store {
                 .bind(state as i64).bind(&input.task_id).execute(&mut *transaction).await?;
             crate::teams::requeue_halted_in(&mut transaction, now).await?;
         }
-        crate::objectives::objective_sweep_in(&mut transaction, now).await?;
+        crate::projects::project_sweep_in(&mut transaction, now).await?;
         transaction.commit().await?;
         Ok(AttemptResolution {
             task_id: input.task_id.clone(),
@@ -360,7 +360,7 @@ impl Store {
             ));
         }
         let now = self.execution_now_ms();
-        crate::objectives::objective_sweep_in(&mut transaction, now).await?;
+        crate::projects::project_sweep_in(&mut transaction, now).await?;
         let row = sqlx::query("SELECT * FROM supertag_v2_tasks WHERE task_id = $1")
             .bind(&attempt.task_id)
             .fetch_optional(&mut *transaction)
@@ -406,7 +406,7 @@ impl Store {
             now,
         )
         .await?;
-        crate::objectives::objective_sweep_in(&mut transaction, now).await?;
+        crate::projects::project_sweep_in(&mut transaction, now).await?;
         transaction.commit().await?;
         Ok(AttemptResolution {
             task_id: attempt.task_id.clone(),
@@ -684,7 +684,7 @@ impl ClaimScope {
             && crate::placement::unsupported_by_lane(task, self.harness).is_none()
             && crate::context::task_supported(task, self.contracts())
             && crate::inputs::can_claim_in(transaction, task, accepted_order).await?
-            && crate::objectives::objective_task_can_start_in(transaction, task, now).await?
+            && crate::projects::project_task_can_start_in(transaction, task, now).await?
             && crate::teams::halted_team_in(transaction, &task.tag_id)
                 .await?
                 .is_none()
@@ -906,7 +906,7 @@ pub(crate) async fn settle_lost_attempt_in(
         let backoff = REDELIVERY_BACKOFF_MS[usize::try_from(started - 1)
             .unwrap_or(0)
             .min(REDELIVERY_BACKOFF_MS.len() - 1)];
-        sqlx::query("UPDATE supertag_v2_tasks SET state = $1, result = NULL, attempt_id = NULL, host_principal = NULL, host_generation = NULL, lease_token = NULL, lease_expires_at_ms = NULL, cleanup_pending = 0, cleanup_observed = 0, cleanup_failure = NULL, event_sequence_base = 0, finish_objective_signal = 0, redeliver_after_ms = $2 WHERE task_id = $3")
+        sqlx::query("UPDATE supertag_v2_tasks SET state = $1, result = NULL, attempt_id = NULL, host_principal = NULL, host_generation = NULL, lease_token = NULL, lease_expires_at_ms = NULL, cleanup_pending = 0, cleanup_observed = 0, cleanup_failure = NULL, event_sequence_base = 0, finish_project_signal = 0, redeliver_after_ms = $2 WHERE task_id = $3")
             .bind(TaskState::Queued as i64).bind(now.saturating_add(backoff)).bind(&task.task_id)
             .execute(&mut **transaction).await?;
         // Messages the lost Attempt was given or may have read are covered by the redelivery.
@@ -1153,7 +1153,7 @@ pub(crate) async fn held_for_person_in(
             "it created a Schedule",
         ),
         (
-            "SELECT 1 FROM supertag_v2_objective_questions WHERE task_id=$1",
+            "SELECT 1 FROM supertag_v2_project_questions WHERE task_id=$1",
             "it asked a question",
         ),
         (
@@ -1276,7 +1276,7 @@ pub(super) async fn settle_stopped_uncertain_in(
         settled += 1;
     }
     if settled > 0 {
-        crate::objectives::objective_sweep_in(transaction, now).await?;
+        crate::projects::project_sweep_in(transaction, now).await?;
     }
     Ok(settled)
 }

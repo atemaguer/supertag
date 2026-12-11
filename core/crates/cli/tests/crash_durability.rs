@@ -893,7 +893,7 @@ impl<'a> System<'a> {
         .await?;
         Ok(InboxClient::new(channel)
             .list_items(self.credentials.request(ListInboxItemsRequest {
-                objective_id: String::new(),
+                project_id: String::new(),
                 kind: InboxItemKind::TaskAttention as i32,
                 page_size: 100,
                 cursor: String::new(),

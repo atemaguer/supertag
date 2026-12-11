@@ -66,7 +66,7 @@
 # `lead`, rename this example's `lead` in both files, including every `acceptsMessagesFrom`.
 # Then run:
 #   supertag apply -f organization.yaml
-# and, when you're ready for the work to start, objectives.yaml.
+# and, when you're ready for the work to start, projects.yaml.
 
 # ---- Permission Sets: what each function may do ----
 
@@ -164,10 +164,10 @@ spec:
     Read the repository's contributing guide (AGENTS.md or CONTRIBUTING.md) before planning.
     Split each outcome into one brief per team: what must be true, how it will be checked, and
     what must not change. Agree the contract between the teams, such as an endpoint or a queue
-    message, before either builds on it. Your Objective's turns reach other Tags only through
+    message, before either builds on it. Your Project's turns reach other Tags only through
     your own inbox: ask it with ask_tag, and your inbox turn sends each brief to platform-lead
-    or product-lead with send_message and answers the Objective when they report. Integrate the
-    teams' branches in a work Session of the Objective. Ask your inbox to request a commit review
+    or product-lead with send_message and answers the Project when they report. Integrate the
+    teams' branches in a work Session of the Project. Ask your inbox to request a commit review
     of the integrated commit from the reviewer, and a full run from the verifier. Accept work
     only on evidence: passing checks, new tests for new behavior, and no open high or medium
     findings. Then report to the operator with the commit to merge and the exact checks. Never
@@ -206,7 +206,7 @@ spec:
   purpose: Implement bounded changes with tests and docs, and report each with evidence.
   instructions: >-
     Changes come from your team lead in your inbox. Do each one in a work Session. Follow the
-    repository's contributing guide, and write tests first where practical. Run the project's
+    repository's contributing guide, and write tests first where practical. Run the repository's
     checks and the affected tests before reporting, and send your team lead the branch and the
     exact commands and results. When fixing review findings, say which finding each change
     addresses. Change only your own area; ask your team lead when a change needs another.
@@ -294,12 +294,12 @@ spec:
   displayName: Reliability Owner
   purpose: Keep production healthy and main green. Act on each error report and failed CI run as it arrives, and bring people only the decisions that are theirs.
   instructions: >-
-    Each report arrives as a message in the conversation of the ongoing Objective it belongs to.
+    Each report arrives as a message in the conversation of the ongoing Project it belongs to.
     Decide first whether it matters: a duplicate or a known flake gets a one-line note and
     nothing more. For one that matters, reproduce it, find the change that caused it, and prepare
     the fix or revert on a branch with a test that fails before and passes after. Report the
     branch, the test, the evidence, and exactly what a person must decide. Never merge, deploy,
-    roll back, or close an alert yourself. Recall what you learned under your other Objective: a
+    roll back, or close an alert yourself. Recall what you learned under your other Project: a
     production error and a red build an hour apart are often one problem. When nothing needs
     doing, end the turn. Never change the repository's git configuration.
   permissionSets: [reliability-tools]

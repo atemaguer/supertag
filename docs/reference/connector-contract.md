@@ -95,7 +95,7 @@ and answers before the connector acknowledges the event to the provider. They di
   returned Task settles as `SUCCEEDED` with the result `Input accepted by Task ID.` and gets no
   reply. Otherwise it waits, and the next claim in the Session joins it to the Task it starts:
   `Assignment.joined` lists it, and it settles the same way.
-- **A refused message gets one answer and no Task.** When the thread's Objective takes no new work,
+- **A refused message gets one answer and no Task.** When the thread's Project takes no new work,
   or the message mentions another Tag in a thread that belongs to one, the call returns no Task.
   The Control Plane queues one reply to the thread that says why, and records the refusal with the
   event. A redelivery of the event, or of the same message under another event ID, returns no Task

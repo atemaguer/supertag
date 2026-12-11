@@ -182,8 +182,8 @@ impl Store {
             }
             validate_declared_outputs(policy, &canonical.files)?;
         }
-        let objective_id = sqlx::query_scalar(
-            "SELECT objective_id FROM supertag_v2_task_audience WHERE task_id=$1 AND objective_id<>''",
+        let project_id = sqlx::query_scalar(
+            "SELECT project_id FROM supertag_v2_task_audience WHERE task_id=$1 AND project_id<>''",
         )
         .bind(&task.task_id)
         .fetch_optional(&mut *tx)
@@ -199,7 +199,7 @@ impl Store {
                     attempt_id: attempt.attempt_id.clone(),
                     tag_id: task.tag_id,
                     session_id: task.session_id,
-                    objective_id,
+                    project_id,
                     harness_kind: task
                         .attempt_execution
                         .map_or(task.harness_kind, |value| value.harness_kind),

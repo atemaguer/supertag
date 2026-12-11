@@ -9,13 +9,13 @@ use uuid::Uuid;
 const OPERATOR: &str = "operator:inputs";
 const BASE: &str = "1111111111111111111111111111111111111111";
 
-async fn objective(store: &Store, id: &str) -> Objective {
+async fn project(store: &Store, id: &str) -> Project {
     store
-        .create_objective(
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: id.into(),
-                objective_id: id.into(),
+                project_id: id.into(),
                 owner_tag_id: "research".into(),
                 outcome: "Provide reviewed evidence".into(),
                 ongoing: true,
@@ -132,7 +132,7 @@ async fn exercise(url: &str) {
         .unwrap();
     let host = support::register_host(&store, "input-host").await;
     support::hold_artifacts(&store, &host).await;
-    let destination = objective(&store, "same-objective").await;
+    let destination = project(&store, "same-project").await;
     let producer = start(&store, &host, "produce").await;
     assert_eq!(producer.task_id, destination.starting_task_id);
     let submitted = capture(&store, &host, &producer, "submitted").await;
@@ -207,10 +207,10 @@ async fn exercise(url: &str) {
     request.input_artifacts[0].require_accepted = true;
     assert!(store.submit_task(OPERATOR, &request).await.is_err());
     request.input_artifacts[0].require_accepted = false;
-    let objective_session = request.session_id.clone();
+    let project_session = request.session_id.clone();
     request.session_id = "ordinary-session".into();
     assert!(store.submit_task(OPERATOR, &request).await.is_err());
-    request.session_id = objective_session;
+    request.session_id = project_session;
     let accepted = store.submit_task(OPERATOR, &request).await.unwrap();
     assert_eq!(accepted.input_artifacts.len(), 1);
     let pinned = &accepted.input_artifacts[0];
@@ -307,7 +307,7 @@ async fn exercise(url: &str) {
         receipt
     );
 
-    let foreign = objective(&store, "other-objective").await;
+    let foreign = project(&store, "other-project").await;
     request.operation_id = "foreign-consumer".into();
     request.session_id = foreign.session_id;
     request.input_artifacts = vec![TaskArtifactInputSelection {

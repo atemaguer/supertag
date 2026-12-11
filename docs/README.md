@@ -5,7 +5,7 @@ proactive, multiplayer AI actors, and give them jobs, not tasks. A **Tag** is a 
 own identity, responsibilities, permissions, and work history. It exists independently of the
 model or harness executing its work. Talk to it in your terminal, in Slack, or on a GitHub issue.
 It runs work on your coding agents, asks when a decision is yours, and returns a git branch to
-review. For bigger work, give it an **Objective** with a result to verify, a budget, and a
+review. For bigger work, give it a **Project** with a result to verify, a budget, and a
 deadline. The Tag plans the work and hands pieces to other Tags on its Team. Give it an ongoing
 responsibility, and it acts on new reports and alerts without being asked. Your teammates direct
 Tags on the same Control Plane, and Tags on different machines and coding agents work together.
@@ -21,7 +21,7 @@ your own alternative to Devin Bots, OpenAI dots, or Grok Bot, on SuperTag's API.
 [Applications built on SuperTag](concepts/supertag-and-other-agent-systems.md#applications-built-on-supertag).
 
 A **Team** is a flat list of member Tags. Together, your Teams of Tags make up an **autonomous
-organization**: Teams may pursue different Objectives but share one Control Plane, its rules, and
+organization**: Teams may pursue different Projects but share one Control Plane, its rules, and
 its record of the work. The **Control Plane** stores the organization and schedules work.
 A **Worker Host** is a machine or sandbox that runs that work. A **collaboration surface** connects
 an external work tool, such as Slack or GitHub.
@@ -32,8 +32,8 @@ Follow this order on your first visit:
 
 1. [Install SuperTag](operations/install.md).
 2. [Talk to your first Tag](../README.md#run-your-first-tag) from the terminal.
-   [Talk to a Tag](guides/talk-to-a-tag.md) shows how to review a branch or create an Objective.
-   [Write an Objective](guides/write-an-objective.md) explains how to state outcomes a Tag can verify.
+   [Talk to a Tag](guides/talk-to-a-tag.md) shows how to review a branch or create a Project.
+   [Write a Project](guides/write-a-project.md) explains how to state outcomes a Tag can verify.
 3. [Add a builder](guides/first-team.md) and put two Tags in a [Team](guides/teams.md).
    To direct SuperTag from Claude Code, Codex, or another coding agent, set up the
    [operator skill guide](guides/coding-agent-operator.md).
@@ -56,10 +56,10 @@ Follow this order on your first visit:
 | See SuperTag's structure in management terms: roles, accountability, authority | [The organizational model](concepts/organization.md) |
 | Choose how to direct your Tags | [The interaction model](concepts/interaction-model.md) |
 | Ask a Tag a question from your terminal | [Talk to a Tag from your terminal](guides/talk-to-a-tag.md) |
-| Give several Tags a shared outcome | [Define and complete an Objective](guides/objectives.md) |
+| Give several Tags a shared outcome | [Define and complete a Project](guides/projects.md) |
 | Keep a Tag responsible as conditions change | [Maintain an ongoing responsibility](guides/ongoing-responsibilities.md) |
-| Understand progress, blockers, and results | [Check an Objective's progress](guides/objective-overview.md) |
-| Answer a question, decide an approval, or review a result | [Respond to an Objective](guides/objective-decisions.md) |
+| Understand progress, blockers, and results | [Check a Project's progress](guides/project-overview.md) |
+| Answer a question, decide an approval, or review a result | [Respond to a Project](guides/project-decisions.md) |
 | Wake a Tag from CI, monitoring, or another system | [Wake a Tag from another system](guides/triggers.md) |
 | Get alerts for inbox decisions | [Set up operator notifications](guides/notifications.md) |
 | Start from a ready-made proactive Tag, teammates' Tags, or review team | [Example organizations](../examples/README.md) |
@@ -79,10 +79,10 @@ Follow this order on your first visit:
 
 Read these in order when you want the complete mental model:
 
-1. A [Tag](concepts/tags.md) is a persistent, proactive, multiplayer AI actor that holds Roles, owns Objectives, and
+1. A [Tag](concepts/tags.md) is a persistent, proactive, multiplayer AI actor that holds Roles, owns Projects, and
    performs work under delegated authority.
 2. A [Role](concepts/roles.md) describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do.
-3. An [Objective](guides/objectives.md) is a desired outcome with a budget, a deadline, and a
+3. A [Project](guides/projects.md) is a desired outcome with a budget, a deadline, and a
    status. A Session is one Tag's thread of work, and a [Task](concepts/tasks.md) is one turn of
    it.
 4. A [Team](guides/teams.md) is a flat list of member Tags.
@@ -144,9 +144,9 @@ Choose the tool your team already uses:
 
 ## Coordinate work
 
-- [Write an Objective](guides/write-an-objective.md) — outcomes, evidence, constraints, and limits
+- [Write a Project](guides/write-a-project.md) — outcomes, evidence, constraints, and limits
 
-- [Define and complete an Objective](guides/objectives.md)
+- [Define and complete a Project](guides/projects.md)
 - [Organize Tags into Teams](guides/teams.md)
 - [Set up an autonomous engineering organization](guides/engineering-organization.md) — twelve Tags in a lead, platform and product teams, shared reviewers, reliability, and release, from one example
 - [Share a Team's Workstream](guides/workstreams.md)
@@ -154,8 +154,8 @@ Choose the tool your team already uses:
 - [Send messages between Tags](guides/tag-messaging.md)
 - [Maintain an ongoing responsibility](guides/ongoing-responsibilities.md)
 - [Wake a Tag from another system](guides/triggers.md) — a signed event from CI, monitoring, or any other system queues a turn
-- [Check an Objective's progress](guides/objective-overview.md)
-- [Respond to an Objective](guides/objective-decisions.md)
+- [Check a Project's progress](guides/project-overview.md)
+- [Respond to a Project](guides/project-decisions.md)
 - [Work in a repository with Workspaces](guides/workspaces.md)
 
 ## Build and extend SuperTag
@@ -173,7 +173,7 @@ Use these pages when you are implementing an integration, protocol, or Control P
 - [Resource model](reference/resource-model.md) — public resources and their common shape
 - [Identity and policy resolution](reference/iam.md) — identity, admission, permissions, and security rules
 - [Context resolution](reference/context-resolution.md) — how declared knowledge becomes harness input
-- [Objective coordination reference](reference/coordination.md) — Objective, Team, Mailbox, Workstream, budget, and completion rules
+- [Project coordination reference](reference/coordination.md) — Project, Team, Mailbox, Workstream, budget, and completion rules
 - [CLI reference](reference/cli.md) — every command and flag, generated from the CLI's help
 - [Worker Host reference](reference/worker.md) — placement, leases, the journal, harnesses, Workspaces, and delivery
 - [Harness capabilities](reference/harnesses.md) — what each harness supports, and the gaps a Tag reports
@@ -181,7 +181,7 @@ Use these pages when you are implementing an integration, protocol, or Control P
 - [Devcontainer settings for remote workspaces](reference/devcontainer-subset.md) — supported repository toolchain settings and refusals
 - [Sandbox provider contract](reference/sandbox-providers.md) — what a split-execution sandbox provider implements, its security rules, and the conformance suite
 - [Scheduling and interrupted execution](reference/scheduling-and-recovery.md) — Worker Host selection, unknown outcomes, redelivery, and reclaiming capacity
-- [Artifacts](reference/artifacts.md) — storage, limits, and handoff between Objectives
+- [Artifacts](reference/artifacts.md) — storage, limits, and handoff between Projects
 - [Control Plane model](reference/control-plane.md) — service responsibilities and controllers
 - [Control Plane API](reference/control-plane-api.md) — connecting, negotiation, authentication, services, and streams
 - [Reliable external actions](reference/action-effects.md) — retries, receipts, and uncertain outcomes

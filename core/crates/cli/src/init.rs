@@ -2679,7 +2679,7 @@ fn document(answers: &Answers, repository: Option<&Repository>) -> Value {
                         "kind": "Role",
                         "metadata": { "name": ROLE },
                         "spec": {
-                            "purpose": "Own Objectives: plan the work, make and verify changes, and report what changed.",
+                            "purpose": "Own Projects: plan the work, make and verify changes, and report what changed.",
                             "permissionSets": [PERMISSION_SET],
                             "contextSets": [CONTEXT_SET],
                         },

@@ -1,4 +1,4 @@
-//! `--tag-session-tools`: a Tag reads its other Sessions and its Objectives through its Worker
+//! `--tag-session-tools`: a Tag reads its other Sessions and its Projects through its Worker
 //! Host. The prompt names the phase; the
 //! result is a JSON summary the test checks.
 use anyhow::{Context, Result};
@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use supertag_protocol::{
     authenticated_request,
     v2::{
-        AdapterBootstrap, HarnessRun, ListTagObjectivesRequest, ListTagSessionsRequest,
-        ReadTagObjectiveRequest, ReadTagSessionRequest, SearchTagSessionsRequest, Task,
+        AdapterBootstrap, HarnessRun, ListTagProjectsRequest, ListTagSessionsRequest,
+        ReadTagProjectRequest, ReadTagSessionRequest, SearchTagSessionsRequest, Task,
         harness_tag_sessions_client::HarnessTagSessionsClient,
     },
 };
@@ -17,28 +17,23 @@ fn refusal(status: &tonic::Status) -> Value {
     json!(format!("{:?}", status.code()))
 }
 
-async fn read_objective(
+async fn read_project(
     client: &mut HarnessTagSessionsClient<Channel>,
     token: &str,
     id: Option<&str>,
 ) -> Result<Value> {
     Ok(
         match client
-            .read_objective(authenticated_request(
-                ReadTagObjectiveRequest {
-                    objective_id: id.map(str::to_owned),
+            .read_project(authenticated_request(
+                ReadTagProjectRequest {
+                    project_id: id.map(str::to_owned),
                 },
                 token,
                 None,
             )?)
             .await
         {
-            Ok(view) => json!(
-                view.into_inner()
-                    .objective
-                    .context("Objective")?
-                    .objective_id
-            ),
+            Ok(view) => json!(view.into_inner().project.context("Project")?.project_id),
             Err(status) => refusal(&status),
         },
     )
@@ -93,9 +88,9 @@ pub async fn exercise(
                 .into_inner();
             read.extend(page.entries.into_iter().map(|entry| entry.result));
         }
-        let objectives = client
-            .list_objectives(authenticated_request(
-                ListTagObjectivesRequest::default(),
+        let projects = client
+            .list_projects(authenticated_request(
+                ListTagProjectsRequest::default(),
                 token,
                 None,
             )?)
@@ -109,18 +104,18 @@ pub async fn exercise(
                 "firstRequests": sessions.iter().map(|session| &session.first_request).collect::<Vec<_>>(),
                 "matches": matches.iter().map(|hit| &hit.result_excerpt).collect::<Vec<_>>(),
                 "read": read,
-                "objectives": objectives.objectives.iter().map(|objective| &objective.objective_id).collect::<Vec<_>>(),
-                "readObjective": read_objective(&mut client, token, None).await?,
+                "projects": projects.projects.iter().map(|project| &project.project_id).collect::<Vec<_>>(),
+                "readProject": read_project(&mut client, token, None).await?,
             })
             .to_string(),
         ));
     }
-    if task.prompt.starts_with("The Objective just started") {
+    if task.prompt.starts_with("The Project just started") {
         return Ok(Some(
             json!({
                 "mayRead": capabilities.may_read_tag_sessions,
-                "readObjective": read_objective(&mut client, token, None).await?,
-                "readOther": read_objective(&mut client, token, Some("elsewhere")).await?,
+                "readProject": read_project(&mut client, token, None).await?,
+                "readOther": read_project(&mut client, token, Some("elsewhere")).await?,
                 "portfolio": capabilities.tag_portfolio,
             })
             .to_string(),

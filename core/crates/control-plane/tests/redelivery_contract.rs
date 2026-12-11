@@ -139,7 +139,7 @@ impl Fixture {
             .list_inbox_items(
                 OPERATOR,
                 &ListInboxItemsRequest {
-                    objective_id: String::new(),
+                    project_id: String::new(),
                     kind: InboxItemKind::TaskAttention as i32,
                     page_size: 100,
                     cursor: String::new(),

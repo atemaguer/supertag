@@ -79,7 +79,7 @@ The rate is `STARTS/PERIOD`, from 1 to 10,000 starts in 1 minute (`1m`) to 7 day
 window slides over the last period. While a Tag has started that many Task Attempts in the last
 period, its next Task stays queued and starts when the oldest start leaves the window. Nothing is
 dropped, and other Tags keep running. A person's message always starts at once and counts toward
-the rate, so the Tag's own background work, such as Schedule wake-ups, Objective notices, and
+the rate, so the Tag's own background work, such as Schedule wake-ups, Project notices, and
 inbox turns, is what waits. A retried Task Attempt is a new start.
 
 A waiting turn says so wherever a waiting turn's reason shows, such as "Tag lead started 10 Task
@@ -88,9 +88,9 @@ Attempts in the last 1h, its start rate; the next can start at 2026-11-17 10:42 
 `supertag describe tag` shows `start_rate` with how many Task Attempts started in the current
 window, as do the desktop app's Tag details. A Tag manifest sets it with `spec.startRate`. A new Tag has no start rate.
 
-### Objective turns
+### Project turns
 
-An Objective's owner turns and its work Sessions draw on the Objective's budget. When the budget is
+A Project's owner turns and its work Sessions draw on the Project's budget. When the budget is
 used up, no further turn is admitted, and the operator inbox shows a `budget` item.
 
 ## Conversation turn order
@@ -145,7 +145,7 @@ whether the work finished or changed anything outside SuperTag:
   finishes it.
 - Otherwise, and always for a Task Attempt that used a remote sandbox, the
   Task Attempt is **uncertain**. It appears in the operator inbox as `task-attention`, whatever
-  started it: a conversation turn, an Objective's turn, or a Work Session's. It also appears in
+  started it: a conversation turn, a Project's turn, or a Work Session's. It also appears in
   `supertag metrics` under recovery. A person decides, or SuperTag runs it again or records it
   as failed when it can [settle it alone](#settled-automatically).
 

@@ -888,7 +888,7 @@ async fn contract(url: &str) {
             .attempt_capabilities(&access)
             .await
             .unwrap()
-            .may_ask_objective_question
+            .may_ask_project_question
     );
     store
         .ask_question(
@@ -983,7 +983,7 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    // The Teams whose lead changed are reported, as the Tags and Objectives are.
+    // The Teams whose lead changed are reported, as the Tags and Projects are.
     assert_eq!(removed.led_team_ids, ["platform"]);
     let platform = store.get_team(OPERATOR, "platform").await.unwrap();
     assert_eq!(platform.lead, "user:casey");

@@ -8,7 +8,7 @@ the first command or on an existing setup.
 ## What works today
 
 SuperTag has run real work on these models through OpenCode: answering questions about a
-repository, completing an **Objective**, an outcome a Tag owns until it is met, on its own branch,
+repository, completing a **Project**, an outcome a Tag owns until it is met, on its own branch,
 recalling earlier work, and messaging other Tags.
 
 | Model | OpenCode model ID | Provider |

@@ -24,7 +24,7 @@ class WatchKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     WATCH_KIND_TAG: _ClassVar[WatchKind]
     WATCH_KIND_TASK: _ClassVar[WatchKind]
     WATCH_KIND_CONVERSATION_MESSAGE: _ClassVar[WatchKind]
-    WATCH_KIND_OBJECTIVE: _ClassVar[WatchKind]
+    WATCH_KIND_PROJECT: _ClassVar[WatchKind]
     WATCH_KIND_TEAM: _ClassVar[WatchKind]
     WATCH_KIND_WORKSTREAM_POST: _ClassVar[WatchKind]
     WATCH_KIND_SCHEDULE: _ClassVar[WatchKind]
@@ -41,8 +41,8 @@ class InboxItemKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
     INBOX_ITEM_KIND_UNSPECIFIED: _ClassVar[InboxItemKind]
     INBOX_ITEM_KIND_QUESTION: _ClassVar[InboxItemKind]
-    INBOX_ITEM_KIND_OBJECTIVE_BUDGET: _ClassVar[InboxItemKind]
-    INBOX_ITEM_KIND_OBJECTIVE_LIMIT: _ClassVar[InboxItemKind]
+    INBOX_ITEM_KIND_PROJECT_BUDGET: _ClassVar[InboxItemKind]
+    INBOX_ITEM_KIND_PROJECT_LIMIT: _ClassVar[InboxItemKind]
     INBOX_ITEM_KIND_TASK_ATTENTION: _ClassVar[InboxItemKind]
     INBOX_ITEM_KIND_APPROVAL: _ClassVar[InboxItemKind]
     INBOX_ITEM_KIND_WAKE_LIMIT: _ClassVar[InboxItemKind]
@@ -70,7 +70,7 @@ class ApprovalScope(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
     APPROVAL_SCOPE_UNSPECIFIED: _ClassVar[ApprovalScope]
     APPROVAL_SCOPE_ONCE: _ClassVar[ApprovalScope]
-    APPROVAL_SCOPE_OBJECTIVE: _ClassVar[ApprovalScope]
+    APPROVAL_SCOPE_PROJECT: _ClassVar[ApprovalScope]
 
 class WorkSessionCloseReason(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -78,7 +78,7 @@ class WorkSessionCloseReason(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     WORK_SESSION_CLOSE_REASON_TAG: _ClassVar[WorkSessionCloseReason]
     WORK_SESSION_CLOSE_REASON_OPERATOR: _ClassVar[WorkSessionCloseReason]
     WORK_SESSION_CLOSE_REASON_DELIVERY_PULLED: _ClassVar[WorkSessionCloseReason]
-    WORK_SESSION_CLOSE_REASON_OBJECTIVE_CLOSED: _ClassVar[WorkSessionCloseReason]
+    WORK_SESSION_CLOSE_REASON_PROJECT_CLOSED: _ClassVar[WorkSessionCloseReason]
     WORK_SESSION_CLOSE_REASON_UPGRADE: _ClassVar[WorkSessionCloseReason]
     WORK_SESSION_CLOSE_REASON_IDLE: _ClassVar[WorkSessionCloseReason]
     WORK_SESSION_CLOSE_REASON_MERGED: _ClassVar[WorkSessionCloseReason]
@@ -276,7 +276,7 @@ class SessionSummaryReason(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
     SESSION_SUMMARY_REASON_UNSPECIFIED: _ClassVar[SessionSummaryReason]
     SESSION_SUMMARY_REASON_REPORT: _ClassVar[SessionSummaryReason]
-    SESSION_SUMMARY_REASON_OBJECTIVE: _ClassVar[SessionSummaryReason]
+    SESSION_SUMMARY_REASON_PROJECT: _ClassVar[SessionSummaryReason]
     SESSION_SUMMARY_REASON_TOOL: _ClassVar[SessionSummaryReason]
 
 class WorkspaceMountWriteStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
@@ -306,22 +306,22 @@ class TraceBackend(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     TRACE_BACKEND_VOLUME: _ClassVar[TraceBackend]
     TRACE_BACKEND_HOST: _ClassVar[TraceBackend]
 
-class ObjectiveStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+class ProjectStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
-    OBJECTIVE_STATUS_UNSPECIFIED: _ClassVar[ObjectiveStatus]
-    OBJECTIVE_STATUS_WORKING: _ClassVar[ObjectiveStatus]
-    OBJECTIVE_STATUS_BLOCKED: _ClassVar[ObjectiveStatus]
-    OBJECTIVE_STATUS_LIMITED: _ClassVar[ObjectiveStatus]
-    OBJECTIVE_STATUS_READY_FOR_REVIEW: _ClassVar[ObjectiveStatus]
-    OBJECTIVE_STATUS_COMPLETED: _ClassVar[ObjectiveStatus]
-    OBJECTIVE_STATUS_CANCELLED: _ClassVar[ObjectiveStatus]
+    PROJECT_STATUS_UNSPECIFIED: _ClassVar[ProjectStatus]
+    PROJECT_STATUS_WORKING: _ClassVar[ProjectStatus]
+    PROJECT_STATUS_BLOCKED: _ClassVar[ProjectStatus]
+    PROJECT_STATUS_LIMITED: _ClassVar[ProjectStatus]
+    PROJECT_STATUS_READY_FOR_REVIEW: _ClassVar[ProjectStatus]
+    PROJECT_STATUS_COMPLETED: _ClassVar[ProjectStatus]
+    PROJECT_STATUS_CANCELLED: _ClassVar[ProjectStatus]
 
-class ObjectiveSignal(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+class ProjectSignal(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
-    OBJECTIVE_SIGNAL_PROGRESS: _ClassVar[ObjectiveSignal]
-    OBJECTIVE_SIGNAL_READY_FOR_REVIEW: _ClassVar[ObjectiveSignal]
-    OBJECTIVE_SIGNAL_COMPLETED: _ClassVar[ObjectiveSignal]
-    OBJECTIVE_SIGNAL_BLOCKED: _ClassVar[ObjectiveSignal]
+    PROJECT_SIGNAL_PROGRESS: _ClassVar[ProjectSignal]
+    PROJECT_SIGNAL_READY_FOR_REVIEW: _ClassVar[ProjectSignal]
+    PROJECT_SIGNAL_COMPLETED: _ClassVar[ProjectSignal]
+    PROJECT_SIGNAL_BLOCKED: _ClassVar[ProjectSignal]
 
 class GithubEventKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -373,7 +373,7 @@ WATCH_KIND_UNSPECIFIED: WatchKind
 WATCH_KIND_TAG: WatchKind
 WATCH_KIND_TASK: WatchKind
 WATCH_KIND_CONVERSATION_MESSAGE: WatchKind
-WATCH_KIND_OBJECTIVE: WatchKind
+WATCH_KIND_PROJECT: WatchKind
 WATCH_KIND_TEAM: WatchKind
 WATCH_KIND_WORKSTREAM_POST: WatchKind
 WATCH_KIND_SCHEDULE: WatchKind
@@ -384,8 +384,8 @@ WATCH_REASON_CHANGED: WatchReason
 WATCH_REASON_DELETED: WatchReason
 INBOX_ITEM_KIND_UNSPECIFIED: InboxItemKind
 INBOX_ITEM_KIND_QUESTION: InboxItemKind
-INBOX_ITEM_KIND_OBJECTIVE_BUDGET: InboxItemKind
-INBOX_ITEM_KIND_OBJECTIVE_LIMIT: InboxItemKind
+INBOX_ITEM_KIND_PROJECT_BUDGET: InboxItemKind
+INBOX_ITEM_KIND_PROJECT_LIMIT: InboxItemKind
 INBOX_ITEM_KIND_TASK_ATTENTION: InboxItemKind
 INBOX_ITEM_KIND_APPROVAL: InboxItemKind
 INBOX_ITEM_KIND_WAKE_LIMIT: InboxItemKind
@@ -404,12 +404,12 @@ APPROVAL_STATE_DENIED: ApprovalState
 APPROVAL_STATE_EXPIRED: ApprovalState
 APPROVAL_SCOPE_UNSPECIFIED: ApprovalScope
 APPROVAL_SCOPE_ONCE: ApprovalScope
-APPROVAL_SCOPE_OBJECTIVE: ApprovalScope
+APPROVAL_SCOPE_PROJECT: ApprovalScope
 WORK_SESSION_CLOSE_REASON_UNSPECIFIED: WorkSessionCloseReason
 WORK_SESSION_CLOSE_REASON_TAG: WorkSessionCloseReason
 WORK_SESSION_CLOSE_REASON_OPERATOR: WorkSessionCloseReason
 WORK_SESSION_CLOSE_REASON_DELIVERY_PULLED: WorkSessionCloseReason
-WORK_SESSION_CLOSE_REASON_OBJECTIVE_CLOSED: WorkSessionCloseReason
+WORK_SESSION_CLOSE_REASON_PROJECT_CLOSED: WorkSessionCloseReason
 WORK_SESSION_CLOSE_REASON_UPGRADE: WorkSessionCloseReason
 WORK_SESSION_CLOSE_REASON_IDLE: WorkSessionCloseReason
 WORK_SESSION_CLOSE_REASON_MERGED: WorkSessionCloseReason
@@ -532,7 +532,7 @@ EXECUTION_LIMIT_ENFORCEMENT_INTERRUPT_ON_REPORT: ExecutionLimitEnforcement
 EXECUTION_LIMIT_ENFORCEMENT_PROVIDER_BUDGET: ExecutionLimitEnforcement
 SESSION_SUMMARY_REASON_UNSPECIFIED: SessionSummaryReason
 SESSION_SUMMARY_REASON_REPORT: SessionSummaryReason
-SESSION_SUMMARY_REASON_OBJECTIVE: SessionSummaryReason
+SESSION_SUMMARY_REASON_PROJECT: SessionSummaryReason
 SESSION_SUMMARY_REASON_TOOL: SessionSummaryReason
 WORKSPACE_MOUNT_WRITE_STATUS_UNSPECIFIED: WorkspaceMountWriteStatus
 WORKSPACE_MOUNT_WRITE_STATUS_COMPLETE: WorkspaceMountWriteStatus
@@ -549,17 +549,17 @@ TRACE_BACKEND_UNSPECIFIED: TraceBackend
 TRACE_BACKEND_DATABASE: TraceBackend
 TRACE_BACKEND_VOLUME: TraceBackend
 TRACE_BACKEND_HOST: TraceBackend
-OBJECTIVE_STATUS_UNSPECIFIED: ObjectiveStatus
-OBJECTIVE_STATUS_WORKING: ObjectiveStatus
-OBJECTIVE_STATUS_BLOCKED: ObjectiveStatus
-OBJECTIVE_STATUS_LIMITED: ObjectiveStatus
-OBJECTIVE_STATUS_READY_FOR_REVIEW: ObjectiveStatus
-OBJECTIVE_STATUS_COMPLETED: ObjectiveStatus
-OBJECTIVE_STATUS_CANCELLED: ObjectiveStatus
-OBJECTIVE_SIGNAL_PROGRESS: ObjectiveSignal
-OBJECTIVE_SIGNAL_READY_FOR_REVIEW: ObjectiveSignal
-OBJECTIVE_SIGNAL_COMPLETED: ObjectiveSignal
-OBJECTIVE_SIGNAL_BLOCKED: ObjectiveSignal
+PROJECT_STATUS_UNSPECIFIED: ProjectStatus
+PROJECT_STATUS_WORKING: ProjectStatus
+PROJECT_STATUS_BLOCKED: ProjectStatus
+PROJECT_STATUS_LIMITED: ProjectStatus
+PROJECT_STATUS_READY_FOR_REVIEW: ProjectStatus
+PROJECT_STATUS_COMPLETED: ProjectStatus
+PROJECT_STATUS_CANCELLED: ProjectStatus
+PROJECT_SIGNAL_PROGRESS: ProjectSignal
+PROJECT_SIGNAL_READY_FOR_REVIEW: ProjectSignal
+PROJECT_SIGNAL_COMPLETED: ProjectSignal
+PROJECT_SIGNAL_BLOCKED: ProjectSignal
 GITHUB_EVENT_KIND_UNSPECIFIED: GithubEventKind
 GITHUB_EVENT_KIND_ISSUE_COMMENT: GithubEventKind
 GITHUB_EVENT_KIND_ISSUE: GithubEventKind
@@ -764,12 +764,12 @@ class WatchResync(_message.Message):
     def __init__(self) -> None: ...
 
 class WatchChange(_message.Message):
-    __slots__ = ("kind", "id", "tag_id", "session_id", "objective_id", "team_id", "changed_at_ms", "reason")
+    __slots__ = ("kind", "id", "tag_id", "session_id", "project_id", "team_id", "changed_at_ms", "reason")
     KIND_FIELD_NUMBER: _ClassVar[int]
     ID_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     TEAM_ID_FIELD_NUMBER: _ClassVar[int]
     CHANGED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     REASON_FIELD_NUMBER: _ClassVar[int]
@@ -777,23 +777,23 @@ class WatchChange(_message.Message):
     id: str
     tag_id: str
     session_id: str
-    objective_id: str
+    project_id: str
     team_id: str
     changed_at_ms: int
     reason: WatchReason
-    def __init__(self, kind: _Optional[_Union[WatchKind, str]] = ..., id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., objective_id: _Optional[str] = ..., team_id: _Optional[str] = ..., changed_at_ms: _Optional[int] = ..., reason: _Optional[_Union[WatchReason, str]] = ...) -> None: ...
+    def __init__(self, kind: _Optional[_Union[WatchKind, str]] = ..., id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., project_id: _Optional[str] = ..., team_id: _Optional[str] = ..., changed_at_ms: _Optional[int] = ..., reason: _Optional[_Union[WatchReason, str]] = ...) -> None: ...
 
 class ListInboxItemsRequest(_message.Message):
-    __slots__ = ("objective_id", "kind", "page_size", "cursor")
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("project_id", "kind", "page_size", "cursor")
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
     CURSOR_FIELD_NUMBER: _ClassVar[int]
-    objective_id: str
+    project_id: str
     kind: InboxItemKind
     page_size: int
     cursor: str
-    def __init__(self, objective_id: _Optional[str] = ..., kind: _Optional[_Union[InboxItemKind, str]] = ..., page_size: _Optional[int] = ..., cursor: _Optional[str] = ...) -> None: ...
+    def __init__(self, project_id: _Optional[str] = ..., kind: _Optional[_Union[InboxItemKind, str]] = ..., page_size: _Optional[int] = ..., cursor: _Optional[str] = ...) -> None: ...
 
 class ListInboxItemsResponse(_message.Message):
     __slots__ = ("as_of_ms", "items", "next_cursor", "truncated_kinds")
@@ -808,11 +808,11 @@ class ListInboxItemsResponse(_message.Message):
     def __init__(self, as_of_ms: _Optional[int] = ..., items: _Optional[_Iterable[_Union[InboxItem, _Mapping]]] = ..., next_cursor: _Optional[str] = ..., truncated_kinds: _Optional[_Iterable[_Union[InboxItemKind, str]]] = ...) -> None: ...
 
 class InboxItem(_message.Message):
-    __slots__ = ("key", "occurrence", "kind", "objective_id", "task_id", "attempt_id", "operator_eligible", "actionable_since_ms", "reason", "question", "approval", "notification", "uncertain_attempt", "team_halt", "credential_expiry")
+    __slots__ = ("key", "occurrence", "kind", "project_id", "task_id", "attempt_id", "operator_eligible", "actionable_since_ms", "reason", "question", "approval", "notification", "uncertain_attempt", "team_halt", "credential_expiry")
     KEY_FIELD_NUMBER: _ClassVar[int]
     OCCURRENCE_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
     OPERATOR_ELIGIBLE_FIELD_NUMBER: _ClassVar[int]
@@ -827,7 +827,7 @@ class InboxItem(_message.Message):
     key: str
     occurrence: str
     kind: InboxItemKind
-    objective_id: str
+    project_id: str
     task_id: str
     attempt_id: str
     operator_eligible: bool
@@ -839,7 +839,7 @@ class InboxItem(_message.Message):
     uncertain_attempt: InboxUncertainAttempt
     team_halt: InboxTeamHalt
     credential_expiry: InboxCredentialExpiry
-    def __init__(self, key: _Optional[str] = ..., occurrence: _Optional[str] = ..., kind: _Optional[_Union[InboxItemKind, str]] = ..., objective_id: _Optional[str] = ..., task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., operator_eligible: _Optional[bool] = ..., actionable_since_ms: _Optional[int] = ..., reason: _Optional[str] = ..., question: _Optional[_Union[InboxQuestion, _Mapping]] = ..., approval: _Optional[_Union[InboxApproval, _Mapping]] = ..., notification: _Optional[_Union[InboxNotification, _Mapping]] = ..., uncertain_attempt: _Optional[_Union[InboxUncertainAttempt, _Mapping]] = ..., team_halt: _Optional[_Union[InboxTeamHalt, _Mapping]] = ..., credential_expiry: _Optional[_Union[InboxCredentialExpiry, _Mapping]] = ...) -> None: ...
+    def __init__(self, key: _Optional[str] = ..., occurrence: _Optional[str] = ..., kind: _Optional[_Union[InboxItemKind, str]] = ..., project_id: _Optional[str] = ..., task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., operator_eligible: _Optional[bool] = ..., actionable_since_ms: _Optional[int] = ..., reason: _Optional[str] = ..., question: _Optional[_Union[InboxQuestion, _Mapping]] = ..., approval: _Optional[_Union[InboxApproval, _Mapping]] = ..., notification: _Optional[_Union[InboxNotification, _Mapping]] = ..., uncertain_attempt: _Optional[_Union[InboxUncertainAttempt, _Mapping]] = ..., team_halt: _Optional[_Union[InboxTeamHalt, _Mapping]] = ..., credential_expiry: _Optional[_Union[InboxCredentialExpiry, _Mapping]] = ...) -> None: ...
 
 class InboxCredentialExpiry(_message.Message):
     __slots__ = ("credential", "name", "expires_at_ms")
@@ -908,13 +908,13 @@ class ApprovalRule(_message.Message):
     def __init__(self, action: _Optional[str] = ..., operator_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class Approval(_message.Message):
-    __slots__ = ("approval_id", "task_id", "attempt_id", "tag_id", "session_id", "objective_id", "action", "arguments_digest", "summary", "operator_ids", "state", "scope", "requested_at_ms", "decided_at_ms", "decided_by", "reason", "valid_until_ms", "consumed_at_ms", "continuation_task_id", "resource", "canonical_arguments_json", "grant_approval_id", "covered_at_ms")
+    __slots__ = ("approval_id", "task_id", "attempt_id", "tag_id", "session_id", "project_id", "action", "arguments_digest", "summary", "operator_ids", "state", "scope", "requested_at_ms", "decided_at_ms", "decided_by", "reason", "valid_until_ms", "consumed_at_ms", "continuation_task_id", "resource", "canonical_arguments_json", "grant_approval_id", "covered_at_ms")
     APPROVAL_ID_FIELD_NUMBER: _ClassVar[int]
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     ACTION_FIELD_NUMBER: _ClassVar[int]
     ARGUMENTS_DIGEST_FIELD_NUMBER: _ClassVar[int]
     SUMMARY_FIELD_NUMBER: _ClassVar[int]
@@ -937,7 +937,7 @@ class Approval(_message.Message):
     attempt_id: str
     tag_id: str
     session_id: str
-    objective_id: str
+    project_id: str
     action: str
     arguments_digest: str
     summary: str
@@ -955,7 +955,7 @@ class Approval(_message.Message):
     canonical_arguments_json: str
     grant_approval_id: str
     covered_at_ms: int
-    def __init__(self, approval_id: _Optional[str] = ..., task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., objective_id: _Optional[str] = ..., action: _Optional[str] = ..., arguments_digest: _Optional[str] = ..., summary: _Optional[str] = ..., operator_ids: _Optional[_Iterable[str]] = ..., state: _Optional[_Union[ApprovalState, str]] = ..., scope: _Optional[_Union[ApprovalScope, str]] = ..., requested_at_ms: _Optional[int] = ..., decided_at_ms: _Optional[int] = ..., decided_by: _Optional[str] = ..., reason: _Optional[str] = ..., valid_until_ms: _Optional[int] = ..., consumed_at_ms: _Optional[int] = ..., continuation_task_id: _Optional[str] = ..., resource: _Optional[str] = ..., canonical_arguments_json: _Optional[str] = ..., grant_approval_id: _Optional[str] = ..., covered_at_ms: _Optional[int] = ...) -> None: ...
+    def __init__(self, approval_id: _Optional[str] = ..., task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., project_id: _Optional[str] = ..., action: _Optional[str] = ..., arguments_digest: _Optional[str] = ..., summary: _Optional[str] = ..., operator_ids: _Optional[_Iterable[str]] = ..., state: _Optional[_Union[ApprovalState, str]] = ..., scope: _Optional[_Union[ApprovalScope, str]] = ..., requested_at_ms: _Optional[int] = ..., decided_at_ms: _Optional[int] = ..., decided_by: _Optional[str] = ..., reason: _Optional[str] = ..., valid_until_ms: _Optional[int] = ..., consumed_at_ms: _Optional[int] = ..., continuation_task_id: _Optional[str] = ..., resource: _Optional[str] = ..., canonical_arguments_json: _Optional[str] = ..., grant_approval_id: _Optional[str] = ..., covered_at_ms: _Optional[int] = ...) -> None: ...
 
 class GetApprovalRequest(_message.Message):
     __slots__ = ("approval_id",)
@@ -964,18 +964,18 @@ class GetApprovalRequest(_message.Message):
     def __init__(self, approval_id: _Optional[str] = ...) -> None: ...
 
 class ListApprovalsRequest(_message.Message):
-    __slots__ = ("objective_id", "task_id", "state", "limit", "cursor")
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("project_id", "task_id", "state", "limit", "cursor")
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
     CURSOR_FIELD_NUMBER: _ClassVar[int]
-    objective_id: str
+    project_id: str
     task_id: str
     state: ApprovalState
     limit: int
     cursor: str
-    def __init__(self, objective_id: _Optional[str] = ..., task_id: _Optional[str] = ..., state: _Optional[_Union[ApprovalState, str]] = ..., limit: _Optional[int] = ..., cursor: _Optional[str] = ...) -> None: ...
+    def __init__(self, project_id: _Optional[str] = ..., task_id: _Optional[str] = ..., state: _Optional[_Union[ApprovalState, str]] = ..., limit: _Optional[int] = ..., cursor: _Optional[str] = ...) -> None: ...
 
 class ListApprovalsResponse(_message.Message):
     __slots__ = ("approvals", "next_cursor")
@@ -1053,23 +1053,23 @@ class AnswerQuestionRequest(_message.Message):
     text: str
     def __init__(self, task_id: _Optional[str] = ..., operation_id: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
 
-class ObjectiveQuestion(_message.Message):
-    __slots__ = ("task_id", "attempt_id", "objective_id", "text", "asked_at_ms", "published_at_ms", "answer_task_id")
+class ProjectQuestion(_message.Message):
+    __slots__ = ("task_id", "attempt_id", "project_id", "text", "asked_at_ms", "published_at_ms", "answer_task_id")
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     ASKED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     PUBLISHED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     ANSWER_TASK_ID_FIELD_NUMBER: _ClassVar[int]
     task_id: str
     attempt_id: str
-    objective_id: str
+    project_id: str
     text: str
     asked_at_ms: int
     published_at_ms: int
     answer_task_id: str
-    def __init__(self, task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., objective_id: _Optional[str] = ..., text: _Optional[str] = ..., asked_at_ms: _Optional[int] = ..., published_at_ms: _Optional[int] = ..., answer_task_id: _Optional[str] = ...) -> None: ...
+    def __init__(self, task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., project_id: _Optional[str] = ..., text: _Optional[str] = ..., asked_at_ms: _Optional[int] = ..., published_at_ms: _Optional[int] = ..., answer_task_id: _Optional[str] = ...) -> None: ...
 
 class AskQuestionRequest(_message.Message):
     __slots__ = ("operation_id", "text")
@@ -1080,8 +1080,8 @@ class AskQuestionRequest(_message.Message):
     def __init__(self, operation_id: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
 
 class AttemptCapabilities(_message.Message):
-    __slots__ = ("may_ask_objective_question", "may_use_workstream", "may_read_mailbox", "may_send_tag_message", "may_start_work_session", "may_continue_work_session", "may_ask_work_session_question", "may_request_commit_review", "may_read_tag_sessions", "tag_portfolio", "objective_ongoing", "may_schedule", "time_zone", "open_work_sessions", "max_work_sessions", "memory_trusted", "may_stay_quiet", "may_read_own_session", "may_ask_tag", "delivery_note", "may_close_work_session", "may_set_session_summary")
-    MAY_ASK_OBJECTIVE_QUESTION_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("may_ask_project_question", "may_use_workstream", "may_read_mailbox", "may_send_tag_message", "may_start_work_session", "may_continue_work_session", "may_ask_work_session_question", "may_request_commit_review", "may_read_tag_sessions", "tag_portfolio", "project_ongoing", "may_schedule", "time_zone", "open_work_sessions", "max_work_sessions", "memory_trusted", "may_stay_quiet", "may_read_own_session", "may_ask_tag", "delivery_note", "may_close_work_session", "may_set_session_summary")
+    MAY_ASK_PROJECT_QUESTION_FIELD_NUMBER: _ClassVar[int]
     MAY_USE_WORKSTREAM_FIELD_NUMBER: _ClassVar[int]
     MAY_READ_MAILBOX_FIELD_NUMBER: _ClassVar[int]
     MAY_SEND_TAG_MESSAGE_FIELD_NUMBER: _ClassVar[int]
@@ -1091,7 +1091,7 @@ class AttemptCapabilities(_message.Message):
     MAY_REQUEST_COMMIT_REVIEW_FIELD_NUMBER: _ClassVar[int]
     MAY_READ_TAG_SESSIONS_FIELD_NUMBER: _ClassVar[int]
     TAG_PORTFOLIO_FIELD_NUMBER: _ClassVar[int]
-    OBJECTIVE_ONGOING_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ONGOING_FIELD_NUMBER: _ClassVar[int]
     MAY_SCHEDULE_FIELD_NUMBER: _ClassVar[int]
     TIME_ZONE_FIELD_NUMBER: _ClassVar[int]
     OPEN_WORK_SESSIONS_FIELD_NUMBER: _ClassVar[int]
@@ -1103,7 +1103,7 @@ class AttemptCapabilities(_message.Message):
     DELIVERY_NOTE_FIELD_NUMBER: _ClassVar[int]
     MAY_CLOSE_WORK_SESSION_FIELD_NUMBER: _ClassVar[int]
     MAY_SET_SESSION_SUMMARY_FIELD_NUMBER: _ClassVar[int]
-    may_ask_objective_question: bool
+    may_ask_project_question: bool
     may_use_workstream: bool
     may_read_mailbox: bool
     may_send_tag_message: bool
@@ -1113,7 +1113,7 @@ class AttemptCapabilities(_message.Message):
     may_request_commit_review: bool
     may_read_tag_sessions: bool
     tag_portfolio: str
-    objective_ongoing: bool
+    project_ongoing: bool
     may_schedule: bool
     time_zone: str
     open_work_sessions: int
@@ -1125,7 +1125,7 @@ class AttemptCapabilities(_message.Message):
     delivery_note: str
     may_close_work_session: bool
     may_set_session_summary: bool
-    def __init__(self, may_ask_objective_question: _Optional[bool] = ..., may_use_workstream: _Optional[bool] = ..., may_read_mailbox: _Optional[bool] = ..., may_send_tag_message: _Optional[bool] = ..., may_start_work_session: _Optional[bool] = ..., may_continue_work_session: _Optional[bool] = ..., may_ask_work_session_question: _Optional[bool] = ..., may_request_commit_review: _Optional[bool] = ..., may_read_tag_sessions: _Optional[bool] = ..., tag_portfolio: _Optional[str] = ..., objective_ongoing: _Optional[bool] = ..., may_schedule: _Optional[bool] = ..., time_zone: _Optional[str] = ..., open_work_sessions: _Optional[int] = ..., max_work_sessions: _Optional[int] = ..., memory_trusted: _Optional[bool] = ..., may_stay_quiet: _Optional[bool] = ..., may_read_own_session: _Optional[bool] = ..., may_ask_tag: _Optional[bool] = ..., delivery_note: _Optional[str] = ..., may_close_work_session: _Optional[bool] = ..., may_set_session_summary: _Optional[bool] = ...) -> None: ...
+    def __init__(self, may_ask_project_question: _Optional[bool] = ..., may_use_workstream: _Optional[bool] = ..., may_read_mailbox: _Optional[bool] = ..., may_send_tag_message: _Optional[bool] = ..., may_start_work_session: _Optional[bool] = ..., may_continue_work_session: _Optional[bool] = ..., may_ask_work_session_question: _Optional[bool] = ..., may_request_commit_review: _Optional[bool] = ..., may_read_tag_sessions: _Optional[bool] = ..., tag_portfolio: _Optional[str] = ..., project_ongoing: _Optional[bool] = ..., may_schedule: _Optional[bool] = ..., time_zone: _Optional[str] = ..., open_work_sessions: _Optional[int] = ..., max_work_sessions: _Optional[int] = ..., memory_trusted: _Optional[bool] = ..., may_stay_quiet: _Optional[bool] = ..., may_read_own_session: _Optional[bool] = ..., may_ask_tag: _Optional[bool] = ..., delivery_note: _Optional[str] = ..., may_close_work_session: _Optional[bool] = ..., may_set_session_summary: _Optional[bool] = ...) -> None: ...
 
 class CloseWorkSessionRequest(_message.Message):
     __slots__ = ("work_session_id", "delivery_pulled", "discard")
@@ -1146,7 +1146,7 @@ class CloseAttemptWorkSessionRequest(_message.Message):
     def __init__(self, work_session_id: _Optional[str] = ..., discard: _Optional[bool] = ...) -> None: ...
 
 class WorkSession(_message.Message):
-    __slots__ = ("work_session_id", "title", "parent_tag_id", "parent_session_id", "starter_task_id", "tag_id", "latest_task_id", "latest_task_state", "report_task_id", "report_task_state", "objective_id", "workspace_delivery", "created_order", "question", "closed_at_ms", "close_reason", "steering_offered", "running_task_id")
+    __slots__ = ("work_session_id", "title", "parent_tag_id", "parent_session_id", "starter_task_id", "tag_id", "latest_task_id", "latest_task_state", "report_task_id", "report_task_state", "project_id", "workspace_delivery", "created_order", "question", "closed_at_ms", "close_reason", "steering_offered", "running_task_id")
     WORK_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
     PARENT_TAG_ID_FIELD_NUMBER: _ClassVar[int]
@@ -1157,7 +1157,7 @@ class WorkSession(_message.Message):
     LATEST_TASK_STATE_FIELD_NUMBER: _ClassVar[int]
     REPORT_TASK_ID_FIELD_NUMBER: _ClassVar[int]
     REPORT_TASK_STATE_FIELD_NUMBER: _ClassVar[int]
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     WORKSPACE_DELIVERY_FIELD_NUMBER: _ClassVar[int]
     CREATED_ORDER_FIELD_NUMBER: _ClassVar[int]
     QUESTION_FIELD_NUMBER: _ClassVar[int]
@@ -1175,7 +1175,7 @@ class WorkSession(_message.Message):
     latest_task_state: TaskState
     report_task_id: str
     report_task_state: TaskState
-    objective_id: str
+    project_id: str
     workspace_delivery: WorkspaceDeliveryReference
     created_order: int
     question: WorkSessionQuestion
@@ -1183,7 +1183,7 @@ class WorkSession(_message.Message):
     close_reason: WorkSessionCloseReason
     steering_offered: bool
     running_task_id: str
-    def __init__(self, work_session_id: _Optional[str] = ..., title: _Optional[str] = ..., parent_tag_id: _Optional[str] = ..., parent_session_id: _Optional[str] = ..., starter_task_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., latest_task_id: _Optional[str] = ..., latest_task_state: _Optional[_Union[TaskState, str]] = ..., report_task_id: _Optional[str] = ..., report_task_state: _Optional[_Union[TaskState, str]] = ..., objective_id: _Optional[str] = ..., workspace_delivery: _Optional[_Union[WorkspaceDeliveryReference, _Mapping]] = ..., created_order: _Optional[int] = ..., question: _Optional[_Union[WorkSessionQuestion, _Mapping]] = ..., closed_at_ms: _Optional[int] = ..., close_reason: _Optional[_Union[WorkSessionCloseReason, str]] = ..., steering_offered: _Optional[bool] = ..., running_task_id: _Optional[str] = ...) -> None: ...
+    def __init__(self, work_session_id: _Optional[str] = ..., title: _Optional[str] = ..., parent_tag_id: _Optional[str] = ..., parent_session_id: _Optional[str] = ..., starter_task_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., latest_task_id: _Optional[str] = ..., latest_task_state: _Optional[_Union[TaskState, str]] = ..., report_task_id: _Optional[str] = ..., report_task_state: _Optional[_Union[TaskState, str]] = ..., project_id: _Optional[str] = ..., workspace_delivery: _Optional[_Union[WorkspaceDeliveryReference, _Mapping]] = ..., created_order: _Optional[int] = ..., question: _Optional[_Union[WorkSessionQuestion, _Mapping]] = ..., closed_at_ms: _Optional[int] = ..., close_reason: _Optional[_Union[WorkSessionCloseReason, str]] = ..., steering_offered: _Optional[bool] = ..., running_task_id: _Optional[str] = ...) -> None: ...
 
 class WorkSessionQuestion(_message.Message):
     __slots__ = ("work_session_id", "task_id", "attempt_id", "text", "asked_at_ms", "published_at_ms", "answer_task_id")
@@ -1288,13 +1288,13 @@ class AskTagResponse(_message.Message):
     def __init__(self, message_id: _Optional[str] = ..., duplicate: _Optional[bool] = ..., wake_deferred: _Optional[str] = ...) -> None: ...
 
 class TagMessage(_message.Message):
-    __slots__ = ("message_id", "sender_tag_id", "recipient_tag_id", "source_task_id", "workstream_post_id", "objective_id", "text", "hops", "task_id", "state", "created_at_ms", "origin", "review", "kind")
+    __slots__ = ("message_id", "sender_tag_id", "recipient_tag_id", "source_task_id", "workstream_post_id", "project_id", "text", "hops", "task_id", "state", "created_at_ms", "origin", "review", "kind")
     MESSAGE_ID_FIELD_NUMBER: _ClassVar[int]
     SENDER_TAG_ID_FIELD_NUMBER: _ClassVar[int]
     RECIPIENT_TAG_ID_FIELD_NUMBER: _ClassVar[int]
     SOURCE_TASK_ID_FIELD_NUMBER: _ClassVar[int]
     WORKSTREAM_POST_ID_FIELD_NUMBER: _ClassVar[int]
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     HOPS_FIELD_NUMBER: _ClassVar[int]
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
@@ -1308,7 +1308,7 @@ class TagMessage(_message.Message):
     recipient_tag_id: str
     source_task_id: str
     workstream_post_id: str
-    objective_id: str
+    project_id: str
     text: str
     hops: int
     task_id: str
@@ -1317,7 +1317,7 @@ class TagMessage(_message.Message):
     origin: TagMessageOrigin
     review: CommitReview
     kind: MessageKind
-    def __init__(self, message_id: _Optional[str] = ..., sender_tag_id: _Optional[str] = ..., recipient_tag_id: _Optional[str] = ..., source_task_id: _Optional[str] = ..., workstream_post_id: _Optional[str] = ..., objective_id: _Optional[str] = ..., text: _Optional[str] = ..., hops: _Optional[int] = ..., task_id: _Optional[str] = ..., state: _Optional[_Union[TagMessageState, str]] = ..., created_at_ms: _Optional[int] = ..., origin: _Optional[_Union[TagMessageOrigin, str]] = ..., review: _Optional[_Union[CommitReview, _Mapping]] = ..., kind: _Optional[_Union[MessageKind, str]] = ...) -> None: ...
+    def __init__(self, message_id: _Optional[str] = ..., sender_tag_id: _Optional[str] = ..., recipient_tag_id: _Optional[str] = ..., source_task_id: _Optional[str] = ..., workstream_post_id: _Optional[str] = ..., project_id: _Optional[str] = ..., text: _Optional[str] = ..., hops: _Optional[int] = ..., task_id: _Optional[str] = ..., state: _Optional[_Union[TagMessageState, str]] = ..., created_at_ms: _Optional[int] = ..., origin: _Optional[_Union[TagMessageOrigin, str]] = ..., review: _Optional[_Union[CommitReview, _Mapping]] = ..., kind: _Optional[_Union[MessageKind, str]] = ...) -> None: ...
 
 class CommitReviewSubmission(_message.Message):
     __slots__ = ("commit", "response")
@@ -1348,9 +1348,9 @@ class CommitReviewVerdict(_message.Message):
     def __init__(self, decision: _Optional[_Union[CommitReviewDecision, str]] = ..., summary: _Optional[str] = ..., task_id: _Optional[str] = ..., recorded_at_ms: _Optional[int] = ...) -> None: ...
 
 class CommitReview(_message.Message):
-    __slots__ = ("request_id", "objective_id", "commit", "workspace_id", "source_task_id", "requester_tag_id", "reviewer_tag_id", "requested_at_ms", "verdict")
+    __slots__ = ("request_id", "project_id", "commit", "workspace_id", "source_task_id", "requester_tag_id", "reviewer_tag_id", "requested_at_ms", "verdict")
     REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
     SOURCE_TASK_ID_FIELD_NUMBER: _ClassVar[int]
@@ -1359,7 +1359,7 @@ class CommitReview(_message.Message):
     REQUESTED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     VERDICT_FIELD_NUMBER: _ClassVar[int]
     request_id: str
-    objective_id: str
+    project_id: str
     commit: str
     workspace_id: str
     source_task_id: str
@@ -1367,25 +1367,25 @@ class CommitReview(_message.Message):
     reviewer_tag_id: str
     requested_at_ms: int
     verdict: CommitReviewVerdict
-    def __init__(self, request_id: _Optional[str] = ..., objective_id: _Optional[str] = ..., commit: _Optional[str] = ..., workspace_id: _Optional[str] = ..., source_task_id: _Optional[str] = ..., requester_tag_id: _Optional[str] = ..., reviewer_tag_id: _Optional[str] = ..., requested_at_ms: _Optional[int] = ..., verdict: _Optional[_Union[CommitReviewVerdict, _Mapping]] = ...) -> None: ...
+    def __init__(self, request_id: _Optional[str] = ..., project_id: _Optional[str] = ..., commit: _Optional[str] = ..., workspace_id: _Optional[str] = ..., source_task_id: _Optional[str] = ..., requester_tag_id: _Optional[str] = ..., reviewer_tag_id: _Optional[str] = ..., requested_at_ms: _Optional[int] = ..., verdict: _Optional[_Union[CommitReviewVerdict, _Mapping]] = ...) -> None: ...
 
 class SendAttemptTagMessageRequest(_message.Message):
-    __slots__ = ("operation_id", "recipient_tag_id", "text", "review", "kind", "recipient_objective_id", "reply_to")
+    __slots__ = ("operation_id", "recipient_tag_id", "text", "review", "kind", "recipient_project_id", "reply_to")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     RECIPIENT_TAG_ID_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     REVIEW_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
-    RECIPIENT_OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+    RECIPIENT_PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     REPLY_TO_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     recipient_tag_id: str
     text: str
     review: CommitReviewSubmission
     kind: MessageKind
-    recipient_objective_id: str
+    recipient_project_id: str
     reply_to: str
-    def __init__(self, operation_id: _Optional[str] = ..., recipient_tag_id: _Optional[str] = ..., text: _Optional[str] = ..., review: _Optional[_Union[CommitReviewSubmission, _Mapping]] = ..., kind: _Optional[_Union[MessageKind, str]] = ..., recipient_objective_id: _Optional[str] = ..., reply_to: _Optional[str] = ...) -> None: ...
+    def __init__(self, operation_id: _Optional[str] = ..., recipient_tag_id: _Optional[str] = ..., text: _Optional[str] = ..., review: _Optional[_Union[CommitReviewSubmission, _Mapping]] = ..., kind: _Optional[_Union[MessageKind, str]] = ..., recipient_project_id: _Optional[str] = ..., reply_to: _Optional[str] = ...) -> None: ...
 
 class SendTagMessageResponse(_message.Message):
     __slots__ = ("message", "duplicate", "approval", "review", "wake_deferred")
@@ -1476,16 +1476,16 @@ class ReadMailboxRequest(_message.Message):
     def __init__(self, limit: _Optional[int] = ..., cursor: _Optional[str] = ...) -> None: ...
 
 class ReportAttemptMilestoneRequest(_message.Message):
-    __slots__ = ("milestone", "reply", "quiet", "objective_signal")
+    __slots__ = ("milestone", "reply", "quiet", "project_signal")
     MILESTONE_FIELD_NUMBER: _ClassVar[int]
     REPLY_FIELD_NUMBER: _ClassVar[int]
     QUIET_FIELD_NUMBER: _ClassVar[int]
-    OBJECTIVE_SIGNAL_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_SIGNAL_FIELD_NUMBER: _ClassVar[int]
     milestone: AttemptMilestone
     reply: str
     quiet: bool
-    objective_signal: ObjectiveSignal
-    def __init__(self, milestone: _Optional[_Union[AttemptMilestone, str]] = ..., reply: _Optional[str] = ..., quiet: _Optional[bool] = ..., objective_signal: _Optional[_Union[ObjectiveSignal, str]] = ...) -> None: ...
+    project_signal: ProjectSignal
+    def __init__(self, milestone: _Optional[_Union[AttemptMilestone, str]] = ..., reply: _Optional[str] = ..., quiet: _Optional[bool] = ..., project_signal: _Optional[_Union[ProjectSignal, str]] = ...) -> None: ...
 
 class ReportAttemptMilestoneResponse(_message.Message):
     __slots__ = ()
@@ -2141,22 +2141,22 @@ class HarnessStartWorkSessionRequest(_message.Message):
     def __init__(self, operation_id: _Optional[str] = ..., title: _Optional[str] = ..., instruction: _Optional[str] = ..., harness: _Optional[str] = ...) -> None: ...
 
 class HarnessSendTagMessageRequest(_message.Message):
-    __slots__ = ("operation_id", "recipient_tag_id", "text", "review", "kind", "recipient_objective_id", "reply_to")
+    __slots__ = ("operation_id", "recipient_tag_id", "text", "review", "kind", "recipient_project_id", "reply_to")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     RECIPIENT_TAG_ID_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     REVIEW_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
-    RECIPIENT_OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+    RECIPIENT_PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     REPLY_TO_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     recipient_tag_id: str
     text: str
     review: CommitReviewSubmission
     kind: MessageKind
-    recipient_objective_id: str
+    recipient_project_id: str
     reply_to: str
-    def __init__(self, operation_id: _Optional[str] = ..., recipient_tag_id: _Optional[str] = ..., text: _Optional[str] = ..., review: _Optional[_Union[CommitReviewSubmission, _Mapping]] = ..., kind: _Optional[_Union[MessageKind, str]] = ..., recipient_objective_id: _Optional[str] = ..., reply_to: _Optional[str] = ...) -> None: ...
+    def __init__(self, operation_id: _Optional[str] = ..., recipient_tag_id: _Optional[str] = ..., text: _Optional[str] = ..., review: _Optional[_Union[CommitReviewSubmission, _Mapping]] = ..., kind: _Optional[_Union[MessageKind, str]] = ..., recipient_project_id: _Optional[str] = ..., reply_to: _Optional[str] = ...) -> None: ...
 
 class HarnessAskTagRequest(_message.Message):
     __slots__ = ("operation_id", "text")
@@ -2405,7 +2405,7 @@ class StartRate(_message.Message):
     def __init__(self, starts: _Optional[int] = ..., per_ms: _Optional[int] = ...) -> None: ...
 
 class Tag(_message.Message):
-    __slots__ = ("tag_id", "instructions", "allowed_actions", "revision", "workspace", "harness_kind", "approval_rules", "execution", "name", "retired_at_ms", "runs_on", "lead", "max_work_sessions", "open_work_sessions", "work_session_harness", "memory", "memory_reviewed_at_ms", "attention", "start_rate", "volume", "starts_in_window", "native_memory", "idle_objectives", "owner", "sponsor", "home_team", "permission_set_ids", "context_set_ids", "harness_support")
+    __slots__ = ("tag_id", "instructions", "allowed_actions", "revision", "workspace", "harness_kind", "approval_rules", "execution", "name", "retired_at_ms", "runs_on", "lead", "max_work_sessions", "open_work_sessions", "work_session_harness", "memory", "memory_reviewed_at_ms", "attention", "start_rate", "volume", "starts_in_window", "native_memory", "idle_projects", "owner", "sponsor", "home_team", "permission_set_ids", "context_set_ids", "harness_support")
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     INSTRUCTIONS_FIELD_NUMBER: _ClassVar[int]
     ALLOWED_ACTIONS_FIELD_NUMBER: _ClassVar[int]
@@ -2428,7 +2428,7 @@ class Tag(_message.Message):
     VOLUME_FIELD_NUMBER: _ClassVar[int]
     STARTS_IN_WINDOW_FIELD_NUMBER: _ClassVar[int]
     NATIVE_MEMORY_FIELD_NUMBER: _ClassVar[int]
-    IDLE_OBJECTIVES_FIELD_NUMBER: _ClassVar[int]
+    IDLE_PROJECTS_FIELD_NUMBER: _ClassVar[int]
     OWNER_FIELD_NUMBER: _ClassVar[int]
     SPONSOR_FIELD_NUMBER: _ClassVar[int]
     HOME_TEAM_FIELD_NUMBER: _ClassVar[int]
@@ -2457,14 +2457,14 @@ class Tag(_message.Message):
     volume: str
     starts_in_window: int
     native_memory: _containers.RepeatedCompositeFieldContainer[NativeMemoryStore]
-    idle_objectives: _containers.RepeatedCompositeFieldContainer[IdleObjective]
+    idle_projects: _containers.RepeatedCompositeFieldContainer[IdleProject]
     owner: str
     sponsor: str
     home_team: str
     permission_set_ids: _containers.RepeatedScalarFieldContainer[str]
     context_set_ids: _containers.RepeatedScalarFieldContainer[str]
     harness_support: HarnessSupport
-    def __init__(self, tag_id: _Optional[str] = ..., instructions: _Optional[str] = ..., allowed_actions: _Optional[_Iterable[str]] = ..., revision: _Optional[int] = ..., workspace: _Optional[_Union[WorkspaceSpec, _Mapping]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., approval_rules: _Optional[_Iterable[_Union[ApprovalRule, _Mapping]]] = ..., execution: _Optional[_Union[_policy_pb2.PolicyExecutionSettings, _Mapping]] = ..., name: _Optional[str] = ..., retired_at_ms: _Optional[int] = ..., runs_on: _Optional[_Iterable[str]] = ..., lead: _Optional[bool] = ..., max_work_sessions: _Optional[int] = ..., open_work_sessions: _Optional[int] = ..., work_session_harness: _Optional[str] = ..., memory: _Optional[bool] = ..., memory_reviewed_at_ms: _Optional[int] = ..., attention: _Optional[_Union[AttentionSummary, _Mapping]] = ..., start_rate: _Optional[_Union[StartRate, _Mapping]] = ..., volume: _Optional[str] = ..., starts_in_window: _Optional[int] = ..., native_memory: _Optional[_Iterable[_Union[NativeMemoryStore, _Mapping]]] = ..., idle_objectives: _Optional[_Iterable[_Union[IdleObjective, _Mapping]]] = ..., owner: _Optional[str] = ..., sponsor: _Optional[str] = ..., home_team: _Optional[str] = ..., permission_set_ids: _Optional[_Iterable[str]] = ..., context_set_ids: _Optional[_Iterable[str]] = ..., harness_support: _Optional[_Union[HarnessSupport, _Mapping]] = ...) -> None: ...
+    def __init__(self, tag_id: _Optional[str] = ..., instructions: _Optional[str] = ..., allowed_actions: _Optional[_Iterable[str]] = ..., revision: _Optional[int] = ..., workspace: _Optional[_Union[WorkspaceSpec, _Mapping]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., approval_rules: _Optional[_Iterable[_Union[ApprovalRule, _Mapping]]] = ..., execution: _Optional[_Union[_policy_pb2.PolicyExecutionSettings, _Mapping]] = ..., name: _Optional[str] = ..., retired_at_ms: _Optional[int] = ..., runs_on: _Optional[_Iterable[str]] = ..., lead: _Optional[bool] = ..., max_work_sessions: _Optional[int] = ..., open_work_sessions: _Optional[int] = ..., work_session_harness: _Optional[str] = ..., memory: _Optional[bool] = ..., memory_reviewed_at_ms: _Optional[int] = ..., attention: _Optional[_Union[AttentionSummary, _Mapping]] = ..., start_rate: _Optional[_Union[StartRate, _Mapping]] = ..., volume: _Optional[str] = ..., starts_in_window: _Optional[int] = ..., native_memory: _Optional[_Iterable[_Union[NativeMemoryStore, _Mapping]]] = ..., idle_projects: _Optional[_Iterable[_Union[IdleProject, _Mapping]]] = ..., owner: _Optional[str] = ..., sponsor: _Optional[str] = ..., home_team: _Optional[str] = ..., permission_set_ids: _Optional[_Iterable[str]] = ..., context_set_ids: _Optional[_Iterable[str]] = ..., harness_support: _Optional[_Union[HarnessSupport, _Mapping]] = ...) -> None: ...
 
 class HarnessSupport(_message.Message):
     __slots__ = ("harness_kind", "capabilities", "partial", "gaps", "confirmed")
@@ -2577,15 +2577,15 @@ class OrganizationTeam(_message.Message):
     stopped_by: str
     def __init__(self, team_id: _Optional[str] = ..., name: _Optional[str] = ..., member_tag_ids: _Optional[_Iterable[str]] = ..., parent: _Optional[str] = ..., lead: _Optional[str] = ..., member_users: _Optional[_Iterable[str]] = ..., halted_at_ms: _Optional[int] = ..., stopped_by: _Optional[str] = ...) -> None: ...
 
-class IdleObjective(_message.Message):
-    __slots__ = ("objective_id", "outcome", "idle_since_ms")
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+class IdleProject(_message.Message):
+    __slots__ = ("project_id", "outcome", "idle_since_ms")
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     OUTCOME_FIELD_NUMBER: _ClassVar[int]
     IDLE_SINCE_MS_FIELD_NUMBER: _ClassVar[int]
-    objective_id: str
+    project_id: str
     outcome: str
     idle_since_ms: int
-    def __init__(self, objective_id: _Optional[str] = ..., outcome: _Optional[str] = ..., idle_since_ms: _Optional[int] = ...) -> None: ...
+    def __init__(self, project_id: _Optional[str] = ..., outcome: _Optional[str] = ..., idle_since_ms: _Optional[int] = ...) -> None: ...
 
 class AttentionSummary(_message.Message):
     __slots__ = ("posted", "read", "answered", "quiet", "window_days")
@@ -3722,13 +3722,13 @@ class TaskEvent(_message.Message):
     def __init__(self, sequence: _Optional[int] = ..., text: _Optional[str] = ..., kind: _Optional[_Union[TaskEventKind, str]] = ..., recorded_at_ms: _Optional[int] = ...) -> None: ...
 
 class FinishTaskRequest(_message.Message):
-    __slots__ = ("task_id", "attempt_id", "lease_token", "result", "succeeded", "objective_signal", "checkpoint_sha256", "workspace_delivery", "waiting_approval_ids", "artifacts", "quiet", "failure_detail")
+    __slots__ = ("task_id", "attempt_id", "lease_token", "result", "succeeded", "project_signal", "checkpoint_sha256", "workspace_delivery", "waiting_approval_ids", "artifacts", "quiet", "failure_detail")
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
     LEASE_TOKEN_FIELD_NUMBER: _ClassVar[int]
     RESULT_FIELD_NUMBER: _ClassVar[int]
     SUCCEEDED_FIELD_NUMBER: _ClassVar[int]
-    OBJECTIVE_SIGNAL_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_SIGNAL_FIELD_NUMBER: _ClassVar[int]
     CHECKPOINT_SHA256_FIELD_NUMBER: _ClassVar[int]
     WORKSPACE_DELIVERY_FIELD_NUMBER: _ClassVar[int]
     WAITING_APPROVAL_IDS_FIELD_NUMBER: _ClassVar[int]
@@ -3740,14 +3740,14 @@ class FinishTaskRequest(_message.Message):
     lease_token: str
     result: str
     succeeded: bool
-    objective_signal: ObjectiveSignal
+    project_signal: ProjectSignal
     checkpoint_sha256: str
     workspace_delivery: WorkspaceDeliveryReference
     waiting_approval_ids: _containers.RepeatedScalarFieldContainer[str]
     artifacts: _containers.RepeatedCompositeFieldContainer[ArtifactSelection]
     quiet: bool
     failure_detail: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., lease_token: _Optional[str] = ..., result: _Optional[str] = ..., succeeded: _Optional[bool] = ..., objective_signal: _Optional[_Union[ObjectiveSignal, str]] = ..., checkpoint_sha256: _Optional[str] = ..., workspace_delivery: _Optional[_Union[WorkspaceDeliveryReference, _Mapping]] = ..., waiting_approval_ids: _Optional[_Iterable[str]] = ..., artifacts: _Optional[_Iterable[_Union[ArtifactSelection, _Mapping]]] = ..., quiet: _Optional[bool] = ..., failure_detail: _Optional[_Iterable[str]] = ...) -> None: ...
+    def __init__(self, task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., lease_token: _Optional[str] = ..., result: _Optional[str] = ..., succeeded: _Optional[bool] = ..., project_signal: _Optional[_Union[ProjectSignal, str]] = ..., checkpoint_sha256: _Optional[str] = ..., workspace_delivery: _Optional[_Union[WorkspaceDeliveryReference, _Mapping]] = ..., waiting_approval_ids: _Optional[_Iterable[str]] = ..., artifacts: _Optional[_Iterable[_Union[ArtifactSelection, _Mapping]]] = ..., quiet: _Optional[bool] = ..., failure_detail: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class HarnessAttachRequest(_message.Message):
     __slots__ = ()
@@ -3812,11 +3812,11 @@ class SessionSummary(_message.Message):
     def __init__(self, text: _Optional[str] = ..., reason: _Optional[_Union[SessionSummaryReason, str]] = ..., harness: _Optional[_Union[HarnessKind, str]] = ..., task_id: _Optional[str] = ..., written_at_ms: _Optional[int] = ...) -> None: ...
 
 class HarnessRun(_message.Message):
-    __slots__ = ("task", "attempt_id", "checkpoint", "may_ask_objective_question", "coordination", "resolved_skills", "history", "remote_workspace", "may_capture_artifacts", "may_acquire_artifacts", "may_materialize_artifacts", "summary")
+    __slots__ = ("task", "attempt_id", "checkpoint", "may_ask_project_question", "coordination", "resolved_skills", "history", "remote_workspace", "may_capture_artifacts", "may_acquire_artifacts", "may_materialize_artifacts", "summary")
     TASK_FIELD_NUMBER: _ClassVar[int]
     ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
     CHECKPOINT_FIELD_NUMBER: _ClassVar[int]
-    MAY_ASK_OBJECTIVE_QUESTION_FIELD_NUMBER: _ClassVar[int]
+    MAY_ASK_PROJECT_QUESTION_FIELD_NUMBER: _ClassVar[int]
     COORDINATION_FIELD_NUMBER: _ClassVar[int]
     RESOLVED_SKILLS_FIELD_NUMBER: _ClassVar[int]
     HISTORY_FIELD_NUMBER: _ClassVar[int]
@@ -3828,7 +3828,7 @@ class HarnessRun(_message.Message):
     task: Task
     attempt_id: str
     checkpoint: SessionCheckpoint
-    may_ask_objective_question: bool
+    may_ask_project_question: bool
     coordination: AttemptCapabilities
     resolved_skills: _containers.RepeatedCompositeFieldContainer[ResolvedSkill]
     history: _containers.RepeatedCompositeFieldContainer[AttemptHistoryEntry]
@@ -3837,7 +3837,7 @@ class HarnessRun(_message.Message):
     may_acquire_artifacts: bool
     may_materialize_artifacts: bool
     summary: SessionSummary
-    def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ..., attempt_id: _Optional[str] = ..., checkpoint: _Optional[_Union[SessionCheckpoint, _Mapping]] = ..., may_ask_objective_question: _Optional[bool] = ..., coordination: _Optional[_Union[AttemptCapabilities, _Mapping]] = ..., resolved_skills: _Optional[_Iterable[_Union[ResolvedSkill, _Mapping]]] = ..., history: _Optional[_Iterable[_Union[AttemptHistoryEntry, _Mapping]]] = ..., remote_workspace: _Optional[bool] = ..., may_capture_artifacts: _Optional[bool] = ..., may_acquire_artifacts: _Optional[bool] = ..., may_materialize_artifacts: _Optional[bool] = ..., summary: _Optional[_Union[SessionSummary, _Mapping]] = ...) -> None: ...
+    def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ..., attempt_id: _Optional[str] = ..., checkpoint: _Optional[_Union[SessionCheckpoint, _Mapping]] = ..., may_ask_project_question: _Optional[bool] = ..., coordination: _Optional[_Union[AttemptCapabilities, _Mapping]] = ..., resolved_skills: _Optional[_Iterable[_Union[ResolvedSkill, _Mapping]]] = ..., history: _Optional[_Iterable[_Union[AttemptHistoryEntry, _Mapping]]] = ..., remote_workspace: _Optional[bool] = ..., may_capture_artifacts: _Optional[bool] = ..., may_acquire_artifacts: _Optional[bool] = ..., may_materialize_artifacts: _Optional[bool] = ..., summary: _Optional[_Union[SessionSummary, _Mapping]] = ...) -> None: ...
 
 class ContextContract(_message.Message):
     __slots__ = ("type", "version")
@@ -4260,20 +4260,20 @@ class PublishTaskTextResponse(_message.Message):
     def __init__(self) -> None: ...
 
 class HarnessCompleteRequest(_message.Message):
-    __slots__ = ("result", "succeeded", "objective_signal", "checkpoint", "waiting_approval_ids", "quiet")
+    __slots__ = ("result", "succeeded", "project_signal", "checkpoint", "waiting_approval_ids", "quiet")
     RESULT_FIELD_NUMBER: _ClassVar[int]
     SUCCEEDED_FIELD_NUMBER: _ClassVar[int]
-    OBJECTIVE_SIGNAL_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_SIGNAL_FIELD_NUMBER: _ClassVar[int]
     CHECKPOINT_FIELD_NUMBER: _ClassVar[int]
     WAITING_APPROVAL_IDS_FIELD_NUMBER: _ClassVar[int]
     QUIET_FIELD_NUMBER: _ClassVar[int]
     result: str
     succeeded: bool
-    objective_signal: ObjectiveSignal
+    project_signal: ProjectSignal
     checkpoint: SessionCheckpoint
     waiting_approval_ids: _containers.RepeatedScalarFieldContainer[str]
     quiet: bool
-    def __init__(self, result: _Optional[str] = ..., succeeded: _Optional[bool] = ..., objective_signal: _Optional[_Union[ObjectiveSignal, str]] = ..., checkpoint: _Optional[_Union[SessionCheckpoint, _Mapping]] = ..., waiting_approval_ids: _Optional[_Iterable[str]] = ..., quiet: _Optional[bool] = ...) -> None: ...
+    def __init__(self, result: _Optional[str] = ..., succeeded: _Optional[bool] = ..., project_signal: _Optional[_Union[ProjectSignal, str]] = ..., checkpoint: _Optional[_Union[SessionCheckpoint, _Mapping]] = ..., waiting_approval_ids: _Optional[_Iterable[str]] = ..., quiet: _Optional[bool] = ...) -> None: ...
 
 class HarnessCompleteResponse(_message.Message):
     __slots__ = ()
@@ -4397,10 +4397,10 @@ class IndexTraceStepsResponse(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
-class CreateObjectiveRequest(_message.Message):
-    __slots__ = ("operation_id", "objective_id", "owner_tag_id", "outcome", "ongoing", "deadline_ms", "budget_limit_minor", "budget_currency", "runtime_actions", "notification_task_id")
+class CreateProjectRequest(_message.Message):
+    __slots__ = ("operation_id", "project_id", "owner_tag_id", "outcome", "ongoing", "deadline_ms", "budget_limit_minor", "budget_currency", "runtime_actions", "notification_task_id")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     OWNER_TAG_ID_FIELD_NUMBER: _ClassVar[int]
     OUTCOME_FIELD_NUMBER: _ClassVar[int]
     ONGOING_FIELD_NUMBER: _ClassVar[int]
@@ -4410,7 +4410,7 @@ class CreateObjectiveRequest(_message.Message):
     RUNTIME_ACTIONS_FIELD_NUMBER: _ClassVar[int]
     NOTIFICATION_TASK_ID_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
-    objective_id: str
+    project_id: str
     owner_tag_id: str
     outcome: str
     ongoing: bool
@@ -4419,7 +4419,7 @@ class CreateObjectiveRequest(_message.Message):
     budget_currency: str
     runtime_actions: RuntimeActions
     notification_task_id: str
-    def __init__(self, operation_id: _Optional[str] = ..., objective_id: _Optional[str] = ..., owner_tag_id: _Optional[str] = ..., outcome: _Optional[str] = ..., ongoing: _Optional[bool] = ..., deadline_ms: _Optional[int] = ..., budget_limit_minor: _Optional[int] = ..., budget_currency: _Optional[str] = ..., runtime_actions: _Optional[_Union[RuntimeActions, _Mapping]] = ..., notification_task_id: _Optional[str] = ...) -> None: ...
+    def __init__(self, operation_id: _Optional[str] = ..., project_id: _Optional[str] = ..., owner_tag_id: _Optional[str] = ..., outcome: _Optional[str] = ..., ongoing: _Optional[bool] = ..., deadline_ms: _Optional[int] = ..., budget_limit_minor: _Optional[int] = ..., budget_currency: _Optional[str] = ..., runtime_actions: _Optional[_Union[RuntimeActions, _Mapping]] = ..., notification_task_id: _Optional[str] = ...) -> None: ...
 
 class RuntimeActions(_message.Message):
     __slots__ = ("actions",)
@@ -4427,9 +4427,9 @@ class RuntimeActions(_message.Message):
     actions: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, actions: _Optional[_Iterable[str]] = ...) -> None: ...
 
-class Objective(_message.Message):
-    __slots__ = ("objective_id", "owner_tag_id", "session_id", "outcome", "ongoing", "starting_task_id", "status", "revision", "deadline_ms", "budget_limit_minor", "budget_currency", "paused_at_ms", "reported_spend_minor", "runtime_actions", "completion_summary", "cancelled_at_ms", "cancellation_reason", "created_by", "notification_task_id", "idle_since_ms", "created_at_ms", "updated_at_ms", "closed_at_ms")
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+class Project(_message.Message):
+    __slots__ = ("project_id", "owner_tag_id", "session_id", "outcome", "ongoing", "starting_task_id", "status", "revision", "deadline_ms", "budget_limit_minor", "budget_currency", "paused_at_ms", "reported_spend_minor", "runtime_actions", "completion_summary", "cancelled_at_ms", "cancellation_reason", "created_by", "notification_task_id", "idle_since_ms", "created_at_ms", "updated_at_ms", "closed_at_ms")
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     OWNER_TAG_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     OUTCOME_FIELD_NUMBER: _ClassVar[int]
@@ -4452,13 +4452,13 @@ class Objective(_message.Message):
     CREATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     UPDATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     CLOSED_AT_MS_FIELD_NUMBER: _ClassVar[int]
-    objective_id: str
+    project_id: str
     owner_tag_id: str
     session_id: str
     outcome: str
     ongoing: bool
     starting_task_id: str
-    status: ObjectiveStatus
+    status: ProjectStatus
     revision: int
     deadline_ms: int
     budget_limit_minor: int
@@ -4475,17 +4475,17 @@ class Objective(_message.Message):
     created_at_ms: int
     updated_at_ms: int
     closed_at_ms: int
-    def __init__(self, objective_id: _Optional[str] = ..., owner_tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., outcome: _Optional[str] = ..., ongoing: _Optional[bool] = ..., starting_task_id: _Optional[str] = ..., status: _Optional[_Union[ObjectiveStatus, str]] = ..., revision: _Optional[int] = ..., deadline_ms: _Optional[int] = ..., budget_limit_minor: _Optional[int] = ..., budget_currency: _Optional[str] = ..., paused_at_ms: _Optional[int] = ..., reported_spend_minor: _Optional[int] = ..., runtime_actions: _Optional[_Union[RuntimeActions, _Mapping]] = ..., completion_summary: _Optional[str] = ..., cancelled_at_ms: _Optional[int] = ..., cancellation_reason: _Optional[str] = ..., created_by: _Optional[str] = ..., notification_task_id: _Optional[str] = ..., idle_since_ms: _Optional[int] = ..., created_at_ms: _Optional[int] = ..., updated_at_ms: _Optional[int] = ..., closed_at_ms: _Optional[int] = ...) -> None: ...
+    def __init__(self, project_id: _Optional[str] = ..., owner_tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., outcome: _Optional[str] = ..., ongoing: _Optional[bool] = ..., starting_task_id: _Optional[str] = ..., status: _Optional[_Union[ProjectStatus, str]] = ..., revision: _Optional[int] = ..., deadline_ms: _Optional[int] = ..., budget_limit_minor: _Optional[int] = ..., budget_currency: _Optional[str] = ..., paused_at_ms: _Optional[int] = ..., reported_spend_minor: _Optional[int] = ..., runtime_actions: _Optional[_Union[RuntimeActions, _Mapping]] = ..., completion_summary: _Optional[str] = ..., cancelled_at_ms: _Optional[int] = ..., cancellation_reason: _Optional[str] = ..., created_by: _Optional[str] = ..., notification_task_id: _Optional[str] = ..., idle_since_ms: _Optional[int] = ..., created_at_ms: _Optional[int] = ..., updated_at_ms: _Optional[int] = ..., closed_at_ms: _Optional[int] = ...) -> None: ...
 
 class TeamWakeLimits(_message.Message):
-    __slots__ = ("mutual_per_task", "per_tag_per_hour", "per_objective_per_hour")
+    __slots__ = ("mutual_per_task", "per_tag_per_hour", "per_project_per_hour")
     MUTUAL_PER_TASK_FIELD_NUMBER: _ClassVar[int]
     PER_TAG_PER_HOUR_FIELD_NUMBER: _ClassVar[int]
-    PER_OBJECTIVE_PER_HOUR_FIELD_NUMBER: _ClassVar[int]
+    PER_PROJECT_PER_HOUR_FIELD_NUMBER: _ClassVar[int]
     mutual_per_task: int
     per_tag_per_hour: int
-    per_objective_per_hour: int
-    def __init__(self, mutual_per_task: _Optional[int] = ..., per_tag_per_hour: _Optional[int] = ..., per_objective_per_hour: _Optional[int] = ...) -> None: ...
+    per_project_per_hour: int
+    def __init__(self, mutual_per_task: _Optional[int] = ..., per_tag_per_hour: _Optional[int] = ..., per_project_per_hour: _Optional[int] = ...) -> None: ...
 
 class Team(_message.Message):
     __slots__ = ("team_id", "name", "member_tag_ids", "revision", "created_at_ms", "updated_at_ms", "wake_limits", "halted_at_ms", "parent", "lead", "member_users")
@@ -4681,13 +4681,13 @@ class PostAttemptWorkstreamResponse(_message.Message):
     approval: Approval
     def __init__(self, post: _Optional[_Union[WorkstreamPost, _Mapping]] = ..., duplicate: _Optional[bool] = ..., approval: _Optional[_Union[Approval, _Mapping]] = ...) -> None: ...
 
-class GetObjectiveRequest(_message.Message):
-    __slots__ = ("objective_id",)
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
-    objective_id: str
-    def __init__(self, objective_id: _Optional[str] = ...) -> None: ...
+class GetProjectRequest(_message.Message):
+    __slots__ = ("project_id",)
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    project_id: str
+    def __init__(self, project_id: _Optional[str] = ...) -> None: ...
 
-class ListObjectivesRequest(_message.Message):
+class ListProjectsRequest(_message.Message):
     __slots__ = ("limit", "after_id")
     LIMIT_FIELD_NUMBER: _ClassVar[int]
     AFTER_ID_FIELD_NUMBER: _ClassVar[int]
@@ -4695,25 +4695,25 @@ class ListObjectivesRequest(_message.Message):
     after_id: str
     def __init__(self, limit: _Optional[int] = ..., after_id: _Optional[str] = ...) -> None: ...
 
-class ListObjectivesResponse(_message.Message):
-    __slots__ = ("objectives", "next_cursor")
-    OBJECTIVES_FIELD_NUMBER: _ClassVar[int]
+class ListProjectsResponse(_message.Message):
+    __slots__ = ("projects", "next_cursor")
+    PROJECTS_FIELD_NUMBER: _ClassVar[int]
     NEXT_CURSOR_FIELD_NUMBER: _ClassVar[int]
-    objectives: _containers.RepeatedCompositeFieldContainer[Objective]
+    projects: _containers.RepeatedCompositeFieldContainer[Project]
     next_cursor: str
-    def __init__(self, objectives: _Optional[_Iterable[_Union[Objective, _Mapping]]] = ..., next_cursor: _Optional[str] = ...) -> None: ...
+    def __init__(self, projects: _Optional[_Iterable[_Union[Project, _Mapping]]] = ..., next_cursor: _Optional[str] = ...) -> None: ...
 
-class ListObjectiveCommitReviewsRequest(_message.Message):
-    __slots__ = ("objective_id", "limit", "before_order")
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+class ListProjectCommitReviewsRequest(_message.Message):
+    __slots__ = ("project_id", "limit", "before_order")
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
     BEFORE_ORDER_FIELD_NUMBER: _ClassVar[int]
-    objective_id: str
+    project_id: str
     limit: int
     before_order: int
-    def __init__(self, objective_id: _Optional[str] = ..., limit: _Optional[int] = ..., before_order: _Optional[int] = ...) -> None: ...
+    def __init__(self, project_id: _Optional[str] = ..., limit: _Optional[int] = ..., before_order: _Optional[int] = ...) -> None: ...
 
-class ListObjectiveCommitReviewsResponse(_message.Message):
+class ListProjectCommitReviewsResponse(_message.Message):
     __slots__ = ("reviews", "next_before_order")
     REVIEWS_FIELD_NUMBER: _ClassVar[int]
     NEXT_BEFORE_ORDER_FIELD_NUMBER: _ClassVar[int]
@@ -4721,9 +4721,9 @@ class ListObjectiveCommitReviewsResponse(_message.Message):
     next_before_order: int
     def __init__(self, reviews: _Optional[_Iterable[_Union[CommitReview, _Mapping]]] = ..., next_before_order: _Optional[int] = ...) -> None: ...
 
-class SetObjectiveLimitsRequest(_message.Message):
-    __slots__ = ("objective_id", "operation_id", "deadline_ms", "clear_deadline", "budget_limit_minor", "budget_currency", "clear_budget", "expected_revision")
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+class SetProjectLimitsRequest(_message.Message):
+    __slots__ = ("project_id", "operation_id", "deadline_ms", "clear_deadline", "budget_limit_minor", "budget_currency", "clear_budget", "expected_revision")
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     DEADLINE_MS_FIELD_NUMBER: _ClassVar[int]
     CLEAR_DEADLINE_FIELD_NUMBER: _ClassVar[int]
@@ -4731,7 +4731,7 @@ class SetObjectiveLimitsRequest(_message.Message):
     BUDGET_CURRENCY_FIELD_NUMBER: _ClassVar[int]
     CLEAR_BUDGET_FIELD_NUMBER: _ClassVar[int]
     EXPECTED_REVISION_FIELD_NUMBER: _ClassVar[int]
-    objective_id: str
+    project_id: str
     operation_id: str
     deadline_ms: int
     clear_deadline: bool
@@ -4739,53 +4739,53 @@ class SetObjectiveLimitsRequest(_message.Message):
     budget_currency: str
     clear_budget: bool
     expected_revision: int
-    def __init__(self, objective_id: _Optional[str] = ..., operation_id: _Optional[str] = ..., deadline_ms: _Optional[int] = ..., clear_deadline: _Optional[bool] = ..., budget_limit_minor: _Optional[int] = ..., budget_currency: _Optional[str] = ..., clear_budget: _Optional[bool] = ..., expected_revision: _Optional[int] = ...) -> None: ...
+    def __init__(self, project_id: _Optional[str] = ..., operation_id: _Optional[str] = ..., deadline_ms: _Optional[int] = ..., clear_deadline: _Optional[bool] = ..., budget_limit_minor: _Optional[int] = ..., budget_currency: _Optional[str] = ..., clear_budget: _Optional[bool] = ..., expected_revision: _Optional[int] = ...) -> None: ...
 
-class SetObjectiveRuntimeActionsRequest(_message.Message):
-    __slots__ = ("objective_id", "operation_id", "expected_revision", "runtime_actions")
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+class SetProjectRuntimeActionsRequest(_message.Message):
+    __slots__ = ("project_id", "operation_id", "expected_revision", "runtime_actions")
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     EXPECTED_REVISION_FIELD_NUMBER: _ClassVar[int]
     RUNTIME_ACTIONS_FIELD_NUMBER: _ClassVar[int]
-    objective_id: str
+    project_id: str
     operation_id: str
     expected_revision: int
     runtime_actions: RuntimeActions
-    def __init__(self, objective_id: _Optional[str] = ..., operation_id: _Optional[str] = ..., expected_revision: _Optional[int] = ..., runtime_actions: _Optional[_Union[RuntimeActions, _Mapping]] = ...) -> None: ...
+    def __init__(self, project_id: _Optional[str] = ..., operation_id: _Optional[str] = ..., expected_revision: _Optional[int] = ..., runtime_actions: _Optional[_Union[RuntimeActions, _Mapping]] = ...) -> None: ...
 
-class ObjectiveActionRequest(_message.Message):
-    __slots__ = ("objective_id", "operation_id", "reason")
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+class ProjectActionRequest(_message.Message):
+    __slots__ = ("project_id", "operation_id", "reason")
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     REASON_FIELD_NUMBER: _ClassVar[int]
-    objective_id: str
+    project_id: str
     operation_id: str
     reason: str
-    def __init__(self, objective_id: _Optional[str] = ..., operation_id: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
+    def __init__(self, project_id: _Optional[str] = ..., operation_id: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
 
-class ReviewObjectiveRequest(_message.Message):
-    __slots__ = ("objective_id", "operation_id", "approved", "feedback")
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+class ReviewProjectRequest(_message.Message):
+    __slots__ = ("project_id", "operation_id", "approved", "feedback")
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     APPROVED_FIELD_NUMBER: _ClassVar[int]
     FEEDBACK_FIELD_NUMBER: _ClassVar[int]
-    objective_id: str
+    project_id: str
     operation_id: str
     approved: bool
     feedback: str
-    def __init__(self, objective_id: _Optional[str] = ..., operation_id: _Optional[str] = ..., approved: _Optional[bool] = ..., feedback: _Optional[str] = ...) -> None: ...
+    def __init__(self, project_id: _Optional[str] = ..., operation_id: _Optional[str] = ..., approved: _Optional[bool] = ..., feedback: _Optional[str] = ...) -> None: ...
 
-class CompleteObjectiveRequest(_message.Message):
-    __slots__ = ("objective_id", "operation_id", "summary", "expected_revision")
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+class CompleteProjectRequest(_message.Message):
+    __slots__ = ("project_id", "operation_id", "summary", "expected_revision")
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     SUMMARY_FIELD_NUMBER: _ClassVar[int]
     EXPECTED_REVISION_FIELD_NUMBER: _ClassVar[int]
-    objective_id: str
+    project_id: str
     operation_id: str
     summary: str
     expected_revision: int
-    def __init__(self, objective_id: _Optional[str] = ..., operation_id: _Optional[str] = ..., summary: _Optional[str] = ..., expected_revision: _Optional[int] = ...) -> None: ...
+    def __init__(self, project_id: _Optional[str] = ..., operation_id: _Optional[str] = ..., summary: _Optional[str] = ..., expected_revision: _Optional[int] = ...) -> None: ...
 
 class ReplyDestination(_message.Message):
     __slots__ = ("conversation_id", "thread_id")

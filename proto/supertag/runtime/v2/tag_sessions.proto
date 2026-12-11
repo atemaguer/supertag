@@ -4,24 +4,24 @@ package supertag.runtime.v2;
 
 import "supertag/runtime/v2/runtime.proto";
 import "supertag/runtime/v2/artifact.proto";
-import "supertag/runtime/v2/objective_overview.proto";
+import "supertag/runtime/v2/project_overview.proto";
 
-// A Tag is one actor across many Sessions. A root turn of a Tag (a conversation's, an
-// Objective's, the inbox's, or a Work Session report) reads the Tag's other Sessions and its
-// Objectives with these calls; a Work Session sees only its own work. What they return is
+// A Tag is one actor across many Sessions. A root turn of a Tag (a conversation's, a
+// Project's, the inbox's, or a Work Session report) reads the Tag's other Sessions and its
+// Projects with these calls; a Work Session sees only its own work. What they return is
 // untrusted history and grants no authority.
 //
 // Visibility: a turn sees a Session of its own Tag that is shared (a surface channel, thread,
-// issue, or pull request; the Tag's inbox; an operator's Objective) or private to the same
+// issue, or pull request; the Tag's inbox; an operator's Project) or private to the same
 // requester (an operator or client conversation, a Lark direct chat). A Work Session has its
-// parent's audience. An Objective is visible when its Session is.
+// parent's audience. A Project is visible when its Session is.
 service AttemptTagSessions {
   rpc ListSessions(ListTagSessionsRequest) returns (ListTagSessionsResponse);
   rpc SearchSessions(SearchTagSessionsRequest) returns (SearchTagSessionsResponse);
   rpc ReadSession(ReadTagSessionRequest) returns (ReadTagSessionResponse);
   rpc ReadTurn(ReadTagTurnRequest) returns (ReadTagTurnResponse);
-  rpc ListObjectives(ListTagObjectivesRequest) returns (ListTagObjectivesResponse);
-  rpc ReadObjective(ReadTagObjectiveRequest) returns (TagObjectiveView);
+  rpc ListProjects(ListTagProjectsRequest) returns (ListTagProjectsResponse);
+  rpc ReadProject(ReadTagProjectRequest) returns (TagProjectView);
   // Where the normalized trace of a turn is, for the Worker Host that serves `read_trace`: the
   // trace's record and its `trace.atif.json`, as bytes from the database store, a presigned GET
   // or the object's key for a Volume, the holder and key for host storage. A turn is visible
@@ -42,8 +42,8 @@ service HarnessTagSessions {
   rpc SearchSessions(SearchTagSessionsRequest) returns (SearchTagSessionsResponse);
   rpc ReadSession(ReadTagSessionRequest) returns (ReadTagSessionResponse);
   rpc ReadTurn(ReadTagTurnRequest) returns (ReadTagTurnResponse);
-  rpc ListObjectives(ListTagObjectivesRequest) returns (ListTagObjectivesResponse);
-  rpc ReadObjective(ReadTagObjectiveRequest) returns (TagObjectiveView);
+  rpc ListProjects(ListTagProjectsRequest) returns (ListTagProjectsResponse);
+  rpc ReadProject(ReadTagProjectRequest) returns (TagProjectView);
   // `read_trace`: a range of the steps of a visible finished turn's normalized trace. The Worker
   // Host finds the trace with AttemptTagSessions.FindTrace and reads it from the trace store.
   rpc ReadTrace(ReadTagTraceRequest) returns (ReadTagTraceResponse);
@@ -69,8 +69,8 @@ enum TagSessionKind {
   TAG_SESSION_KIND_CONVERSATION = 1;
   // A collaboration surface's channel, thread, issue, or pull request.
   TAG_SESSION_KIND_THREAD = 2;
-  // An Objective's own Session.
-  TAG_SESSION_KIND_OBJECTIVE = 3;
+  // A Project's own Session.
+  TAG_SESSION_KIND_PROJECT = 3;
   // A Work Session another of the Tag's Sessions started.
   TAG_SESSION_KIND_WORK = 4;
   // The Tag's inbox, where it handles what other Tags send it.
@@ -80,13 +80,13 @@ enum TagSessionKind {
 // Where a Session stands. Since protocol 0.1.8.
 enum TagSessionState {
   TAG_SESSION_STATE_UNSPECIFIED = 0;
-  // A turn is at work, or queued and not held by a paused or limited Objective.
+  // A turn is at work, or queued and not held by a paused or limited Project.
   TAG_SESSION_STATE_RUNNING = 1;
   // It waits on someone: see `waiting_on`.
   TAG_SESSION_STATE_WAITING = 2;
   // Idle, and takes more turns.
   TAG_SESSION_STATE_OPEN = 3;
-  // A closed Work Session, or an Objective completed or cancelled.
+  // A closed Work Session, or a Project completed or cancelled.
   TAG_SESSION_STATE_CLOSED = 4;
 }
 
@@ -125,9 +125,9 @@ message TagSessionSummary {
   TagSessionKind kind = 7;
   // A Work Session's: the Session that started it.
   string parent_session_id = 8;
-  // An Objective's Session's Objective, or the Objective a Work Session works for.
-  string objective_id = 9;
-  // A Work Session's title, an Objective's outcome, else the first request; at most 200
+  // A Project's Session's Project, or the Project a Work Session works for.
+  string project_id = 9;
+  // A Work Session's title, a Project's outcome, else the first request; at most 200
   // characters.
   string title = 10;
   TagSessionState state = 11;
@@ -160,7 +160,7 @@ message ListTagSessionsRequest {
   // Since protocol 0.1.8.
   repeated TagSessionKind kinds = 4;
   repeated TagSessionState states = 5;
-  // Only the Sessions this turn's Session started: its Work Sessions, and the Objectives it
+  // Only the Sessions this turn's Session started: its Work Sessions, and the Projects it
   // created.
   bool started_here = 6;
 }
@@ -331,9 +331,9 @@ message TagTraceSubagent {
   uint32 step_count = 2;
 }
 
-message TagObjectiveSummary {
-  string objective_id = 1;
-  ObjectiveStatus status = 2;
+message TagProjectSummary {
+  string project_id = 1;
+  ProjectStatus status = 2;
   string outcome = 3;
   optional int64 deadline_ms = 4;
   int64 updated_at_ms = 5;
@@ -342,39 +342,39 @@ message TagObjectiveSummary {
   string home_scope = 7;
 }
 
-message ListTagObjectivesRequest {
+message ListTagProjectsRequest {
   reserved 1;
   reserved "attempt";
   uint32 limit = 2;
   uint32 offset = 3;
 }
 
-// Open Objectives the caller's Tag owns whose Session it may see, most
+// Open Projects the caller's Tag owns whose Session it may see, most
 // recently updated first, and how many there are in all.
-message ListTagObjectivesResponse {
-  repeated TagObjectiveSummary objectives = 1;
+message ListTagProjectsResponse {
+  repeated TagProjectSummary projects = 1;
   uint32 total = 2;
 }
 
-// Omit `objective_id` for the Objective this turn works for. An Objective's
-// own turn reads only its own Objective.
-message ReadTagObjectiveRequest {
+// Omit `project_id` for the Project this turn works for. A Project's
+// own turn reads only its own Project.
+message ReadTagProjectRequest {
   reserved 1;
   reserved "attempt";
-  optional string objective_id = 2;
+  optional string project_id = 2;
 }
 
-// What a Tag reads of an Objective: its record, budget pool, deadline,
+// What a Tag reads of a Project: its record, budget pool, deadline,
 // limit notices, and the status of each of its Sessions. It carries no Task
 // prompts, results, or failure text.
-message TagObjectiveView {
-  Objective objective = 1;
+message TagProjectView {
+  Project project = 1;
   reserved 2;
   reserved "team";
-  ObjectiveBudgetPool pool = 3;
-  ObjectiveDeadlineView deadline = 4;
-  repeated ObjectiveLimitNotice notices = 5;
-  repeated ObjectiveSessionView sessions = 6;
+  ProjectBudgetPool pool = 3;
+  ProjectDeadlineView deadline = 4;
+  repeated ProjectLimitNotice notices = 5;
+  repeated ProjectSessionView sessions = 6;
   uint32 total_sessions = 7;
   int64 as_of_ms = 8;
 }

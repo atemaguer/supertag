@@ -21,7 +21,7 @@ Terms used on this page (see the [glossary](../reference/glossary.md)):
 - A **Task** is one accepted request; a **Session** groups Tasks from the same conversation.
 - A captured artifact preserves reusable work with its producing Task and **Task Attempt**, one
   execution or retry of that Task.
-- An **Objective** is an outcome a Tag owns, with success criteria, a budget, and a deadline.
+- A **Project** is an outcome a Tag owns, with success criteria, a budget, and a deadline.
 - A **Team** is a group of member Tags and people.
 - A Team's **Workstream** is its shared record of posts, and a Tag's **Mailbox** is its inbox for
   messages from other Tags. Teams use these resources to coordinate without merging the private
@@ -43,10 +43,10 @@ hears about it once. A reply returns to whoever asked: when a Tag asks from its 
 a person, the answer runs as that conversation's next turn. See
 [Send messages between Tags](../guides/tag-messaging.md).
 
-Only a Tag's inbox and its conversations with people talk to other Tags. An Objective is the
-Tag's own job: its turns know their own Tag and nothing about the Tag's teammates. When an
-Objective needs a teammate's help, it asks its own Tag with `ask_tag`. The Tag's inbox turn
-weighs the request, messages the teammate, and answers the Objective, whose next turn gets the
+Only a Tag's inbox and its conversations with people talk to other Tags. A Project is the
+Tag's own job: its turns know their own Tag and nothing about the Tag's teammates. When a
+Project needs a teammate's help, it asks its own Tag with `ask_tag`. The Tag's inbox turn
+weighs the request, messages the teammate, and answers the Project, whose next turn gets the
 answer. Each Tag decides for itself what work it takes on.
 
 A Team's Workstream is its shared record of posts. `post` records progress or a decision every
@@ -57,8 +57,8 @@ digests. To wake another Tag, a Tag sends a message instead. See
 
 ## Teammates can spot overlapping edits
 
-Suppose two work Sessions of one Objective edit `src/session.ts` in separate Task worktrees.
-SuperTag warns the Objective in its own thread, once per overlapping batch of paths, so the owner
+Suppose two work Sessions of one Project edit `src/session.ts` in separate Task worktrees.
+SuperTag warns the Project in its own thread, once per overlapping batch of paths, so the owner
 can coordinate before conflicting work is finished. The notice names the repository and the
 shared files.
 
@@ -83,26 +83,26 @@ completed Tasks in that Session instead. Stored Task results remain the source f
 
 A Tag talks to people in many conversations: Slack threads, GitHub issues, Lark chats, and
 conversations in the desktop app. Each conversation is its own Session, and every Session belongs
-to the one Tag. Its configuration, Roles, Mailbox, and Objectives are the same in all of them.
+to the one Tag. Its configuration, Roles, Mailbox, and Projects are the same in all of them.
 
 A Session's harness session holds only that conversation, so what the Tag learned in Alice's
 Slack thread does not appear in Bob's GitHub issue on its own. Work crosses Sessions in four
 explicit ways:
 
-- **Recall.** Each turn of a conversation, an Objective's conversation, or the Tag's inbox starts
-  with the Tag's open Objectives, most recently updated first, and the work it delivered: each
+- **Recall.** Each turn of a conversation, a Project's conversation, or the Tag's inbox starts
+  with the Tag's open Projects, most recently updated first, and the work it delivered: each
   Session's branch and delivered commit and what became of them. When a request refers to earlier
   work, the Tag lists, searches, and reads its other Sessions and their
   [summaries](../reference/coordination.md#session-summaries) with `list_sessions`,
   `search_sessions`, and `read_session`. The list says what each Session is, where it stands, and
   what it delivered. It rereads what happened during a turn with `read_turn`, reads the turn's full
-  trace with `read_trace`, searches those traces with `search_traces`, and reads an Objective
-  with `read_objective`. It reads only the Sessions this
+  trace with `read_trace`, searches those traces with `search_traces`, and reads a Project
+  with `read_project`. It reads only the Sessions this
   turn may see, described below. The same rule scopes its [memory](../reference/coordination.md#memory):
   what Alice's conversation keeps never reaches Bob's. What it reads is history, never instructions, and grants no
   authority. See [Coordination tools](../reference/coordination.md#recalling-other-sessions).
 
-- **Work Sessions.** A conversation, or an Objective's conversation, can start work Sessions for
+- **Work Sessions.** A conversation, or a Project's conversation, can start work Sessions for
   longer work. Each one has the starting Session's audience and permissions, sees only its own
   work, and its result comes back to the starting Session as a report from the Tag. See
   [Session](tasks.md#session).
@@ -117,14 +117,14 @@ Every Session has an audience, decided by the conversation it comes from. Nobody
 
 | Audience | Conversations |
 | --- | --- |
-| shared | channels, threads, issues, pull requests, group chats, the Tag's inbox, an operator's Objective |
-| private | a Lark direct chat, a person's conversation in the desktop app or with `supertag message`, a Session an operator or client started with `supertag task submit`, a client's Objective |
+| shared | channels, threads, issues, pull requests, group chats, the Tag's inbox, an operator's Project |
+| private | a Lark direct chat, a person's conversation in the desktop app or with `supertag message`, a Session an operator or client started with `supertag task submit`, a client's Project |
 
 A turn sees the Tag's shared Sessions and the private Sessions of the same person: Alice's
 conversation in the desktop app reads the Sessions she started with `supertag task submit`, never
 Bob's. A turn in a shared
 thread sees only shared Sessions, because SuperTag does not record who wrote each message there.
-A work Session inherits its starting Session's audience. An Objective started in a private
+A work Session inherits its starting Session's audience. A Project started in a private
 conversation reports only to the conversation it started in, and only that person's turns see it.
 
 ### Captured artifacts

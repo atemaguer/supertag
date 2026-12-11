@@ -735,7 +735,7 @@ describe("the Watch against a scripted Gateway", () => {
             WatchKind.CONVERSATION_MESSAGE,
             WatchKind.TASK,
             WatchKind.SCHEDULE,
-            WatchKind.OBJECTIVE,
+            WatchKind.PROJECT,
             WatchKind.TEAM,
             WatchKind.WORKSTREAM_POST,
           ]);
@@ -798,8 +798,8 @@ describe("the Watch against a scripted Gateway", () => {
             }),
           );
           yield frame(
-            "objective",
-            change({ kind: WatchKind.OBJECTIVE, id: "ship-sso", objectiveId: "ship-sso" }),
+            "project",
+            change({ kind: WatchKind.PROJECT, id: "ship-sso", projectId: "ship-sso" }),
           );
           yield frame(
             "post",
@@ -856,7 +856,7 @@ describe("the Watch against a scripted Gateway", () => {
         { kind: "conversation", tagId: "engineer" },
         { kind: "work", tagId: "engineer", sessionId: "slack:T1/C1/1.0" },
         { kind: "conversation", tagId: "engineer" },
-        { kind: "objective", objectiveId: "ship-sso" },
+        { kind: "project", projectId: "ship-sso" },
         { kind: "team", teamId: "release" },
         { kind: "schedule", tagId: "engineer" },
       ];

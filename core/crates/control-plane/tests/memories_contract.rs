@@ -457,7 +457,7 @@ async fn review_contract(url: &str) {
             && !caps.may_start_work_session
             && !caps.may_schedule
             && !caps.may_use_workstream
-            && !caps.may_ask_objective_question
+            && !caps.may_ask_project_question
     );
     // It sees only Alice's own Sessions: never Bob's.
     assert_eq!(

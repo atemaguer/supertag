@@ -3,7 +3,7 @@ use sqlx::any::AnyRow;
 use super::*;
 
 const VIEW: &str = "SELECT ws.work_session_id, ws.title, ws.parent_tag_id, ws.parent_session_id,
-    ws.tag_id, ws.objective_id, COALESCE(k.starter_task_id, ws.starter_task_id) AS starter_task_id,
+    ws.tag_id, ws.project_id, COALESCE(k.starter_task_id, ws.starter_task_id) AS starter_task_id,
     child.task_id AS latest_task_id, child.state AS latest_task_state,
     (SELECT running.task_id FROM supertag_v2_work_session_tasks running_key
        JOIN supertag_v2_tasks running ON running.task_id=running_key.task_id
@@ -51,7 +51,7 @@ fn projection(row: &AnyRow) -> Result<WorkSession> {
         report_task_state: row
             .try_get::<Option<i64>, _>("report_task_state")?
             .unwrap_or(0) as i32,
-        objective_id: row.try_get("objective_id")?,
+        project_id: row.try_get("project_id")?,
         workspace_delivery: crate::workspaces::delivery_from_row(row)?,
         created_order: row.try_get::<i64, _>("created_order")? as u64,
         question,
@@ -215,7 +215,7 @@ impl Store {
 /// Open Work Sessions from the Work Session record alone, as `open_count_in` counts them: one
 /// whose latest Task or its relation is missing still shows.
 const OPEN_VIEW: &str = "SELECT ws.work_session_id, ws.title, ws.parent_tag_id, ws.parent_session_id,
-    ws.tag_id, ws.objective_id, COALESCE(k.starter_task_id, ws.starter_task_id) AS starter_task_id,
+    ws.tag_id, ws.project_id, COALESCE(k.starter_task_id, ws.starter_task_id) AS starter_task_id,
     ws.latest_task_id AS latest_task_id, COALESCE(child.state, 0) AS latest_task_state,
     (SELECT running.task_id FROM supertag_v2_work_session_tasks running_key
        JOIN supertag_v2_tasks running ON running.task_id=running_key.task_id
@@ -314,7 +314,7 @@ impl Store {
         .bind(limit + 1)
         .bind(WorkSessionCloseReason::Tag as i64)
         .bind(WorkSessionCloseReason::Operator as i64)
-        .bind(WorkSessionCloseReason::ObjectiveClosed as i64)
+        .bind(WorkSessionCloseReason::ProjectClosed as i64)
         .fetch_all(&self.pool)
         .await?;
         let mut page = Page::new(limit);

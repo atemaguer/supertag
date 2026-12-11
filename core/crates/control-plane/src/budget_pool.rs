@@ -114,13 +114,18 @@ fn optional(value: ExecutionLimits) -> Option<ExecutionLimits> {
     }
 }
 
-pub(crate) async fn objective_in(
+pub(crate) async fn project_in(
     tx: &mut Transaction<'_, Any>,
-    objective: &str,
+    project: &str,
     base: Option<&ExecutionLimits>,
     owed: bool,
 ) -> Result<Option<ExecutionLimits>> {
-    let row=sqlx::query("SELECT budget_limit_minor,budget_currency FROM supertag_v2_objectives WHERE objective_id=$1").bind(objective).fetch_one(&mut **tx).await?;
+    let row = sqlx::query(
+        "SELECT budget_limit_minor,budget_currency FROM supertag_v2_projects WHERE project_id=$1",
+    )
+    .bind(project)
+    .fetch_one(&mut **tx)
+    .await?;
     let amount: Option<i64> = row.try_get("budget_limit_minor")?;
     let currency: Option<String> = row.try_get("budget_currency")?;
     let pool = ExecutionLimits {
@@ -136,8 +141,8 @@ pub(crate) async fn objective_in(
         return Ok(base.cloned());
     }
     let ids: Vec<String> =
-        sqlx::query_scalar("SELECT task_id FROM supertag_v2_objective_tasks WHERE objective_id=$1")
-            .bind(objective)
+        sqlx::query_scalar("SELECT task_id FROM supertag_v2_project_tasks WHERE project_id=$1")
+            .bind(project)
             .fetch_all(&mut **tx)
             .await?;
     let spent = crate::usage::pool_spend_in(
@@ -150,7 +155,7 @@ pub(crate) async fn objective_in(
         .map(optional)
         .ok_or_else(|| {
             StoreError::FailedPrecondition(
-                "Objective has too little of its reported budget left for new work".into(),
+                "Project has too little of its reported budget left for new work".into(),
             )
         })
 }
@@ -162,15 +167,15 @@ pub(crate) async fn root_in(
     base: Option<&ExecutionLimits>,
     owed: bool,
 ) -> Result<Option<ExecutionLimits>> {
-    let objective: Option<String> = sqlx::query_scalar(
-        "SELECT objective_id FROM supertag_v2_objective_sessions WHERE tag_id=$1 AND session_id=$2",
+    let project: Option<String> = sqlx::query_scalar(
+        "SELECT project_id FROM supertag_v2_project_sessions WHERE tag_id=$1 AND session_id=$2",
     )
     .bind(tag)
     .bind(session)
     .fetch_optional(&mut **tx)
     .await?;
-    match objective {
-        Some(id) => objective_in(tx, &id, base, owed).await,
+    match project {
+        Some(id) => project_in(tx, &id, base, owed).await,
         None => Ok(base.cloned()),
     }
 }
@@ -178,30 +183,30 @@ pub(crate) async fn root_in(
 pub(crate) async fn child_in(
     tx: &mut Transaction<'_, Any>,
     parent: &Task,
-    objective: Option<&str>,
+    project: Option<&str>,
     base: Option<&ExecutionLimits>,
 ) -> Result<Option<ExecutionLimits>> {
-    draw_in(tx, parent, objective, base, false).await
+    draw_in(tx, parent, project, base, false).await
 }
 
 pub(crate) async fn owed_in(
     tx: &mut Transaction<'_, Any>,
     parent: &Task,
-    objective: Option<&str>,
+    project: Option<&str>,
     base: Option<&ExecutionLimits>,
 ) -> Result<Option<ExecutionLimits>> {
-    draw_in(tx, parent, objective, base, true).await
+    draw_in(tx, parent, project, base, true).await
 }
 
 async fn draw_in(
     tx: &mut Transaction<'_, Any>,
     parent: &Task,
-    objective: Option<&str>,
+    project: Option<&str>,
     base: Option<&ExecutionLimits>,
     owed: bool,
 ) -> Result<Option<ExecutionLimits>> {
-    if let Some(id) = objective {
-        return objective_in(tx, id, base, owed).await;
+    if let Some(id) = project {
+        return project_in(tx, id, base, owed).await;
     }
     // Approval-driven root turns remain draws on the same original allowance.
     // A later operator-created parent has no approval ancestor and owns a new pool.
@@ -263,7 +268,7 @@ mod tests {
         }
     }
     #[test]
-    fn objective_remainder_floor_currency_and_smaller_own_limits() {
+    fn project_remainder_floor_currency_and_smaller_own_limits() {
         let pool = limited(None, Some(money(1000, "USD")));
         let base = limited(Some(10_000), None);
         assert_eq!(

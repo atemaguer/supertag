@@ -17,12 +17,12 @@ use crate::{
     ControlPlane, Store, StoreError,
     inputs::inputs_for_followers_in,
     messages::{self, Member, OperationScope},
-    objectives::{objective_admission_in, objective_link_task_in},
+    projects::{project_admission_in, project_link_task_in},
     store::{
         ID_BATCH, Result, insert_task_with_requirements, invalid, name, next_order,
         output_policy_digest, placeholders, tasks_in, text,
     },
-    surface_objectives::Command,
+    surface_projects::Command,
 };
 
 const SESSION_PREFIX: &str = "conversation/";
@@ -37,14 +37,14 @@ pub(crate) fn private_session(session_id: &str) -> bool {
 
 /// The outcome of a `/goal` message, or `Some(None)` for `/goal` without one.
 fn goal_command(text: &str) -> Option<Option<String>> {
-    match crate::surface_objectives::parse(text)? {
+    match crate::surface_projects::parse(text)? {
         Command::Create(outcome) => Some(Some(outcome)),
         Command::Invalid => Some(None),
         Command::Approve | Command::Pause | Command::Resume => None,
     }
 }
 
-/// Creates the Objective a `/goal` message asks for, owned by the conversation's Tag and homed in
+/// Creates the Project a `/goal` message asks for, owned by the conversation's Tag and homed in
 /// the message's Task, and returns the Control Plane's answer to the message. A request the
 /// Control Plane refuses is answered with the reason, and nothing is created.
 async fn goal_in(
@@ -56,19 +56,19 @@ async fn goal_in(
 ) -> Result<String> {
     let Some(outcome) = outcome else {
         return Ok(format!(
-            "Say which outcome the Objective should achieve: {} <outcome>.",
-            crate::surface_objectives::GOAL
+            "Say which outcome the Project should achieve: {} <outcome>.",
+            crate::surface_projects::GOAL
         ));
     };
-    let request = CreateObjectiveRequest {
-        objective_id: crate::surface_objectives::new_objective_id(outcome),
+    let request = CreateProjectRequest {
+        project_id: crate::surface_projects::new_project_id(outcome),
         owner_tag_id: task.tag_id.clone(),
         outcome: outcome.to_owned(),
         ..Default::default()
     };
     let mut savepoint = tx.begin().await?;
     let order = next_order(&mut savepoint).await?;
-    let created = Box::pin(crate::objectives::create_objective_in(
+    let created = Box::pin(crate::projects::create_project_in(
         &mut savepoint,
         order,
         now_ms,
@@ -78,13 +78,13 @@ async fn goal_in(
     ))
     .await;
     match created {
-        Ok(objective) => {
+        Ok(project) => {
             savepoint.commit().await?;
-            let id = &objective.objective_id;
+            let id = &project.project_id;
             Ok(format!(
-                "Created Objective {id}: {}\n{} owns it, and its first turn has started. This conversation is its home. Follow it with supertag describe objective {id}.",
-                crate::surface_objectives::outcome_headline(&objective.outcome),
-                objective.owner_tag_id,
+                "Created Project {id}: {}\n{} owns it, and its first turn has started. This conversation is its home. Follow it with supertag describe project {id}.",
+                crate::surface_projects::outcome_headline(&project.outcome),
+                project.owner_tag_id,
             ))
         }
         Err(
@@ -95,7 +95,7 @@ async fn goal_in(
         ) => {
             savepoint.rollback().await?;
             Ok(format!(
-                "The Objective was not created: {}.",
+                "The Project was not created: {}.",
                 error.to_string().trim_end_matches('.')
             ))
         }
@@ -214,7 +214,7 @@ impl Store {
         let session = previous
             .clone()
             .unwrap_or_else(|| format!("{SESSION_PREFIX}{}", Uuid::new_v4()));
-        objective_admission_in(&mut tx, &input.tag_id, &session, now).await?;
+        project_admission_in(&mut tx, &input.tag_id, &session, now).await?;
         let task = insert_task_with_requirements(
             &mut tx,
             order,
@@ -224,7 +224,7 @@ impl Store {
             (execution_limits.as_ref(), output_policy.as_ref()),
         )
         .await?;
-        objective_link_task_in(&mut tx, &task).await?;
+        project_link_task_in(&mut tx, &task).await?;
         if previous.is_none() {
             open_session_in(&mut tx, principal, &input.tag_id, &session, order, now).await?;
         }
@@ -265,12 +265,12 @@ impl Store {
             requester: principal,
             audience: principal,
         };
-        // `/goal <outcome>` creates the Objective here: the Tag owns it, this conversation is its
+        // `/goal <outcome>` creates the Project here: the Tag owns it, this conversation is its
         // home, and the Control Plane answers the message itself.
         if let Some(goal) = goal_command(&input.text) {
             crate::session_inputs::admit_bound_in(&mut tx, &task, own, now).await?;
             let answer = goal_in(&mut tx, principal, &task, goal.as_deref(), now).await?;
-            crate::surface_objectives::settle_in(&mut tx, &task.task_id, &answer, now).await?;
+            crate::surface_projects::settle_in(&mut tx, &task.task_id, &answer, now).await?;
             let entry = HistoryEntry {
                 task_id: task.task_id,
                 report_id: None,
@@ -720,7 +720,7 @@ async fn changes_in(
     Ok((bytes <= PAGE_BYTES).then_some(messages))
 }
 
-/// Which of these Tasks asked an Objective question that waits for an answer.
+/// Which of these Tasks asked a Project question that waits for an answer.
 async fn open_questions_in(
     tx: &mut Transaction<'_, Any>,
     task_ids: &[&str],
@@ -728,9 +728,9 @@ async fn open_questions_in(
     let mut open = std::collections::HashSet::new();
     for chunk in task_ids.chunks(ID_BATCH) {
         let sql = format!(
-            "SELECT q.task_id FROM supertag_v2_objective_questions q
+            "SELECT q.task_id FROM supertag_v2_project_questions q
              JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id
-             JOIN supertag_v2_objectives o ON o.objective_id=q.objective_id
+             JOIN supertag_v2_projects o ON o.project_id=q.project_id
              WHERE q.task_id IN ({}) AND q.published_at_ms IS NOT NULL AND q.answer_task_id IS NULL
                AND o.status NOT IN (5,6)",
             placeholders(1, chunk.len())
@@ -867,7 +867,7 @@ pub(crate) async fn append_turn_in(
             hops: 0,
             source_task_id: None,
             origin_task_id: None,
-            objective_id: None,
+            project_id: None,
             task_id: Some(&task.task_id),
             effect_digest: None,
             addressees: &[],

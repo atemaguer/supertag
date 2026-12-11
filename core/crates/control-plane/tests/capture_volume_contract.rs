@@ -359,7 +359,7 @@ async fn exercise(url: &str) {
                 lease_token: first.lease_token.clone(),
                 result: "Kept".into(),
                 succeeded: true,
-                objective_signal: ObjectiveSignal::Progress.into(),
+                project_signal: ProjectSignal::Progress.into(),
                 checkpoint_sha256: Some(checkpoint.sha256.clone()),
                 ..Default::default()
             },
@@ -468,7 +468,7 @@ async fn exercise(url: &str) {
                 lease_token: next.lease_token.clone(),
                 result: "Done".into(),
                 succeeded: true,
-                objective_signal: ObjectiveSignal::Progress.into(),
+                project_signal: ProjectSignal::Progress.into(),
                 ..Default::default()
             },
         )
@@ -601,7 +601,7 @@ async fn retire_scratch(store: &Store, host: &supertag_control_plane::HostAuthor
                 lease_token: turn.lease_token.clone(),
                 result: "Kept".into(),
                 succeeded: true,
-                objective_signal: ObjectiveSignal::Progress.into(),
+                project_signal: ProjectSignal::Progress.into(),
                 checkpoint_sha256: Some(checkpoint.sha256.clone()),
                 ..Default::default()
             },

@@ -65,7 +65,7 @@ impl Store {
                     id: row.try_get("resource_id")?,
                     tag_id: row.try_get("tag_id")?,
                     session_id: row.try_get("session_id")?,
-                    objective_id: row.try_get("objective_id")?,
+                    project_id: row.try_get("project_id")?,
                     team_id: row.try_get("team_id")?,
                     changed_at_ms: row.try_get("changed_at_ms")?,
                 },

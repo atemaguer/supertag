@@ -11,7 +11,7 @@ same conversation; a **Role** describes how a Tag works and what it may do; a **
 reusable instruction package; a captured artifact is reusable file content with a catalog entry
 recording its producer.
 
-Other terms on this page are defined in the glossary: [Objective](glossary.md#objective),
+Other terms on this page are defined in the glossary: [Project](glossary.md#project),
 [Team](glossary.md#team), [Task Attempt](glossary.md#task-attempt),
 [Context Item](glossary.md#context-item), [Context Plan](glossary.md#context-plan),
 [Control Plane](glossary.md#control-plane), [Worker Host](glossary.md#worker-host),
@@ -57,7 +57,7 @@ requires artifacts whose producing Tasks:
 
 - belong to the same Tag;
 - originated from that exact source location;
-- share an exact channel, repository, issue, pull request, file, or project reference;
+- share an exact channel, repository, issue, pull request, file, or provider project reference;
 - fall within the configured bounds.
 
 The Context Plan admits at most five artifact metadata summaries, with IDs for retrieval. Selection
@@ -67,7 +67,7 @@ and explains how to inspect or retrieve them. It does not insert file bytes or a
 chat responses into the prompt.
 
 This selector is specific to collaboration-surface sources. A Role cannot apply it to internal
-Objective Tasks; those Tasks discover artifacts through their existing Objective and Team
+Project Tasks; those Tasks discover artifacts through their existing Project and Team
 visibility instead. Same-Tag cross-Session selection does not imply cross-Tag sharing.
 
 The agent can use `inspect_artifact`, `read_artifact`, or `attach_artifact` for the exact admitted

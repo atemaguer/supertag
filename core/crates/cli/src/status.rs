@@ -8,9 +8,9 @@ use supertag_protocol::{
     MAX_MESSAGE_BYTES,
     negotiation::PROTOCOL,
     v2::{
-        HostPhase, ListHostsRequest, ListInboxItemsRequest, ListObjectivesRequest, ListTagsRequest,
-        ObjectiveStatus, inbox_client::InboxClient, objectives_client::ObjectivesClient,
-        operator_client::OperatorClient,
+        HostPhase, ListHostsRequest, ListInboxItemsRequest, ListProjectsRequest, ListTagsRequest,
+        ProjectStatus, inbox_client::InboxClient, operator_client::OperatorClient,
+        projects_client::ProjectsClient,
     },
 };
 
@@ -44,7 +44,7 @@ struct StatusView {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     memory_endpoint_problems: Vec<String>,
     tags: Vec<TagView>,
-    objectives: Vec<ObjectiveView>,
+    projects: Vec<ProjectView>,
     /// Reusable Auth Keys and Operator Tokens that expire within 7 days, soonest first.
     expiring_credentials: Vec<CredentialView>,
     inbox: InboxView,
@@ -85,7 +85,7 @@ struct TagView {
 }
 
 #[derive(Serialize)]
-struct ObjectiveView {
+struct ProjectView {
     id: String,
     status: String,
     owner: String,
@@ -102,7 +102,7 @@ struct InboxView {
     truncated: bool,
 }
 
-/// What the organization is doing now: Worker Hosts, Tags, unfinished Objectives, and the
+/// What the organization is doing now: Worker Hosts, Tags, unfinished Projects, and the
 /// operator inbox, read through the Control Plane's operator API.
 pub async fn status(args: StatusArgs) -> Result<()> {
     let connection = Connection {
@@ -130,7 +130,7 @@ pub async fn status(args: StatusArgs) -> Result<()> {
     let mut operator = OperatorClient::new(channel.clone())
         .max_decoding_message_size(MAX_MESSAGE_BYTES)
         .max_encoding_message_size(MAX_MESSAGE_BYTES);
-    let mut objectives_client = ObjectivesClient::new(channel.clone())
+    let mut projects_client = ProjectsClient::new(channel.clone())
         .max_decoding_message_size(MAX_MESSAGE_BYTES)
         .max_encoding_message_size(MAX_MESSAGE_BYTES);
     let mut inbox = InboxClient::new(channel)
@@ -180,12 +180,12 @@ pub async fn status(args: StatusArgs) -> Result<()> {
         }
         cursor = page.next_cursor;
     }
-    let mut objectives = Vec::new();
+    let mut projects = Vec::new();
     let mut after = String::new();
     for _ in 0..MAX_PAGES {
-        let page = objectives_client
-            .list_objectives(crate::request(
-                ListObjectivesRequest {
+        let page = projects_client
+            .list_projects(crate::request(
+                ListProjectsRequest {
                     limit: PAGE,
                     after_id: after.clone(),
                 },
@@ -193,10 +193,10 @@ pub async fn status(args: StatusArgs) -> Result<()> {
             )?)
             .await?
             .into_inner();
-        objectives.extend(page.objectives.into_iter().filter(|objective| {
+        projects.extend(page.projects.into_iter().filter(|project| {
             !matches!(
-                objective.status(),
-                ObjectiveStatus::Completed | ObjectiveStatus::Cancelled
+                project.status(),
+                ProjectStatus::Completed | ProjectStatus::Cancelled
             )
         }));
         if page.next_cursor.is_empty() {
@@ -229,7 +229,7 @@ pub async fn status(args: StatusArgs) -> Result<()> {
                     expires_at_ms: expiry.expires_at_ms,
                 });
             }
-            items.push(item.objective_id);
+            items.push(item.project_id);
         }
         if page.next_cursor.is_empty() {
             break;
@@ -277,25 +277,22 @@ pub async fn status(args: StatusArgs) -> Result<()> {
                 }
             })
             .collect(),
-        objectives: objectives
+        projects: projects
             .iter()
-            .map(|objective| ObjectiveView {
-                id: objective.objective_id.clone(),
-                status: objective
+            .map(|project| ProjectView {
+                id: project.project_id.clone(),
+                status: project
                     .status()
                     .as_str_name()
-                    .trim_start_matches("OBJECTIVE_STATUS_")
+                    .trim_start_matches("PROJECT_STATUS_")
                     .to_ascii_lowercase()
                     .replace('_', " "),
-                owner: objective.owner_tag_id.clone(),
-                spent_minor: objective.reported_spend_minor,
-                budget_limit_minor: objective.budget_limit_minor,
-                currency: objective.budget_currency.clone(),
-                deadline_ms: objective.deadline_ms,
-                needs_operator: items
-                    .iter()
-                    .filter(|id| **id == objective.objective_id)
-                    .count(),
+                owner: project.owner_tag_id.clone(),
+                spent_minor: project.reported_spend_minor,
+                budget_limit_minor: project.budget_limit_minor,
+                currency: project.budget_currency.clone(),
+                deadline_ms: project.deadline_ms,
+                needs_operator: items.iter().filter(|id| **id == project.project_id).count(),
             })
             .collect(),
         expiring_credentials: {
@@ -389,27 +386,24 @@ fn format_status(view: &StatusView, now_ms: i64) -> String {
         lines.push(format!("  {}{name}  {}{works_in}", tag.id, tag.harness));
     }
     lines.push(String::new());
-    lines.push("Objectives not finished".into());
-    if view.objectives.is_empty() {
+    lines.push("Projects not finished".into());
+    if view.projects.is_empty() {
         lines.push("  none".into());
     }
-    for objective in &view.objectives {
-        let mut details = vec![
-            objective.status.clone(),
-            format!("owner {}", objective.owner),
-        ];
-        details.push(match (objective.budget_limit_minor, &objective.currency) {
+    for project in &view.projects {
+        let mut details = vec![project.status.clone(), format!("owner {}", project.owner)];
+        details.push(match (project.budget_limit_minor, &project.currency) {
             (Some(limit), Some(currency)) => format!(
                 "{} of {limit} {currency} minor units",
-                objective.spent_minor.unwrap_or(0)
+                project.spent_minor.unwrap_or(0)
             ),
             (Some(limit), None) => format!(
                 "{} of {limit} budget units",
-                objective.spent_minor.unwrap_or(0)
+                project.spent_minor.unwrap_or(0)
             ),
             (None, _) => "no budget".into(),
         });
-        details.push(match objective.deadline_ms {
+        details.push(match project.deadline_ms {
             None => "no deadline".into(),
             Some(deadline) => {
                 let minutes = (deadline - now_ms) / 60_000;
@@ -420,10 +414,10 @@ fn format_status(view: &StatusView, now_ms: i64) -> String {
                 }
             }
         });
-        if objective.needs_operator > 0 {
-            details.push(format!("{} need you", objective.needs_operator));
+        if project.needs_operator > 0 {
+            details.push(format!("{} need you", project.needs_operator));
         }
-        lines.push(format!("  {}  {}", objective.id, details.join("; ")));
+        lines.push(format!("  {}  {}", project.id, details.join("; ")));
     }
     if !view.expiring_credentials.is_empty() {
         lines.push(String::new());
@@ -597,7 +591,7 @@ mod tests {
                 workspace: Some("app".into()),
                 workspace_path: Some("/work/app".into()),
             }],
-            objectives: vec![ObjectiveView {
+            projects: vec![ProjectView {
                 id: "ship".into(),
                 status: "working".into(),
                 owner: "lead".into(),
@@ -659,7 +653,7 @@ mod tests {
             worker_hosts: vec![],
             memory_endpoint_problems: vec![],
             tags: vec![],
-            objectives: vec![],
+            projects: vec![],
             expiring_credentials: vec![],
             inbox: InboxView {
                 items: 0,

@@ -174,20 +174,18 @@ async fn accepted_inputs_reach_an_exclusive_workspace_before_native_launch(
             &base,
         ])
         .await?;
-    let objective = services
+    let project = services
         .operator(&[
-            "objective",
+            "project",
             "create",
-            "input-objective",
+            "input-project",
             "--owner",
             "input-owner",
             "--ongoing",
-            "Share exact findings from the current Objective.",
+            "Share exact findings from the current Project.",
         ])
         .await?;
-    let session = objective["session_id"]
-        .as_str()
-        .context("Objective Session")?;
+    let session = project["session_id"].as_str().context("Project Session")?;
     let artifacts = crate::holding_host::artifact_directory(root.path());
     let host = |endpoint: &str, state: &str| {
         let mut host = command(&[
@@ -275,7 +273,7 @@ async fn accepted_inputs_reach_an_exclusive_workspace_before_native_launch(
 
     // The consuming host shares the producer's artifact storage, so it reads the input there; the
     // Control Plane passes no artifact bytes.
-    // The accepted Objective Session's harness remains pinned. Verify delivery from
+    // The accepted Project Session's harness remains pinned. Verify delivery from
     // Claude's actual manager with the input path supplied before native launch.
     let attempt = interrupt_input_receipt(&services, root.path(), worker).await?;
     let result = services

@@ -339,13 +339,13 @@ async fn ordinary(url: &str) {
     assert_eq!(task(&reopened, &frozen.task_id).await, frozen);
     reopened.close().await;
 }
-async fn objective(url: &str) {
+async fn project(url: &str) {
     let s = Store::open(url).await.unwrap().with_execution_clock(|| NOW);
     s.put_tag("owner", "Coordinate", vec!["files:read".into()])
         .await
         .unwrap();
-    let h = support::register_host(&s, "objective-budget").await;
-    // Finish the previous scenario's child and its report before claiming this Objective.
+    let h = support::register_host(&s, "project-budget").await;
+    // Finish the previous scenario's child and its report before claiming this Project.
     while let Some(c) = s.claim_task(&h, &Uuid::new_v4().to_string()).await.unwrap() {
         let a = InspectAttemptRequest {
             task_id: c.task.unwrap().task_id,
@@ -365,11 +365,11 @@ async fn objective(url: &str) {
         finish(&s, &h, &a).await;
     }
     let o = s
-        .create_objective(
+        .create_project(
             OP,
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: "goal".into(),
-                objective_id: "pool".into(),
+                project_id: "pool".into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Budgeted fixture".into(),
                 ongoing: true,
@@ -483,10 +483,10 @@ async fn objective(url: &str) {
         .await,
         Err(StoreError::FailedPrecondition(_))
     ));
-    s.set_objective_limits(
+    s.set_project_limits(
         OP,
-        &SetObjectiveLimitsRequest {
-            objective_id: o.objective_id.clone(),
+        &SetProjectLimitsRequest {
+            project_id: o.project_id.clone(),
             operation_id: "raise".into(),
             budget_limit_minor: Some(4000),
             budget_currency: Some("USD".into()),
@@ -532,11 +532,11 @@ async fn unenforced_cost(url: &str) {
     .unwrap();
     let h = support::register_host(&s, "codex-budget").await;
     let o = s
-        .create_objective(
+        .create_project(
             OP,
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: "codex-goal".into(),
-                objective_id: "codex-pool".into(),
+                project_id: "codex-pool".into(),
                 owner_tag_id: "codex-owner".into(),
                 outcome: "Budgeted fixture".into(),
                 ongoing: true,
@@ -601,7 +601,7 @@ async fn unenforced_cost(url: &str) {
 }
 async fn contract(url: &str) {
     Box::pin(ordinary(url)).await;
-    Box::pin(objective(url)).await;
+    Box::pin(project(url)).await;
     Box::pin(unenforced_cost(url)).await;
 }
 #[tokio::test]

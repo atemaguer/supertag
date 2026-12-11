@@ -168,7 +168,7 @@ impl Store {
         let id = if let Some(id) = prior {
             id
         } else {
-            let objective = post_objective_in(&mut tx, &attempt.task_id).await?;
+            let project = post_project_in(&mut tx, &attempt.task_id).await?;
             // A post continues no chain: it wakes nobody.
             messages::insert_message_in(
                 &mut tx,
@@ -179,7 +179,7 @@ impl Store {
                     hops: 0,
                     source_task_id: Some(&attempt.task_id),
                     origin_task_id: None,
-                    objective_id: objective.as_deref(),
+                    project_id: project.as_deref(),
                     task_id: None,
                     effect_digest: Some(&digest),
                     addressees: &recipients,
@@ -208,11 +208,11 @@ impl Store {
     }
 }
 
-/// The Objective a post belongs to: its Task's own, or else the Objective of the message chain an
+/// The Project a post belongs to: its Task's own, or else the Project of the message chain an
 /// inbox turn (or an approval continuation of one) continues.
-async fn post_objective_in(tx: &mut Transaction<'_, Any>, task_id: &str) -> Result<Option<String>> {
+async fn post_project_in(tx: &mut Transaction<'_, Any>, task_id: &str) -> Result<Option<String>> {
     let own: Option<String> =
-        sqlx::query_scalar("SELECT objective_id FROM supertag_v2_objective_tasks WHERE task_id=$1")
+        sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_tasks WHERE task_id=$1")
             .bind(task_id)
             .fetch_optional(&mut **tx)
             .await?;
@@ -225,9 +225,9 @@ async fn post_objective_in(tx: &mut Transaction<'_, Any>, task_id: &str) -> Resu
             UNION
             SELECT w.task_id FROM supertag_v2_approval_waits w
             JOIN source_tasks s ON w.continuation_task_id=s.task_id
-        ) SELECT w.objective_id FROM supertag_v2_session_inputs w
+        ) SELECT w.project_id FROM supertag_v2_session_inputs w
           JOIN source_tasks s ON w.task_id=s.task_id
-          WHERE w.objective_id IS NOT NULL AND w.conversation_id IS NOT NULL
+          WHERE w.project_id IS NOT NULL AND w.conversation_id IS NOT NULL
           ORDER BY w.hops DESC,w.created_at_ms,w.position LIMIT 1",
     )
     .bind(task_id)
@@ -270,14 +270,14 @@ pub(crate) async fn workstream_for_task_in(
     {
         return Err(StoreError::PermissionDenied);
     }
-    // Only the inbox Session and person conversations reach other Tags: an Objective's Session
+    // Only the inbox Session and person conversations reach other Tags: a Project's Session
     // has no Workstream.
-    let objective: Option<String> =
-        sqlx::query_scalar("SELECT objective_id FROM supertag_v2_objective_tasks WHERE task_id=$1")
+    let project: Option<String> =
+        sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_tasks WHERE task_id=$1")
             .bind(task_id)
             .fetch_optional(&mut **tx)
             .await?;
-    if objective.is_some() {
+    if project.is_some() {
         return Err(StoreError::PermissionDenied);
     }
     // A Tag's Workstream is its home Team's: its only Team, or the one named among several.

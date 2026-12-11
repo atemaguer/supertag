@@ -59,12 +59,12 @@ Worklet ── claims Task ── starts Worker ── starts adapter ── wri
 6. A message that arrives while the Task runs can be taken with `TakeLiveInput` and settled with
    `SettleLiveInput`; the adapter must handle accepted input before it completes.
 7. `Complete` ends the Task Attempt with the result text, whether it succeeded, a new Session
-   checkpoint so the next turn can resume, and, on an Objective owner's turn, an Objective signal:
+   checkpoint so the next turn can resume, and, on a Project owner's turn, a Project signal:
    `progress`, `ready_for_review`, `completed`, or `blocked`. A failed turn, or one that asked a
    question or waits for approval, reports `progress`. The built-in adapters report the status the
-   owner gave with its `report_objective` tool, with the owner's summary as the result, and
-   `progress` otherwise. When the run's capabilities set `objective_ongoing`, only an operator
-   ends the Objective, and the Control Plane refuses `completed`.
+   owner gave with its `report_project` tool, with the owner's summary as the result, and
+   `progress` otherwise. When the run's capabilities set `project_ongoing`, only an operator
+   ends the Project, and the Control Plane refuses `completed`.
 
 The Worker supervises the adapter's process group. It stops the adapter when the Task is
 cancelled or reaches its time limit, and it cleans up processes the adapter leaves behind.
@@ -72,21 +72,21 @@ cancelled or reaches its time limit, and it cleans up processes the adapter leav
 Further services on the same endpoint let an adapter ask the operator a question
 (`HarnessQuestions`), post to a Team's Workstream (`HarnessWorkstreams`), send Mailbox messages
 (`HarnessMailbox`), start, continue, or close work Sessions (`HarnessWorkSessions`), list, search, and
-read the Tag's other Sessions and Objectives, read a range of a turn's trace (`ReadTrace`), or
+read the Tag's other Sessions and Projects, read a range of a turn's trace (`ReadTrace`), or
 write the Session's summary (`SetSummary`, with `may_set_session_summary`) (`HarnessTagSessions`), set and cancel the Tag's [Schedules](../reference/coordination.md#schedules)
 (`HarnessSchedules`), capture artifacts (`HarnessArtifacts`), use MCP servers the Worker Host offers
 (`HarnessMcp`), and record external effects so a retry does not repeat them (`HarnessEffects`).
 The run's capabilities say which of these the Task may use. When the Task reads the Tag's
-Sessions, its capabilities also carry `tag_portfolio`, the Tag's open Objectives and
+Sessions, its capabilities also carry `tag_portfolio`, the Tag's open Projects and
 [delivered work](../reference/coordination.md#delivered-work), which an adapter adds to the turn's
 context. Every Task with a Workspace also carries `delivery_note`, which names the Session's branch
 its changes go to, and a work Session's own Task gets one asking for its summary; add it to the
 context too. With `may_start_work_session`, `open_work_sessions` and `max_work_sessions` say how many work
-Sessions the Tag has open of its limit; show them in the `start_session` description. An
-Objective's turn has `may_ask_tag` instead of `may_send_tag_message`, `may_read_mailbox`, and
+Sessions the Tag has open of its limit; show them in the `start_session` description. A
+Project's turn has `may_ask_tag` instead of `may_send_tag_message`, `may_read_mailbox`, and
 `may_use_workstream`: offer an `ask_tag` tool that calls `HarnessMailbox.AskTag`. An inbox turn's
-`send_message` may name `recipient_objective_id` instead of a Tag to answer one of its Tag's
-Objectives. When it may schedule, `may_schedule` is set and `time_zone` names the
+`send_message` may name `recipient_project_id` instead of a Tag to answer one of its Tag's
+Projects. When it may schedule, `may_schedule` is set and `time_zone` names the
 zone a time without an offset is read in. When no person waits on the turn, `may_stay_quiet` is
 set: offer a `stay_quiet` tool, and when the agent calls it, `Complete` with `quiet` set so nothing
 is posted ([quiet results](../reference/coordination.md#quiet-results)). The messages are defined in

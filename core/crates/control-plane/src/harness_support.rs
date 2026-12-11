@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use sqlx::{Any, Transaction};
 use supertag_protocol::harness::{self as table, Class};
 use supertag_protocol::v2::{
-    HarnessExecutionProfile, HarnessGap, HarnessKind, HarnessSupport, HostPhase, ObjectiveStatus,
-    PolicyPermissionTarget, ReportedCostLimit, Tag, Task, TaskPolicySnapshot,
+    HarnessExecutionProfile, HarnessGap, HarnessKind, HarnessSupport, HostPhase,
+    PolicyPermissionTarget, ProjectStatus, ReportedCostLimit, Tag, Task, TaskPolicySnapshot,
 };
 
 use crate::{
@@ -125,7 +125,7 @@ async fn found_in(
         ..Default::default()
     };
     let mut found = settings_gaps(&task, harness, tag);
-    found.extend(objective_gaps_in(tx, &tag.tag_id, harness).await?);
+    found.extend(project_gaps_in(tx, &tag.tag_id, harness).await?);
     let lanes = lanes_in(tx, &tag.tag_id, harness, now).await?;
     found.extend(lane_gaps(&task, harness, &lanes, &found));
     let (capabilities, partial) = reported(harness, &lanes);
@@ -332,28 +332,28 @@ fn settings_gaps(task: &Task, harness: HarnessKind, tag: &Tag) -> Vec<Found> {
     found
 }
 
-/// A budget on one of the Tag's open Objectives that its harness cannot hold per turn: the
+/// A budget on one of the Tag's open Projects that its harness cannot hold per turn: the
 /// turns run without that cap, and the pool's spend still refuses new work once it runs out.
-async fn objective_gaps_in(
+async fn project_gaps_in(
     tx: &mut Transaction<'_, Any>,
     tag_id: &str,
     harness: HarnessKind,
 ) -> Result<Vec<Found>> {
     let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT objective_id,budget_currency FROM supertag_v2_objectives
+        "SELECT project_id,budget_currency FROM supertag_v2_projects
          WHERE owner_tag_id=$1 AND status IN ($2,$3,$4,$5) AND budget_currency IS NOT NULL
-         ORDER BY objective_id LIMIT 20",
+         ORDER BY project_id LIMIT 20",
     )
     .bind(tag_id)
-    .bind(ObjectiveStatus::Working as i64)
-    .bind(ObjectiveStatus::Blocked as i64)
-    .bind(ObjectiveStatus::Limited as i64)
-    .bind(ObjectiveStatus::ReadyForReview as i64)
+    .bind(ProjectStatus::Working as i64)
+    .bind(ProjectStatus::Blocked as i64)
+    .bind(ProjectStatus::Limited as i64)
+    .bind(ProjectStatus::ReadyForReview as i64)
     .fetch_all(&mut **tx)
     .await?;
     Ok(rows
         .into_iter()
-        .filter_map(|(objective, currency)| {
+        .filter_map(|(project, currency)| {
             let reason = crate::placement::unsupported_execution_limits(
                 harness,
                 &supertag_protocol::v2::ExecutionLimits {
@@ -367,10 +367,10 @@ async fn objective_gaps_in(
             Some(Found {
                 gap: gap(
                     table::LIMIT_COST,
-                    format!("Objective {objective} budget"),
+                    format!("Project {project} budget"),
                     IGNORED,
                     format!(
-                        "{reason}, so its turns run without a per-turn cap; the Objective's spend still counts"
+                        "{reason}, so its turns run without a per-turn cap; the Project's spend still counts"
                     ),
                 ),
                 refuses_write: false,

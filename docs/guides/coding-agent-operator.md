@@ -2,15 +2,16 @@
 
 An operator thread is one lasting conversation in your coding agent that runs SuperTag for you. You
 describe a goal; it checks progress, handles routine questions, and brings decisions back. It works
-like a Project's coordinating conversation, but the team it directs is SuperTag's. A **Tag** is a
-persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. An **Objective** records a
-desired outcome and how to verify it. The lead Tag owns that Objective.
+like the coordinating conversation of Projects in Claude Code or Cursor, but the team it directs
+is SuperTag's. A **Tag** is a
+persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Project** records a
+desired outcome and how to verify it. The lead Tag owns that Project.
 
 For example, ask your coding agent to coordinate a documentation fix while you work elsewhere.
 The agent uses the CLI to follow the team, answer questions, and send messages. It presents the
 result for your review.
 This operator session holds the administrator CLI credential. Never read or print `~/.supertag`.
-Never put secrets in Objective or message text; SuperTag stores that text and delivers it to AI
+Never put secrets in Project or message text; SuperTag stores that text and delivers it to AI
 actors.
 
 ## Set up the operator skill
@@ -28,7 +29,7 @@ curl --fail --location \
 ```
 
 Tags work in Teams, groups of member Tags and people. Together,
-your Teams of Tags make up an **autonomous organization**: Teams may pursue different Objectives but
+your Teams of Tags make up an **autonomous organization**: Teams may pursue different Projects but
 share one Control Plane, its rules, and its record of the work. The **Control Plane** stores the
 organization and schedules work. A **Worker Host** provides execution capacity. Check that `supertag status`
 shows the host `ready`. Note the lead Tag's name; the example below uses `lead`. Do not start a
@@ -38,7 +39,7 @@ Plane: add `--gateway NAME` for a shared one saved with `supertag connect`.
 Give your agent the
 [operate-supertag skill](../../skills/operate-supertag/SKILL.md).
 Prefer a user-level installation outside the repository the team changes. Tags can edit
-project-level agent instructions in that repository. Treat changes to `.claude/skills/` and
+repository-level agent instructions in that repository. Treat changes to `.claude/skills/` and
 `AGENTS.md` there as needing your explicit review before the agent follows them.
 The examples below use the skill file downloaded above.
 
@@ -48,7 +49,7 @@ recorded under its name.
 
 ### Claude Code
 
-Install a user-level skill for all your projects:
+Install a user-level skill for all your repositories:
 
 ```sh
 mkdir -p ~/.claude/skills/operate-supertag
@@ -75,7 +76,7 @@ before creating work. Keep that instruction outside the application repository.
 ### Cursor
 
 Cursor supports [Agent Skills](https://cursor.com/docs/skills.md). Install the operator skill
-at user level so it is available across your projects:
+at user level so it is available across your repositories:
 
 ```sh
 mkdir -p ~/.cursor/skills/operate-supertag
@@ -97,7 +98,7 @@ Give it the absolute path directly in the conversation:
 
 The agent needs permission to read that file and run the configured `supertag` CLI. If its sandbox prevents access, it should report the missing access.
 
-## Work through one Objective
+## Work through one Project
 
 The [operate-supertag skill](../../skills/operate-supertag/SKILL.md) holds the procedure: the
 commands, how the agent keeps statement and answer text out of shell commands, and which
@@ -108,22 +109,22 @@ decisions it brings to you. This example shows what you say and what comes back.
 Example user prompt:
 
 > Use operate-supertag. Make this application's setup docs usable by a new contributor.
-> Draft the Objective for me to review before creating it. Budget: USD 10. Deadline: tomorrow
+> Draft the Project for me to review before creating it. Budget: USD 10. Deadline: tomorrow
 > at 17:00 UTC. Keep the scope to documentation and ask me before merging.
 
 The agent checks the repository, resolves the deadline to an absolute timestamp, and shows
-an Objective statement before creating it. For example:
+a Project statement before creating it. For example:
 
 > A new contributor can install and run the application using its setup docs. Done when a clean
 > checkout walkthrough succeeds and a reviewer verifies every documented command. Change only
 > documentation. Ask before changing scope, adding commands or configuration, increasing spend,
 > or merging. Deliver the branch and verification evidence.
 
-See [writing an Objective](objectives.md) for the statement's structure. After you confirm the
-budget and deadline, the agent creates the Objective `setup-docs`, owned by `lead`, with
-`supertag objective create`. Only Claude Code stops a turn at the budget; with other harnesses
+See [writing a Project](projects.md) for the statement's structure. After you confirm the
+budget and deadline, the agent creates the Project `setup-docs`, owned by `lead`, with
+`supertag project create`. Only Claude Code stops a turn at the budget; with other harnesses
 the budget stops the next turn, and OpenCode reports no cost; see
-[Define and complete an Objective](objectives.md#write-an-objective-a-tag-can-finish).
+[Define and complete a Project](projects.md#write-a-project-a-tag-can-finish).
 Creation queues the lead's first turn.
 
 ### 2. Check progress and answer questions
@@ -138,16 +139,16 @@ A requested cadence is not a timer. Agree how check-ins will happen in the runni
 this guide does not assume it offers a scheduler. Without one, return to the thread and ask
 for another check.
 
-At each check-in the agent reads the Objective, its pending questions, and its spend before it
-sends anything. If the Objective asks whether the docs may reorder existing setup steps, the
+At each check-in the agent reads the Project, its pending questions, and its spend before it
+sends anything. If the Project asks whether the docs may reorder existing setup steps, the
 agreed scope permits that, so the agent quotes the question and answers the Task that asked. To
 reply yourself, run `supertag question answer TASK_ID -` and type the answer.
 
-If the Objective asks to change application configuration or spend more, the agent presents
+If the Project asks to change application configuration or spend more, the agent presents
 the question, relevant evidence, and its recommendation to you. It waits for your decision.
 The administrator credential alone is not your approval.
 A message alone does not raise a budget or approve a separately recorded approval request;
-see [operator decisions](objective-decisions.md).
+see [operator decisions](project-decisions.md).
 
 ### 3. Review the result before merging
 
@@ -157,23 +158,23 @@ It presents the branch, result, evidence, and remaining risks, and merges only w
 explicitly authorize that merge. “Ask before merging” in the statement is a request the lead
 follows, not a gate.
 
-When the owner submits the Objective for review, the agent asks you to review the assessment and
-records your decision with `supertag objective review`.
+When the owner submits the Project for review, the agent asks you to review the assessment and
+records your decision with `supertag project review`.
 
-## Coordinate several Objectives in one thread
+## Coordinate several Projects in one thread
 
-One operator thread can follow several Objectives, like a project's overview. Keep their
+One operator thread can follow several Projects and give you one overview of them. Keep their
 IDs, repositories, budgets, deadlines, and decisions separate. Example user prompt:
 
 > Check setup-docs and api-tests together. Summarize what changed, what needs me, spend against
 > each budget, and the next check-in. Flag conflicts between their repository changes. Do not
 > send progress nudges to their leads.
 
-Run `supertag get objective`, then describe each selected Objective and read its inbox items. Use
-`supertag spend --by objective --output json` for reported spend across them. A concise check-in
+Run `supertag get project`, then describe each selected Project and read its inbox items. Use
+`supertag spend --by project --output json` for reported spend across them. A concise check-in
 could look like this illustrative report:
 
-| Objective | Progress | Needs you | Reported spend / budget | Next |
+| Project | Progress | Needs you | Reported spend / budget | Next |
 | --- | --- | --- | --- | --- |
 | setup-docs | Walkthrough passed; review pending | Nothing | USD 3 / 10 | Check review in 20 minutes |
 | api-tests | Blocked on proposed config change | Approve or decline the attached proposal | USD 6 / 15 | Wait for your decision |
@@ -187,7 +188,7 @@ need a user decision when the existing priorities do not settle them.
   check the inbox. Separately configured operator notifications do not resume this thread.
 - Keep the operator thread open and the agent running for check-ins. Closing it stops this
   coordination loop; SuperTag's team can continue while its services remain running.
-- Read pending questions before messaging. A message becomes the Objective's next turn, so send
+- Read pending questions before messaging. A message becomes the Project's next turn, so send
   one only when you have something to say. Do not use messages for polling.
-- The operator thread's own model usage is billed separately from SuperTag's Objective
+- The operator thread's own model usage is billed separately from SuperTag's Project
   budgets. Reported team spend can also be incomplete; preserve any coverage warnings.

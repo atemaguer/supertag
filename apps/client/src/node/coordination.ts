@@ -1,5 +1,5 @@
 /**
- * Objectives, the operator inbox, Teams and their Workstreams, and Work Sessions, read and acted
+ * Projects, the operator inbox, Teams and their Workstreams, and Work Sessions, read and acted
  * on through one Gateway client and converted to the view types of `@supertag/client/model`.
  * `GatewayState` runs these on its current connection.
  */
@@ -11,10 +11,10 @@ import {
   AttemptDecision,
   InboxItemKind,
   LiveInputState,
-  ObjectiveStatus,
+  ProjectStatus,
   type Approval as ProtoApproval,
   type InboxItem as ProtoInboxItem,
-  type Objective as ProtoObjective,
+  type Project as ProtoProject,
   type Team as ProtoTeam,
   type WorkSession as ProtoWorkSession,
   type WorkstreamPost as ProtoWorkstreamPost,
@@ -26,8 +26,8 @@ import type {
   ApprovalDetails,
   InboxItem,
   InboxKind,
-  NewObjective,
-  Objective,
+  NewProject,
+  Project,
   Team,
   UncertainAttempt,
   WorkBranch,
@@ -41,19 +41,19 @@ import { rpc, rpcError, statusOf } from "./errors";
 import { Code, type GatewayClient } from "./sdk";
 import { CALL, MAX_PAGES } from "./session";
 
-const STATUSES: Record<number, Objective["status"]> = {
-  [ObjectiveStatus.WORKING]: "working",
-  [ObjectiveStatus.BLOCKED]: "blocked",
-  [ObjectiveStatus.LIMITED]: "limited",
-  [ObjectiveStatus.READY_FOR_REVIEW]: "ready_for_review",
-  [ObjectiveStatus.COMPLETED]: "completed",
-  [ObjectiveStatus.CANCELLED]: "cancelled",
+const STATUSES: Record<number, Project["status"]> = {
+  [ProjectStatus.WORKING]: "working",
+  [ProjectStatus.BLOCKED]: "blocked",
+  [ProjectStatus.LIMITED]: "limited",
+  [ProjectStatus.READY_FOR_REVIEW]: "ready_for_review",
+  [ProjectStatus.COMPLETED]: "completed",
+  [ProjectStatus.CANCELLED]: "cancelled",
 };
 
-export function objective(value: ProtoObjective): Objective {
+export function project(value: ProtoProject): Project {
   const limit = optionalNum(value.budgetLimitMinor);
   return compact({
-    objectiveId: value.objectiveId,
+    projectId: value.projectId,
     ownerTagId: value.ownerTagId,
     sessionId: value.sessionId,
     outcome: value.outcome,
@@ -69,14 +69,14 @@ export function objective(value: ProtoObjective): Objective {
     idleSinceMs: optionalNum(value.idleSinceMs),
     completionSummary: value.completionSummary || undefined,
     createdBy: value.createdBy,
-  } as Objective);
+  } as Project);
 }
 
 const KINDS: Record<number, InboxKind> = {
   [InboxItemKind.QUESTION]: "question",
   [InboxItemKind.APPROVAL]: "approval",
-  [InboxItemKind.OBJECTIVE_BUDGET]: "budget",
-  [InboxItemKind.OBJECTIVE_LIMIT]: "limit",
+  [InboxItemKind.PROJECT_BUDGET]: "budget",
+  [InboxItemKind.PROJECT_LIMIT]: "limit",
   [InboxItemKind.TASK_ATTENTION]: "attention",
   [InboxItemKind.MCP_LOGIN]: "mcp_login",
   [InboxItemKind.TEAM_HALT]: "team_halt",
@@ -111,7 +111,7 @@ export function inboxItem(item: ProtoInboxItem): InboxItem {
   return compact({
     key: item.key,
     kind: KINDS[item.kind] ?? "attention",
-    objectiveId: item.objectiveId,
+    projectId: item.projectId,
     taskId: item.taskId,
     attemptId: item.attemptId,
     reason: item.reason,
@@ -179,8 +179,8 @@ function closeReason(reason: WorkSessionCloseReason): string | undefined {
       return "by an operator";
     case WorkSessionCloseReason.DELIVERY_PULLED:
       return "delivery pulled";
-    case WorkSessionCloseReason.OBJECTIVE_CLOSED:
-      return "Objective closed";
+    case WorkSessionCloseReason.PROJECT_CLOSED:
+      return "Project closed";
     case WorkSessionCloseReason.UPGRADE:
       return "finished before the upgrade";
     case WorkSessionCloseReason.MERGED:
@@ -206,7 +206,7 @@ export function workSession(value: ProtoWorkSession): WorkSession {
     reportTaskId: value.reportTaskId,
     reportTaskState:
       value.reportTaskId === undefined ? undefined : enumName(TaskState, value.reportTaskState),
-    objectiveId: value.objectiveId,
+    projectId: value.projectId,
     delivery:
       delivery && (delivery.headCommit !== "" || delivery.workspaceId !== "")
         ? {
@@ -229,27 +229,27 @@ export function workSession(value: ProtoWorkSession): WorkSession {
 /** An operation ID for a call the Gateway accepts at most once. */
 export const operationId = () => randomUUID();
 
-/** The open Objectives the caller can see, a page at a time. */
-export async function listObjectives(client: GatewayClient): Promise<Objective[]> {
+/** The open Projects the caller can see, a page at a time. */
+export async function listProjects(client: GatewayClient): Promise<Project[]> {
   const PAGE = 50;
-  const found: Objective[] = [];
+  const found: Project[] = [];
   let after = "";
   for (let page = 0; page < MAX_PAGES; page++) {
     const listed = (
-      await rpc(() => client.objectives.listObjectives({ limit: PAGE, afterId: after }, CALL))
-    ).objectives;
-    found.push(...listed.map(objective));
-    const last = listed.at(-1)?.objectiveId;
+      await rpc(() => client.projects.listProjects({ limit: PAGE, afterId: after }, CALL))
+    ).projects;
+    found.push(...listed.map(project));
+    const last = listed.at(-1)?.projectId;
     if (listed.length < PAGE || last === undefined || last === after) break;
     after = last;
   }
   return found;
 }
 
-export async function getObjective(client: GatewayClient, objectiveId: string) {
-  const read = await rpc(() => client.objectives.getObjective({ objectiveId }, CALL));
-  if (read.objectiveId !== objectiveId) throw "The Gateway returned a different Objective.";
-  return objective(read);
+export async function getProject(client: GatewayClient, projectId: string) {
+  const read = await rpc(() => client.projects.getProject({ projectId }, CALL));
+  if (read.projectId !== projectId) throw "The Gateway returned a different Project.";
+  return project(read);
 }
 
 /** A refusal the Gateway words for the person, such as an owner with no Worker Host, is shown. */
@@ -264,16 +264,16 @@ function said(error: unknown): string {
 }
 
 /**
- * Creates an Objective, which starts its owner's first turn. The same ID again is the same
+ * Creates a Project, which starts its owner's first turn. The same ID again is the same
  * request, so a retry after it could not start starts it rather than making another.
  */
-export async function createObjective(client: GatewayClient, created: NewObjective) {
+export async function createProject(client: GatewayClient, created: NewProject) {
   const read = await rpc(
     () =>
-      client.objectives.createObjective(
+      client.projects.createProject(
         {
-          operationId: created.objectiveId,
-          objectiveId: created.objectiveId,
+          operationId: created.projectId,
+          projectId: created.projectId,
           ownerTagId: created.ownerTagId,
           outcome: created.outcome,
           ...(created.budget
@@ -287,12 +287,12 @@ export async function createObjective(client: GatewayClient, created: NewObjecti
       ),
     said,
   );
-  return objective(read);
+  return project(read);
 }
 
-/** Sends a follow-up to an Objective's owner in the Objective's Session; returns its Task. */
-export async function messageObjective(client: GatewayClient, objectiveId: string, text: string) {
-  const read = await getObjective(client, objectiveId);
+/** Sends a follow-up to a Project's owner in the Project's Session; returns its Task. */
+export async function messageProject(client: GatewayClient, projectId: string, text: string) {
+  const read = await getProject(client, projectId);
   const task = await rpc(
     () =>
       client.operator.submitTask(
@@ -309,18 +309,18 @@ export async function messageObjective(client: GatewayClient, objectiveId: strin
   return { taskId: task.taskId, tagId: task.tagId };
 }
 
-/** Approves an Objective ready for review, or asks for changes with feedback. */
-export async function reviewObjective(
+/** Approves a Project ready for review, or asks for changes with feedback. */
+export async function reviewProject(
   client: GatewayClient,
-  objectiveId: string,
+  projectId: string,
   approved: boolean,
   feedback: string,
 ) {
-  return objective(
+  return project(
     await rpc(
       () =>
-        client.objectives.reviewObjective(
-          { objectiveId, operationId: operationId(), approved, feedback },
+        client.projects.reviewProject(
+          { projectId, operationId: operationId(), approved, feedback },
           CALL,
         ),
       said,

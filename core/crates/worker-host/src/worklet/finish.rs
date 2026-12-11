@@ -34,7 +34,7 @@ pub(crate) async fn deliver_reply(
     token: &str,
     shutdown: &CancellationToken,
 ) -> Result<Entry> {
-    let Some((attempt, reply, quiet, objective_signal)) = entry.unreported_reply() else {
+    let Some((attempt, reply, quiet, project_signal)) = entry.unreported_reply() else {
         return Ok(entry);
     };
     let attempt = attempt.clone();
@@ -44,7 +44,7 @@ pub(crate) async fn deliver_reply(
         milestone: AttemptMilestone::HarnessFinished as i32,
         reply: Some(reply.to_owned()),
         quiet,
-        objective_signal,
+        project_signal,
     };
     let mut reporter = host.clone();
     let mut reported = Ok(false);
@@ -172,7 +172,7 @@ pub(crate) fn record_finish(
         attempt,
         result: outcome.result,
         succeeded: outcome.succeeded,
-        objective_signal: outcome.objective_signal,
+        project_signal: outcome.project_signal,
         waiting_approval_ids: outcome.waiting_approval_ids,
         quiet: outcome.quiet,
         checkpoint,

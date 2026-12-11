@@ -3,9 +3,9 @@
 //!
 //! TypeScript parity: `packages/control-plane/src/operator-channel.ts` (`OperatorChannelNotifications`)
 //! and `packages/store/src/operator-notification-store.ts`. Each Inbox item occurrence reaches a
-//! destination at most once. Messages per Objective per destination are batched to one per window,
+//! destination at most once. Messages per Project per destination are batched to one per window,
 //! except a pending approval that running work waits on; later items wait for the next window and
-//! are summarized as "more". Items without an Objective are batched together. A message whose
+//! are summarized as "more". Items without a Project are batched together. A message whose
 //! items were all resolved before delivery is settled unsent. Failed deliveries are retried with
 //! exponential backoff until the message's last attempt.
 //!
@@ -28,7 +28,7 @@ use crate::{
     store::{Result, invalid, name, next_order},
 };
 
-/// At most one message per Objective per destination in this window, except blocking approvals.
+/// At most one message per Project per destination in this window, except blocking approvals.
 pub const WINDOW_MS: i64 = 60_000;
 /// A claimed message not settled within this time is claimed again.
 pub const LEASE_MS: i64 = 60_000;
@@ -55,11 +55,11 @@ const LEASE_LAPSED: &str =
 struct Item {
     /// The ledger key: one per item occurrence.
     key: String,
-    objective_id: Option<String>,
+    project_id: Option<String>,
     headline: String,
     command: Option<String>,
     blocking_approval: bool,
-    /// The Objective's own collaboration surface thread already carries it, so Slack skips it.
+    /// The Project's own collaboration surface thread already carries it, so Slack skips it.
     carried: bool,
 }
 
@@ -107,10 +107,10 @@ impl Store {
                     .bind(DELIVERED).bind(now).bind(&id).execute(&mut *tx).await?;
                 continue;
             }
-            let objective: String = row.try_get("objective_id")?;
+            let project: String = row.try_get("project_id")?;
             let more = row.try_get::<i64, _>("more")? == 1;
             let text = if complete {
-                render(&objective, &active, more)
+                render(&project, &active, more)
             } else {
                 row.try_get("text")?
             };
@@ -219,7 +219,7 @@ async fn inbox_in(
             now,
             principal,
             &ListInboxItemsRequest {
-                objective_id: String::new(),
+                project_id: String::new(),
                 kind: InboxItemKind::Unspecified as i32,
                 page_size: INBOX_PAGE,
                 cursor,
@@ -302,23 +302,23 @@ async fn items_in(
     let mut items = Vec::with_capacity(inbox.len());
     for item in inbox {
         let kind = InboxItemKind::try_from(item.kind).unwrap_or(InboxItemKind::Unspecified);
-        let objective_id = (!item.objective_id.is_empty()).then(|| item.objective_id.clone());
+        let project_id = (!item.project_id.is_empty()).then(|| item.project_id.clone());
         let blocking_approval = kind == InboxItemKind::Approval;
         let carried = matches!(
             kind,
             InboxItemKind::Question
-                | InboxItemKind::ObjectiveBudget
-                | InboxItemKind::ObjectiveLimit
+                | InboxItemKind::ProjectBudget
+                | InboxItemKind::ProjectLimit
                 | InboxItemKind::Approval
-        ) && match &objective_id {
-            Some(objective) => carried_in(tx, principal, objective, &item).await?,
+        ) && match &project_id {
+            Some(project) => carried_in(tx, principal, project, &item).await?,
             None => false,
         };
         let key = ledger_key(&item);
         let (headline, command) = headline(kind, &item, blocking_approval);
         items.push(Item {
             key,
-            objective_id,
+            project_id,
             headline,
             command,
             blocking_approval,
@@ -328,16 +328,16 @@ async fn items_in(
     Ok(items)
 }
 
-/// TS `objectiveThreadCarries`: the Objective's notice home (its chosen thread or its start
+/// TS `projectThreadCarries`: the Project's notice home (its chosen thread or its start
 /// thread) verifies, and the item's notification has not failed.
 /// A failed delivery there, such as a withdrawn limit notice, falls back to the operator's Slack.
 async fn carried_in(
     tx: &mut Transaction<'_, Any>,
     principal: &str,
-    objective_id: &str,
+    project_id: &str,
     item: &InboxItem,
 ) -> Result<bool> {
-    if crate::surface_objectives::notice_home_in(tx, objective_id)
+    if crate::surface_projects::notice_home_in(tx, project_id)
         .await?
         .is_none()
     {
@@ -359,7 +359,7 @@ fn ledger_key(item: &InboxItem) -> String {
 /// Whether the operator heard about an Inbox item (TypeScript's Inbox enricher over
 /// `listOperatorNotificationsForItems` and `BudgetNotifications.describe`): delivered through
 /// any of this operator's destinations, else pending with the next retry, else the newest
-/// failure. A budget or limit item no destination took reports its notice in the Objective's
+/// failure. A budget or limit item no destination took reports its notice in the Project's
 /// thread instead.
 pub(crate) async fn item_status_in(
     tx: &mut Transaction<'_, Any>,
@@ -407,37 +407,37 @@ pub(crate) async fn item_status_in(
     }
     let kind = InboxItemKind::try_from(item.kind).unwrap_or(InboxItemKind::Unspecified);
     let prefix = match kind {
-        InboxItemKind::ObjectiveBudget => "objective_budget",
-        InboxItemKind::ObjectiveLimit => "objective_limit",
+        InboxItemKind::ProjectBudget => "project_budget",
+        InboxItemKind::ProjectLimit => "project_limit",
         _ => return Ok(status(InboxNotificationStatus::NotConfigured, "")),
     };
     let Some(limit_key) = item
         .key
-        .strip_prefix(&format!("{prefix}:{}:", item.objective_id))
+        .strip_prefix(&format!("{prefix}:{}:", item.project_id))
     else {
         return Ok(status(InboxNotificationStatus::NotConfigured, ""));
     };
-    let notice = sqlx::query("SELECT r.reply_id, r.state FROM supertag_v2_objective_notices n JOIN supertag_v2_replies r ON r.task_id=n.task_id WHERE n.objective_id=$1 AND n.limit_key=$2 ORDER BY r.ready_order DESC LIMIT 1")
-        .bind(&item.objective_id).bind(limit_key).fetch_optional(&mut **tx).await?;
+    let notice = sqlx::query("SELECT r.reply_id, r.state FROM supertag_v2_project_notices n JOIN supertag_v2_replies r ON r.task_id=n.task_id WHERE n.project_id=$1 AND n.limit_key=$2 ORDER BY r.ready_order DESC LIMIT 1")
+        .bind(&item.project_id).bind(limit_key).fetch_optional(&mut **tx).await?;
     let Some(notice) = notice else {
         let chosen: Option<String> = sqlx::query_scalar(
-            "SELECT notification_task_id FROM supertag_v2_objectives WHERE objective_id=$1",
+            "SELECT notification_task_id FROM supertag_v2_projects WHERE project_id=$1",
         )
-        .bind(&item.objective_id)
+        .bind(&item.project_id)
         .fetch_optional(&mut **tx)
         .await?
         .flatten();
-        // A thread the operator chose that no longer verifies is a failure, not an Objective
+        // A thread the operator chose that no longer verifies is a failure, not a Project
         // that was never given one.
         return Ok(if chosen.is_some() {
             status(
                 InboxNotificationStatus::Failed,
-                "The Objective's notification thread could not be verified; no external notification was delivered.",
+                "The Project's notification thread could not be verified; no external notification was delivered.",
             )
         } else {
             status(
                 InboxNotificationStatus::NotConfigured,
-                "The Objective has no thread and no operator notification destination is configured.",
+                "The Project has no thread and no operator notification destination is configured.",
             )
         });
     };
@@ -446,16 +446,16 @@ pub(crate) async fn item_status_in(
         match ReplyState::try_from(notice.try_get::<i64, _>("state")? as i32) {
             Ok(ReplyState::Delivered) => status(
                 InboxNotificationStatus::Delivered,
-                "via the Objective's thread",
+                "via the Project's thread",
             ),
             Ok(ReplyState::Pending | ReplyState::Claimed) => status(
                 InboxNotificationStatus::Pending,
-                "Waiting for Gateway delivery to the Objective's thread.",
+                "Waiting for Gateway delivery to the Project's thread.",
             ),
             Ok(ReplyState::Uncertain) => status(
                 InboxNotificationStatus::Failed,
                 &format!(
-                    "Delivery to the Objective's thread is uncertain; inspect supertag get reply {reply}."
+                    "Delivery to the Project's thread is uncertain; inspect supertag get reply {reply}."
                 ),
             ),
             _ => {
@@ -464,7 +464,7 @@ pub(crate) async fn item_status_in(
                 status(
                     InboxNotificationStatus::Failed,
                     withdrawn.as_deref().unwrap_or(
-                        "Gateway delivery to the Objective's thread failed; inspect the surface and its retry policy.",
+                        "Gateway delivery to the Project's thread failed; inspect the surface and its retry policy.",
                     ),
                 )
             }
@@ -483,19 +483,19 @@ async fn record_in(
         BTreeMap::new();
     for item in items {
         for (key, provider) in destinations {
-            // The Objective's own collaboration surface thread already carries this item.
+            // The Project's own collaboration surface thread already carries this item.
             if item.carried && *provider == NotificationProvider::Slack {
                 continue;
             }
-            let objective = item.objective_id.clone().unwrap_or_else(|| "*".to_owned());
+            let project = item.project_id.clone().unwrap_or_else(|| "*".to_owned());
             groups
-                .entry((key.clone(), objective))
+                .entry((key.clone(), project))
                 .or_insert_with(|| (*provider, Vec::new()))
                 .1
                 .push(item);
         }
     }
-    for ((destination, objective), (provider, group)) in groups {
+    for ((destination, project), (provider, group)) in groups {
         let keys: Vec<&str> = group.iter().map(|item| item.key.as_str()).collect();
         let notified = notified_in(tx, principal, &destination, &keys).await?;
         let fresh: Vec<&Item> = group
@@ -506,8 +506,8 @@ async fn record_in(
             continue;
         }
         let immediate = fresh.iter().any(|item| item.blocking_approval);
-        let previous: Option<i64> = sqlx::query_scalar("SELECT MAX(created_at_ms) FROM supertag_v2_operator_notifications WHERE principal=$1 AND destination_key=$2 AND objective_id=$3")
-            .bind(principal).bind(&destination).bind(&objective).fetch_one(&mut **tx).await?;
+        let previous: Option<i64> = sqlx::query_scalar("SELECT MAX(created_at_ms) FROM supertag_v2_operator_notifications WHERE principal=$1 AND destination_key=$2 AND project_id=$3")
+            .bind(principal).bind(&destination).bind(&project).fetch_one(&mut **tx).await?;
         if !immediate && previous.is_some_and(|at| at > now - WINDOW_MS) {
             continue;
         }
@@ -515,13 +515,13 @@ async fn record_in(
         let item_keys: Vec<&str> = fresh.iter().map(|item| item.key.as_str()).collect();
         let id = Uuid::new_v4().to_string();
         let order = next_order(tx).await?;
-        sqlx::query("INSERT INTO supertag_v2_operator_notifications (notification_id,destination_key,provider,objective_id,item_keys,text,more,immediate,status,attempt_count,max_attempts,available_at_ms,created_at_ms,created_order,principal) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,0,$10,$11,$11,$12,$13)")
+        sqlx::query("INSERT INTO supertag_v2_operator_notifications (notification_id,destination_key,provider,project_id,item_keys,text,more,immediate,status,attempt_count,max_attempts,available_at_ms,created_at_ms,created_order,principal) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,0,$10,$11,$11,$12,$13)")
             .bind(&id)
             .bind(&destination)
             .bind(provider as i64)
-            .bind(&objective)
+            .bind(&project)
             .bind(serde_json::to_string(&item_keys)?)
-            .bind(render(&objective, &fresh, more))
+            .bind(render(&project, &fresh, more))
             .bind(i64::from(more))
             .bind(i64::from(immediate))
             .bind(PENDING)
@@ -609,7 +609,7 @@ async fn notification_in(tx: &mut Transaction<'_, Any>, id: &str) -> Result<Oper
     Ok(OperatorNotification {
         notification_id: row.try_get("notification_id")?,
         destination_key: row.try_get("destination_key")?,
-        objective_id: row.try_get("objective_id")?,
+        project_id: row.try_get("project_id")?,
         command: command_of(&text),
         kinds: kinds(&item_keys),
         item_keys,
@@ -645,7 +645,7 @@ fn command_of(text: &str) -> String {
 
 /// A short, metadata-only sentence for one item, and the command that acts on it.
 fn headline(kind: InboxItemKind, item: &InboxItem, blocking: bool) -> (String, Option<String>) {
-    let objective = &item.objective_id;
+    let project = &item.project_id;
     match kind {
         InboxItemKind::Approval => match &item.approval {
             Some(approval) => (
@@ -661,16 +661,16 @@ fn headline(kind: InboxItemKind, item: &InboxItem, blocking: bool) -> (String, O
             None => ("An approval request waits for a decision".into(), None),
         },
         InboxItemKind::Question => (
-            format!("Objective {objective} waits on your answer"),
+            format!("Project {project} waits on your answer"),
             Some(format!("supertag get question {}", item.task_id)),
         ),
-        InboxItemKind::ObjectiveBudget => (
-            "The Objective budget is used up".into(),
-            Some(format!("supertag describe objective {objective}")),
+        InboxItemKind::ProjectBudget => (
+            "The Project budget is used up".into(),
+            Some(format!("supertag describe project {project}")),
         ),
-        InboxItemKind::ObjectiveLimit => (
+        InboxItemKind::ProjectLimit => (
             summary(&item.reason),
-            Some(format!("supertag describe objective {objective}")),
+            Some(format!("supertag describe project {project}")),
         ),
         // The Tags, the limit, and what it holds come first; the advice after them is dropped.
         InboxItemKind::WakeLimit => (
@@ -789,27 +789,27 @@ fn format_character(c: char) -> bool {
     )
 }
 
-fn render(objective: &str, items: &[&Item], more: bool) -> String {
-    let text = if objective == "*" {
+fn render(project: &str, items: &[&Item], more: bool) -> String {
+    let text = if project == "*" {
         unscoped_text(items, more)
     } else {
-        objective_text(objective, items, more)
+        project_text(project, items, more)
     };
     redact_urls(&text)
 }
 
 /// A short message: what needs the operator, then the command to act.
-fn objective_text(objective: &str, items: &[&Item], more: bool) -> String {
+fn project_text(project: &str, items: &[&Item], more: bool) -> String {
     if let [only] = items
         && !more
     {
         return format!(
-            "Objective {objective} needs you: {}\n`supertag describe objective {objective}`",
+            "Project {project} needs you: {}\n`supertag describe project {project}`",
             only.headline
         );
     }
     let mut lines = vec![format!(
-        "Objective {objective} has {} {} {} you:",
+        "Project {project} has {} {} {} you:",
         items.len(),
         if more { "more" } else { "new" },
         if items.len() == 1 {
@@ -827,21 +827,19 @@ fn objective_text(objective: &str, items: &[&Item], more: bool) -> String {
     if items.len() > ITEMS_SHOWN {
         lines.push(format!("- …and {} more", items.len() - ITEMS_SHOWN));
     }
-    lines.push(format!(
-        "`supertag get inbox-items --objective {objective}`"
-    ));
+    lines.push(format!("`supertag get inbox-items --project {project}`"));
     lines.join("\n")
 }
 
 fn unscoped_text(items: &[&Item], more: bool) -> String {
-    let objectives: BTreeSet<Option<&str>> = items
+    let projects: BTreeSet<Option<&str>> = items
         .iter()
-        .map(|item| item.objective_id.as_deref())
+        .map(|item| item.project_id.as_deref())
         .collect();
-    if objectives.len() == 1
-        && let Some(Some(objective)) = objectives.iter().next()
+    if projects.len() == 1
+        && let Some(Some(project)) = projects.iter().next()
     {
-        return objective_text(objective, items, more);
+        return project_text(project, items, more);
     }
     if let [only] = items
         && !more
@@ -852,16 +850,16 @@ fn unscoped_text(items: &[&Item], more: bool) -> String {
         };
     }
     let adjective = if more { "more" } else { "new" };
-    if objectives.contains(&None) {
+    if projects.contains(&None) {
         format!(
             "SuperTag has {} {adjective} items that need you.\n`supertag get inbox-items`",
             items.len()
         )
     } else {
         format!(
-            "SuperTag has {} {adjective} items across {} Objectives.\n`supertag get inbox-items`",
+            "SuperTag has {} {adjective} items across {} Projects.\n`supertag get inbox-items`",
             items.len(),
-            objectives.len()
+            projects.len()
         )
     }
 }
@@ -946,10 +944,10 @@ impl operator_notifications_server::OperatorNotifications for crate::ControlPlan
 mod tests {
     use super::*;
 
-    fn item(key: &str, objective: Option<&str>, headline: &str) -> Item {
+    fn item(key: &str, project: Option<&str>, headline: &str) -> Item {
         Item {
             key: key.into(),
-            objective_id: objective.map(Into::into),
+            project_id: project.map(Into::into),
             headline: headline.into(),
             command: Some(format!("supertag get question {key}")),
             blocking_approval: false,
@@ -959,10 +957,10 @@ mod tests {
 
     #[test]
     fn messages_match_the_typescript_format() {
-        let first = item("q1", Some("obj"), "Objective obj waits on your answer");
+        let first = item("q1", Some("obj"), "Project obj waits on your answer");
         assert_eq!(
             render("obj", &[&first], false),
-            "Objective obj needs you: Objective obj waits on your answer\n`supertag describe objective obj`"
+            "Project obj needs you: Project obj waits on your answer\n`supertag describe project obj`"
         );
         let many: Vec<Item> = (0..7)
             .map(|i| item(&format!("q{i}"), Some("obj"), &format!("item {i}")))
@@ -970,18 +968,15 @@ mod tests {
         let refs: Vec<&Item> = many.iter().collect();
         let text = render("obj", &refs, true);
         assert!(text.starts_with(
-            "Objective obj has 7 more items that need you:\n- item 0: `supertag get question q0`"
+            "Project obj has 7 more items that need you:\n- item 0: `supertag get question q0`"
         ));
         assert!(text.contains("\n- …and 2 more\n"));
-        assert!(text.ends_with("\n`supertag get inbox-items --objective obj`"));
-        assert_eq!(
-            command_of(&text),
-            "supertag get inbox-items --objective obj"
-        );
+        assert!(text.ends_with("\n`supertag get inbox-items --project obj`"));
+        assert_eq!(command_of(&text), "supertag get inbox-items --project obj");
         let other = item("q9", Some("other"), "other item");
         assert_eq!(
             render("*", &[&first, &other], false),
-            "SuperTag has 2 new items across 2 Objectives.\n`supertag get inbox-items`"
+            "SuperTag has 2 new items across 2 Projects.\n`supertag get inbox-items`"
         );
         let unscoped = item("a1", None, "Approval a1: merge (requested by Tag t)");
         assert_eq!(

@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::{
     ControlPlane, Store, StoreError,
     conversations::work_session_in,
-    objectives::work_session_admission_in,
+    projects::work_session_admission_in,
     store::{Result, insert_task_from_snapshot, invalid, lease_is_live, name, owned, task_row},
 };
 
@@ -136,7 +136,7 @@ fn work_session_harness(parent: &Task, requested: Option<&str>) -> Result<Option
     Ok(Some(harness))
 }
 
-/// Every turn of an open Objective's owner Session may start Work Sessions, whatever started the
+/// Every turn of an open Project's owner Session may start Work Sessions, whatever started the
 /// turn. Elsewhere a person directs the work: only a turn of the Tag's own Sessions that is not
 /// a Work Session's report starts new work.
 pub(crate) async fn may_start_in(tx: &mut Transaction<'_, Any>, parent: &Task) -> Result<bool> {
@@ -146,7 +146,7 @@ pub(crate) async fn may_start_in(tx: &mut Transaction<'_, Any>, parent: &Task) -
     {
         return Ok(false);
     }
-    if crate::objectives::owner_session_objective_in(tx, parent)
+    if crate::projects::owner_session_project_in(tx, parent)
         .await?
         .is_some()
     {
@@ -193,7 +193,7 @@ pub(crate) async fn max_work_sessions_in(
 }
 
 /// How many Work Sessions a Tag started that are open, across all its conversations and
-/// Objectives, and how many it may have.
+/// Projects, and how many it may have.
 pub(crate) async fn open_count_in(tx: &mut Transaction<'_, Any>, tag: &str) -> Result<(u32, u32)> {
     let open: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM supertag_v2_work_sessions WHERE parent_tag_id=$1 AND closed_at_ms IS NULL",
@@ -292,18 +292,18 @@ async fn cancel_turns_in(
     Ok(())
 }
 
-/// A closed Objective's Work Sessions close.
-pub(crate) async fn close_objective_in(
+/// A closed Project's Work Sessions close.
+pub(crate) async fn close_project_in(
     tx: &mut Transaction<'_, Any>,
-    objective_id: &str,
+    project_id: &str,
     now: i64,
 ) -> Result<()> {
-    let open: Vec<String> = sqlx::query_scalar("SELECT work_session_id FROM supertag_v2_work_sessions WHERE objective_id=$1 AND closed_at_ms IS NULL")
-        .bind(objective_id).fetch_all(&mut **tx).await?;
-    sqlx::query("UPDATE supertag_v2_work_sessions SET closed_at_ms=$1, close_reason=$2 WHERE objective_id=$3 AND closed_at_ms IS NULL")
-        .bind(now).bind(WorkSessionCloseReason::ObjectiveClosed as i64).bind(objective_id)
+    let open: Vec<String> = sqlx::query_scalar("SELECT work_session_id FROM supertag_v2_work_sessions WHERE project_id=$1 AND closed_at_ms IS NULL")
+        .bind(project_id).fetch_all(&mut **tx).await?;
+    sqlx::query("UPDATE supertag_v2_work_sessions SET closed_at_ms=$1, close_reason=$2 WHERE project_id=$3 AND closed_at_ms IS NULL")
+        .bind(now).bind(WorkSessionCloseReason::ProjectClosed as i64).bind(project_id)
         .execute(&mut **tx).await?;
-    // A closed Objective's work is done: its Work Sessions take no more turns, and land in a
+    // A closed Project's work is done: its Work Sessions take no more turns, and land in a
     // `merge` Workspace.
     for work_session_id in open {
         cancel_turns_in(tx, &work_session_id, false, now).await?;
@@ -316,7 +316,7 @@ pub(crate) async fn close_objective_in(
 pub(crate) fn close_words(reason: i64) -> &'static str {
     match WorkSessionCloseReason::try_from(reason as i32).unwrap_or_default() {
         WorkSessionCloseReason::Tag | WorkSessionCloseReason::Operator => "closed to land",
-        WorkSessionCloseReason::ObjectiveClosed => "closed with its Objective",
+        WorkSessionCloseReason::ProjectClosed => "closed with its Project",
         WorkSessionCloseReason::Discarded => "discarded",
         WorkSessionCloseReason::Idle => "closed while idle",
         _ => "closed",
@@ -406,7 +406,7 @@ pub(crate) async fn close_idle_in(tx: &mut Transaction<'_, Any>, now: i64) -> Re
 
 /// Continuing a Work Session closed for 14 days without activity reopens it, when its Tag is
 /// under its limit; at the limit, the continuation is refused with the open Work Sessions, as a
-/// start is. An explicit close (the Tag, an operator, a pulled delivery, its Objective ending) is
+/// start is. An explicit close (the Tag, an operator, a pulled delivery, its Project ending) is
 /// final.
 pub(crate) async fn reopen_in(
     tx: &mut Transaction<'_, Any>,
@@ -432,7 +432,7 @@ pub(crate) async fn reopen_in(
             WorkSessionCloseReason::Tag => "the Tag closed it",
             WorkSessionCloseReason::Operator => "an operator closed it",
             WorkSessionCloseReason::DeliveryPulled => "its delivery was pulled",
-            WorkSessionCloseReason::ObjectiveClosed => "its Objective closed",
+            WorkSessionCloseReason::ProjectClosed => "its Project closed",
             WorkSessionCloseReason::Upgrade => "it had finished before an upgrade",
             WorkSessionCloseReason::Discarded => "its changes were discarded",
             _ => "it was closed",
@@ -671,7 +671,7 @@ impl Store {
                 "starting work requires a live running Attempt".into(),
             ));
         }
-        let objective_id = work_session_admission_in(&mut tx, &parent, now).await?;
+        let project_id = work_session_admission_in(&mut tx, &parent, now).await?;
         continuation::budget_in(&mut tx, &parent).await?;
         let (open, max) = open_count_in(&mut tx, &parent.tag_id).await?;
         if open >= max {
@@ -696,7 +696,7 @@ impl Store {
         let allocation = crate::budget_pool::child_in(
             &mut tx,
             &parent,
-            objective_id.as_deref(),
+            project_id.as_deref(),
             child.execution_limits.as_ref(),
         )
         .await?;
@@ -710,17 +710,17 @@ impl Store {
                 "{reason}. Start the Work Session without a harness, or on one that can run its accepted permissions"
             )));
         }
-        sqlx::query("INSERT INTO supertag_v2_work_sessions (work_session_id,title,parent_tag_id,parent_session_id,starter_task_id,tag_id,latest_task_id,objective_id,created_order) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+        sqlx::query("INSERT INTO supertag_v2_work_sessions (work_session_id,title,parent_tag_id,parent_session_id,starter_task_id,tag_id,latest_task_id,project_id,created_order) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)")
             .bind(&id).bind(&title).bind(&parent.tag_id).bind(&parent.session_id)
-            .bind(&parent.task_id).bind(&child.tag_id).bind(&child.task_id).bind(&objective_id)
+            .bind(&parent.task_id).bind(&child.tag_id).bind(&child.task_id).bind(&project_id)
             .bind(order).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO supertag_v2_work_session_tasks (task_id,work_session_id,kind,starter_task_id) VALUES ($1,$2,$3,$4)")
             .bind(&child.task_id).bind(&id).bind(CHILD).bind(&parent.task_id).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO supertag_v2_work_session_starts (starter_task_id,operation_id,request_digest,work_session_id,child_task_id) VALUES ($1,$2,$3,$4,$5)")
             .bind(&parent.task_id).bind(&input.operation_id).bind(digest).bind(&id).bind(&child.task_id).execute(&mut *tx).await?;
-        if let Some(objective_id) = objective_id {
-            sqlx::query("INSERT INTO supertag_v2_objective_tasks (task_id,objective_id,kind) VALUES ($1,$2,'work')")
-                .bind(&child.task_id).bind(objective_id).execute(&mut *tx).await?;
+        if let Some(project_id) = project_id {
+            sqlx::query("INSERT INTO supertag_v2_project_tasks (task_id,project_id,kind) VALUES ($1,$2,'work')")
+                .bind(&child.task_id).bind(project_id).execute(&mut *tx).await?;
         }
         let result = work_session_in(&mut tx, &id).await?;
         tx.commit().await?;

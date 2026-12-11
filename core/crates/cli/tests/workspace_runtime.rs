@@ -164,8 +164,8 @@ async fn delivered_commit_review_survives_restart_and_notifies_owner_once(
         "reviewer",
     ]))
     .await?;
-    let objective = json(cli(&[
-        "objective",
+    let project = json(cli(&[
+        "project",
         "create",
         "release",
         "--owner",
@@ -174,7 +174,7 @@ async fn delivered_commit_review_survives_restart_and_notifies_owner_once(
         "Review the work",
     ]))
     .await?;
-    let session = field(&objective, "session_id")?;
+    let session = field(&project, "session_id")?;
     success(credentials.worker_with_mode(
         &public,
         &root.join("owner-start"),
@@ -198,7 +198,7 @@ async fn delivered_commit_review_survives_restart_and_notifies_owner_once(
     let commit = field(&child["workspace_delivery"], "head_commit")?;
     assert_ne!(commit, base);
 
-    let list = || cli(&["objective", "commit-reviews", "release"]);
+    let list = || cli(&["project", "commit-reviews", "release"]);
     success(credentials.worker_with_mode(
         &public,
         &root.join("owner-report"),
@@ -279,12 +279,12 @@ async fn delivered_commit_review_survives_restart_and_notifies_owner_once(
     assert_eq!(recorded["reviews"][0]["request_id"], request_id);
     assert_eq!(recorded["reviews"][0]["verdict"]["decision"], "approved");
 
-    // Observe the durable internal notice without treating Objective Sessions as
+    // Observe the durable internal notice without treating Project Sessions as
     // direct operator conversations. Execute it on the owner through the Host.
     let notices: Vec<String> = timeout(WAIT, async {
         loop {
             let ids: Vec<String> = sqlx::query_scalar(
-                "SELECT task_id FROM supertag_v2_objective_notices WHERE objective_id='release' AND notice_key LIKE 'review:%'",
+                "SELECT task_id FROM supertag_v2_project_notices WHERE project_id='release' AND notice_key LIKE 'review:%'",
             )
             .fetch_all(&mut db)
             .await?;
@@ -308,8 +308,8 @@ async fn delivered_commit_review_survives_restart_and_notifies_owner_once(
     assert_eq!(notice["state"], "TASK_STATE_SUCCEEDED");
     assert_eq!(notice["tag_id"], "owner");
     assert_eq!(notice["session_id"], session);
-    let objective = json(cli(&["get", "objective", "release"])).await?;
-    assert_eq!(objective["status"], "OBJECTIVE_STATUS_WORKING");
+    let project = json(cli(&["get", "project", "release"])).await?;
+    assert_eq!(project["status"], "PROJECT_STATUS_WORKING");
     plane.kill().await?;
     Ok(())
 }

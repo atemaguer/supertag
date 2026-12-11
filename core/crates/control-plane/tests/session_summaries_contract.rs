@@ -1,6 +1,6 @@
 //! One summary per Session: the one SuperTag builds from the record, `set_session_summary` in a
 //! root turn and a Work Session's own turn, the line for turns after a written summary, the
-//! summary a fresh start and a Work Session's report carry, and `report_objective`'s copy.
+//! summary a fresh start and a Work Session's report carry, and `report_project`'s copy.
 mod support;
 
 use sqlx::{Connection, Executor};
@@ -42,7 +42,7 @@ async fn finish(
     host: &HostAuthority,
     attempt: &InspectAttemptRequest,
     result: &str,
-    signal: ObjectiveSignal,
+    signal: ProjectSignal,
 ) {
     store
         .finish_task(
@@ -53,7 +53,7 @@ async fn finish(
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
                 result: result.into(),
-                objective_signal: signal as i32,
+                project_signal: signal as i32,
                 ..Default::default()
             },
         )
@@ -173,7 +173,7 @@ async fn contract(url: &str) {
     assert_eq!(written.reason(), SessionSummaryReason::Tool);
     assert_eq!(written.task_id, a1.task_id);
     assert!(written.written_at_ms.is_some());
-    finish(&store, &host, &a1, "Drafted", ObjectiveSignal::Progress).await;
+    finish(&store, &host, &a1, "Drafted", ProjectSignal::Progress).await;
 
     // The next turn starts fresh from it, and reads it unchanged: no turn finished since.
     let second = say(&store, "Add the search section").await;
@@ -196,7 +196,7 @@ async fn contract(url: &str) {
         &host,
         &a2,
         "Search section added",
-        ObjectiveSignal::Progress,
+        ProjectSignal::Progress,
     )
     .await;
 
@@ -229,7 +229,7 @@ async fn contract(url: &str) {
         &host,
         &a3,
         "Started a comparison",
-        ObjectiveSignal::Progress,
+        ProjectSignal::Progress,
     )
     .await;
     let (child, _) = claim(&store, &host, &work.latest_task_id).await;
@@ -251,7 +251,7 @@ async fn contract(url: &str) {
         .summary
         .unwrap();
     assert_eq!(reported.reason(), SessionSummaryReason::Report);
-    finish(&store, &host, &child, "Compared", ObjectiveSignal::Progress).await;
+    finish(&store, &host, &child, "Compared", ProjectSignal::Progress).await;
     let report = store
         .get_work_session(ALICE, &work.work_session_id)
         .await
@@ -278,22 +278,15 @@ async fn contract(url: &str) {
             .text,
         "Goal: compare <notes>"
     );
-    finish(
-        &store,
-        &host,
-        &report,
-        "Reported",
-        ObjectiveSignal::Progress,
-    )
-    .await;
+    finish(&store, &host, &report, "Reported", ProjectSignal::Progress).await;
 
-    // report_objective's summary becomes its Session's.
-    let objective = store
-        .create_objective(
+    // report_project's summary becomes its Session's.
+    let project = store
+        .create_project(
             "operator:carol",
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: "docs".into(),
-                objective_id: "docs".into(),
+                project_id: "docs".into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Keep the docs current".into(),
                 ..Default::default()
@@ -301,12 +294,12 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    let (start, task) = claim(&store, &host, &objective.starting_task_id).await;
+    let (start, task) = claim(&store, &host, &project.starting_task_id).await;
     let built = summary(&store, &host, &start, &task.session_id).await;
     assert!(
         built
             .text
-            .starts_with("Objective docs [working]: Keep the docs current\n"),
+            .starts_with("Project docs [working]: Keep the docs current\n"),
         "{}",
         built.text
     );
@@ -315,19 +308,19 @@ async fn contract(url: &str) {
         &host,
         &start,
         "Docs are current: the search page was rewritten.",
-        ObjectiveSignal::ReadyForReview,
+        ProjectSignal::ReadyForReview,
     )
     .await;
     let after = say(&store, "Anything new?").await;
     let (a4, _) = claim(&store, &host, &after.task_id).await;
     let copied = summary(&store, &host, &a4, &task.session_id).await;
-    assert_eq!(copied.reason(), SessionSummaryReason::Objective);
+    assert_eq!(copied.reason(), SessionSummaryReason::Project);
     assert_eq!(
         copied.text,
         "Docs are current: the search page was rewritten."
     );
     assert_eq!(copied.task_id, start.task_id);
-    finish(&store, &host, &a4, "Nothing new", ObjectiveSignal::Progress).await;
+    finish(&store, &host, &a4, "Nothing new", ProjectSignal::Progress).await;
     store.close().await;
 }
 

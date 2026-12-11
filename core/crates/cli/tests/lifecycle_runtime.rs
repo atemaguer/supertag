@@ -1269,7 +1269,7 @@ fn exercise_status(database: &str) -> Result<()> {
     let manifest = temp.path().join("organization.yaml");
     fs::write(
         &manifest,
-        "apiVersion: supertag/v1\nkind: Tag\nmetadata: {name: owner}\nspec: {instructions: Own it.}\n---\napiVersion: supertag/v1\nkind: Objective\nmetadata: {name: ship-it}\nspec: {ownerTagId: owner, ongoing: true, outcome: Ship the fixture.}\n",
+        "apiVersion: supertag/v1\nkind: Tag\nmetadata: {name: owner}\nspec: {instructions: Own it.}\n---\napiVersion: supertag/v1\nkind: Project\nmetadata: {name: ship-it}\nspec: {ownerTagId: owner, ongoing: true, outcome: Ship the fixture.}\n",
     )?;
     services.cli(&[
         "apply",
@@ -1288,9 +1288,7 @@ fn exercise_status(database: &str) -> Result<()> {
             "json",
         ])?)?;
         if status["worker_hosts"][0]["phase"] == "ready"
-            && status["objectives"]
-                .as_array()
-                .is_some_and(|o| !o.is_empty())
+            && status["projects"].as_array().is_some_and(|o| !o.is_empty())
         {
             break status;
         }
@@ -1299,13 +1297,13 @@ fn exercise_status(database: &str) -> Result<()> {
     };
     assert_eq!(status["worker_hosts"][0]["id"], "local", "{status}");
     assert_eq!(status["tags"][0]["id"], "owner", "{status}");
-    assert_eq!(status["objectives"][0]["id"], "ship-it", "{status}");
-    assert_eq!(status["objectives"][0]["owner"], "owner", "{status}");
-    assert_eq!(status["objectives"][0]["status"], "working", "{status}");
+    assert_eq!(status["projects"][0]["id"], "ship-it", "{status}");
+    assert_eq!(status["projects"][0]["owner"], "owner", "{status}");
+    assert_eq!(status["projects"][0]["status"], "working", "{status}");
     let text = services.cli(&["status", "--gateway", &gateway])?;
     assert!(
         text.contains(
-            "\nObjectives not finished\n  ship-it  working; owner owner; no budget; no deadline\n"
+            "\nProjects not finished\n  ship-it  working; owner owner; no budget; no deadline\n"
         ),
         "{text}"
     );
@@ -1320,7 +1318,7 @@ fn exercise_status(database: &str) -> Result<()> {
 }
 
 #[test]
-fn sqlite_status_reads_hosts_tags_objectives_and_inbox() -> Result<()> {
+fn sqlite_status_reads_hosts_tags_projects_and_inbox() -> Result<()> {
     let temp = TempDir::new()?;
     exercise_status(&format!(
         "sqlite://{}?mode=rwc",
@@ -1330,7 +1328,7 @@ fn sqlite_status_reads_hosts_tags_objectives_and_inbox() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires an isolated PostgreSQL server via SUPERTAG_RUST_TEST_POSTGRES_URL_FILE"]
-async fn postgres_status_reads_hosts_tags_objectives_and_inbox() -> Result<()> {
+async fn postgres_status_reads_hosts_tags_projects_and_inbox() -> Result<()> {
     let path = std::env::var_os("SUPERTAG_RUST_TEST_POSTGRES_URL_FILE")
         .context("set SUPERTAG_RUST_TEST_POSTGRES_URL_FILE")?;
     let admin_url = fs::read_to_string(path)?;
@@ -1749,7 +1747,7 @@ fn down_and_up_replace_services_from_an_older_release() -> Result<()> {
     machine.ok(&up)?;
     let mut status: Value =
         serde_json::from_str(&fs::read_to_string(machine.state.join("supervisor.json"))?)?;
-    assert_eq!(status["protocols"], json!([8]), "{status}");
+    assert_eq!(status["protocols"], json!([9]), "{status}");
     assert!(status["executable"]["path"].is_string(), "{status}");
     assert_eq!(machine.ps()?["supervisor"]["matches_cli"], true);
     machine.ok(&["down", "--force"])?;

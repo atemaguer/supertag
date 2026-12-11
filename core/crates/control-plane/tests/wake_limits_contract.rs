@@ -528,7 +528,7 @@ async fn team_overrides(f: &Fixture) {
             TeamWakeLimits {
                 mutual_per_task: Some(0),
                 per_tag_per_hour: Some(1000),
-                per_objective_per_hour: Some(5),
+                per_project_per_hour: Some(5),
             },
         )
         .await;

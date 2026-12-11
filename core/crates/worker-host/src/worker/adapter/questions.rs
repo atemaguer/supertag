@@ -1,7 +1,7 @@
 use supertag_protocol::{
     MAX_MESSAGE_BYTES,
     v2::{
-        AskQuestionRequest, HarnessAskQuestionRequest, ObjectiveQuestion,
+        AskQuestionRequest, HarnessAskQuestionRequest, ProjectQuestion,
         harness_questions_server::{HarnessQuestions, HarnessQuestionsServer},
     },
 };
@@ -22,7 +22,7 @@ impl HarnessQuestions for Bridge {
     async fn ask_question(
         &self,
         request: Request<HarnessAskQuestionRequest>,
-    ) -> Result<Response<ObjectiveQuestion>, Status> {
+    ) -> Result<Response<ProjectQuestion>, Status> {
         self.authenticate(&request)?;
         self.require_attached()?;
         let state = self.state.lock().await;

@@ -2,7 +2,7 @@
 //!
 //! Three shipped `supertag control-plane` processes start together on one empty PostgreSQL
 //! database, which is all they share, each with its own Gateway delivering operator
-//! notifications. Operators submit Tasks and create Objectives through every replica, a Worker
+//! notifications. Operators submit Tasks and create Projects through every replica, a Worker
 //! Host executes through one of them, every Gateway delivers operator notifications from the
 //! shared outbox, and a Watch stream follows each replica. Replicas are
 //! killed mid-operation and restarted. The lane asserts that no work is lost or repeated: each
@@ -617,12 +617,12 @@ async fn exercise_replicas(database: &str, directory: &Path) -> Result<()> {
             ..Default::default()
         })?)
         .await?;
-    // Each Objective owner asks the operator a question, which every Gateway may notify.
-    for (replica, objective) in [(1, "release"), (2, "hotfix")] {
+    // Each Project owner asks the operator a question, which every Gateway may notify.
+    for (replica, project) in [(1, "release"), (2, "hotfix")] {
         let mut command = credentials.command();
         command
-            .args(["objective", "--gateway", &endpoints[replica]])
-            .args(["create", objective, "--owner", TAG, QUESTION]);
+            .args(["project", "--gateway", &endpoints[replica]])
+            .args(["create", project, "--owner", TAG, QUESTION]);
         cli(command, directory).await?;
     }
     let mut tasks = submit_all(
@@ -638,7 +638,7 @@ async fn exercise_replicas(database: &str, directory: &Path) -> Result<()> {
     let mut host = credentials.command();
     host.args(["worklet", "--control-plane", &endpoints[1], "--adapter"])
         .arg(&adapter)
-        .arg("--adapter-arg=--objective-question")
+        .arg("--adapter-arg=--project-question")
         .arg(format!(
             "--adapter-arg=--wait-for-file={}",
             release.display()
@@ -746,13 +746,13 @@ async fn exercise_replicas(database: &str, directory: &Path) -> Result<()> {
     // every notifier several polls to repeat one.
     sleep(Duration::from_secs(6)).await;
     let bodies = webhook.bodies.lock().await.clone();
-    let mut objectives: Vec<String> = bodies
+    let mut projects: Vec<String> = bodies
         .iter()
-        .map(|body| body["objectiveId"].as_str().unwrap_or_default().to_owned())
+        .map(|body| body["projectId"].as_str().unwrap_or_default().to_owned())
         .collect();
-    objectives.sort();
+    projects.sort();
     ensure!(
-        objectives == ["hotfix", "release"],
+        projects == ["hotfix", "release"],
         "notifications delivered: {bodies:?}"
     );
     let mut keys = BTreeSet::new();

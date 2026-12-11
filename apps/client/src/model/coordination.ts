@@ -1,11 +1,11 @@
 /**
- * What a front end shows of the work around conversations: Objectives (outcomes a Tag owns,
+ * What a front end shows of the work around conversations: Projects (outcomes a Tag owns,
  * with a budget and a status), the operator inbox (questions and approval requests waiting on a
  * person), Teams and their Workstream posts, and the Work Sessions a conversation's turns
  * started. View types and the rules for showing them; no DOM and no Node.js.
  */
 
-export type ObjectiveStatus =
+export type ProjectStatus =
   | "working"
   | "blocked"
   | "limited"
@@ -20,13 +20,13 @@ export interface Money {
   currency: string;
 }
 
-export interface Objective {
-  objectiveId: string;
+export interface Project {
+  projectId: string;
   ownerTagId: string;
-  /** The owner's Session the Objective works in; follow-ups go there. */
+  /** The owner's Session the Project works in; follow-ups go there. */
   sessionId: string;
   outcome: string;
-  status: ObjectiveStatus;
+  status: ProjectStatus;
   revision: number;
   ongoing: boolean;
   /** The owner's first turn; empty while it could not start. */
@@ -43,22 +43,22 @@ export interface Objective {
   createdBy: string;
 }
 
-/** A new Objective, as the form submits it. Its ID is chosen once, so a retry starts the same one. */
-export interface NewObjective {
-  objectiveId: string;
+/** A new Project, as the form submits it. Its ID is chosen once, so a retry starts the same one. */
+export interface NewProject {
+  projectId: string;
   ownerTagId: string;
   outcome: string;
   budget?: Money;
 }
 
-export function objectiveOpen(objective: Pick<Objective, "status">): boolean {
-  return objective.status !== "completed" && objective.status !== "cancelled";
+export function projectOpen(project: Pick<Project, "status">): boolean {
+  return project.status !== "completed" && project.status !== "cancelled";
 }
 
-/** Why an open Objective is held, as the rail shows it, or nothing while it works. */
-export function objectiveHold(objective: Objective): string | undefined {
-  if (objective.pausedAtMs !== undefined) return "paused";
-  switch (objective.status) {
+/** Why an open Project is held, as the rail shows it, or nothing while it works. */
+export function projectHold(project: Project): string | undefined {
+  if (project.pausedAtMs !== undefined) return "paused";
+  switch (project.status) {
     case "blocked":
       return "blocked";
     case "limited":
@@ -70,8 +70,8 @@ export function objectiveHold(objective: Objective): string | undefined {
   }
 }
 
-/** An Objective's status in words: `working`, `ready for review`… */
-export function statusLabel(status: ObjectiveStatus): string {
+/** A Project's status in words: `working`, `ready for review`… */
+export function statusLabel(status: ProjectStatus): string {
   return status === "ready_for_review" ? "ready for review" : status;
 }
 
@@ -178,20 +178,20 @@ export function parseBudget(text: string): Money | undefined {
   return { minor, currency };
 }
 
-/** What an Objective's rail row says after its outcome: its hold, or spend against its budget. */
-export function objectiveDetail(objective: Objective): string {
-  const hold = objectiveHold(objective);
+/** What a Project's rail row says after its outcome: its hold, or spend against its budget. */
+export function projectDetail(project: Project): string {
+  const hold = projectHold(project);
   if (hold) return hold;
-  const budget = objective.budget;
+  const budget = project.budget;
   if (budget) {
-    return `${shortMoney(objective.spentMinor ?? 0, budget.currency)} of ${shortMoney(budget.minor, budget.currency)}`;
+    return `${shortMoney(project.spentMinor ?? 0, budget.currency)} of ${shortMoney(budget.minor, budget.currency)}`;
   }
-  if (objective.spentMinor !== undefined && objective.spentMinor > 0) return "spending";
+  if (project.spentMinor !== undefined && project.spentMinor > 0) return "spending";
   return "";
 }
 
-/** A new Objective's ID: the outcome's first words and a random suffix, such as `ship-sso-3f9a01c2`. */
-export function newObjectiveId(outcome: string, random: () => number = Math.random): string {
+/** A new Project's ID: the outcome's first words and a random suffix, such as `ship-sso-3f9a01c2`. */
+export function newProjectId(outcome: string, random: () => number = Math.random): string {
   const words =
     outcome
       .toLowerCase()
@@ -200,7 +200,7 @@ export function newObjectiveId(outcome: string, random: () => number = Math.rand
   let slug = words.join("-");
   if (slug.length > 40) slug = slug.slice(0, 40).replace(/^-+|-+$/gu, "");
   const suffix = Array.from({ length: 8 }, () => Math.floor(random() * 16).toString(16)).join("");
-  return `${slug || "objective"}-${suffix}`;
+  return `${slug || "project"}-${suffix}`;
 }
 
 /**
@@ -214,31 +214,29 @@ export function goalOutcome(text: string): string | undefined {
 }
 
 /**
- * The Objective a reply says `/goal` created: the Gateway answers `Created Objective ID: …`.
- * The reply is the home of that Objective in the conversation.
+ * The Project a reply says `/goal` created: the Gateway answers `Created Project ID: …`.
+ * The reply is the home of that Project in the conversation.
  */
-export function createdObjectiveId(reply: string): string | undefined {
-  const rest = reply.startsWith("Created Objective ")
-    ? reply.slice("Created Objective ".length)
-    : "";
+export function createdProjectId(reply: string): string | undefined {
+  const rest = reply.startsWith("Created Project ") ? reply.slice("Created Project ".length) : "";
   const colon = rest.indexOf(":");
   if (colon <= 0) return undefined;
   const id = rest.slice(0, colon);
   return /[\s]/u.test(id) ? undefined : id;
 }
 
-/** The line under an Objective's home reply once it needs a person or ended; nothing while it works. */
-export function objectiveHomeLine(objective: Objective): string | undefined {
-  const id = objective.objectiveId;
-  const summary = objective.completionSummary?.split("\n")[0]?.trim();
+/** The line under a Project's home reply once it needs a person or ended; nothing while it works. */
+export function projectHomeLine(project: Project): string | undefined {
+  const id = project.projectId;
+  const summary = project.completionSummary?.split("\n")[0]?.trim();
   const said = (text: string) => (summary ? `${text}: ${summary}` : text);
-  switch (objective.status) {
+  switch (project.status) {
     case "ready_for_review":
-      return `${said(`Objective ${id} is ready for your review`)} · open it under Objectives to approve or request changes`;
+      return `${said(`Project ${id} is ready for your review`)} · open it under Projects to approve or request changes`;
     case "completed":
-      return said(`Objective ${id} is complete`);
+      return said(`Project ${id} is complete`);
     case "cancelled":
-      return `Objective ${id} was cancelled.`;
+      return `Project ${id} was cancelled.`;
     default:
       return undefined;
   }
@@ -254,11 +252,11 @@ export type InboxKind =
   | "team_halt"
   | "credential_expiry";
 
-/** One item waiting on an operator: a question to answer, an approval to decide, or a held Objective. */
+/** One item waiting on an operator: a question to answer, an approval to decide, or a held Project. */
 export interface InboxItem {
   key: string;
   kind: InboxKind;
-  objectiveId: string;
+  projectId: string;
   taskId: string;
   attemptId?: string;
   /** Why it waits, as the Gateway says. */
@@ -362,7 +360,7 @@ export interface WorkSession {
   runningTaskId?: string;
   reportTaskId?: string;
   reportTaskState?: string;
-  objectiveId?: string;
+  projectId?: string;
   delivery?: WorkDelivery;
   /** The question it waits on. */
   question?: string;

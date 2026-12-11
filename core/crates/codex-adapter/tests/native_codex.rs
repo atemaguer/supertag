@@ -13,7 +13,7 @@ use std::{
 use supertag_protocol::v2::{
     ArtifactAcquisition, ArtifactAcquisitionState, GetCapturedArtifactRequest, HarnessArtifactPage,
     HarnessAttachArtifactRequest, HarnessAttachedArtifact, HarnessFindArtifactsRequest,
-    HarnessReadArtifactRequest, ListCapturedArtifactsResponse, ObjectiveSignal,
+    HarnessReadArtifactRequest, ListCapturedArtifactsResponse, ProjectSignal,
 };
 
 use anyhow::{Context, Result, ensure};
@@ -41,13 +41,13 @@ use supertag_protocol::v2::{
     harness_work_sessions_server::{HarnessWorkSessions, HarnessWorkSessionsServer},
 };
 use supertag_protocol::v2::{
-    ListTagObjectivesRequest, ListTagObjectivesResponse, ListTagSessionsRequest,
-    ListTagSessionsResponse, Objective, ReadTagObjectiveRequest, ReadTagSessionRequest,
+    ListTagProjectsRequest, ListTagProjectsResponse, ListTagSessionsRequest,
+    ListTagSessionsResponse, Project, ReadTagProjectRequest, ReadTagSessionRequest,
     ReadTagSessionResponse, ReadTagTraceRequest, ReadTagTraceResponse, ReadTagTurnRequest,
     ReadTagTurnResponse, SearchTagSessionsRequest, SearchTagSessionsResponse,
-    SetTagSessionSummaryRequest, SetTagSessionSummaryResponse, TagObjectiveSummary,
-    TagObjectiveView, TagSessionAudience, TagSessionEntry, TagSessionSearchHit, TagSessionSummary,
-    TagTraceSubagent, TagTurnTrace, TaskState,
+    SetTagSessionSummaryRequest, SetTagSessionSummaryResponse, TagProjectSummary, TagProjectView,
+    TagSessionAudience, TagSessionEntry, TagSessionSearchHit, TagSessionSummary, TagTraceSubagent,
+    TagTurnTrace, TaskState,
     harness_tag_sessions_server::{HarnessTagSessions, HarnessTagSessionsServer},
 };
 use supertag_protocol::v2::{SearchTracesRequest, SearchTracesResponse, TraceSearchHit};
@@ -59,7 +59,7 @@ use supertag_protocol::{
         HarnessAttachRequest, HarnessCompleteRequest, HarnessCompleteResponse,
         HarnessPublishRequest, HarnessPublishTextRequest, HarnessPublishTextResponse, HarnessRun,
         HarnessSettleLiveInputRequest, HarnessTakeLiveInputRequest, HarnessUsageRequest, LiveInput,
-        LiveInputReceipt, LiveInputState, ObjectiveQuestion, ReportAttemptUsageResponse,
+        LiveInputReceipt, LiveInputState, ProjectQuestion, ReportAttemptUsageResponse,
         ReportedCostLimit, SessionCheckpoint, TakeInputResponse, Task, TaskEvent, TaskEventKind,
         harness_questions_server::{HarnessQuestions, HarnessQuestionsServer},
         harness_server::{Harness, HarnessServer},
@@ -237,7 +237,7 @@ impl Harness for HarnessFixture {
             task: Some(task),
             attempt_id: "native-attempt".into(),
             checkpoint: self.checkpoint.clone(),
-            may_ask_objective_question: self.may_ask,
+            may_ask_project_question: self.may_ask,
             coordination: self.coordination.clone(),
             resolved_skills: observed.resolved_skills.clone(),
             history: observed.history.clone(),
@@ -385,7 +385,7 @@ impl HarnessQuestions for HarnessFixture {
     async fn ask_question(
         &self,
         request: Request<HarnessAskQuestionRequest>,
-    ) -> Result<Response<ObjectiveQuestion>, Status> {
+    ) -> Result<Response<ProjectQuestion>, Status> {
         self.authenticate(&request)?;
         self.ride_out_partition().await;
         let mut observed = self.observed.lock().await;
@@ -411,14 +411,14 @@ impl HarnessQuestions for HarnessFixture {
             observed.lose_question_response = false;
             return Err(Status::unavailable("lost durable Ask response"));
         }
-        Ok(Response::new(ObjectiveQuestion {
+        Ok(Response::new(ProjectQuestion {
             task_id: if observed.bad_question_receipt {
                 "foreign-task".into()
             } else {
                 self.task.task_id.clone()
             },
             attempt_id: "native-attempt".into(),
-            objective_id: "native-objective".into(),
+            project_id: "native-project".into(),
             text: request.text,
             asked_at_ms: 1,
             ..Default::default()
@@ -509,7 +509,7 @@ impl HarnessMailbox for HarnessFixture {
         request: Request<HarnessAskTagRequest>,
     ) -> Result<Response<AskTagResponse>, Status> {
         self.authenticate(&request)?;
-        Err(Status::unimplemented("no Objective in this fixture"))
+        Err(Status::unimplemented("no Project in this fixture"))
     }
 
     async fn send_message(
@@ -533,7 +533,7 @@ impl HarnessMailbox for HarnessFixture {
         }
         let mut review = CommitReview {
             request_id: "review-request".into(),
-            objective_id: "objective".into(),
+            project_id: "project".into(),
             commit: "ab".repeat(20),
             workspace_id: "repo".into(),
             source_task_id: "child-task".into(),
@@ -578,7 +578,7 @@ impl HarnessMailbox for HarnessFixture {
                 // An older Control Plane names a kind in its receipt.
                 kind: MessageKind::Note.into(),
                 origin: TagMessageOrigin::Direct as i32,
-                objective_id: requested.as_ref().map(|review| review.objective_id.clone()),
+                project_id: requested.as_ref().map(|review| review.project_id.clone()),
                 review: requested,
                 ..Default::default()
             }),
@@ -857,40 +857,40 @@ impl HarnessTagSessions for HarnessFixture {
             next_before: Some(4096),
         }))
     }
-    async fn list_objectives(
+    async fn list_projects(
         &self,
-        request: Request<ListTagObjectivesRequest>,
-    ) -> Result<Response<ListTagObjectivesResponse>, Status> {
+        request: Request<ListTagProjectsRequest>,
+    ) -> Result<Response<ListTagProjectsResponse>, Status> {
         self.authenticate(&request)?;
         self.observed
             .lock()
             .await
             .tag_session_calls
-            .push("list_objectives");
-        Ok(Response::new(ListTagObjectivesResponse {
-            objectives: vec![TagObjectiveSummary {
-                objective_id: "docs".into(),
+            .push("list_projects");
+        Ok(Response::new(ListTagProjectsResponse {
+            projects: vec![TagProjectSummary {
+                project_id: "docs".into(),
                 status: 1,
-                outcome: "tag-objectives-receipt".into(),
+                outcome: "tag-projects-receipt".into(),
                 ..Default::default()
             }],
             total: 1,
         }))
     }
-    async fn read_objective(
+    async fn read_project(
         &self,
-        request: Request<ReadTagObjectiveRequest>,
-    ) -> Result<Response<TagObjectiveView>, Status> {
+        request: Request<ReadTagProjectRequest>,
+    ) -> Result<Response<TagProjectView>, Status> {
         self.authenticate(&request)?;
-        assert_eq!(request.get_ref().objective_id.as_deref(), Some("docs"));
+        assert_eq!(request.get_ref().project_id.as_deref(), Some("docs"));
         self.observed
             .lock()
             .await
             .tag_session_calls
-            .push("read_objective");
-        Ok(Response::new(TagObjectiveView {
-            objective: Some(Objective {
-                objective_id: "docs".into(),
+            .push("read_project");
+        Ok(Response::new(TagProjectView {
+            project: Some(Project {
+                project_id: "docs".into(),
                 outcome: "Keep docs current".into(),
                 status: 1,
                 ..Default::default()
@@ -2085,7 +2085,7 @@ async fn native_app_server_uses_exact_model_read_only_sandbox_scoped_env_and_red
     let outcome = observed.outcome.as_ref().context("no native outcome")?;
     assert!(outcome.succeeded, "{}", outcome.result);
     assert_eq!(outcome.result, "Reviewed [REDACTED]; no changes.");
-    assert_eq!(outcome.objective_signal, 0);
+    assert_eq!(outcome.project_signal, 0);
     // The Tag's message is the only event: no harness status line reads as its reply.
     assert_eq!(observed.events.len(), 1);
     assert_eq!(observed.events[0].text, outcome.result);
@@ -3095,7 +3095,7 @@ async fn checkpoint_larger_than_ordinary_message_limit_crosses_attach_and_comple
 }
 
 #[tokio::test]
-async fn native_objective_question_is_scoped_idempotent_and_leaves_with_its_authority() -> Result<()>
+async fn native_project_question_is_scoped_idempotent_and_leaves_with_its_authority() -> Result<()>
 {
     let fixture = NativeFixture::new(&successful("Waiting for your decision"), "exit 0")?;
     std::fs::write(fixture.directory.path().join("question-mode"), "duplicate")?;
@@ -3174,7 +3174,7 @@ async fn native_objective_question_is_scoped_idempotent_and_leaves_with_its_auth
 }
 
 #[tokio::test]
-async fn native_objective_report_sets_the_signal_and_result_only_for_its_owner() -> Result<()> {
+async fn native_project_report_sets_the_signal_and_result_only_for_its_owner() -> Result<()> {
     // The owner reports twice; the last report wins and its summary is the result.
     let native = NativeFixture::new(&successful("Final native reply"), "exit 0")?;
     std::fs::write(
@@ -3191,10 +3191,7 @@ async fn native_objective_report_sets_the_signal_and_result_only_for_its_owner()
         let observed = server.observed.lock().await;
         let outcome = observed.outcome.as_ref().context("outcome")?;
         ensure!(outcome.succeeded, "{}", outcome.result);
-        assert_eq!(
-            outcome.objective_signal,
-            ObjectiveSignal::ReadyForReview as i32
-        );
+        assert_eq!(outcome.project_signal, ProjectSignal::ReadyForReview as i32);
         assert_eq!(outcome.result, "Shipped the fix [REDACTED].");
         outcome.checkpoint.clone().context("checkpoint")?
     };
@@ -3212,9 +3209,9 @@ async fn native_objective_report_sets_the_signal_and_result_only_for_its_owner()
         .iter()
         .map(|tool| tool["name"].as_str().unwrap_or_default().to_owned())
         .collect();
-    assert_eq!(names, ["ask", "report_objective"]);
+    assert_eq!(names, ["ask", "report_project"]);
 
-    // The resumed owner thread keeps the tool and can complete the Objective.
+    // The resumed owner thread keeps the tool and can complete the Project.
     let resumed = NativeFixture::new(&successful("Follow-up reply"), "exit 0")?;
     std::fs::write(
         resumed.directory.path().join("report-mode"),
@@ -3228,11 +3225,11 @@ async fn native_objective_report_sets_the_signal_and_result_only_for_its_owner()
         let observed = server.observed.lock().await;
         let outcome = observed.outcome.as_ref().context("outcome")?;
         ensure!(outcome.succeeded, "{}", outcome.result);
-        assert_eq!(outcome.objective_signal, ObjectiveSignal::Completed as i32);
+        assert_eq!(outcome.project_signal, ProjectSignal::Completed as i32);
         assert_eq!(outcome.result, "Done");
     }
 
-    // Once the Session no longer owns an open Objective, its thread does not resume: a fresh
+    // Once the Session no longer owns an open Project, its thread does not resume: a fresh
     // one starts without the tool.
     let closed = NativeFixture::new(&successful("Fresh reply"), "exit 0")?;
     let server =
@@ -3242,12 +3239,12 @@ async fn native_objective_report_sets_the_signal_and_result_only_for_its_owner()
         let observed = server.observed.lock().await;
         let outcome = observed.outcome.as_ref().context("outcome")?;
         ensure!(outcome.succeeded, "{}", outcome.result);
-        assert_eq!(outcome.objective_signal, ObjectiveSignal::Progress as i32);
+        assert_eq!(outcome.project_signal, ProjectSignal::Progress as i32);
     }
     let requests = closed.read("requests.jsonl")?;
-    assert!(requests.contains("thread/start") && !requests.contains("report_objective"));
+    assert!(requests.contains("thread/start") && !requests.contains("report_project"));
 
-    // A turn that is not an Objective turn is never offered the tool.
+    // A turn that is not a Project turn is never offered the tool.
     let plain = NativeFixture::new(&successful("Plain reply"), "exit 0")?;
     let server = HarnessProcess::configured(&["files:read"], None, "Hello", false).await?;
     run(plain.options(), server.bootstrap.clone()).await?;
@@ -3258,13 +3255,13 @@ async fn native_objective_report_sets_the_signal_and_result_only_for_its_owner()
         !plain
             .read("requests.jsonl")
             .unwrap_or_default()
-            .contains("report_objective")
+            .contains("report_project")
     );
     Ok(())
 }
 
 #[tokio::test]
-async fn native_ongoing_objective_report_offers_no_completion_and_refuses_one() -> Result<()> {
+async fn native_ongoing_project_report_offers_no_completion_and_refuses_one() -> Result<()> {
     // `completed` is refused with a recoverable reply; the turn goes on and reports review.
     let native = NativeFixture::new(&successful("Final native reply"), "exit 0")?;
     std::fs::write(
@@ -3281,8 +3278,8 @@ async fn native_ongoing_objective_report_offers_no_completion_and_refuses_one() 
         "Keep the docs current",
         true,
         Some(AttemptCapabilities {
-            may_ask_objective_question: true,
-            objective_ongoing: true,
+            may_ask_project_question: true,
+            project_ongoing: true,
             ..Default::default()
         }),
     )
@@ -3291,10 +3288,7 @@ async fn native_ongoing_objective_report_offers_no_completion_and_refuses_one() 
     let observed = server.observed.lock().await;
     let outcome = observed.outcome.as_ref().context("outcome")?;
     ensure!(outcome.succeeded, "{}", outcome.result);
-    assert_eq!(
-        outcome.objective_signal,
-        ObjectiveSignal::ReadyForReview as i32
-    );
+    assert_eq!(outcome.project_signal, ProjectSignal::ReadyForReview as i32);
     assert_eq!(outcome.result, "Assessment ready");
     let requests: Vec<Value> = native
         .read("requests.jsonl")?
@@ -3309,8 +3303,8 @@ async fn native_ongoing_objective_report_offers_no_completion_and_refuses_one() 
         .as_array()
         .context("tools")?
         .iter()
-        .find(|tool| tool["name"] == "report_objective")
-        .context("report_objective")?;
+        .find(|tool| tool["name"] == "report_project")
+        .context("report_project")?;
     assert_eq!(
         report["inputSchema"]["properties"]["status"]["enum"],
         json!(["ready_for_review", "blocked"])
@@ -3382,7 +3376,7 @@ async fn native_question_before_turn_ack_and_authoritative_refusal_are_handled()
 
 #[tokio::test]
 #[ignore = "uses approved native Codex sign-in and model calls; set SUPERTAG_TEST_CODEX_BINARY"]
-async fn installed_native_objective_question_and_pinned_tool_resume() -> Result<()> {
+async fn installed_native_project_question_and_pinned_tool_resume() -> Result<()> {
     let binary =
         std::env::var_os("SUPERTAG_TEST_CODEX_BINARY").context("set SUPERTAG_TEST_CODEX_BINARY")?;
     let fixture = NativeFixture::new(&successful("unused"), "exit 0")?;
@@ -3395,7 +3389,7 @@ async fn installed_native_objective_question_and_pinned_tool_resume() -> Result<
         .filter_map(|name| std::env::var_os(name).map(|value| (OsString::from(name), value)))
         .collect();
     let server = HarnessProcess::configured(&["files:read"], None,
-        "This is an isolated test Objective. Use the supertag.ask tool exactly once with text 'May I use the staging fixture?' Then end your turn with a short reply. Do not use other tools, read files, or execute commands.", true).await?;
+        "This is an isolated test Project. Use the supertag.ask tool exactly once with text 'May I use the staging fixture?' Then end your turn with a short reply. Do not use other tools, read files, or execute commands.", true).await?;
     run(options, server.bootstrap.clone()).await?;
     let checkpoint = {
         let observed = server.observed.lock().await;
@@ -3405,12 +3399,12 @@ async fn installed_native_objective_question_and_pinned_tool_resume() -> Result<
             .context("native outcome missing")?;
         ensure!(
             outcome.succeeded,
-            "native Objective question failed: {}",
+            "native Project question failed: {}",
             outcome.result
         );
         ensure!(
             observed.questions.len() == 1,
-            "native invoked its Objective question tool {} times; final response: {}",
+            "native invoked its Project question tool {} times; final response: {}",
             observed.questions.len(),
             outcome.result
         );
@@ -3640,8 +3634,8 @@ async fn native_tag_session_tools_read_and_carry_the_portfolio() -> Result<()> {
                 "read_turn",
                 "read_trace",
                 "search_traces",
-                "list_objectives",
-                "read_objective",
+                "list_projects",
+                "read_project",
             ]
         } else {
             &[]
@@ -3663,7 +3657,7 @@ async fn native_tag_session_tools_read_and_carry_the_portfolio() -> Result<()> {
                 "subagents/agent-7",
                 // search_traces returns pointers, each with a snippet.
                 "tag-trace-search-receipt [REDACTED]",
-                "tag-objectives-receipt",
+                "tag-projects-receipt",
                 "Keep docs current",
             ] {
                 assert!(logs.contains(receipt), "{receipt} missing from {logs}");

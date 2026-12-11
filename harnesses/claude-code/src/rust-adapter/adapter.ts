@@ -39,7 +39,7 @@ import {
   TURN_GUIDANCE,
   tagPortfolio,
   webAccessNote,
-  withObjectiveReport,
+  withProjectReport,
   workerHostFailure,
   workspaceCopies,
 } from "@supertag/worker-sdk/internal/rust-harness";
@@ -1354,7 +1354,7 @@ export async function runAdapter(
       lastTotalCostUsd,
       tools,
     );
-    const outcome = withObjectiveReport(
+    const outcome = withProjectReport(
       {
         result: final,
         succeeded: true,
@@ -1366,7 +1366,7 @@ export async function runAdapter(
           ]),
         ].sort(),
       },
-      await coordination.objectiveReport(),
+      await coordination.projectReport(),
       quiet,
     );
     takeTrace()?.();

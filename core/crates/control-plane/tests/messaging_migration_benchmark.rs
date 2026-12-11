@@ -79,10 +79,10 @@ fn seed_sql(blob: &str) -> String {
          UNION ALL
          SELECT 'team-' || ((i + 2) % 10), 'tag-' || (i - 1) FROM supertag_v2_bench_n WHERE i <= 20;
          INSERT INTO supertag_v2_objectives (objective_id,owner_tag_id,session_id,outcome,ongoing,status,revision,limit_state,created_at_ms,updated_at_ms)
-         SELECT 'obj-' || (i - 1), 'tag-' || ((i - 1) % 50), 'objective/obj-' || (i - 1), 'Ship', 0, 1, 1, '{{}}', 1, 1
+         SELECT 'obj-' || (i - 1), 'tag-' || ((i - 1) % 50), 'project/obj-' || (i - 1), 'Ship', 0, 1, 1, '{{}}', 1, 1
          FROM supertag_v2_bench_n WHERE i <= 100;
 
-         -- 10,000 work Tasks send the Tags' messages and posts; a third work on an Objective.
+         -- 10,000 work Tasks send the Tags' messages and posts; a third work on a Project.
          INSERT INTO supertag_v2_tasks (task_id,tag_id,session_id,prompt,instructions,allowed_actions,tag_revision,state,accepted_order,accepted_at_ms)
          SELECT 'src-' || i, 'tag-' || (i % 50), 'ordinary', 'Work', 'x', '[]', 1, 3, i, 1000000000000 + i * 3000
          FROM supertag_v2_bench_n WHERE i <= 10000;

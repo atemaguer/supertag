@@ -17,7 +17,7 @@ The file declares how SuperTag runs on this machine, not what your organization 
 | To change | Use |
 | --- | --- |
 | The local Control Plane, Gateway, and this machine's Worker Hosts | `supertag.yaml`, then `supertag up` |
-| Tags, Roles, Permission Sets, Context Sets, Teams, and Objectives | Manifests and `supertag apply -f` ([Manage Control Plane resources](../operations/resources.md)) |
+| Tags, Roles, Permission Sets, Context Sets, Teams, and Projects | Manifests and `supertag apply -f` ([Manage Control Plane resources](../operations/resources.md)) |
 | A shared Control Plane on a server or hosting platform | `supertag setup deployment` ([Self-host SuperTag](../guides/self-hosting.md)) |
 | Operator access and joining keys | `supertag operator-token create NAME` and `supertag auth-key create NAME --role host` |
 
@@ -76,7 +76,7 @@ services:
         kind: Role
         metadata: { name: lead }
         spec:
-          purpose: "Own Objectives for this repository: plan the work, make and verify changes, and report what changed."
+          purpose: "Own Projects for this repository: plan the work, make and verify changes, and report what changed."
           permissionSets: [local-tools]
           contextSets: [skills]
       - apiVersion: supertag/v1

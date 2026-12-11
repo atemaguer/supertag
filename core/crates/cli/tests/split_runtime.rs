@@ -2453,15 +2453,15 @@ async fn native_codex_records_usage_and_restores_session_after_services_restart(
         ],
     )
     .await?;
-    let objective = cli(
+    let project = cli(
         local_command(),
         directory.path(),
         &[
-            "objective",
+            "project",
             "--state-directory",
             local,
             "create",
-            "native-objective",
+            "native-project",
             "--ongoing",
             "--owner",
             "native-engineer",
@@ -2471,7 +2471,7 @@ async fn native_codex_records_usage_and_restores_session_after_services_restart(
         ],
     )
     .await?;
-    let task_id = objective["starting_task_id"]
+    let task_id = project["starting_task_id"]
         .as_str()
         .context("missing starting Task")?;
     let deadline = Instant::now() + WAIT;
@@ -2499,13 +2499,13 @@ async fn native_codex_records_usage_and_restores_session_after_services_restart(
             "get",
             "--state-directory",
             local,
-            "objective",
-            "native-objective",
+            "project",
+            "native-project",
         ],
     )
     .await?;
     assert_eq!(stored["starting_task_id"].as_str(), Some(task_id));
-    assert_eq!(stored["status"], "OBJECTIVE_STATUS_WORKING");
+    assert_eq!(stored["status"], "PROJECT_STATUS_WORKING");
     let usage = cli(
         local_command(),
         directory.path(),
@@ -3094,7 +3094,7 @@ async fn operator_notifications_reach_slack_and_webhook_once(database: String) -
         "notification",
         "--gateway",
         &gateway_endpoint,
-        "--objective",
+        "--project",
         "release",
     ]);
     let mut process = Process::spawn(test, directory, "test-notification", false)?;
@@ -3116,7 +3116,7 @@ async fn operator_notifications_reach_slack_and_webhook_once(database: String) -
         "{}",
         process.logs()
     );
-    let sample = "SuperTag test notification\n`supertag describe objective release`";
+    let sample = "SuperTag test notification\n`supertag describe project release`";
     let slack_body = |text: &str| {
         serde_json::json!({
             "channel": "U0OPERATOR", "text": text, "mrkdwn": true,
@@ -3139,15 +3139,15 @@ async fn operator_notifications_reach_slack_and_webhook_once(database: String) -
         assert_eq!(
             hooks[0].body,
             serde_json::json!({
-                "objectiveId": "release", "kinds": ["test"], "count": 1,
+                "projectId": "release", "kinds": ["test"], "count": 1,
                 "title": "SuperTag needs you", "text": sample,
-                "command": "supertag describe objective release",
+                "command": "supertag describe project release",
                 "itemKeys": ["test:release"],
             })
         );
     }
 
-    // A question the Objective owner asks reaches each destination once.
+    // A question the Project owner asks reaches each destination once.
     // The connection flags follow the command's first word.
     let operator = |args: &[&str]| {
         let mut command = credentials.command();
@@ -3171,7 +3171,7 @@ async fn operator_notifications_reach_slack_and_webhook_once(database: String) -
     .await?;
     cli(
         operator(&[
-            "objective",
+            "project",
             "create",
             "release",
             "--owner",
@@ -3190,14 +3190,14 @@ async fn operator_notifications_reach_slack_and_webhook_once(database: String) -
         "--adapter",
         ADAPTER,
         "--once",
-        "--adapter-arg=--objective-question",
+        "--adapter-arg=--project-question",
     ])
     .arg("--state-directory")
     .arg(directory.join("host"));
     Process::spawn(host, directory, "worklet", false)?
         .successful_exit()
         .await?;
-    let message = "Objective release needs you: Objective release waits on your answer\n`supertag describe objective release`";
+    let message = "Project release needs you: Project release waits on your answer\n`supertag describe project release`";
     let deadline = Instant::now() + WAIT;
     loop {
         let delivered =
@@ -3215,8 +3215,8 @@ async fn operator_notifications_reach_slack_and_webhook_once(database: String) -
     let webhook = hook.requests.lock().await[1].body.clone();
     assert_eq!(webhook["text"], message);
     assert_eq!(webhook["kinds"], serde_json::json!(["question"]));
-    assert_eq!(webhook["command"], "supertag describe objective release");
-    assert_eq!(webhook["objectiveId"], "release");
+    assert_eq!(webhook["command"], "supertag describe project release");
+    assert_eq!(webhook["projectId"], "release");
 
     // A restarted Gateway resumes from the durable outbox and never repeats a message.
     services.gateway()?.crash()?;
@@ -3234,7 +3234,7 @@ async fn operator_notifications_reach_slack_and_webhook_once(database: String) -
         "notification",
         "--gateway",
         &gateway_endpoint,
-        "--objective",
+        "--project",
         "<!channel> `<@U0OTHER>`",
     ]);
     Process::spawn(test, directory, "test-notification-mention", false)?
@@ -3256,7 +3256,7 @@ async fn operator_notifications_reach_slack_and_webhook_once(database: String) -
     let hooks_before = hook.requests.lock().await.len();
     let mut create = credentials.command();
     create
-        .arg("objective")
+        .arg("project")
         .args(["--gateway", &services.endpoint])
         .args([
             "create",
@@ -3274,7 +3274,7 @@ async fn operator_notifications_reach_slack_and_webhook_once(database: String) -
         "--adapter",
         ADAPTER,
         "--once",
-        "--adapter-arg=--objective-question",
+        "--adapter-arg=--project-question",
     ])
     .arg("--state-directory")
     .arg(directory.join("host"));
@@ -3306,7 +3306,7 @@ async fn operator_notifications_reach_slack_and_webhook_once(database: String) -
         .lock()
         .await
         .iter()
-        .filter(|request| request.body["objectiveId"] == "hotfix")
+        .filter(|request| request.body["projectId"] == "hotfix")
         .map(|request| request.body["kinds"].clone())
         .collect();
     assert_eq!(hotfix, [serde_json::json!(["question"])]);

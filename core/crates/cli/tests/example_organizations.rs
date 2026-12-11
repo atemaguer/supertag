@@ -1,6 +1,6 @@
 //! Every example organization in `examples/` applies through a separate Control
 //! Plane process and the operator CLI, then round-trips: a second `diff` and `apply` report no
-//! changes. Its `objectives.yaml` then applies and round-trips the same way. A field the Rust
+//! changes. Its `projects.yaml` then applies and round-trips the same way. A field the Rust
 //! manifests no longer take fails the whole document, so this keeps the examples on the current
 //! manifest form.
 #[path = "support/children.rs"]
@@ -44,8 +44,8 @@ fn every_example_is_tested() -> Result<()> {
         let entry = entry?;
         if entry.path().join("organization.yaml").is_file() {
             ensure!(
-                entry.path().join("objectives.yaml").is_file(),
-                "{:?} has no objectives.yaml",
+                entry.path().join("projects.yaml").is_file(),
+                "{:?} has no projects.yaml",
                 entry.file_name()
             );
             found.push(entry.file_name().to_string_lossy().into_owned());
@@ -91,7 +91,7 @@ async fn review_team(database: String) -> Result<()> {
 
 async fn applies_and_round_trips(database: &str, name: &str) -> Result<()> {
     let services = OperatorServices::start(database).await?;
-    for file in ["organization.yaml", "objectives.yaml"] {
+    for file in ["organization.yaml", "projects.yaml"] {
         let path = example(name, file);
         let preview = services.ok(&["diff", "-f", &path]).await?;
         ensure!(

@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  ObjectiveStatus,
+  ProjectStatus,
   TaskState,
 } from "../../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/runtime_pb";
-import { objective, sessionBranch, workSession } from "./coordination";
+import { project, sessionBranch, workSession } from "./coordination";
 import { deliveryDiff, validRef } from "./review";
 
 const made: string[] = [];
@@ -117,14 +117,14 @@ it("names a Session's branch as the Control Plane does", () => {
   expect(sessionBranch("lead", "work/1")).toBe(`supertag/session/${digest}`);
 });
 
-it("converts Objectives and Work Sessions for the views", () => {
+it("converts Projects and Work Sessions for the views", () => {
   expect(
-    objective({
-      objectiveId: "o",
+    project({
+      projectId: "o",
       ownerTagId: "lead",
       sessionId: "s",
       outcome: "x",
-      status: ObjectiveStatus.READY_FOR_REVIEW,
+      status: ProjectStatus.READY_FOR_REVIEW,
       revision: 3n,
       ongoing: false,
       startingTaskId: "t",
@@ -134,7 +134,7 @@ it("converts Objectives and Work Sessions for the views", () => {
       createdBy: "operator:local",
     } as never),
   ).toEqual({
-    objectiveId: "o",
+    projectId: "o",
     ownerTagId: "lead",
     sessionId: "s",
     outcome: "x",

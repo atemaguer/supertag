@@ -172,7 +172,7 @@ it.runIf(Boolean(native))(
                 prompt: "Ask the operator, then finish.",
               },
               attemptId,
-              coordination: { mayAskObjectiveQuestion: true },
+              coordination: { mayAskProjectQuestion: true },
             }),
             publish: async ({ text }) => {
               output.push(text);
@@ -186,7 +186,7 @@ it.runIf(Boolean(native))(
           router.service(HarnessQuestions, {
             askQuestion: async ({ text }) => {
               question = text;
-              return { taskId, attemptId, objectiveId: "objective", text };
+              return { taskId, attemptId, projectId: "project", text };
             },
           });
         },

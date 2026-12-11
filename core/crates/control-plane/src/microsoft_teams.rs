@@ -153,7 +153,7 @@ impl Store {
             }
             Err(error) => return Err(error),
         };
-        let audit_call = crate::surface_objectives::audit_call_id(account, &event);
+        let audit_call = crate::surface_projects::audit_call_id(account, &event);
         let (task, answered) = match admitted {
             Admission::Admitted(task, answered) => (*task, answered),
             Admission::Refused(text) => {
@@ -194,7 +194,7 @@ impl Store {
         sqlx::query("INSERT INTO supertag_v2_inbound_events (account_id,event_id,request_digest,task_id,conversation_id,thread_id) VALUES ($1,$2,$3,$4,$5,$6)").bind(account).bind(event).bind(source).bind(&task.task_id).bind(&input.conversation_id).bind(thread).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO supertag_v2_microsoft_teams_activities (account_id,conversation_id,activity_id,root_activity_id,service_url,request_digest,task_id) VALUES ($1,$2,$3,$4,$5,$6,$7)").bind(account).bind(&input.conversation_id).bind(&input.activity_id).bind(&input.root_activity_id).bind(&input.service_url).bind(digest).bind(&task.task_id).execute(&mut *tx).await?;
         if answered {
-            crate::surface_objectives::reply_in(&mut tx, &task).await?;
+            crate::surface_projects::reply_in(&mut tx, &task).await?;
         }
         tx.commit().await?;
         self.emit_audit_call(&audit_call).await;
@@ -212,7 +212,7 @@ impl Store {
         name("reply ID", &input.reply_id)?;
         name("lease token", &input.lease_token)?;
         // A continued Work Session reports through the Task that continued it.
-        // An Objective report can itself start a continuation, so follow older
+        // A Project report can itself start a continuation, so follow older
         // starter Tasks until reaching the original authenticated activity.
         let row = sqlx::query(
             "WITH RECURSIVE ancestry(task_id, accepted_order) AS (
@@ -239,7 +239,7 @@ impl Store {
         .bind(i64::from(ReplyState::Claimed as i32))
         .fetch_optional(&self.pool)
         .await?;
-        // An Objective's own turns and Control Plane notices post to its home thread without an
+        // A Project's own turns and Control Plane notices post to its home thread without an
         // activity of their own: they reply through the latest authenticated activity there.
         let row = match row {
             Some(row) => row,
@@ -281,7 +281,7 @@ async fn insert_route(
     Ok(())
 }
 
-/// Runs the thread's Objective commands, then admits the activity as work.
+/// Runs the thread's Project commands, then admits the activity as work.
 async fn admit(
     tx: &mut Transaction<'_, Any>,
     order: i64,
@@ -294,16 +294,16 @@ async fn admit(
     let actor = format!("teams:{}", input.actor_id);
     // The Gateway forwards only messages that mention the app, with the mention removed, so
     // the message itself is the command: `@SuperTag /goal <outcome>` arrives as `/goal ...`.
-    let handled = Box::pin(crate::surface_objectives::handle_in(
+    let handled = Box::pin(crate::surface_projects::handle_in(
         tx,
         order,
-        crate::surface_objectives::Message {
+        crate::surface_projects::Message {
             origin,
             conversation_id: &input.conversation_id,
             thread_id: &input.root_activity_id,
             event_id: event,
             prompt: &input.prompt,
-            command: crate::surface_objectives::parse(&input.prompt),
+            command: crate::surface_projects::parse(&input.prompt),
             actor: &actor,
             method: "/supertag.runtime.v2.Connector/AcceptMicrosoftTeamsActivity",
         },
@@ -513,7 +513,7 @@ mod tests {
                 .unwrap(),
             3
         );
-        // `@SuperTag /goal <outcome>` arrives without its mention and starts an Objective whose
+        // `@SuperTag /goal <outcome>` arrives without its mention and starts a Project whose
         // home is a new thread. The thread hears its ID at once, through its latest activity.
         let home = "1741000000100";
         let mut goal = event("1741000000101");
@@ -525,16 +525,16 @@ mod tests {
             .unwrap()
             .task
             .unwrap();
-        let objectives = left
-            .list_objectives("operator:local", &Default::default())
+        let projects = left
+            .list_projects("operator:local", &Default::default())
             .await
             .unwrap()
-            .objectives;
-        assert_eq!(objectives.len(), 1);
-        let objective = &objectives[0];
-        assert_eq!(objective.starting_task_id, started.task_id);
-        assert_eq!(objective.owner_tag_id, "builder");
-        assert_eq!(objective.outcome, "Ship the release notes");
+            .projects;
+        assert_eq!(projects.len(), 1);
+        let project = &projects[0];
+        assert_eq!(project.starting_task_id, started.task_id);
+        assert_eq!(project.owner_tag_id, "builder");
+        assert_eq!(project.outcome, "Ship the release notes");
         let (ack, text): (String, String) =
             sqlx::query_as("SELECT reply_id, text FROM supertag_v2_replies WHERE thread_id=$1")
                 .bind(home)
@@ -543,8 +543,8 @@ mod tests {
                 .unwrap();
         assert!(
             text.starts_with(&format!(
-                "Started Objective {}: Ship the release notes",
-                objective.objective_id
+                "Started Project {}: Ship the release notes",
+                project.project_id
             )),
             "{text}"
         );
@@ -568,7 +568,7 @@ mod tests {
             .unwrap();
         assert_eq!(route.root_activity_id, home);
         assert_eq!(route.conversation_id, input.conversation_id);
-        // The home thread directs that Objective: another `/goal` is answered, and any other
+        // The home thread directs that Project: another `/goal` is answered, and any other
         // message is its next turn.
         let mut again = goal.clone();
         again.activity_id = "1741000000102".into();
@@ -584,7 +584,7 @@ mod tests {
             answered
                 .result
                 .unwrap()
-                .starts_with("This thread already directs Objective")
+                .starts_with("This thread already directs Project")
         );
         let mut steer = goal.clone();
         steer.activity_id = "1741000000103".into();

@@ -13,7 +13,7 @@ body:
       label: What happened
       description: What you ran, what you expected, and what you saw instead.
       placeholder: |
-        I ran `supertag create objective ...` and expected ..., but ...
+        I ran `supertag create project ...` and expected ..., but ...
     validations:
       required: true
   - type: textarea

@@ -1,7 +1,7 @@
 //! A Tag finds its own delivered work. Delivery replaces the commits a turn makes in its
 //! checkout with one new commit on the Session's branch, so a commit ID the Tag quoted may not
-//! exist: the Objective's report records the delivered commit and branch, `read_objective` names
-//! them, and every later root turn's portfolio lists them with their state. The Objective's own
+//! exist: the Project's report records the delivered commit and branch, `read_project` names
+//! them, and every later root turn's portfolio lists them with their state. The Project's own
 //! later turns start from its delivered commit; an unrelated Session still starts from the
 //! Workspace's ref.
 mod support;
@@ -52,7 +52,7 @@ async fn deliver(
     attempt: &InspectAttemptRequest,
     head: &str,
     result: &str,
-    signal: ObjectiveSignal,
+    signal: ProjectSignal,
 ) {
     let start = store
         .get_workspace_continuation(host, attempt)
@@ -102,7 +102,7 @@ async fn deliver(
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
                 result: result.into(),
-                objective_signal: signal as i32,
+                project_signal: signal as i32,
                 workspace_delivery: delivery.delivery,
                 ..Default::default()
             },
@@ -136,12 +136,12 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     let host = support::register_host(&store, "delivered-host").await;
-    let objective = store
-        .create_objective(
+    let project = store
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: "fix".into(),
-                objective_id: "fix".into(),
+                project_id: "fix".into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Fix slugify for accented input".into(),
                 ..Default::default()
@@ -149,14 +149,14 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    let objective_branch = session_branch("owner", &objective.session_id);
+    let project_branch = session_branch("owner", &project.session_id);
 
-    // The Objective's first turn delivers; it is told its branch before it reports.
-    let first = start(&store, &host, &objective.starting_task_id).await;
+    // The Project's first turn delivers; it is told its branch before it reports.
+    let first = start(&store, &host, &project.starting_task_id).await;
     let told = portfolio(&store, &host, &first).await;
     assert!(
         told.contains(&format!(
-            "as one new commit on this Session's branch, {objective_branch}"
+            "as one new commit on this Session's branch, {project_branch}"
         )) && told.contains("name this branch, not a commit ID"),
         "{told}"
     );
@@ -167,7 +167,7 @@ async fn contract(url: &str) {
         &first,
         HEAD,
         "Slugify handles accents; started.",
-        ObjectiveSignal::Progress,
+        ProjectSignal::Progress,
     )
     .await;
 
@@ -177,8 +177,8 @@ async fn contract(url: &str) {
         let task = sqlx::query_scalar(
             "SELECT task_id FROM supertag_v2_tasks WHERE session_id=$1 AND task_id<>$2 AND state=1",
         )
-        .bind(&objective.session_id)
-        .bind(&objective.starting_task_id)
+        .bind(&project.session_id)
+        .bind(&project.starting_task_id)
         .fetch_one(&mut database)
         .await
         .unwrap();
@@ -198,7 +198,7 @@ async fn contract(url: &str) {
     let own = portfolio(&store, &host, &second).await;
     assert!(
         own.contains(&format!(
-            "- Objective fix [working] (this Session): branch {objective_branch}, commit {HEAD} in Workspace repo"
+            "- Project fix [working] (this Session): branch {project_branch}, commit {HEAD} in Workspace repo"
         )),
         "{own}"
     );
@@ -210,21 +210,21 @@ async fn contract(url: &str) {
         &second,
         HEAD,
         &format!("Fixed slugify in {QUOTED}; tests pass."),
-        ObjectiveSignal::ReadyForReview,
+        ProjectSignal::ReadyForReview,
     )
     .await;
-    let reported = store.get_objective(OPERATOR, "fix").await.unwrap();
+    let reported = store.get_project(OPERATOR, "fix").await.unwrap();
     assert_eq!(
         reported.completion_summary.as_deref(),
         Some(
             format!(
-                "Fixed slugify in {QUOTED}; tests pass.\n\nDelivered by SuperTag as commit {HEAD} on branch {objective_branch}."
+                "Fixed slugify in {QUOTED}; tests pass.\n\nDelivered by SuperTag as commit {HEAD} on branch {project_branch}."
             )
             .as_str()
         )
     );
 
-    // A later, unrelated Session starts from the Workspace's ref, not the Objective's branch, and
+    // A later, unrelated Session starts from the Workspace's ref, not the Project's branch, and
     // sees the delivered work, its branch and its state.
     let chat = store
         .submit_task(
@@ -252,7 +252,7 @@ async fn contract(url: &str) {
         seen.contains("Delivered work:")
             && seen.contains("a commit ID from a checkout or an earlier turn may not exist")
             && seen.contains(&format!(
-                "- Objective fix [ready_for_review]: branch {objective_branch}, commit {HEAD} in Workspace repo, delivered "
+                "- Project fix [ready_for_review]: branch {project_branch}, commit {HEAD} in Workspace repo, delivered "
             ))
             && seen.contains(&format!(
                 "this Session's branch, {}",
@@ -262,10 +262,10 @@ async fn contract(url: &str) {
     );
     assert!(!seen.contains(QUOTED), "{seen}");
     let read = store
-        .read_tag_objective(
+        .read_tag_project(
             &AttemptAccess::new(&host, &later),
-            &ReadTagObjectiveRequest {
-                objective_id: Some("fix".into()),
+            &ReadTagProjectRequest {
+                project_id: Some("fix".into()),
             },
         )
         .await
@@ -273,7 +273,7 @@ async fn contract(url: &str) {
     let delivery = read.sessions[0].delivery.as_ref().expect("a delivery");
     assert_eq!(
         (delivery.head_commit.as_str(), delivery.branch.as_str()),
-        (HEAD, objective_branch.as_str())
+        (HEAD, project_branch.as_str())
     );
     assert!(read.sessions[0].failure.is_none());
     deliver(
@@ -281,8 +281,8 @@ async fn contract(url: &str) {
         &host,
         &later,
         BASE,
-        &format!("Yes: commit {HEAD} on {objective_branch}."),
-        ObjectiveSignal::Progress,
+        &format!("Yes: commit {HEAD} on {project_branch}."),
+        ProjectSignal::Progress,
     )
     .await;
 
@@ -324,7 +324,7 @@ async fn contract(url: &str) {
         &after,
         BASE,
         "Started",
-        ObjectiveSignal::Progress,
+        ProjectSignal::Progress,
     )
     .await;
     let child = start(&store, &host, &work.latest_task_id).await;
@@ -348,7 +348,7 @@ async fn contract(url: &str) {
         &child,
         HEAD,
         "Proved it",
-        ObjectiveSignal::Progress,
+        ProjectSignal::Progress,
     )
     .await;
     let contribution = store

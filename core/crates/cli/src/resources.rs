@@ -12,8 +12,8 @@ use anyhow::{Result, bail};
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::Value;
-use supertag_protocol::v2::objective_overviews_client::ObjectiveOverviewsClient;
-use supertag_protocol::v2::{GetObjectiveOverviewRequest, GetServerInfoRequest, PrincipalRole};
+use supertag_protocol::v2::project_overviews_client::ProjectOverviewsClient;
+use supertag_protocol::v2::{GetProjectOverviewRequest, GetServerInfoRequest, PrincipalRole};
 use supertag_protocol::v2::{
     operator_client::OperatorClient, policy_catalog_client::PolicyCatalogClient,
 };
@@ -22,8 +22,8 @@ use supertag_protocol::{MAX_MESSAGE_BYTES, negotiation::ProtocolChannel};
 use crate::observe::{Output, describe_text};
 use crate::{
     Connection, artifacts, auth_keys, connect_operator, enrollments, host_status, inbox, inputs,
-    mailbox, memories, objectives, operator_access, organization, policy, remote_workspaces,
-    replies, request, schedules, surface_policy, tags, tasks, teams, triggers, users, volumes,
+    mailbox, memories, operator_access, organization, policy, projects, remote_workspaces, replies,
+    request, schedules, surface_policy, tags, tasks, teams, triggers, users, volumes,
     work_sessions, workspace_landings, workspace_mounts,
 };
 
@@ -34,8 +34,8 @@ pub enum Kind {
     Tag,
     #[value(alias = "tasks")]
     Task,
-    #[value(alias = "objectives")]
-    Objective,
+    #[value(alias = "projects")]
+    Project,
     #[value(alias = "teams")]
     Team,
     #[value(alias = "hosts")]
@@ -162,13 +162,7 @@ pub(crate) const KINDS: &[KindSpec] = &[
         "Task",
         [true, true, false, true],
     ),
-    kind(
-        Kind::Objective,
-        "objective",
-        "objectives",
-        "Objective",
-        LIST_WATCH,
-    ),
+    kind(Kind::Project, "project", "projects", "Project", LIST_WATCH),
     kind(
         Kind::Team,
         "team",
@@ -327,13 +321,13 @@ pub enum GetCommand {
         #[command(flatten)]
         list: tasks::ListArgs,
     },
-    /// Read one Objective, or list Objectives.
-    #[command(visible_alias = "objectives")]
-    Objective {
-        /// Objective ID. Omit to list.
+    /// Read one Project, or list Projects.
+    #[command(visible_alias = "projects")]
+    Project {
+        /// Project ID. Omit to list.
         id: Option<String>,
         #[command(flatten)]
-        list: objectives::ListArgs,
+        list: projects::ListArgs,
     },
     /// Read one Team by ID or name, or list Teams, optionally for one member Tag.
     #[command(visible_alias = "teams")]
@@ -538,7 +532,7 @@ pub enum GetCommand {
         #[command(flatten)]
         list: inbox::ApprovalListArgs,
     },
-    /// Read the full question an Objective Task asked.
+    /// Read the full question a Project Task asked.
     #[command(visible_alias = "questions")]
     Question {
         /// The ID of the Task that asked.
@@ -597,7 +591,7 @@ pub enum GetCommand {
 /// `supertag delete KIND ID`.
 #[derive(Subcommand)]
 pub enum DeleteCommand {
-    /// Delete a Team and its Workstream after its Objectives close.
+    /// Delete a Team and its Workstream after its Projects close.
     #[command(visible_alias = "teams")]
     Team {
         /// Team ID or name.
@@ -708,9 +702,9 @@ pub async fn get(connection: Connection, command: GetCommand) -> Result<()> {
         GetCommand::Tag { id: None, list } => return print(tags::list(connection, list)).await,
         GetCommand::Task { id: Some(id), .. } => (Kind::Task, id),
         GetCommand::Task { id: None, list } => return print(tasks::list(connection, list)).await,
-        GetCommand::Objective { id: Some(id), .. } => (Kind::Objective, id),
-        GetCommand::Objective { id: None, list } => {
-            return print(objectives::list(connection, list)).await;
+        GetCommand::Project { id: Some(id), .. } => (Kind::Project, id),
+        GetCommand::Project { id: None, list } => {
+            return print(projects::list(connection, list)).await;
         }
         GetCommand::Team { id: Some(id), .. } => (Kind::Team, id),
         GetCommand::Team { id: None, list } => return print(teams::list(connection, list)).await,
@@ -877,7 +871,7 @@ async fn fetch(channel: ProtocolChannel, token: &str, kind: Kind, id: String) ->
     match kind {
         Kind::Tag => tags::fetch(channel, token, id).await,
         Kind::Task => tasks::fetch(channel, token, id).await,
-        Kind::Objective => objectives::fetch(channel, token, id).await,
+        Kind::Project => projects::fetch(channel, token, id).await,
         Kind::Team => teams::fetch(channel, token, id).await,
         Kind::Host => host_status::fetch(channel, token, id).await,
         Kind::Gateway => enrollments::fetch(channel, token, PrincipalRole::Gateway, id).await,
@@ -914,7 +908,7 @@ async fn fetch(channel: ProtocolChannel, token: &str, kind: Kind, id: String) ->
     }
 }
 
-/// Describes one resource in readable text, or as JSON. An Objective is described by its overview:
+/// Describes one resource in readable text, or as JSON. A Project is described by its overview:
 /// its state, its owner's work, and what needs the operator.
 pub async fn describe(connection: Connection, args: DescribeArgs) -> Result<()> {
     if args.kind == Kind::Memory {
@@ -927,13 +921,13 @@ pub async fn describe(connection: Connection, args: DescribeArgs) -> Result<()> 
     }
     let state = crate::local_state_of(&connection)?;
     let (channel, token) = connect_operator(connection).await?;
-    if args.kind == Kind::Objective {
-        let view = ObjectiveOverviewsClient::new(channel)
+    if args.kind == Kind::Project {
+        let view = ProjectOverviewsClient::new(channel)
             .max_decoding_message_size(MAX_MESSAGE_BYTES)
             .max_encoding_message_size(MAX_MESSAGE_BYTES)
-            .get_objective_overview(request(
-                GetObjectiveOverviewRequest {
-                    objective_id: args.id,
+            .get_project_overview(request(
+                GetProjectOverviewRequest {
+                    project_id: args.id,
                     ..Default::default()
                 },
                 &token,
@@ -941,8 +935,8 @@ pub async fn describe(connection: Connection, args: DescribeArgs) -> Result<()> 
             .await?
             .into_inner();
         match args.output {
-            Output::Json => crate::terminal::print_json(&crate::objective_overview::json(&view))?,
-            Output::Text => out!("{}", crate::objective_overview::text(&view)),
+            Output::Json => crate::terminal::print_json(&crate::project_overview::json(&view))?,
+            Output::Text => out!("{}", crate::project_overview::text(&view)),
         }
         return Ok(());
     }

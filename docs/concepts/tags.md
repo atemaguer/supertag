@@ -2,7 +2,7 @@
 
 > **Tags are the persistent, proactive, multiplayer AI actors that make up a SuperTag organization.**
 
-A **Tag** is a persistent, proactive, multiplayer AI actor that holds Roles, owns Objectives, and
+A **Tag** is a persistent, proactive, multiplayer AI actor that holds Roles, owns Projects, and
 performs work under delegated authority. Its identity, work history, and memory outlive the
 models and machines that run its work. For example, a reviewer Tag may read a repository and
 review changes. It keeps that responsibility and its review history when its next Task runs on a
@@ -23,7 +23,7 @@ A Tag is persistent, proactive, and multiplayer:
 - **Persistent.** It keeps its goal, responsibilities, and work history while different coding
   agents and machines do the work.
 - **Proactive.** Give it a responsibility, as an ongoing
-  [Objective](../guides/ongoing-responsibilities.md), and it acts on new reports and alerts without
+  [Project](../guides/ongoing-responsibilities.md), and it acts on new reports and alerts without
   being asked. Related responsibilities belong to the same Tag.
 - **Multiplayer.** Your teammates direct Tags on the same Control Plane, and Tags in a Team
   message each other and settle details without involving you. See [multiplayer](multiplayer.md).
@@ -62,7 +62,7 @@ channels, and platforms. Unrelated conversations still remain separate Sessions.
 | Knowledge | What a Task may know | Session continuity and Context Sets |
 | Permissions | What it may do | Permission Sets and provider-native authorization |
 | Standards | How it works, and to what standards | Roles listed on the Tag |
-| Responsibilities | What it must achieve or maintain | Objectives it owns |
+| Responsibilities | What it must achieve or maintain | Projects it owns |
 | Way of working | How each Task executes | Execution settings (harness, models, efforts), Skills, and environment |
 
 ## Who answers for a Tag

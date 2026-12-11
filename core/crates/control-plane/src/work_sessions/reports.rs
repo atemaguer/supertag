@@ -2,7 +2,7 @@
 //! Reports reuse the starter's accepted policy and destination, never current Tag settings.
 use sha2::{Digest, Sha256};
 use sqlx::{Any, Row, Transaction};
-use supertag_protocol::v2::{ObjectiveStatus, Task, TaskState};
+use supertag_protocol::v2::{ProjectStatus, Task, TaskState};
 
 use crate::{
     Store,
@@ -53,7 +53,7 @@ fn prompt(
     result: &str,
     waiting_approval: bool,
     question: Option<&str>,
-    objective: bool,
+    project: bool,
     facts: &Facts<'_>,
 ) -> String {
     let status = if question.is_some() {
@@ -68,21 +68,21 @@ fn prompt(
             _ => unreachable!("only settled child Tasks have reports"),
         }
     };
-    let direction = match (objective, question.is_some(), facts.landing.is_some()) {
+    let direction = match (project, question.is_some(), facts.landing.is_some()) {
         (true, true, _) => {
-            "If the Objective gives you a verified answer, continue this Work Session with it. Otherwise ask the operator the question below."
+            "If the Project gives you a verified answer, continue this Work Session with it. Otherwise ask the operator the question below."
         }
         (false, true, _) => {
             "If what the person who directed this Session already said answers the question below, continue this Work Session with that answer. Otherwise ask them the question."
         }
         (true, false, true) => {
-            "Report its result to the Objective's operator. It is closed to land: its Workspace lands it by itself, and you hear once, when it lands or waits for a person. Do not close it again."
+            "Report its result to the Project's operator. It is closed to land: its Workspace lands it by itself, and you hear once, when it lands or waits for a person. Do not close it again."
         }
         (false, false, true) => {
             "Report its result to the person who directed this Session. It is closed to land: its Workspace lands it by itself. Do not close it again."
         }
         (true, false, false) => {
-            "Report its result to the Objective's operator. Continue this Work Session if it needs more work. If its work is done and should land, close it with close_session: closing lands its changes where its Workspace merges them, and its Workspace merges it again by itself after a failed check is fixed."
+            "Report its result to the Project's operator. Continue this Work Session if it needs more work. If its work is done and should land, close it with close_session: closing lands its changes where its Workspace merges them, and its Workspace merges it again by itself after a failed check is fixed."
         }
         (false, false, false) => {
             "Report its result to the person who directed this Session. If they asked for its work to land and it is done, close it with close_session: closing lands its changes where its Workspace merges them."
@@ -277,7 +277,7 @@ pub(crate) async fn settle_in(
     let starter = task_in(tx, &row.try_get::<String, _>("reporting_starter_task_id")?).await?;
     let session: String = row.try_get("work_session_id")?;
     let parent: String = row.try_get("parent_session_id")?;
-    let objective: Option<String> = row.try_get("objective_id")?;
+    let project: Option<String> = row.try_get("project_id")?;
     let question: Option<String> = row.try_get("published_question")?;
     let waiting_approval = task.state() == TaskState::Succeeded
         && crate::approvals::task_waits_in(tx, &task.task_id).await?;
@@ -349,10 +349,10 @@ pub(crate) async fn settle_in(
         task.result.as_deref().unwrap_or(""),
         waiting_approval,
         question.as_deref(),
-        objective.is_some(),
+        project.is_some(),
         &facts,
     );
-    if objective.is_some()
+    if project.is_some()
         && let Some(delivery) = delivered
     {
         prompt.push_str(&format!(
@@ -362,10 +362,9 @@ pub(crate) async fn settle_in(
     }
     let order = next_order(tx).await?;
     let mut report = insert_task_from_snapshot(tx, order, &starter, &parent, &prompt).await?;
-    if let Some(id) = objective.as_deref() {
+    if let Some(id) = project.as_deref() {
         let allocation =
-            crate::budget_pool::objective_in(tx, id, starter.execution_limits.as_ref(), true)
-                .await?;
+            crate::budget_pool::project_in(tx, id, starter.execution_limits.as_ref(), true).await?;
         crate::budget_pool::set_in(tx, &mut report, allocation).await?;
     }
     sqlx::query("INSERT INTO supertag_v2_work_session_tasks (task_id,work_session_id,kind) VALUES ($1,$2,2)")
@@ -389,9 +388,14 @@ pub(crate) async fn settle_in(
     let digest = format!("{:x}", Sha256::digest(event.as_bytes()));
     sqlx::query("INSERT INTO supertag_v2_inbound_events (account_id,event_id,request_digest,task_id,conversation_id,thread_id) SELECT account_id,$1,$2,$3,conversation_id,thread_id FROM supertag_v2_inbound_events WHERE task_id=$4")
         .bind(event).bind(digest).bind(&report.task_id).bind(&starter.task_id).execute(&mut **tx).await?;
-    if let Some(objective) = &objective {
-        sqlx::query("INSERT INTO supertag_v2_objective_tasks (task_id,objective_id,kind) VALUES ($1,$2,'work')")
-            .bind(&report.task_id).bind(objective).execute(&mut **tx).await?;
+    if let Some(project) = &project {
+        sqlx::query(
+            "INSERT INTO supertag_v2_project_tasks (task_id,project_id,kind) VALUES ($1,$2,'work')",
+        )
+        .bind(&report.task_id)
+        .bind(project)
+        .execute(&mut **tx)
+        .await?;
     }
     // The report is the parent turn's input. In a person's conversation it acts for that person.
     let requester: String = sqlx::query_scalar(
@@ -415,13 +419,13 @@ pub(crate) async fn settle_in(
         now_ms,
     )
     .await?;
-    if let Some(objective) = objective {
+    if let Some(project) = project {
         let status: i64 =
-            sqlx::query_scalar("SELECT status FROM supertag_v2_objectives WHERE objective_id=$1")
-                .bind(&objective)
+            sqlx::query_scalar("SELECT status FROM supertag_v2_projects WHERE project_id=$1")
+                .bind(&project)
                 .fetch_one(&mut **tx)
                 .await?;
-        if matches!(status, value if value == ObjectiveStatus::Completed as i64 || value == ObjectiveStatus::Cancelled as i64)
+        if matches!(status, value if value == ProjectStatus::Completed as i64 || value == ProjectStatus::Cancelled as i64)
         {
             sqlx::query("UPDATE supertag_v2_tasks SET state=$1 WHERE task_id=$2")
                 .bind(TaskState::Cancelled as i64)

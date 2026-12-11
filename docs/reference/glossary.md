@@ -5,7 +5,7 @@ This page is a quick reminder of SuperTag's public vocabulary. If these terms ar
 
 <a id="autonomous-organization"></a><a id="autonomous-engineering-team"></a>An **autonomous
 organization** is your [Teams](#team) of [Tags](#tag), taken together. Teams may pursue different
-[Objectives](#objective), but they share one [Control Plane](#control-plane), one set of rules, and
+[Projects](#project), but they share one [Control Plane](#control-plane), one set of rules, and
 one record of the work. People define each outcome: the result, how success is verified, the
 constraints, budget, and deadline, and which decisions need a person. The Tags plan, divide, and
 review the work within that authority. Docs shorten it to "organization". The term describes the
@@ -14,7 +14,7 @@ whole system rather than another first-class resource.
 ## Organization
 
 - <a id="tag"></a>**Tag** — a persistent, proactive, multiplayer AI actor that holds Roles, owns
-  Objectives, and performs work under delegated authority. Its identity, work history, and memory
+  Projects, and performs work under delegated authority. Its identity, work history, and memory
   outlive the models and machines that run its work. See [Tags](../concepts/tags.md).
 - <a id="lead-tag"></a>**lead Tag** — the Control Plane's default Tag, the one `supertag init` creates,
   which the desktop app shows first. At most one Tag is the lead. It is the default Tag that
@@ -22,12 +22,12 @@ whole system rather than another first-class resource.
   [the Tag fields](resource-model.md).
 - <a id="role"></a>**Role** — a reusable job description a Tag holds. It can include a purpose,
   responsibilities, instructions (how the Tag works), what success looks like, reusable knowledge,
-  and allowed actions. Each Tag that holds it owns an ongoing Objective for each of its standing
+  and allowed actions. Each Tag that holds it owns an ongoing Project for each of its standing
   responsibilities. A Tag can hold several Roles. See [Roles](../concepts/roles.md).
-- <a id="objective"></a>**Objective** — an outcome a Tag owns, with a budget, a deadline and a
+- <a id="project"></a>**Project** — an outcome a Tag owns, with a budget, a deadline and a
   status. It talks in the thread it was created in, and the work happens in Sessions started
   beneath it. Ongoing responsibilities can be declared in a [manifest](#manifest). See
-  [the coordination reference](coordination.md#objectives).
+  [the coordination reference](coordination.md#projects).
 - <a id="task"></a>**Task** — one request or assignment accepted for a Tag under a recorded policy. See
   [the task concepts](../concepts/tasks.md).
 - <a id="memory"></a>**Memory** — what a Tag keeps of what it cannot look up again, such as a
@@ -71,7 +71,7 @@ whole system rather than another first-class resource.
   [Mailbox](coordination.md#mailbox).
 - <a id="wake-limit"></a>**wake limit** — a cap on how often Tags wake one another: by default 3
   wakes between two Tags per originating Task, 20 wakes of one Tag per hour, and 60 per
-  Objective per hour. Messages from people never count. Over a limit a message waits and is never
+  Project per hour. Messages from people never count. Over a limit a message waits and is never
   dropped. A Team overrides the limits in its manifest. See
   [Wake limits](coordination.md#wake-limits).
 

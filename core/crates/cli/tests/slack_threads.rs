@@ -481,7 +481,7 @@ database_tests! {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     drain_hands_connector_to_second_gateway;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    slack_thread_starts_and_steers_an_objective;
+    slack_thread_starts_and_steers_an_project;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     three_quick_messages_get_one_acknowledgement_and_one_reply;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1409,7 +1409,7 @@ async fn run_host(
     name: &str,
     task: &Task,
 ) -> Result<Task> {
-    // An Objective may queue its own owner turns ahead of this one; run them too.
+    // A Project may queue its own owner turns ahead of this one; run them too.
     for _ in 0..4 {
         let mut command = credentials.command(&[
             "worklet",
@@ -1613,11 +1613,11 @@ async fn drain_hands_connector_to_second_gateway(database: String) -> Result<()>
     Ok(())
 }
 
-/// TS `tests/objective-surface-execution.test.ts` over signed Slack webhooks: an
-/// explicit invocation starts an Objective whose turns answer in the thread, a
+/// TS `tests/project-surface-execution.test.ts` over signed Slack webhooks: an
+/// explicit invocation starts a Project whose turns answer in the thread, a
 /// plain thread reply is its next turn, and `pause` answers in the thread.
-async fn slack_thread_starts_and_steers_an_objective(database: String) -> Result<()> {
-    use supertag_protocol::v2::{ListObjectivesRequest, objectives_client::ObjectivesClient};
+async fn slack_thread_starts_and_steers_an_project(database: String) -> Result<()> {
+    use supertag_protocol::v2::{ListProjectsRequest, projects_client::ProjectsClient};
     let directory = tempfile::tempdir()?;
     let directory = directory.path();
     let database = Database { url: database };
@@ -1637,22 +1637,22 @@ async fn slack_thread_starts_and_steers_an_objective(database: String) -> Result
     let mut connector = ConnectorClient::new(protocol::dial(private.clone()).await?);
 
     let start = payload(
-        "EvOBJECTIVE",
+        "EvPROJECT",
         THREAD,
         true,
         "<@UBOT1> /goal Validate the fixture",
     );
     assert_eq!(signed(&http, &start).await?, reqwest::StatusCode::OK);
     let starting = receipt(&mut connector, &credentials, &start).await?;
-    let objectives = ObjectivesClient::new(protocol::dial(public.clone()).await?)
-        .list_objectives(credentials.operator(ListObjectivesRequest::default())?)
+    let projects = ProjectsClient::new(protocol::dial(public.clone()).await?)
+        .list_projects(credentials.operator(ListProjectsRequest::default())?)
         .await?
         .into_inner()
-        .objectives;
-    assert_eq!(objectives.len(), 1);
-    let objective = &objectives[0];
-    assert_eq!(objective.outcome, "Validate the fixture");
-    assert_eq!(objective.starting_task_id, starting.task_id);
+        .projects;
+    assert_eq!(projects.len(), 1);
+    let project = &projects[0];
+    assert_eq!(project.outcome, "Validate the fixture");
+    assert_eq!(project.starting_task_id, starting.task_id);
     assert!(!starting.session_id.starts_with("slack:"));
     let completed = run_host(&credentials, directory, &public, "host-start", &starting).await?;
     assert!(
@@ -1692,7 +1692,7 @@ async fn slack_thread_starts_and_steers_an_objective(database: String) -> Result
             assert_eq!(body["thread_ts"], THREAD);
         }
     }
-    let paused = format!("Paused. Objective {}", objective.objective_id);
+    let paused = format!("Paused. Project {}", project.project_id);
     assert!(
         requests
             .iter()

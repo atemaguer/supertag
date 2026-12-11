@@ -76,15 +76,15 @@ if root.joinpath("tag-sessions-mode").exists():
         ("read_trace", {"taskId": "earlier-task", "limit": 51}),
         ("read_trace", {"taskId": "earlier-task", "after": 6, "limit": 1}),
         ("search_traces", {"query": "lease \"renewal race\"", "harness": "claude-code", "since": "2026-12-01T00:00:00Z", "limit": 5}),
-        ("list_objectives", {}),
-        ("read_objective", {"objectiveId": "docs"}),
+        ("list_projects", {}),
+        ("read_project", {"projectId": "docs"}),
     ])
 
 if root.joinpath("quiet-mode").exists():
     coordination_tools.append(("stay_quiet", {"note": "CI is green synthetic-codex-provider-secret"}))
 
 if root.joinpath("report-mode").exists():
-    coordination_tools.extend(("report_objective", report) for report in json.loads(root.joinpath("report-mode").read_text()))
+    coordination_tools.extend(("report_project", report) for report in json.loads(root.joinpath("report-mode").read_text()))
 
 if root.joinpath("artifact-read-mode").exists():
     coordination_tools.append(("read_artifact", {"artifactId": "artifact-prior", "path": "evidence.txt"}))
@@ -104,7 +104,7 @@ def ask_native(rpc="question-rpc"):
     if question_mode == "wrong-turn": params["turnId"] = "foreign-turn"
     if question_mode == "wrong-namespace": params["namespace"] = "operator"
     if question_mode == "changed-replay" and rpc == "duplicate-rpc": params["arguments"]["text"] = "Use production instead?"
-    if question_mode == "extra": params["arguments"]["objective_id"] = "foreign-objective"
+    if question_mode == "extra": params["arguments"]["project_id"] = "foreign-project"
     emit({"id": rpc, "method": "item/tool/call", "params": params})
 
 def coordination_call(index):

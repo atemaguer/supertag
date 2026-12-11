@@ -125,7 +125,7 @@ async fn finish_waiting(
 }
 
 /// Only a Tag's inbox Session reaches other Tags, so it requests reviews for its Tag's
-/// Objectives: the Objective's report asks its Tag (`ask_tag`), and this starts the inbox turn
+/// Projects: the Project's report asks its Tag (`ask_tag`), and this starts the inbox turn
 /// that ask wakes.
 async fn inbox_turn(
     store: &Store,
@@ -141,7 +141,7 @@ async fn inbox_turn(
             .await
             .unwrap()
             .may_request_commit_review,
-        "an Objective's Session asks its Tag instead of requesting a review"
+        "a Project's Session asks its Tag instead of requesting a review"
     );
     assert!(matches!(
         store
@@ -198,7 +198,7 @@ fn request(operation: &str, reviewer: &str, commit: &str) -> SendAttemptTagMessa
         review: Some(CommitReviewSubmission {
             kind: Some(commit_review_submission::Kind::Commit(commit.into())),
         }),
-        recipient_objective_id: String::new(),
+        recipient_project_id: String::new(),
         reply_to: String::new(),
     }
 }
@@ -217,7 +217,7 @@ fn response(request: &str) -> SendAttemptTagMessageRequest {
                 },
             )),
         }),
-        recipient_objective_id: String::new(),
+        recipient_project_id: String::new(),
         reply_to: String::new(),
     }
 }
@@ -256,7 +256,7 @@ async fn contract(url: &str) {
     let store = open(url, &clock).await;
     restore_owner_binding(&store).await;
     recover_notice(&store, &pool, &clock, &reviews.first, &recorded).await;
-    close_objective_with_pending_review(&store, &host, &pool, &reviews).await;
+    close_project_with_pending_review(&store, &host, &pool, &reviews).await;
     approve_no_op_verdict(&store, &host, &pool, &reviews.no_op_review).await;
     unrelated_reviewer_authority(&store, &host, &reviews.first, &recorded).await;
     bounded_review_history(&store, &pool, &reviews.first).await;
@@ -323,12 +323,12 @@ async fn deliver_children(store: &Store, host: &HostAuthority) -> DeliveredChild
         })
         .await
         .unwrap();
-    let objective = store
-        .create_objective(
+    let project = store
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: "goal".into(),
-                objective_id: "goal".into(),
+                project_id: "goal".into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Ship a reviewed change".into(),
                 ..Default::default()
@@ -336,7 +336,7 @@ async fn deliver_children(store: &Store, host: &HostAuthority) -> DeliveredChild
         )
         .await
         .unwrap();
-    let owner = start(store, host, &objective.starting_task_id).await;
+    let owner = start(store, host, &project.starting_task_id).await;
     assert!(matches!(
         store
             .send_attempt_tag_message(
@@ -490,7 +490,7 @@ async fn request_child_reviews(
         first,
         "accepted request replay stays stable after the child advances"
     );
-    // The inbox Session requests a review of any of its Objectives' current deliveries.
+    // The inbox Session requests a review of any of its Projects' current deliveries.
     let no_op_review = store
         .send_attempt_tag_message(
             &supertag_control_plane::AttemptAccess::new(host, &inbox),
@@ -526,22 +526,22 @@ async fn pending_review_projection(store: &Store, pool: &sqlx::AnyPool, reviews:
     } = reviews;
     assert_eq!(
         store
-            .get_objective("operator:local", "goal")
+            .get_project("operator:local", "goal")
             .await
             .unwrap()
             .status(),
-        ObjectiveStatus::Working
+        ProjectStatus::Working
     );
-    let idle: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_objective_notices WHERE objective_id='goal' AND notice_key LIKE 'idle:%'").fetch_one(pool).await.unwrap();
+    let idle: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_project_notices WHERE project_id='goal' AND notice_key LIKE 'idle:%'").fetch_one(pool).await.unwrap();
     assert_eq!(
         idle, 0,
-        "a pending commit review prevents premature finite-Objective idle continuation"
+        "a pending commit review prevents premature finite-Project idle continuation"
     );
     let page = store
-        .list_objective_commit_reviews(
+        .list_project_commit_reviews(
             "operator:local",
-            &ListObjectiveCommitReviewsRequest {
-                objective_id: "goal".into(),
+            &ListProjectCommitReviewsRequest {
+                project_id: "goal".into(),
                 limit: 1,
                 before_order: 0,
             },
@@ -551,10 +551,10 @@ async fn pending_review_projection(store: &Store, pool: &sqlx::AnyPool, reviews:
     assert_eq!(page.reviews[0].request_id, no_op_review.message_id);
     assert_ne!(page.next_before_order, 0);
     let page2 = store
-        .list_objective_commit_reviews(
+        .list_project_commit_reviews(
             "operator:local",
-            &ListObjectiveCommitReviewsRequest {
-                objective_id: "goal".into(),
+            &ListProjectCommitReviewsRequest {
+                project_id: "goal".into(),
                 limit: 1,
                 before_order: page.next_before_order,
             },
@@ -563,10 +563,10 @@ async fn pending_review_projection(store: &Store, pool: &sqlx::AnyPool, reviews:
         .unwrap();
     assert_eq!(page2.reviews[0].request_id, second.message_id);
     let page3 = store
-        .list_objective_commit_reviews(
+        .list_project_commit_reviews(
             "operator:local",
-            &ListObjectiveCommitReviewsRequest {
-                objective_id: "goal".into(),
+            &ListProjectCommitReviewsRequest {
+                project_id: "goal".into(),
                 limit: 1,
                 before_order: page2.next_before_order,
             },
@@ -661,10 +661,10 @@ async fn record_paused_verdict(
         frozen
     );
     store
-        .pause_objective(
+        .pause_project(
             OPERATOR,
-            &ObjectiveActionRequest {
-                objective_id: "goal".into(),
+            &ProjectActionRequest {
+                project_id: "goal".into(),
                 operation_id: "pause".into(),
                 reason: "Await operator".into(),
             },
@@ -694,14 +694,14 @@ async fn record_paused_verdict(
     ));
     store.sweep_commit_reviews().await.unwrap();
     let notices: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM supertag_v2_objective_notices WHERE notice_key LIKE 'review:%'",
+        "SELECT COUNT(*) FROM supertag_v2_project_notices WHERE notice_key LIKE 'review:%'",
     )
     .fetch_one(pool)
     .await
     .unwrap();
     assert_eq!(
         notices, 0,
-        "paused Objectives retain verdicts without executing notices"
+        "paused Projects retain verdicts without executing notices"
     );
     finish(store, host, &reviewer, None).await;
     assert!(matches!(
@@ -737,10 +737,10 @@ async fn restore_owner_binding(store: &Store) {
 
 async fn defer_notice_after_restart(store: &Store, pool: &sqlx::AnyPool, first: &TagMessage) {
     store
-        .resume_objective(
+        .resume_project(
             OPERATOR,
-            &ObjectiveActionRequest {
-                objective_id: "goal".into(),
+            &ProjectActionRequest {
+                project_id: "goal".into(),
                 operation_id: "resume".into(),
                 reason: "Continue".into(),
             },
@@ -762,13 +762,12 @@ async fn defer_notice_after_restart(store: &Store, pool: &sqlx::AnyPool, first: 
     .await
     .unwrap();
     assert_eq!(deferred, REQUESTED + 30_000);
-    let notices: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM supertag_v2_objective_notices WHERE notice_key=$1",
-    )
-    .bind(format!("review:{}", first.message_id))
-    .fetch_one(pool)
-    .await
-    .unwrap();
+    let notices: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_project_notices WHERE notice_key=$1")
+            .bind(format!("review:{}", first.message_id))
+            .fetch_one(pool)
+            .await
+            .unwrap();
     assert_eq!(notices, 0);
 }
 
@@ -782,19 +781,18 @@ async fn recover_notice(
     clock.store(REQUESTED + 30_001, Ordering::SeqCst);
     store.sweep_commit_reviews().await.unwrap();
     store.sweep_commit_reviews().await.unwrap();
-    let notices: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM supertag_v2_objective_notices WHERE notice_key=$1",
-    )
-    .bind(format!("review:{}", first.message_id))
-    .fetch_one(pool)
-    .await
-    .unwrap();
+    let notices: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_project_notices WHERE notice_key=$1")
+            .bind(format!("review:{}", first.message_id))
+            .fetch_one(pool)
+            .await
+            .unwrap();
     assert_eq!(notices, 1);
     let review = store
-        .list_objective_commit_reviews(
+        .list_project_commit_reviews(
             "operator:local",
-            &ListObjectiveCommitReviewsRequest {
-                objective_id: "goal".into(),
+            &ListProjectCommitReviewsRequest {
+                project_id: "goal".into(),
                 ..Default::default()
             },
         )
@@ -807,7 +805,7 @@ async fn recover_notice(
     assert_eq!(&review, recorded);
 }
 
-async fn close_objective_with_pending_review(
+async fn close_project_with_pending_review(
     store: &Store,
     host: &HostAuthority,
     pool: &sqlx::AnyPool,
@@ -836,10 +834,10 @@ async fn close_objective_with_pending_review(
         Err(StoreError::PermissionDenied) | Err(StoreError::NotFound(_))
     ));
     store
-        .cancel_objective(
+        .cancel_project(
             OPERATOR,
-            &ObjectiveActionRequest {
-                objective_id: "goal".into(),
+            &ProjectActionRequest {
+                project_id: "goal".into(),
                 operation_id: "close".into(),
                 reason: "Stop".into(),
             },
@@ -860,16 +858,15 @@ async fn close_objective_with_pending_review(
         "closure retains the attributable audit verdict"
     );
     store.sweep_commit_reviews().await.unwrap();
-    let notices: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM supertag_v2_objective_notices WHERE notice_key=$1",
-    )
-    .bind(format!("review:{}", second.message_id))
-    .fetch_one(pool)
-    .await
-    .unwrap();
+    let notices: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_project_notices WHERE notice_key=$1")
+            .bind(format!("review:{}", second.message_id))
+            .fetch_one(pool)
+            .await
+            .unwrap();
     assert_eq!(
         notices, 0,
-        "closed Objectives are not restarted by reviewer replies"
+        "closed Projects are not restarted by reviewer replies"
     );
     assert_eq!(
         store
@@ -922,10 +919,10 @@ async fn approve_no_op_verdict(
     assert!(pending.review.is_none());
     let approval = pending.approval.unwrap();
     let stored = store
-        .list_objective_commit_reviews(
+        .list_project_commit_reviews(
             "operator:local",
-            &ListObjectiveCommitReviewsRequest {
-                objective_id: "goal".into(),
+            &ListProjectCommitReviewsRequest {
+                project_id: "goal".into(),
                 ..Default::default()
             },
         )
@@ -1083,9 +1080,9 @@ async fn bounded_review_history(store: &Store, pool: &sqlx::AnyPool, first: &Tag
     for i in 0..60 {
         let id = format!("page-{i}");
         // Audit-only copies of the request message, at seqs past the conversation's own.
-        sqlx::query("INSERT INTO supertag_v2_messages (conversation_id,seq,message_id,sender_kind,sender_id,kind,text,hops,source_task_id,origin_task_id,objective_id,created_at_ms) SELECT conversation_id,$2,$1,sender_kind,sender_id,kind,text,hops,source_task_id,origin_task_id,objective_id,created_at_ms FROM supertag_v2_messages WHERE message_id=$3")
+        sqlx::query("INSERT INTO supertag_v2_messages (conversation_id,seq,message_id,sender_kind,sender_id,kind,text,hops,source_task_id,origin_task_id,project_id,created_at_ms) SELECT conversation_id,$2,$1,sender_kind,sender_id,kind,text,hops,source_task_id,origin_task_id,project_id,created_at_ms FROM supertag_v2_messages WHERE message_id=$3")
             .bind(&id).bind(10_000_i64+i).bind(&first.message_id).execute(&mut *tx).await.unwrap();
-        sqlx::query("INSERT INTO supertag_v2_commit_reviews (request_id,objective_id,requester_tag_id,reviewer_tag_id,source_task_id,workspace_id,commit_sha,delivery,requested_at_ms,created_order,decision,summary,verdict_task_id,recorded_at_ms) SELECT $1,objective_id,requester_tag_id,reviewer_tag_id,source_task_id,workspace_id,commit_sha,delivery,requested_at_ms,$2,decision,$3,verdict_task_id,recorded_at_ms FROM supertag_v2_commit_reviews WHERE request_id=$4")
+        sqlx::query("INSERT INTO supertag_v2_commit_reviews (request_id,project_id,requester_tag_id,reviewer_tag_id,source_task_id,workspace_id,commit_sha,delivery,requested_at_ms,created_order,decision,summary,verdict_task_id,recorded_at_ms) SELECT $1,project_id,requester_tag_id,reviewer_tag_id,source_task_id,workspace_id,commit_sha,delivery,requested_at_ms,$2,decision,$3,verdict_task_id,recorded_at_ms FROM supertag_v2_commit_reviews WHERE request_id=$4")
             .bind(id).bind(10_000_i64+i).bind(&summary).bind(&first.message_id).execute(&mut *tx).await.unwrap();
     }
     tx.commit().await.unwrap();
@@ -1093,10 +1090,10 @@ async fn bounded_review_history(store: &Store, pool: &sqlx::AnyPool, first: &Tag
     let mut cursor = 0;
     loop {
         let page = store
-            .list_objective_commit_reviews(
+            .list_project_commit_reviews(
                 "operator:local",
-                &ListObjectiveCommitReviewsRequest {
-                    objective_id: "goal".into(),
+                &ListProjectCommitReviewsRequest {
+                    project_id: "goal".into(),
                     limit: 100,
                     before_order: cursor,
                 },
@@ -1177,12 +1174,12 @@ async fn prepare_gated_reports(
         )
         .await
         .unwrap();
-    let objective = store
-        .create_objective(
+    let project = store
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: "scoped-goal".into(),
-                objective_id: "scoped-goal".into(),
+                project_id: "scoped-goal".into(),
                 owner_tag_id: "scoped-owner".into(),
                 outcome: "Review each child".into(),
                 ongoing: true,
@@ -1191,7 +1188,7 @@ async fn prepare_gated_reports(
         )
         .await
         .unwrap();
-    let owner = start(store, host, &objective.starting_task_id).await;
+    let owner = start(store, host, &project.starting_task_id).await;
     let mut children = vec![];
     for id in ["a", "b"] {
         children.push(
@@ -1347,10 +1344,10 @@ async fn record_separate_root_verdict(
         .unwrap();
     finish(store, host, &reviewer, None).await;
     store
-        .cancel_objective(
+        .cancel_project(
             OPERATOR,
-            &ObjectiveActionRequest {
-                objective_id: "scoped-goal".into(),
+            &ProjectActionRequest {
+                project_id: "scoped-goal".into(),
                 operation_id: "close-scoped-goal".into(),
                 reason: "Fixture complete".into(),
             },
@@ -1421,7 +1418,7 @@ async fn record_separate_root_verdict(
                         },
                     )),
                 }),
-                recipient_objective_id: String::new(),
+                recipient_project_id: String::new(),
                 reply_to: String::new(),
             },
         )

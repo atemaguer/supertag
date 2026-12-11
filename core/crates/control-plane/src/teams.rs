@@ -79,11 +79,11 @@ impl Store {
                 .bind(id).fetch_one(&mut *tx).await?;
             let revision = next_revision(last)?;
             let now = self.execution_now_ms();
-            let (mutual, per_tag, per_objective) = wake_limit_columns(wake_limits);
+            let (mutual, per_tag, per_project) = wake_limit_columns(wake_limits);
             let (lead_user, lead_tag) = lead_columns(lead);
-            sqlx::query("INSERT INTO supertag_v2_teams (team_id,name,revision,created_at_ms,updated_at_ms,wake_mutual_limit,wake_tag_hourly_limit,wake_objective_hourly_limit,parent_team_id,lead_user,lead_tag_id) VALUES ($1,$2,$3,$4,$4,$5,$6,$7,$8,$9,$10)")
+            sqlx::query("INSERT INTO supertag_v2_teams (team_id,name,revision,created_at_ms,updated_at_ms,wake_mutual_limit,wake_tag_hourly_limit,wake_project_hourly_limit,parent_team_id,lead_user,lead_tag_id) VALUES ($1,$2,$3,$4,$4,$5,$6,$7,$8,$9,$10)")
                 .bind(id).bind(label).bind(revision).bind(now)
-                .bind(mutual).bind(per_tag).bind(per_objective)
+                .bind(mutual).bind(per_tag).bind(per_project)
                 .bind((!parent.is_empty()).then_some(&parent)).bind(lead_user).bind(lead_tag)
                 .execute(&mut *tx).await?;
             replace_members(&mut tx, id, &members).await?;
@@ -344,12 +344,12 @@ impl Store {
             team.wake_limits = wakes.unwrap_or(team.wake_limits);
             team.revision = next_revision(team.revision as i64)? as u64;
             team.updated_at_ms = now;
-            let (mutual, per_tag, per_objective) = wake_limit_columns(team.wake_limits);
+            let (mutual, per_tag, per_project) = wake_limit_columns(team.wake_limits);
             let (lead_user, lead_tag) = lead_columns(&team.lead);
-            sqlx::query("UPDATE supertag_v2_teams SET name=$1,revision=$2,updated_at_ms=$3,wake_mutual_limit=$5,wake_tag_hourly_limit=$6,wake_objective_hourly_limit=$7,parent_team_id=$8,lead_user=$9,lead_tag_id=$10 WHERE team_id=$4")
+            sqlx::query("UPDATE supertag_v2_teams SET name=$1,revision=$2,updated_at_ms=$3,wake_mutual_limit=$5,wake_tag_hourly_limit=$6,wake_project_hourly_limit=$7,parent_team_id=$8,lead_user=$9,lead_tag_id=$10 WHERE team_id=$4")
                 .bind(&team.name).bind(team.revision as i64)
                 .bind(team.updated_at_ms).bind(&team.team_id)
-                .bind(mutual).bind(per_tag).bind(per_objective)
+                .bind(mutual).bind(per_tag).bind(per_project)
                 .bind((!team.parent.is_empty()).then_some(&team.parent))
                 .bind(lead_user).bind(lead_tag)
                 .execute(&mut *tx).await?;
@@ -419,7 +419,7 @@ impl Store {
 
 /// Halts a Team. A halt reaches down the tree: for each member Tag of the Team and of the Teams
 /// under it, claimed Attempts are released and running Attempts cancelled, each Task queued again
-/// once its Worker Host confirms the Attempt stopped, and the Tag's open Objectives are paused,
+/// once its Worker Host confirms the Attempt stopped, and the Tag's open Projects are paused,
 /// recording which so resuming unpauses only those. The Teams under it are not marked halted.
 async fn halt_in(tx: &mut Transaction<'_, Any>, team: &Team, now: i64) -> Result<()> {
     sqlx::query("UPDATE supertag_v2_teams SET halted_at_ms=$1 WHERE team_id=$2")
@@ -450,55 +450,60 @@ async fn halt_in(tx: &mut Transaction<'_, Any>, team: &Team, now: i64) -> Result
         .bind(TaskState::Running as i64)
         .execute(&mut **tx)
         .await?;
-        let objectives: Vec<String> = sqlx::query_scalar(
-            "SELECT objective_id FROM supertag_v2_objectives WHERE owner_tag_id=$1 AND paused_at_ms IS NULL AND status NOT IN ($2,$3) ORDER BY objective_id",
+        let projects: Vec<String> = sqlx::query_scalar(
+            "SELECT project_id FROM supertag_v2_projects WHERE owner_tag_id=$1 AND paused_at_ms IS NULL AND status NOT IN ($2,$3) ORDER BY project_id",
         )
         .bind(tag)
-        .bind(ObjectiveStatus::Completed as i64)
-        .bind(ObjectiveStatus::Cancelled as i64)
+        .bind(ProjectStatus::Completed as i64)
+        .bind(ProjectStatus::Cancelled as i64)
         .fetch_all(&mut **tx)
         .await?;
-        for objective in objectives {
-            if crate::objectives::set_paused_in(tx, &objective, true, now).await? {
-                sqlx::query("INSERT INTO supertag_v2_team_halted_objectives (team_id,objective_id) VALUES ($1,$2)")
-                    .bind(&team.team_id).bind(&objective).execute(&mut **tx).await?;
+        for project in projects {
+            if crate::projects::set_paused_in(tx, &project, true, now).await? {
+                sqlx::query("INSERT INTO supertag_v2_team_halted_projects (team_id,project_id) VALUES ($1,$2)")
+                    .bind(&team.team_id).bind(&project).execute(&mut **tx).await?;
             }
         }
     }
     requeue_halted_in(tx, now).await
 }
 
-/// Resumes a halted Team, unpausing the Objectives its halt paused. An Objective whose Tag
+/// Resumes a halted Team, unpausing the Projects its halt paused. A Project whose Tag
 /// another halted Team still stops stays paused, and that Team's resume unpauses it.
 async fn resume_in(tx: &mut Transaction<'_, Any>, team_id: &str, now: i64) -> Result<()> {
     sqlx::query("UPDATE supertag_v2_teams SET halted_at_ms=NULL WHERE team_id=$1")
         .bind(team_id)
         .execute(&mut **tx)
         .await?;
-    let objectives: Vec<(String, String)> = sqlx::query_as(
-        "SELECT h.objective_id,o.owner_tag_id FROM supertag_v2_team_halted_objectives h JOIN supertag_v2_objectives o ON o.objective_id=h.objective_id WHERE h.team_id=$1 ORDER BY h.objective_id",
+    let projects: Vec<(String, String)> = sqlx::query_as(
+        "SELECT h.project_id,o.owner_tag_id FROM supertag_v2_team_halted_projects h JOIN supertag_v2_projects o ON o.project_id=h.project_id WHERE h.team_id=$1 ORDER BY h.project_id",
     )
     .bind(team_id)
     .fetch_all(&mut **tx)
     .await?;
-    sqlx::query("DELETE FROM supertag_v2_team_halted_objectives WHERE team_id=$1")
+    sqlx::query("DELETE FROM supertag_v2_team_halted_projects WHERE team_id=$1")
         .bind(team_id)
         .execute(&mut **tx)
         .await?;
-    for (objective, owner) in objectives {
+    for (project, owner) in projects {
         let Some((other, _)) = halted_team_in(tx, &owner).await? else {
-            crate::objectives::set_paused_in(tx, &objective, false, now).await?;
+            crate::projects::set_paused_in(tx, &project, false, now).await?;
             continue;
         };
         let held: Option<String> = sqlx::query_scalar(
-            "SELECT team_id FROM supertag_v2_team_halted_objectives WHERE objective_id=$1 LIMIT 1",
+            "SELECT team_id FROM supertag_v2_team_halted_projects WHERE project_id=$1 LIMIT 1",
         )
-        .bind(&objective)
+        .bind(&project)
         .fetch_optional(&mut **tx)
         .await?;
         if held.is_none() {
-            sqlx::query("INSERT INTO supertag_v2_team_halted_objectives (team_id,objective_id) VALUES ($1,$2)")
-                .bind(&other).bind(&objective).execute(&mut **tx).await?;
+            sqlx::query(
+                "INSERT INTO supertag_v2_team_halted_projects (team_id,project_id) VALUES ($1,$2)",
+            )
+            .bind(&other)
+            .bind(&project)
+            .execute(&mut **tx)
+            .await?;
         }
     }
     Ok(())
@@ -534,7 +539,7 @@ pub(crate) async fn requeue_halted_in(tx: &mut Transaction<'_, Any>, now: i64) -
     .fetch_all(&mut **tx)
     .await?;
     for (task_id, attempt_id) in stopped {
-        sqlx::query("UPDATE supertag_v2_tasks SET state=$1, result=NULL, attempt_id=NULL, host_principal=NULL, host_generation=NULL, lease_token=NULL, lease_expires_at_ms=NULL, cleanup_pending=0, cleanup_observed=0, cleanup_failure=NULL, event_sequence_base=0, finish_objective_signal=0, halt_requeue=0 WHERE task_id=$2")
+        sqlx::query("UPDATE supertag_v2_tasks SET state=$1, result=NULL, attempt_id=NULL, host_principal=NULL, host_generation=NULL, lease_token=NULL, lease_expires_at_ms=NULL, cleanup_pending=0, cleanup_observed=0, cleanup_failure=NULL, event_sequence_base=0, finish_project_signal=0, halt_requeue=0 WHERE task_id=$2")
             .bind(TaskState::Queued as i64).bind(&task_id).execute(&mut **tx).await?;
         if let Some(attempt_id) = attempt_id {
             crate::session_inputs::redeliver_in(tx, &task_id, &attempt_id, now).await?;
@@ -566,7 +571,7 @@ pub(crate) async fn delete_team_in(
             children.join(", ")
         )));
     }
-    // Resuming first unpauses the Objectives its halt paused, which would otherwise stay paused.
+    // Resuming first unpauses the Projects its halt paused, which would otherwise stay paused.
     if team.halted_at_ms.is_some() {
         resume_in(tx, &team.team_id, now).await?;
     }
@@ -663,7 +668,7 @@ fn team_row(row: &AnyRow) -> Result<Team> {
     let limits = TeamWakeLimits {
         mutual_per_task: limit("wake_mutual_limit")?,
         per_tag_per_hour: limit("wake_tag_hourly_limit")?,
-        per_objective_per_hour: limit("wake_objective_hourly_limit")?,
+        per_project_per_hour: limit("wake_project_hourly_limit")?,
     };
     Ok(Team {
         wake_limits: (limits != TeamWakeLimits::default()).then_some(limits),
@@ -982,7 +987,7 @@ fn wake_limits(input: Option<&TeamWakeLimits>) -> Result<Option<TeamWakeLimits>>
     for value in [
         input.mutual_per_task,
         input.per_tag_per_hour,
-        input.per_objective_per_hour,
+        input.per_project_per_hour,
     ]
     .into_iter()
     .flatten()
@@ -999,7 +1004,7 @@ fn wake_limit_columns(limits: Option<TeamWakeLimits>) -> (Option<i64>, Option<i6
     (
         limits.mutual_per_task.map(i64::from),
         limits.per_tag_per_hour.map(i64::from),
-        limits.per_objective_per_hour.map(i64::from),
+        limits.per_project_per_hour.map(i64::from),
     )
 }
 

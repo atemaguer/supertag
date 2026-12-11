@@ -12,12 +12,12 @@ import { checkDocumentationVocabulary } from "./docs-vocabulary.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const release = workspaceVersion(readFileSync(join(root, "core/Cargo.toml"), "utf8"));
-// Keep the Objective-writing entry point available from the documentation index.
-const objectiveGuide = "guides/write-an-objective.md";
-if (!existsSync(join(root, "docs", objectiveGuide)))
-  throw new Error(`docs/${objectiveGuide}: Objective-writing guide is missing`);
-if (!readFileSync(join(root, "docs/README.md"), "utf8").includes(`](${objectiveGuide})`))
-  throw new Error("docs/README.md: link the Objective-writing guide");
+// Keep the Project-writing entry point available from the documentation index.
+const projectGuide = "guides/write-a-project.md";
+if (!existsSync(join(root, "docs", projectGuide)))
+  throw new Error(`docs/${projectGuide}: Project-writing guide is missing`);
+if (!readFileSync(join(root, "docs/README.md"), "utf8").includes(`](${projectGuide})`))
+  throw new Error("docs/README.md: link the Project-writing guide");
 
 // Internal design records are gitignored and must not be linked or checked.
 const internal = /(architecture|product-brief)[^/]*\.md$/u;
@@ -55,7 +55,7 @@ const problems = [
   ...checkDocumentationVocabulary(root),
   ...checkOrphans(root, markdownFiles(join(root, "docs"))),
 ];
-// Explain the Objective-driven way of working before the quickstart.
+// Explain the Project-driven way of working before the quickstart.
 const readme = readFileSync(join(root, "README.md"), "utf8");
 const positioningHeading = "## Give them jobs, not tasks";
 const quickstartHeading = "## Run your first Tag";
@@ -68,7 +68,7 @@ const positioning =
 if (positioningStart < 0 || quickstartStart < 0 || positioningStart > quickstartStart)
   problems.push("README.md: explain how SuperTag is meant to be used before the quickstart");
 for (const required of [
-  /Objective/u,
+  /Project/u,
   /outcome/iu,
   /evidence.*when it.s done/isu,
   /constraints/iu,
@@ -78,7 +78,7 @@ for (const required of [
   /decisions/iu,
   /findings/iu,
   /approvals?/iu,
-  /\]\(docs\/guides\/write-an-objective\.md\)/u,
+  /\]\(docs\/guides\/write-a-project\.md\)/u,
   /\]\(docs\/concepts\/interaction-model\.md\)/u,
 ])
   if (!required.test(positioning))

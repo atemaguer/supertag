@@ -58,7 +58,7 @@ Usage: supertag get tag [ID]
 Usage: supertag watch [OPTIONS] [KIND]...
 
 Arguments:
-  [KIND]...  Only these kinds [possible values: tag, objective]
+  [KIND]...  Only these kinds [possible values: tag, project]
 
 Options:
       --limit <LIMIT>
@@ -72,7 +72,7 @@ test("accepts documented commands, aliases, and placeholders", () => {
     "supertag tag put lead --workspace app",
     "supertag get tags",
     "supertag get KIND",
-    "supertag watch objective ID --limit 3",
+    "supertag watch project ID --limit 3",
     "supertag tag put lead [--expected-revision N]",
     "supertag --gateway https://gw.example get tag lead",
   ])

@@ -7,7 +7,7 @@
  */
 import {
   conversationSummary,
-  createdObjectiveId,
+  createdProjectId,
   deliveryStatus,
   describe,
   earlierHistory,
@@ -77,8 +77,8 @@ export interface ConversationProps {
   onWork?(): void;
   /** The Sessions the conversation's turns ran in, as they change. */
   onSessions?(tagId: string, sessionIds: string[]): void;
-  /** The line under the reply that created an Objective, once it needs a person or ended. */
-  homeLine?(objectiveId: string): string | undefined;
+  /** The line under the reply that created a Project, once it needs a person or ended. */
+  homeLine?(projectId: string): string | undefined;
   /** Connecting failed and the screen says so already: a read's own error is not repeated. */
   offline?: boolean;
 }
@@ -377,7 +377,7 @@ export function ConversationPane({
         {mounted.map((message) => {
           const answers = joined.answeredBy.get(message.task.taskId);
           const turnId = (answers ?? message).task.taskId;
-          const created = createdObjectiveId((answers ?? message).task.result ?? "");
+          const created = createdProjectId((answers ?? message).task.result ?? "");
           return (
             <Entry
               key={message.task.taskId}

@@ -28,7 +28,7 @@ if _version_not_supported:
 class SchedulesStub:
     """A Schedule wakes one Tag later: once (`at`, a follow-up) or on a recurrence (`every`). When it
     is due, the Control Plane queues an ordinary turn for the Tag in the Schedule's Session; it never
-    starts a run itself, so the Session's queue, its Objective's pause, limits and budget, and the
+    starts a run itself, so the Session's queue, its Project's pause, limits and budget, and the
     Tag's current policy all apply to the turn.
 
     Operators see every Schedule. A client sees the Schedules that wake its own conversations.
@@ -85,7 +85,7 @@ class SchedulesStub:
 class SchedulesServicer:
     """A Schedule wakes one Tag later: once (`at`, a follow-up) or on a recurrence (`every`). When it
     is due, the Control Plane queues an ordinary turn for the Tag in the Schedule's Session; it never
-    starts a run itself, so the Session's queue, its Objective's pause, limits and budget, and the
+    starts a run itself, so the Session's queue, its Project's pause, limits and budget, and the
     Tag's current policy all apply to the turn.
 
     Operators see every Schedule. A client sees the Schedules that wake its own conversations.
@@ -205,7 +205,7 @@ def add_SchedulesServicer_to_server(servicer, server):
 class Schedules:
     """A Schedule wakes one Tag later: once (`at`, a follow-up) or on a recurrence (`every`). When it
     is due, the Control Plane queues an ordinary turn for the Tag in the Schedule's Session; it never
-    starts a run itself, so the Session's queue, its Objective's pause, limits and budget, and the
+    starts a run itself, so the Session's queue, its Project's pause, limits and budget, and the
     Tag's current policy all apply to the turn.
 
     Operators see every Schedule. A client sees the Schedules that wake its own conversations.

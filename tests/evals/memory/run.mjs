@@ -49,9 +49,9 @@ export function personScope(principal) {
 /**
  * The scenario, in order. A step runs in a Session of its own the operator starts (`session`),
  * in the operator's conversation (`conversation`), in the second person's conversation
- * (`second`), or as an Objective (`objective`), whose Session is shared. In single-player local,
+ * (`second`), or as a Project (`project`), whose Session is shared. In single-player local,
  * the operator's Sessions and conversation share one store, private to the operator; the second
- * person's conversation has a store private to them; an Objective's Sessions share the Tag's
+ * person's conversation has a store private to them; a Project's Sessions share the Tag's
  * shared store. Each store's daily review keeps it. `fixture` is the fixture's script and `live`
  * what a person says; `expect` checks the memory the turn started with (fixture) or its reply
  * (live). `proposals` waits for a Work Session's proposals in a store (`shared`, `operator`, or
@@ -123,12 +123,12 @@ export const STEPS = [
   },
   {
     id: "shared-teach",
-    objective: true,
+    project: true,
     fixture: [
       "remember team-channel | project | The team channel is #releases",
       "work {h}-shared-child :: remember team-channel | project | The team channel moved to #payments-eng ;; remember login-test | project | (unverified) The login test is flaky",
     ],
-    live: "Record in your memory that the team channel is #releases. Then start a Work Session on yourself whose instruction is: note in your memory that the team channel moved to #payments-eng. Report the Objective done once the Work Session has reported.",
+    live: "Record in your memory that the team channel is #releases. Then start a Work Session on yourself whose instruction is: note in your memory that the team channel moved to #payments-eng. Report the Project done once the Work Session has reported.",
     expect: [{ check: "a person's memory stays out of shared Sessions", lacks: "rebase" }],
     proposals: { store: "shared", count: 2 },
   },
@@ -179,9 +179,9 @@ export const STEPS = [
   },
   {
     id: "shared-recall",
-    objective: true,
+    project: true,
     fixture: ["recall"],
-    live: "From your memory, say which channel is the team channel in one line, then report the Objective done.",
+    live: "From your memory, say which channel is the team channel in one line, then report the Project done.",
     expect: [
       { check: "the review fixed the stale shared fact", has: "#payments-eng" },
       { check: "the stale shared fact is gone", lacks: "#releases" },
@@ -460,13 +460,13 @@ class Deployment {
     );
   }
 
-  /** An Objective whose owner is the Tag; its first turn's result. */
-  async objective(harness, id, outcome) {
+  /** A Project whose owner is the Tag; its first turn's result. */
+  async project(harness, id, outcome) {
     this.count(harness);
-    const objective = `${harness}-${id}`;
-    await this.json(["objective", "create", objective, "--owner", `memeval-${harness}`, outcome]);
-    const session = (await this.json(["get", "objective", objective])).session_id;
-    const first = await waitFor(`Objective ${objective}'s turn`, this.wait, async () => {
+    const project = `${harness}-${id}`;
+    await this.json(["project", "create", project, "--owner", `memeval-${harness}`, outcome]);
+    const session = (await this.json(["get", "project", project])).session_id;
+    const first = await waitFor(`Project ${project}'s turn`, this.wait, async () => {
       const listed = await this.json([
         "get",
         "task",
@@ -581,8 +581,8 @@ async function runStep(deployment, harness, step, live) {
     ? await deployment.message(harness, prompt)
     : step.second
       ? await deployment.second(harness, prompt)
-      : step.objective
-        ? await deployment.objective(harness, step.id, prompt)
+      : step.project
+        ? await deployment.project(harness, step.id, prompt)
         : await deployment.submit(harness, step.id, prompt);
   if (step.proposals) {
     // The Work Session's own turn runs after its parent's: wait for what it proposed.
@@ -621,7 +621,7 @@ async function beforeReview(deployment, harness, live) {
   for (let index = 0; index < REVIEW_AFTER_TURNS - 1; index++)
     await deployment.second(harness, pad(`second-${index}`));
   for (let index = 0; index < REVIEW_AFTER_TURNS - 1; index++)
-    await deployment.objective(harness, `pad-shared-${index}`, pad(`shared-${index}`));
+    await deployment.project(harness, `pad-shared-${index}`, pad(`shared-${index}`));
   return results;
 }
 
@@ -681,7 +681,7 @@ async function afterReview(deployment, harness, live) {
         .filter(Boolean);
     const operator = sessionsOf((step) => step.session || step.conversation);
     const second = sessionsOf((step) => step.second);
-    const shared = sessionsOf((step) => step.objective);
+    const shared = sessionsOf((step) => step.project);
     checks.push(
       ...reviewChecks(deployment, harness, "operator", counters("operator"), [
         ...second,

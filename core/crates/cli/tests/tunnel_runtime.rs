@@ -664,18 +664,18 @@ mod roles {
         AUTH_KEY_SECRET_PREFIX, CREDENTIAL_SECRET_PREFIX, new_secret,
         v2::{
             AcceptEventRequest, ClaimConnectorRequest, ClaimOperatorNotificationRequest,
-            ClaimTaskRequest, CreateAuthKeyRequest, CreateObjectiveRequest,
-            CreateOperatorTokenRequest, EnrollRequest, GetObjectiveRequest, GetTagRequest,
-            GetTaskRequest, InviteUserRequest, ListAuditEntriesRequest, ListAuthKeysRequest,
+            ClaimTaskRequest, CreateAuthKeyRequest, CreateOperatorTokenRequest,
+            CreateProjectRequest, EnrollRequest, GetProjectRequest, GetTagRequest, GetTaskRequest,
+            InviteUserRequest, ListAuditEntriesRequest, ListAuthKeysRequest,
             ListConversationsRequest, ListHostsRequest, ListInboxItemsRequest,
-            ListObjectivesRequest, ListOperatorTokensRequest, PrincipalRole, PutTagRequest,
+            ListOperatorTokensRequest, ListProjectsRequest, PrincipalRole, PutTagRequest,
             RegisterHostRequest, RevokeAuthKeyRequest, RevokeEnrollmentRequest,
             RotateCredentialRequest, SendMessageRequest, SubmitTaskRequest, WhoAmIRequest,
             auth_keys_client::AuthKeysClient, connector_client::ConnectorClient,
             conversations_client::ConversationsClient, enrollments_client::EnrollmentsClient,
-            inbox_client::InboxClient, objectives_client::ObjectivesClient,
-            operator_access_client::OperatorAccessClient,
-            operator_notifications_client::OperatorNotificationsClient, users_client::UsersClient,
+            inbox_client::InboxClient, operator_access_client::OperatorAccessClient,
+            operator_notifications_client::OperatorNotificationsClient,
+            projects_client::ProjectsClient, users_client::UsersClient,
             worker_host_client::WorkerHostClient,
         },
     };
@@ -1094,10 +1094,10 @@ mod roles {
         )?;
         // A host converses with no one and sees no fleet.
         denied(
-            ObjectivesClient::new(native.clone())
-                .create_objective(call(
-                    CreateObjectiveRequest {
-                        objective_id: "host-goal".into(),
+            ProjectsClient::new(native.clone())
+                .create_project(call(
+                    CreateProjectRequest {
+                        project_id: "host-goal".into(),
                         owner_tag_id: "open".into(),
                         outcome: "x".into(),
                         operation_id: "host-goal".into(),
@@ -1298,12 +1298,12 @@ mod roles {
                 )?)
                 .await,
         )?;
-        let objectives = ObjectivesClient::new(native.clone());
-        let created = objectives
+        let projects = ProjectsClient::new(native.clone());
+        let created = projects
             .clone()
-            .create_objective(call(
-                CreateObjectiveRequest {
-                    objective_id: "alice-goal".into(),
+            .create_project(call(
+                CreateProjectRequest {
+                    project_id: "alice-goal".into(),
                     owner_tag_id: "open".into(),
                     outcome: "Ship it".into(),
                     operation_id: "alice-goal".into(),
@@ -1315,11 +1315,11 @@ mod roles {
             .into_inner();
         // A device acts for its User.
         ensure!(created.created_by == "user:alice", "{created:?}");
-        objectives
+        projects
             .clone()
-            .create_objective(call(
-                CreateObjectiveRequest {
-                    objective_id: "ops-goal".into(),
+            .create_project(call(
+                CreateProjectRequest {
+                    project_id: "ops-goal".into(),
                     owner_tag_id: "open".into(),
                     outcome: "Operate".into(),
                     operation_id: "ops-goal".into(),
@@ -1329,45 +1329,45 @@ mod roles {
             )?)
             .await?;
         denied(
-            objectives
+            projects
                 .clone()
-                .get_objective(call(
-                    GetObjectiveRequest {
-                        objective_id: "alice-goal".into(),
+                .get_project(call(
+                    GetProjectRequest {
+                        project_id: "alice-goal".into(),
                     },
                     &bob,
                 )?)
                 .await,
         )?;
         denied(
-            objectives
+            projects
                 .clone()
-                .get_objective(call(
-                    GetObjectiveRequest {
-                        objective_id: "ops-goal".into(),
+                .get_project(call(
+                    GetProjectRequest {
+                        project_id: "ops-goal".into(),
                     },
                     &alice,
                 )?)
                 .await,
         )?;
-        let listed = objectives
+        let listed = projects
             .clone()
-            .list_objectives(call(ListObjectivesRequest::default(), &alice)?)
+            .list_projects(call(ListProjectsRequest::default(), &alice)?)
             .await?
             .into_inner();
         ensure!(
             listed
-                .objectives
+                .projects
                 .iter()
-                .map(|o| o.objective_id.as_str())
+                .map(|o| o.project_id.as_str())
                 .collect::<Vec<_>>()
                 == ["alice-goal"]
         );
-        objectives
+        projects
             .clone()
-            .get_objective(call(
-                GetObjectiveRequest {
-                    objective_id: "alice-goal".into(),
+            .get_project(call(
+                GetProjectRequest {
+                    project_id: "alice-goal".into(),
                 },
                 &admin,
             )?)
@@ -1548,18 +1548,8 @@ mod roles {
                 true,
             ),
             ("client:alice", "tag.message", "Tag/open", true),
-            (
-                "client:alice",
-                "objective.create",
-                "Objective/alice-goal",
-                true,
-            ),
-            (
-                "operator:local",
-                "objective.create",
-                "Objective/ops-goal",
-                true,
-            ),
+            ("client:alice", "project.create", "Project/alice-goal", true),
+            ("operator:local", "project.create", "Project/ops-goal", true),
             ("operator:local", "enrollment.revoke", "Client/alice", true),
             ("client:bob", "credential.rotate", "Client/bob", true),
         ] {

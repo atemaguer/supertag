@@ -3,7 +3,7 @@
 //!
 //! - `{push: REMOTE}` pushes each imported Session branch to that remote.
 //! - `{merge: BRANCH}` merges a Session into that local branch once its work is reported done
-//!   (its Work Session closed by its Tag, an operator, or its Objective), and again after a
+//!   (its Work Session closed by its Tag, an operator, or its Project), and again after a
 //!   merge follow-up Task succeeds; with `push`, it pushes the branch.
 //!
 //! Like git delivery for remote Workspaces, it never rewrites history: branches move only
@@ -693,7 +693,7 @@ pub(crate) async fn catch_up(repository: &Path, remote: &str, target: &str) -> R
 }
 
 /// Tells the Control Plane that a Session `landed` this commit, or waits for a person for
-/// `reason`, so the Objective its Work Session serves hears of it. Best effort: the merge itself
+/// `reason`, so the Project its Work Session serves hears of it. Best effort: the merge itself
 /// already happened or stopped, and a failure here is only logged.
 async fn tell(
     channel: &ProtocolChannel,
@@ -844,7 +844,7 @@ enum Standing {
     /// Its work goes on: a conversation's own Session always, or an open Work Session.
     Open,
     /// Its work was reported done: its Work Session closed for its Tag, an operator, or its
-    /// Objective.
+    /// Project.
     Done,
     /// Its Work Session was discarded.
     Discarded,
@@ -871,7 +871,7 @@ async fn standing(channel: &ProtocolChannel, token: &str, session_id: &str) -> R
     Ok(match work.close_reason() {
         WorkSessionCloseReason::Tag
         | WorkSessionCloseReason::Operator
-        | WorkSessionCloseReason::ObjectiveClosed => Standing::Done,
+        | WorkSessionCloseReason::ProjectClosed => Standing::Done,
         WorkSessionCloseReason::Discarded => Standing::Discarded,
         _ => Standing::Open,
     })

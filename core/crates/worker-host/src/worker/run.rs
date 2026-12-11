@@ -910,7 +910,7 @@ impl Worker<'_> {
                 (
                     outcome.result.clone(),
                     outcome.quiet,
-                    outcome.objective_signal,
+                    outcome.project_signal,
                 )
             });
         report_harness_finished(&coordination.attempt.clone(), token, reply);

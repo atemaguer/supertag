@@ -5,8 +5,7 @@
 use sqlx::{Any, Row, Transaction, any::AnyRow};
 use supertag_protocol::v2::{
     GetUserRequest, InviteUserRequest, InviteUserResponse, ListUsersRequest, ListUsersResponse,
-    ObjectiveStatus, PutTagRequest, RemoveUserRequest, RemoveUserResponse, SetUserTagsRequest,
-    User,
+    ProjectStatus, PutTagRequest, RemoveUserRequest, RemoveUserResponse, SetUserTagsRequest, User,
 };
 
 use super::enrollments::{credential_digest, credential_unused_in, fingerprint, operator};
@@ -196,7 +195,7 @@ impl Store {
     }
 
     /// Removes a User: revokes every device, Worker Host, and invite key of theirs, and moves
-    /// their personal Tags and unfinished Objectives to `transfer_to`, whose Worker Hosts then run
+    /// their personal Tags and unfinished Projects to `transfer_to`, whose Worker Hosts then run
     /// those Tags. Refused while they own anything and name no one to take it over. Removing a
     /// removed User changes nothing.
     pub async fn remove_user(
@@ -226,14 +225,14 @@ impl Store {
                     ..Default::default()
                 });
             }
-            let (tags, objectives) = owned_in(&mut tx, &input.name, &person).await?;
-            if input.transfer_to.is_empty() && !(tags.is_empty() && objectives.is_empty()) {
+            let (tags, projects) = owned_in(&mut tx, &input.name, &person).await?;
+            if input.transfer_to.is_empty() && !(tags.is_empty() && projects.is_empty()) {
                 let mut owned = Vec::new();
                 if !tags.is_empty() {
                     owned.push(format!("personal Tags {}", tags.join(", ")));
                 }
-                if !objectives.is_empty() {
-                    owned.push(format!("unfinished Objectives {}", objectives.join(", ")));
+                if !projects.is_empty() {
+                    owned.push(format!("unfinished Projects {}", projects.join(", ")));
                 }
                 return Err(StoreError::FailedPrecondition(format!(
                     "User {} owns {}; name who takes them over with --transfer-to USER, or retire them first",
@@ -273,7 +272,7 @@ impl Store {
             .bind(&input.name).fetch_all(&mut *tx).await?;
         sqlx::query("UPDATE supertag_v2_enrollments SET revoked_at_ms=$1 WHERE user_name=$2 AND revoked_at_ms IS NULL")
             .bind(now).bind(&input.name).execute(&mut *tx).await?;
-        let (tags, objectives) = owned_in(&mut tx, &input.name, &person).await?;
+        let (tags, projects) = owned_in(&mut tx, &input.name, &person).await?;
         // Sponsorship follows the transfer, or ends: a Tag is never left to a removed User.
         let sponsored: Vec<String> = sqlx::query_scalar(
             "SELECT tag_id FROM supertag_v2_tags WHERE sponsor_user=$1 ORDER BY tag_id",
@@ -314,7 +313,7 @@ impl Store {
         crate::tags::follow_sponsors_in(&mut tx, None).await?;
         if let Some(heir) = heir {
             // The questions their Tags still wait on go to whoever took the Tags over.
-            sqlx::query("UPDATE supertag_v2_objective_questions SET recipient_user=$1 WHERE recipient_user=$2 AND answer_task_id IS NULL")
+            sqlx::query("UPDATE supertag_v2_project_questions SET recipient_user=$1 WHERE recipient_user=$2 AND answer_task_id IS NULL")
                 .bind(heir)
                 .bind(&input.name)
                 .execute(&mut *tx)
@@ -326,14 +325,12 @@ impl Store {
                 .bind(&input.name)
                 .execute(&mut *tx)
                 .await?;
-            for objective in &objectives {
-                sqlx::query(
-                    "UPDATE supertag_v2_objectives SET created_by=$1 WHERE objective_id=$2",
-                )
-                .bind(format!("user:{}", input.transfer_to))
-                .bind(objective)
-                .execute(&mut *tx)
-                .await?;
+            for project in &projects {
+                sqlx::query("UPDATE supertag_v2_projects SET created_by=$1 WHERE project_id=$2")
+                    .bind(format!("user:{}", input.transfer_to))
+                    .bind(project)
+                    .execute(&mut *tx)
+                    .await?;
             }
             // The new owner's Worker Hosts run the Tags they took over.
             for tag in &tags {
@@ -369,10 +366,10 @@ impl Store {
             } else {
                 tags
             },
-            transferred_objective_ids: if input.transfer_to.is_empty() {
+            transferred_project_ids: if input.transfer_to.is_empty() {
                 vec![]
             } else {
-                objectives
+                projects
             },
             revoked_principals,
             sponsored_tag_ids: sponsored,
@@ -549,7 +546,7 @@ pub(crate) async fn user_in(tx: &mut Transaction<'_, Any>, name: &str) -> Result
         .transpose()
 }
 
-/// The personal Tags a User owns and their unfinished Objectives, by ID.
+/// The personal Tags a User owns and their unfinished Projects, by ID.
 async fn owned_in(
     tx: &mut Transaction<'_, Any>,
     user: &str,
@@ -561,13 +558,13 @@ async fn owned_in(
     .bind(user)
     .fetch_all(&mut **tx)
     .await?;
-    let objectives = sqlx::query_scalar("SELECT objective_id FROM supertag_v2_objectives WHERE created_by=$1 AND status NOT IN ($2,$3) ORDER BY objective_id")
+    let projects = sqlx::query_scalar("SELECT project_id FROM supertag_v2_projects WHERE created_by=$1 AND status NOT IN ($2,$3) ORDER BY project_id")
         .bind(person)
-        .bind(ObjectiveStatus::Completed as i64)
-        .bind(ObjectiveStatus::Cancelled as i64)
+        .bind(ProjectStatus::Completed as i64)
+        .bind(ProjectStatus::Cancelled as i64)
         .fetch_all(&mut **tx)
         .await?;
-    Ok((tags, objectives))
+    Ok((tags, projects))
 }
 
 fn user_row(row: &AnyRow) -> Result<User> {

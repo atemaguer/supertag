@@ -10,7 +10,7 @@ import {
   harnessClient,
   memoryContext,
   memoryFolder,
-  type ObjectiveSignal,
+  type ProjectSignal,
   receipt,
   redact,
   sessionRecap,
@@ -21,7 +21,7 @@ import {
   TRACE_DIRECTORY,
   TURN_GUIDANCE,
   tagPortfolio,
-  withObjectiveReport,
+  withProjectReport,
   workerHostFailure,
   workspaceCopies,
 } from "@supertag/worker-sdk/internal/rust-harness";
@@ -53,7 +53,7 @@ type CursorOutcome = {
   result: string;
   checkpoint?: ReturnType<typeof createCheckpoint>;
   waitingApprovalIds?: string[];
-  objectiveSignal?: ObjectiveSignal;
+  projectSignal?: ProjectSignal;
 };
 
 /** How long Cursor's text may pause before the message so far is published. */
@@ -384,7 +384,7 @@ export async function runAdapter(
             "Cursor Session archive unavailable. The next Attempt can replay recorded history.",
           );
         }
-        outcome = withObjectiveReport(
+        outcome = withProjectReport(
           {
             succeeded: true,
             result: result ?? "",
@@ -394,7 +394,7 @@ export async function runAdapter(
               ...(await taskMcp.waitingApprovalIds()),
             ].sort(),
           },
-          await coordination.objectiveReport(),
+          await coordination.projectReport(),
           quiet,
         );
       } finally {

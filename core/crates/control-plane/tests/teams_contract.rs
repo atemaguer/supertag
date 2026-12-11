@@ -24,10 +24,10 @@ fn create_team(id: &str, name: &str, members: &[&str]) -> CreateTeamRequest {
     }
 }
 
-fn create_objective(id: &str, tag: &str) -> CreateObjectiveRequest {
-    CreateObjectiveRequest {
-        operation_id: format!("objective-{id}"),
-        objective_id: id.into(),
+fn create_project(id: &str, tag: &str) -> CreateProjectRequest {
+    CreateProjectRequest {
+        operation_id: format!("project-{id}"),
+        project_id: id.into(),
         owner_tag_id: tag.into(),
         outcome: "Verify a safe rollout".into(),
         ..Default::default()
@@ -202,7 +202,7 @@ async fn team_lifecycle(store: &Store) {
 async fn team_work(store: &Store, clock: &AtomicI64) {
     let host = support::register_host(store, "worker").await;
     let other_host = support::register_host(store, "another-worker").await;
-    // A root Session that is not an Objective's reaches its Tag's one Team's Workstream.
+    // A root Session that is not a Project's reaches its Tag's one Team's Workstream.
     let rollout = store
         .submit_task(
             OPERATOR,
@@ -527,21 +527,21 @@ async fn team_work(store: &Store, clock: &AtomicI64) {
         dry_run: false,
     };
     finish(store, &host, &one).await;
-    // Only the inbox Session and person conversations reach other Tags: an Objective's own
+    // Only the inbox Session and person conversations reach other Tags: a Project's own
     // turn has no Workstream, though its Tag is in one Team.
-    let objective = store
-        .create_objective(OPERATOR, &create_objective("first", "lead"))
+    let project = store
+        .create_project(OPERATOR, &create_project("first", "lead"))
         .await
         .unwrap();
-    let owner = claim(store, &host, &objective.starting_task_id).await;
+    let owner = claim(store, &host, &project.starting_task_id).await;
     store.start_task(&host, &start(&owner)).await.unwrap();
     assert!(matches!(
         store
             .post_attempt_workstream(
                 &supertag_control_plane::AttemptAccess::new(&host, &owner),
                 &PostAttemptWorkstreamRequest {
-                    operation_id: "objective-post".into(),
-                    body: "From the Objective".into(),
+                    operation_id: "project-post".into(),
+                    body: "From the Project".into(),
                     ..Default::default()
                 }
             )
@@ -572,10 +572,10 @@ async fn team_work(store: &Store, clock: &AtomicI64) {
         Err(StoreError::FailedPrecondition(_))
     ));
     store
-        .cancel_objective(
+        .cancel_project(
             OPERATOR,
-            &ObjectiveActionRequest {
-                objective_id: "first".into(),
+            &ProjectActionRequest {
+                project_id: "first".into(),
                 operation_id: "cancel-first".into(),
                 reason: "Finished checking".into(),
             },

@@ -239,14 +239,14 @@ async fn contract(url: &str) {
     assert_eq!(next.state(), TaskState::Queued);
     assert!(f.claim().await.is_none(), "the next turn waits");
 
-    // The operator Inbox shows it, though it is no Objective's Task, and so does its owner's.
+    // The operator Inbox shows it, though it is no Project's Task, and so does its owner's.
     let item = f.item(OPERATOR, &first.task_id).await;
     assert_eq!(item.kind(), InboxItemKind::TaskAttention);
     assert_eq!(
         item.attempt_id.as_deref(),
         Some(attempt.attempt_id.as_str())
     );
-    assert!(item.objective_id.is_empty());
+    assert!(item.project_id.is_empty());
     let uncertain = item.uncertain_attempt.clone().unwrap();
     assert_eq!(uncertain.tag_id, "worker");
     assert_eq!(uncertain.session_id, first.session_id);
@@ -407,7 +407,7 @@ async fn contract(url: &str) {
     assert_eq!(claimed.task.unwrap().task_id, after.task_id);
     f.store.cancel_task(&after.task_id).await.unwrap();
 
-    // A Task an operator submitted, outside any conversation or Objective, is shown too, and an
+    // A Task an operator submitted, outside any conversation or Project, is shown too, and an
     // operator who confirmed it stopped may run it again.
     let at = at + 200 * GRACE;
     f.at(at);

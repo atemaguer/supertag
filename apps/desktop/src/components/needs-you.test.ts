@@ -71,7 +71,7 @@ it("picks a Tag's approval requests out of the inbox, and words outcomes and chi
   const item = (kind: InboxItem["kind"], approval?: PendingApproval): InboxItem => ({
     key: approval?.approvalId ?? kind,
     kind,
-    objectiveId: "",
+    projectId: "",
     taskId: "t",
     reason: "",
     actionableSinceMs: 0,

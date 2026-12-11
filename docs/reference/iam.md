@@ -6,7 +6,7 @@ For a plain-language explanation of Tags and their security model, start with
 routing, policy admission, collaboration surface actions, or harness adapters.
 
 This page uses these SuperTag terms, each defined in the glossary: [Role](glossary.md#role),
-[Objective](glossary.md#objective), [Team](glossary.md#team), [Workstream](glossary.md#workstream),
+[Project](glossary.md#project), [Team](glossary.md#team), [Workstream](glossary.md#workstream),
 [Mailbox](glossary.md#mailbox), [Task](glossary.md#task), [Task Attempt](glossary.md#task-attempt),
 [Skill](glossary.md#skill), [Context Set](glossary.md#context-set),
 [Permission Set](glossary.md#permission-set), [Control Plane](glossary.md#control-plane),
@@ -177,9 +177,9 @@ A decision chooses its scope:
 | Scope | Effect |
 | --- | --- |
 | `once` | Allows one call with the same Task, action, and arguments digest. For a work Session, any Task of that work Session matches, so the retry in its next Task runs |
-| `objective` | Allows the same Tag's later requests for the same action and resource in the Objective, optionally until a time |
+| `project` | Allows the same Tag's later requests for the same action and resource in the Project, optionally until a time |
 
-An Objective-scope approval also covers later Tasks in that Objective. See [Approval requests](coordination.md#approval-requests) for the
+A Project-scope approval also covers later Tasks in that Project. See [Approval requests](coordination.md#approval-requests) for the
 lifecycle.
 
 ### Native tool calls
@@ -211,8 +211,8 @@ Task without asking. Turn it on once every Worker Host speaks protocol 8.6 or la
 A refused call reaches the model as the tool's error, `denied by SuperTag policy: REASON`, and
 the turn goes on. A call that needs approval is refused with `approval pending` and the request
 ID, and the turn ends waiting on that request, as above. A `once` decision covers a retry of the
-same tool with the same arguments; an `objective` decision covers the Tag's later calls of that
-tool for that action in the Objective.
+same tool with the same arguments; a `project` decision covers the Tag's later calls of that
+tool for that action in the Project.
 
 Each decision is recorded as one of the Task's events, of kind `tool_decision`: JSON with the
 `decision` (`allow`, `deny`, or `pending`), the `tool`, its `action`, the `reason`, the
@@ -254,21 +254,21 @@ allowed actions and grants nothing.
 
 Other `namespace:action` names can be stored but enable nothing in the built-in harnesses. Published actions should describe authority, not a particular harness API.
 
-### Runtime actions in an Objective
+### Runtime actions in a Project
 
-An Objective stores the runtime actions its Tasks may receive. Without an explicit list, it gets
+A Project stores the runtime actions its Tasks may receive. Without an explicit list, it gets
 the actions its owner Tag's Permission Sets allow, resolved once at creation:
 
-| Objective created | Default runtime actions |
+| Project created | Default runtime actions |
 | --- | --- |
-| By an operator (`supertag objective create`, API) | Union across the sets the owner holds itself and its active Roles |
+| By an operator (`supertag project create`, API) | Union across the sets the owner holds itself and its active Roles |
 | From a collaboration thread (`@SuperTag /goal`) | The invoking Task's: the Tag's own sets, its Roles, and the Permission Sets activated at that location |
 
-An operator's explicit list narrows the default and never widens it. A Task in the Objective
-receives the actions within the Objective's list. Approval travels with the action: the action
+An operator's explicit list narrows the default and never widens it. A Task in the Project
+receives the actions within the Project's list. Approval travels with the action: the action
 stays gated when the Task's own Permission Sets, or those of the Task or owner it inherits the
 action from, mark it `approvalRequired: true`. See
-[Objective runtime actions](coordination.md#objective-runtime-actions).
+[Project runtime actions](coordination.md#project-runtime-actions).
 
 Prefer narrow operations over `read`, `write`, or `admin` labels.
 
@@ -592,7 +592,7 @@ outside the Workspace.
   read-only or hidden entry. Past the eighth letter of an entry, a denial covers any character in
   that position: a hidden `secrets.production` also hides other names of that length that
   share its first eight letters, such as `secrets.playground`.
-- An Objective's runtime actions narrow which actions its Tasks get, not their paths.
+- A Project's runtime actions narrow which actions its Tasks get, not their paths.
 
 ### Network scopes
 
@@ -815,5 +815,5 @@ Team membership permits reading and posting to the Team's Workstream. This does 
 Context Set access, native provider permissions, or messaging grants, and a post carries no
 authority. See [Workstream](coordination.md#workstream).
 
-Only an Objective's owner, through its turns' results, or an operator changes an Objective's
-status. See [Objectives](coordination.md#objectives).
+Only a Project's owner, through its turns' results, or an operator changes a Project's
+status. See [Projects](coordination.md#projects).

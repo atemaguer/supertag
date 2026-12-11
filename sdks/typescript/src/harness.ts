@@ -6,7 +6,7 @@ export { EffectReceiptState } from "../../../harnesses/sdk/src/rust-harness/gen/
 export {
   ExecutionLimitEnforcement,
   LiveInputReceipt,
-  ObjectiveSignal,
+  ProjectSignal,
   TaskEventKind,
   TaskState,
 } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/runtime_pb.js";

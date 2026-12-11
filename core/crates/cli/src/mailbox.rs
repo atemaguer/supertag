@@ -123,7 +123,7 @@ pub(crate) async fn list_messages(connection: Connection, args: MessageListArgs)
                 "source_task_id": message.source_task_id,
                 "origin": message.origin().as_str_name(),
                 "workstream_post_id": message.workstream_post_id,
-                "objective_id": message.objective_id,
+                "project_id": message.project_id,
                 "text": message.text,
                 "hops": message.hops,
                 "task_id": message.task_id,

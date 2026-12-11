@@ -11,9 +11,9 @@ service Spend {
 }
 
 enum SpendGrouping {
-  // Treated as SPEND_GROUPING_OBJECTIVE.
+  // Treated as SPEND_GROUPING_PROJECT.
   SPEND_GROUPING_UNSPECIFIED = 0;
-  SPEND_GROUPING_OBJECTIVE = 1;
+  SPEND_GROUPING_PROJECT = 1;
   SPEND_GROUPING_TAG = 2;
   // UTC calendar day on which the Attempt was claimed.
   SPEND_GROUPING_DAY = 3;
@@ -47,7 +47,7 @@ message SpendBudget {
 }
 
 message SpendGroup {
-  // Objective ID ("unassigned" for Tasks outside an Objective), Tag ID,
+  // Project ID ("unassigned" for Tasks outside a Project), Tag ID,
   // YYYY-MM-DD ("undated" for Attempts claimed before claim times were recorded),
   // or Team ID ("no-home-team" for Tags with no home Team).
   string key = 1;
@@ -66,7 +66,7 @@ message SpendGroup {
   // Absent when no Attempt reported tokens.
   optional uint64 reported_tokens = 9;
   uint64 unknown_token_attempts = 10;
-  // Objective grouping only: the Objective's budget, when it has one.
+  // Project grouping only: the Project's budget, when it has one.
   optional SpendBudget budget = 11;
   // Team grouping only: the ID of the Team this Team is under. Empty for a Team
   // under none and for "no-home-team".

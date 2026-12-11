@@ -96,7 +96,7 @@ pub async fn exercise(
         .await
         .context("usage report through a Gateway partition")?;
 
-    // An Objective's turn asks its own Tag's inbox Session; it reaches no other Tag.
+    // A Project's turn asks its own Tag's inbox Session; it reaches no other Tag.
     step(base, "ask-tag").await?;
     let asked = mailbox
         .ask_tag(authenticated_request(

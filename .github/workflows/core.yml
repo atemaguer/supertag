@@ -147,7 +147,7 @@ jobs:
           # replicas_runtime runs three Control Plane processes on one PostgreSQL database.
           node ../scripts/core-test-shard.mjs ${{ matrix.shard }} 6 -- --include-ignored \
             --skip installed_native_sign_in_steers_one_turn_and_resumes_its_checkpoint \
-            --skip installed_native_objective_question_and_pinned_tool_resume
+            --skip installed_native_project_question_and_pinned_tool_resume
       - name: Verify the supertag-ai package against the native Control Plane and Worker Host
         if: matrix.shard == 1
         working-directory: .

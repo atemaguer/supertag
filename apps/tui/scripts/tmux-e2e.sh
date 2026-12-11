@@ -4,8 +4,8 @@
 # with Alt-2, sees a message sent from the CLI arrive, checks a notification was written
 # (OSC 9 through tmux passthrough), and sees the status line follow the Gateway stopping and
 # starting again, after which a message still round-trips. Then the screens around conversations, on Tags it creates
-# on the stack's labeled hosts: answers an Objective's question and approves a Workstream post
-# from the inbox, creates an Objective with /goal and messages its owner, expands a Work Session,
+# on the stack's labeled hosts: answers a Project's question and approves a Workstream post
+# from the inbox, creates a Project with /goal and messages its owner, expands a Work Session,
 # pauses a Schedule, reads Activity and a Team, and creates a Tag with Ctrl-N.
 # Last it saves a Gateway with `supertag connect`, switches to it, forgets it with
 # `supertag disconnect`, quits with Ctrl-C and checks the terminal was restored.
@@ -119,8 +119,8 @@ sh "$here/stack.sh" tag asker ask >/dev/null
 sh "$here/stack.sh" tag releaser approve --require-workstream-approval --workstream-approver local >/dev/null
 sh "$here/stack.sh" tag planner coord --allow files:read --allow schedule:create >/dev/null
 cli team create release --name Release --member releaser --member planner || true
-cli objective create "release-q-$$" --owner asker "Ask which branch to release"
-# Only a conversation reaches the Workstream; an Objective's Session asks its Tag instead.
+cli project create "release-q-$$" --owner asker "Ask which branch to release"
+# Only a conversation reaches the Workstream; a Project's Session asks its Tag instead.
 cli task submit --tag releaser --session "rollout-$$" "Verify the rollout" >/dev/null
 wait_for "Waiting on you ("
 echo "inbox listed ok"
@@ -156,7 +156,7 @@ for _ in 1 2; do
   sleep 0.5
 done
 # /goal from the composer's commands: Enter writes `/goal `, and Enter with no outcome opens
-# the form; the Objective starts and m messages its owner.
+# the form; the Project starts and m messages its owner.
 palette planner
 wait_for "Message planner"
 t send-keys -t e2e -l "/go"
@@ -164,9 +164,9 @@ wait_for "/goal <outcome>"
 t send-keys -t e2e Enter
 wait_for "/goal <outcome> · "
 t send-keys -t e2e Enter
-wait_for "New Objective for planner"
+wait_for "New Project for planner"
 t send-keys -t e2e -l "Check the e2e $$"
-# Enter moves from the outcome to the budget, and Enter there creates the Objective.
+# Enter moves from the outcome to the budget, and Enter there creates the Project.
 t send-keys -t e2e Enter
 t send-keys -t e2e -l "\$12.50"
 t send-keys -t e2e Enter
@@ -178,7 +178,7 @@ wait_for "A follow-up for the owner"
 t send-keys -t e2e -l "follow up $$"
 t send-keys -t e2e Enter
 wait_for "planner: "
-echo "Objective created and messaged ok"
+echo "Project created and messaged ok"
 # A conversation turn on the coord host starts a Work Session; ↑ on an empty message lists it.
 palette planner
 wait_for "Message planner"

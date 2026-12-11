@@ -3,7 +3,7 @@
 //! The Gateway checks the event's HMAC-SHA256 signature with the secret `secret` names, a
 //! file on its own machine or a credential in its credential store, and delivers the event here.
 //! The database holds only that reference, never the secret. Each delivery is recorded; an accepted one queues an ordinary Task in the Tag's
-//! Session through the Session input queue, as a surface event does, so the queue, the Objective's
+//! Session through the Session input queue, as a surface event does, so the queue, the Project's
 //! limits, and the Tag's own Permission Sets all apply. A Trigger grants nothing.
 use serde_json::Value;
 use sqlx::{Any, Row, Transaction, any::AnyRow};
@@ -492,11 +492,11 @@ impl Store {
         let session = trigger.session_id.clone().unwrap_or_else(|| {
             format!("{SESSION_PREFIX}{}/{}", trigger.trigger_id, Uuid::new_v4())
         });
-        crate::objectives::objective_admission_in(tx, &trigger.tag_id, &session, now).await?;
+        crate::projects::project_admission_in(tx, &trigger.tag_id, &session, now).await?;
         let prompt = prompt(trigger, event)?;
         let order = next_order(tx).await?;
         let task = Box::pin(insert_task(tx, order, &trigger.tag_id, &session, &prompt)).await?;
-        crate::objectives::objective_link_task_in(tx, &task).await?;
+        crate::projects::project_link_task_in(tx, &task).await?;
         let requester = format!("trigger:{}", trigger.trigger_id);
         crate::session_inputs::admit_in(
             tx,

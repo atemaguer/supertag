@@ -1,4 +1,4 @@
-//! The Tag's other Sessions and its Objectives for the supervised Attempt. The Worker Host
+//! The Tag's other Sessions and its Projects for the supervised Attempt. The Worker Host
 //! names the Attempt; an adapter cannot read as another one.
 //!
 //! `read_trace` is the one read the Worker Host does more than relay: the Control Plane decides
@@ -7,14 +7,13 @@
 use supertag_protocol::{
     MAX_MESSAGE_BYTES,
     v2::{
-        DeleteTraceResponse, FindTagTraceRequest, ListTagObjectivesRequest,
-        ListTagObjectivesResponse, ListTagSessionsRequest, ListTagSessionsResponse,
-        ReadTagObjectiveRequest, ReadTagSessionRequest, ReadTagSessionResponse,
-        ReadTagTraceRequest, ReadTagTraceResponse, ReadTagTurnRequest, ReadTagTurnResponse,
-        SearchTagSessionsRequest, SearchTagSessionsResponse, SearchTracesRequest,
-        SearchTracesResponse, SetTagSessionSummaryRequest, SetTagSessionSummaryResponse,
-        StoredTraceObject, TagObjectiveView, TagTraceSubagent, TraceBackend, TraceObject,
-        VolumeObjectGrant,
+        DeleteTraceResponse, FindTagTraceRequest, ListTagProjectsRequest, ListTagProjectsResponse,
+        ListTagSessionsRequest, ListTagSessionsResponse, ReadTagProjectRequest,
+        ReadTagSessionRequest, ReadTagSessionResponse, ReadTagTraceRequest, ReadTagTraceResponse,
+        ReadTagTurnRequest, ReadTagTurnResponse, SearchTagSessionsRequest,
+        SearchTagSessionsResponse, SearchTracesRequest, SearchTracesResponse,
+        SetTagSessionSummaryRequest, SetTagSessionSummaryResponse, StoredTraceObject,
+        TagProjectView, TagTraceSubagent, TraceBackend, TraceObject, VolumeObjectGrant,
         harness_tag_sessions_server::{HarnessTagSessions, HarnessTagSessionsServer},
     },
 };
@@ -183,30 +182,30 @@ impl HarnessTagSessions for Bridge {
         .await
     }
 
-    async fn list_objectives(
+    async fn list_projects(
         &self,
-        request: Request<ListTagObjectivesRequest>,
-    ) -> Result<Response<ListTagObjectivesResponse>, Status> {
+        request: Request<ListTagProjectsRequest>,
+    ) -> Result<Response<ListTagProjectsResponse>, Status> {
         self.authenticate(&request)?;
         self.readable().await?;
         let input = request.into_inner();
         self.retry(input, |request| {
             let mut client = self.coordination.tag_sessions.clone();
-            async move { client.list_objectives(request).await }
+            async move { client.list_projects(request).await }
         })
         .await
     }
 
-    async fn read_objective(
+    async fn read_project(
         &self,
-        request: Request<ReadTagObjectiveRequest>,
-    ) -> Result<Response<TagObjectiveView>, Status> {
+        request: Request<ReadTagProjectRequest>,
+    ) -> Result<Response<TagProjectView>, Status> {
         self.authenticate(&request)?;
         self.readable().await?;
         let input = request.into_inner();
         self.retry(input, |request| {
             let mut client = self.coordination.tag_sessions.clone();
-            async move { client.read_objective(request).await }
+            async move { client.read_project(request).await }
         })
         .await
     }

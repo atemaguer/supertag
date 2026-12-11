@@ -739,7 +739,7 @@ impl Workspaces {
             };
             match delivered {
                 Ok(delivered) => references.extend(delivered),
-                // A turn of no Objective has none to read.
+                // A turn of no Project has none to read.
                 Err(error) if error.code() == tonic::Code::NotFound => {}
                 Err(error) => crate::failures::note(
                     "the Session's Work Session deliveries were not read",
@@ -1074,9 +1074,9 @@ fn read_blob(path: &Path, reference: &BlobReference) -> Result<Vec<u8>, Status> 
 
 impl Transfers {
     /// The `(branch, commit)` each Work Session `parent` started delivered in Workspace
-    /// `workspace_id` last, as the Control Plane's view of the Attempt's Objective names them.
+    /// `workspace_id` last, as the Control Plane's view of the Attempt's Project names them.
     /// The Attempt's own credential reads it, so it sees what the turn may see; a turn of no
-    /// Objective reads none.
+    /// Project reads none.
     async fn delivered_work_sessions(
         &self,
         attempt: &Attempt,
@@ -1084,7 +1084,7 @@ impl Transfers {
         workspace_id: &str,
     ) -> Result<Vec<(String, String)>, Status> {
         let mut request = supertag_protocol::authenticated_request(
-            ReadTagObjectiveRequest { objective_id: None },
+            ReadTagProjectRequest { project_id: None },
             &attempt.attempt_credential,
             None,
         )?;
@@ -1094,7 +1094,7 @@ impl Transfers {
             self.headers.clone(),
         )
         .max_decoding_message_size(MAX_MESSAGE_BYTES)
-        .read_objective(request)
+        .read_project(request)
         .await?
         .into_inner();
         Ok(view
@@ -1561,7 +1561,7 @@ mod tests {
         let workspace = workspaces.open("project", &base)?;
         let cancel = CancellationToken::new();
         let checkout = workspace
-            .prepare(prepare_request("objective/1", "task", &base), &cancel)
+            .prepare(prepare_request("project/1", "task", &base), &cancel)
             .await?;
         fs::write(checkout.path.join("readme"), "edited by the owner\n")?;
         add_references(
@@ -1615,7 +1615,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            commit_title(&task("objective/1", "Work Session: Fix it\n\nGo")),
+            commit_title(&task("project/1", "Work Session: Fix it\n\nGo")),
             None
         );
         let first = commit_title(&task(
@@ -1755,7 +1755,7 @@ mod tests {
             },
             result: "Capture a checked result".into(),
             succeeded: true,
-            objective_signal: 0,
+            project_signal: 0,
             waiting_approval_ids: vec!["test-approval".into()],
             quiet: false,
             checkpoint: None,
@@ -1779,7 +1779,7 @@ mod tests {
             attempt,
             result,
             succeeded,
-            objective_signal,
+            project_signal,
             waiting_approval_ids,
             quiet,
             checkpoint,
@@ -1815,7 +1815,7 @@ mod tests {
             attempt,
             result,
             succeeded,
-            objective_signal,
+            project_signal,
             waiting_approval_ids,
             quiet,
             checkpoint,

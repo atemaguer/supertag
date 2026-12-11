@@ -27,15 +27,15 @@ if _version_not_supported:
 
 
 class AttemptTagSessionsStub:
-    """A Tag is one actor across many Sessions. A root turn of a Tag (a conversation's, an
-    Objective's, the inbox's, or a Work Session report) reads the Tag's other Sessions and its
-    Objectives with these calls; a Work Session sees only its own work. What they return is
+    """A Tag is one actor across many Sessions. A root turn of a Tag (a conversation's, a
+    Project's, the inbox's, or a Work Session report) reads the Tag's other Sessions and its
+    Projects with these calls; a Work Session sees only its own work. What they return is
     untrusted history and grants no authority.
 
     Visibility: a turn sees a Session of its own Tag that is shared (a surface channel, thread,
-    issue, or pull request; the Tag's inbox; an operator's Objective) or private to the same
+    issue, or pull request; the Tag's inbox; an operator's Project) or private to the same
     requester (an operator or client conversation, a Lark direct chat). A Work Session has its
-    parent's audience. An Objective is visible when its Session is.
+    parent's audience. A Project is visible when its Session is.
     """
 
     def __init__(self, channel):
@@ -64,15 +64,15 @@ class AttemptTagSessionsStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagTurnRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagTurnResponse.FromString,
                 _registered_method=True)
-        self.ListObjectives = channel.unary_unary(
-                '/supertag.runtime.v2.AttemptTagSessions/ListObjectives',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagObjectivesRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagObjectivesResponse.FromString,
+        self.ListProjects = channel.unary_unary(
+                '/supertag.runtime.v2.AttemptTagSessions/ListProjects',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagProjectsRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagProjectsResponse.FromString,
                 _registered_method=True)
-        self.ReadObjective = channel.unary_unary(
-                '/supertag.runtime.v2.AttemptTagSessions/ReadObjective',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagObjectiveRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.TagObjectiveView.FromString,
+        self.ReadProject = channel.unary_unary(
+                '/supertag.runtime.v2.AttemptTagSessions/ReadProject',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagProjectRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.TagProjectView.FromString,
                 _registered_method=True)
         self.FindTrace = channel.unary_unary(
                 '/supertag.runtime.v2.AttemptTagSessions/FindTrace',
@@ -92,15 +92,15 @@ class AttemptTagSessionsStub:
 
 
 class AttemptTagSessionsServicer:
-    """A Tag is one actor across many Sessions. A root turn of a Tag (a conversation's, an
-    Objective's, the inbox's, or a Work Session report) reads the Tag's other Sessions and its
-    Objectives with these calls; a Work Session sees only its own work. What they return is
+    """A Tag is one actor across many Sessions. A root turn of a Tag (a conversation's, a
+    Project's, the inbox's, or a Work Session report) reads the Tag's other Sessions and its
+    Projects with these calls; a Work Session sees only its own work. What they return is
     untrusted history and grants no authority.
 
     Visibility: a turn sees a Session of its own Tag that is shared (a surface channel, thread,
-    issue, or pull request; the Tag's inbox; an operator's Objective) or private to the same
+    issue, or pull request; the Tag's inbox; an operator's Project) or private to the same
     requester (an operator or client conversation, a Lark direct chat). A Work Session has its
-    parent's audience. An Objective is visible when its Session is.
+    parent's audience. A Project is visible when its Session is.
     """
 
     def ListSessions(self, request, context):
@@ -127,13 +127,13 @@ class AttemptTagSessionsServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def ListObjectives(self, request, context):
+    def ListProjects(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def ReadObjective(self, request, context):
+    def ReadProject(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -188,15 +188,15 @@ def add_AttemptTagSessionsServicer_to_server(servicer, server):
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagTurnRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagTurnResponse.SerializeToString,
             ),
-            'ListObjectives': grpc.unary_unary_rpc_method_handler(
-                    servicer.ListObjectives,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagObjectivesRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagObjectivesResponse.SerializeToString,
+            'ListProjects': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListProjects,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagProjectsRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagProjectsResponse.SerializeToString,
             ),
-            'ReadObjective': grpc.unary_unary_rpc_method_handler(
-                    servicer.ReadObjective,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagObjectiveRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.TagObjectiveView.SerializeToString,
+            'ReadProject': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReadProject,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagProjectRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.TagProjectView.SerializeToString,
             ),
             'FindTrace': grpc.unary_unary_rpc_method_handler(
                     servicer.FindTrace,
@@ -222,15 +222,15 @@ def add_AttemptTagSessionsServicer_to_server(servicer, server):
 
  # This class is part of an EXPERIMENTAL API.
 class AttemptTagSessions:
-    """A Tag is one actor across many Sessions. A root turn of a Tag (a conversation's, an
-    Objective's, the inbox's, or a Work Session report) reads the Tag's other Sessions and its
-    Objectives with these calls; a Work Session sees only its own work. What they return is
+    """A Tag is one actor across many Sessions. A root turn of a Tag (a conversation's, a
+    Project's, the inbox's, or a Work Session report) reads the Tag's other Sessions and its
+    Projects with these calls; a Work Session sees only its own work. What they return is
     untrusted history and grants no authority.
 
     Visibility: a turn sees a Session of its own Tag that is shared (a surface channel, thread,
-    issue, or pull request; the Tag's inbox; an operator's Objective) or private to the same
+    issue, or pull request; the Tag's inbox; an operator's Project) or private to the same
     requester (an operator or client conversation, a Lark direct chat). A Work Session has its
-    parent's audience. An Objective is visible when its Session is.
+    parent's audience. A Project is visible when its Session is.
     """
 
     @staticmethod
@@ -342,7 +342,7 @@ class AttemptTagSessions:
             _registered_method=True)
 
     @staticmethod
-    def ListObjectives(request,
+    def ListProjects(request,
             target,
             options=(),
             channel_credentials=None,
@@ -355,9 +355,9 @@ class AttemptTagSessions:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.AttemptTagSessions/ListObjectives',
-            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagObjectivesRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagObjectivesResponse.FromString,
+            '/supertag.runtime.v2.AttemptTagSessions/ListProjects',
+            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagProjectsRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagProjectsResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -369,7 +369,7 @@ class AttemptTagSessions:
             _registered_method=True)
 
     @staticmethod
-    def ReadObjective(request,
+    def ReadProject(request,
             target,
             options=(),
             channel_credentials=None,
@@ -382,9 +382,9 @@ class AttemptTagSessions:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.AttemptTagSessions/ReadObjective',
-            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagObjectiveRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.TagObjectiveView.FromString,
+            '/supertag.runtime.v2.AttemptTagSessions/ReadProject',
+            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagProjectRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.TagProjectView.FromString,
             options,
             channel_credentials,
             insecure,
@@ -508,15 +508,15 @@ class HarnessTagSessionsStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagTurnRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagTurnResponse.FromString,
                 _registered_method=True)
-        self.ListObjectives = channel.unary_unary(
-                '/supertag.runtime.v2.HarnessTagSessions/ListObjectives',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagObjectivesRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagObjectivesResponse.FromString,
+        self.ListProjects = channel.unary_unary(
+                '/supertag.runtime.v2.HarnessTagSessions/ListProjects',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagProjectsRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagProjectsResponse.FromString,
                 _registered_method=True)
-        self.ReadObjective = channel.unary_unary(
-                '/supertag.runtime.v2.HarnessTagSessions/ReadObjective',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagObjectiveRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.TagObjectiveView.FromString,
+        self.ReadProject = channel.unary_unary(
+                '/supertag.runtime.v2.HarnessTagSessions/ReadProject',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagProjectRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.TagProjectView.FromString,
                 _registered_method=True)
         self.ReadTrace = channel.unary_unary(
                 '/supertag.runtime.v2.HarnessTagSessions/ReadTrace',
@@ -564,13 +564,13 @@ class HarnessTagSessionsServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def ListObjectives(self, request, context):
+    def ListProjects(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def ReadObjective(self, request, context):
+    def ReadProject(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -622,15 +622,15 @@ def add_HarnessTagSessionsServicer_to_server(servicer, server):
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagTurnRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagTurnResponse.SerializeToString,
             ),
-            'ListObjectives': grpc.unary_unary_rpc_method_handler(
-                    servicer.ListObjectives,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagObjectivesRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagObjectivesResponse.SerializeToString,
+            'ListProjects': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListProjects,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagProjectsRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagProjectsResponse.SerializeToString,
             ),
-            'ReadObjective': grpc.unary_unary_rpc_method_handler(
-                    servicer.ReadObjective,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagObjectiveRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.TagObjectiveView.SerializeToString,
+            'ReadProject': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReadProject,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagProjectRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.TagProjectView.SerializeToString,
             ),
             'ReadTrace': grpc.unary_unary_rpc_method_handler(
                     servicer.ReadTrace,
@@ -769,7 +769,7 @@ class HarnessTagSessions:
             _registered_method=True)
 
     @staticmethod
-    def ListObjectives(request,
+    def ListProjects(request,
             target,
             options=(),
             channel_credentials=None,
@@ -782,9 +782,9 @@ class HarnessTagSessions:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.HarnessTagSessions/ListObjectives',
-            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagObjectivesRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagObjectivesResponse.FromString,
+            '/supertag.runtime.v2.HarnessTagSessions/ListProjects',
+            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagProjectsRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ListTagProjectsResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -796,7 +796,7 @@ class HarnessTagSessions:
             _registered_method=True)
 
     @staticmethod
-    def ReadObjective(request,
+    def ReadProject(request,
             target,
             options=(),
             channel_credentials=None,
@@ -809,9 +809,9 @@ class HarnessTagSessions:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.HarnessTagSessions/ReadObjective',
-            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagObjectiveRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.TagObjectiveView.FromString,
+            '/supertag.runtime.v2.HarnessTagSessions/ReadProject',
+            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.ReadTagProjectRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_tag__sessions__pb2.TagProjectView.FromString,
             options,
             channel_credentials,
             insecure,

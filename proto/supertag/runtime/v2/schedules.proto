@@ -5,7 +5,7 @@ package supertag.runtime.v2;
 
 // A Schedule wakes one Tag later: once (`at`, a follow-up) or on a recurrence (`every`). When it
 // is due, the Control Plane queues an ordinary turn for the Tag in the Schedule's Session; it never
-// starts a run itself, so the Session's queue, its Objective's pause, limits and budget, and the
+// starts a run itself, so the Session's queue, its Project's pause, limits and budget, and the
 // Tag's current policy all apply to the turn.
 //
 // Operators see every Schedule. A client sees the Schedules that wake its own conversations.
@@ -79,8 +79,8 @@ message Schedule {
   // `tag:ID` for a Schedule a Tag created, or the operator or client principal.
   string created_by = 9;
   int64 created_at_ms = 10;
-  // The Objective whose Session it fires in; closing the Objective cancels it.
-  optional string objective_id = 11;
+  // The Project whose Session it fires in; closing the Project cancels it.
+  optional string project_id = 11;
   uint64 fire_count = 12;
   // Occurrences that passed without a turn: while the Control Plane was down, or while the
   // Schedule's previous turn was still queued.

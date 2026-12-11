@@ -1,5 +1,5 @@
 //! Halting a Team stops the work of its Tags and of the Tags in the Teams under it, and pauses
-//! their open Objectives; resuming undoes both.
+//! their open Projects; resuming undoes both.
 
 mod support;
 
@@ -21,10 +21,10 @@ fn submit(id: &str, tag: &str) -> SubmitTaskRequest {
     }
 }
 
-fn objective(id: &str, tag: &str) -> CreateObjectiveRequest {
-    CreateObjectiveRequest {
-        operation_id: format!("objective-{id}"),
-        objective_id: id.into(),
+fn project(id: &str, tag: &str) -> CreateProjectRequest {
+    CreateProjectRequest {
+        operation_id: format!("project-{id}"),
+        project_id: id.into(),
         owner_tag_id: tag.into(),
         outcome: "Verify a safe rollout".into(),
         ..Default::default()
@@ -68,7 +68,7 @@ async fn claim_all(store: &Store, host: &HostAuthority) -> Vec<String> {
 
 async fn paused(store: &Store, id: &str) -> bool {
     store
-        .get_objective(OPERATOR, id)
+        .get_project(OPERATOR, id)
         .await
         .unwrap()
         .paused_at_ms
@@ -115,20 +115,20 @@ async fn halt_and_resume(store: &Store) {
         )
         .await
         .unwrap();
-    // An open Objective, and one an operator paused on its own.
+    // An open Project, and one an operator paused on its own.
     let open = store
-        .create_objective(OPERATOR, &objective("open", "lead"))
+        .create_project(OPERATOR, &project("open", "lead"))
         .await
         .unwrap();
     let held = store
-        .create_objective(OPERATOR, &objective("held", "reviewer"))
+        .create_project(OPERATOR, &project("held", "reviewer"))
         .await
         .unwrap();
     store
-        .pause_objective(
+        .pause_project(
             OPERATOR,
-            &ObjectiveActionRequest {
-                objective_id: held.objective_id.clone(),
+            &ProjectActionRequest {
+                project_id: held.project_id.clone(),
                 operation_id: "pause-held".into(),
                 reason: String::new(),
             },
@@ -158,8 +158,8 @@ async fn halt_and_resume(store: &Store) {
         store.get_task(&running.task_id).await.unwrap().state(),
         TaskState::Cancelled
     );
-    assert!(paused(store, &open.objective_id).await);
-    assert!(paused(store, &held.objective_id).await);
+    assert!(paused(store, &open.project_id).await);
+    assert!(paused(store, &held.project_id).await);
 
     // Its Tags start nothing, and say why; a Tag outside the Team still runs.
     let outside = store
@@ -197,9 +197,9 @@ async fn halt_and_resume(store: &Store) {
     let resumed = set_halted(store, "resume", false).await;
     assert_eq!(resumed.halted_at_ms, None);
     assert_eq!(set_halted(store, "resume-again", false).await, resumed);
-    assert!(!paused(store, &open.objective_id).await);
-    // The Objective the operator paused separately stays paused.
-    assert!(paused(store, &held.objective_id).await);
+    assert!(!paused(store, &open.project_id).await);
+    // The Project the operator paused separately stays paused.
+    assert!(paused(store, &held.project_id).await);
     assert_ne!(
         store
             .diagnose_task_placement(&queued.task_id)
@@ -395,20 +395,20 @@ async fn halt_reaches_the_teams_below(store: &Store) {
     let mut tasks = std::collections::BTreeMap::new();
     for tag in ["builder", "planner", "roamer"] {
         let open = store
-            .create_objective(OPERATOR, &objective(&format!("{tag}-open"), tag))
+            .create_project(OPERATOR, &project(&format!("{tag}-open"), tag))
             .await
             .unwrap();
         tasks.insert(tag, open.starting_task_id);
     }
     let own = store
-        .create_objective(OPERATOR, &objective("builder-held", "builder"))
+        .create_project(OPERATOR, &project("builder-held", "builder"))
         .await
         .unwrap();
     store
-        .pause_objective(
+        .pause_project(
             OPERATOR,
-            &ObjectiveActionRequest {
-                objective_id: own.objective_id.clone(),
+            &ProjectActionRequest {
+                project_id: own.project_id.clone(),
                 operation_id: "pause-builder-held".into(),
                 reason: String::new(),
             },
@@ -494,7 +494,7 @@ async fn halt_reaches_the_teams_below(store: &Store) {
     assert_eq!(starting(store, &host).await, ["planner"]);
     halt(store, "resume-platform-2", "platform", false).await;
     assert!(!paused(store, "builder-open").await);
-    // The Objective the operator paused separately stays paused through every resume.
+    // The Project the operator paused separately stays paused through every resume.
     assert!(paused(store, "builder-held").await);
     let claimed = claim_all(store, &host).await;
     assert!(claimed.contains(&running.task_id), "{claimed:?}");
@@ -516,15 +516,15 @@ async fn halt_reaches_the_teams_below(store: &Store) {
         stopped_by(store, &queued["roamer"]).await.as_deref(),
         Some("company")
     );
-    // The halt paused the Objectives of the Tags under it then; a Tag that arrives later keeps
-    // its Objectives open and starts no Task Attempt.
+    // The halt paused the Projects of the Tags under it then; a Tag that arrives later keeps
+    // its Projects open and starts no Task Attempt.
     assert!(!paused(store, "roamer-open").await);
     assert!(paused(store, "planner-open").await);
     reparent(store, "sales-out", "sales", "").await;
     assert_eq!(stopped_by(store, &queued["roamer"]).await, None);
     reparent(store, "platform-out", "platform", "").await;
     assert_eq!(stopped_by(store, &queued["builder"]).await, None);
-    // The Objective the halt paused stays paused until that halt is resumed.
+    // The Project the halt paused stays paused until that halt is resumed.
     assert!(paused(store, "builder-open").await);
 
     // Adding a Tag to a Team under a halted Team stops it; removing it frees it.
@@ -540,7 +540,7 @@ async fn halt_reaches_the_teams_below(store: &Store) {
     assert_eq!(starting(store, &host).await, ["free"]);
 
     // Deleting a Team under a halted Team frees its Tags; the halted Team's resume still
-    // unpauses the Objectives its halt paused, and deleting a halted Team resumes it first.
+    // unpauses the Projects its halt paused, and deleting a halted Team resumes it first.
     assert_eq!(
         stopped_by(store, &queued["planner"]).await.as_deref(),
         Some("company")
@@ -607,20 +607,20 @@ async fn a_tag_in_two_teams_waits_for_both(store: &Store) {
         halt_items(store, OPERATOR).await,
         [resume("docs"), resume("support")]
     );
-    // Team halts are operator work: a User and an Objective's view do not list them.
+    // Team halts are operator work: a User and a Project's view do not list them.
     assert!(halt_items(store, "user:bob").await.is_empty());
-    let objective_view = store
+    let project_view = store
         .list_inbox_items(
             OPERATOR,
             &ListInboxItemsRequest {
-                objective_id: "planner-open".into(),
+                project_id: "planner-open".into(),
                 kind: InboxItemKind::TeamHalt as i32,
                 ..Default::default()
             },
         )
         .await
         .unwrap();
-    assert!(objective_view.items.is_empty());
+    assert!(project_view.items.is_empty());
 
     // Either halt alone keeps the Tag from starting work.
     halt(store, "resume-docs", "docs", false).await;
@@ -670,7 +670,7 @@ async fn a_missing_team_is_named(store: &Store) {
     assert_eq!(home.to_string(), "Team nowhere was not found");
 }
 
-/// A Tag in two Teams stays blocked while either is halted, including an Objective created after
+/// A Tag in two Teams stays blocked while either is halted, including a Project created after
 /// the halt, and the operator Inbox shows each halted Team until it is resumed.
 async fn two_teams(store: &Store) {
     for id in ["dual", "single"] {
@@ -680,7 +680,7 @@ async fn two_teams(store: &Store) {
     team(store, "beta", "", &["dual", "single"]).await;
     let host = support::register_host(store, "worker-two").await;
     let early = store
-        .create_objective(OPERATOR, &objective("early", "dual"))
+        .create_project(OPERATOR, &project("early", "dual"))
         .await
         .unwrap();
     assert!(inbox_halts(store, OPERATOR).await.is_empty());
@@ -693,11 +693,11 @@ async fn two_teams(store: &Store) {
     );
     // A User does not see an operator's Team halt.
     assert!(inbox_halts(store, "user:bob").await.is_empty());
-    assert!(paused(store, &early.objective_id).await);
+    assert!(paused(store, &early.project_id).await);
 
-    // An Objective created during the halt starts nothing.
+    // A Project created during the halt starts nothing.
     let late = store
-        .create_objective(OPERATOR, &objective("late", "dual"))
+        .create_project(OPERATOR, &project("late", "dual"))
         .await
         .unwrap();
     assert!(claim_all(store, &host).await.is_empty());
@@ -708,7 +708,7 @@ async fn two_teams(store: &Store) {
         inbox_halts(store, OPERATOR).await,
         [("beta".to_owned(), NOW)]
     );
-    assert!(paused(store, &early.objective_id).await);
+    assert!(paused(store, &early.project_id).await);
     assert!(claim_all(store, &host).await.is_empty());
     assert_eq!(
         store
@@ -721,7 +721,7 @@ async fn two_teams(store: &Store) {
 
     set_team_halted(store, "beta", "resume-beta", false).await;
     assert!(inbox_halts(store, OPERATOR).await.is_empty());
-    assert!(!paused(store, &early.objective_id).await);
+    assert!(!paused(store, &early.project_id).await);
     let claimed = claim_all(store, &host).await;
     assert!(claimed.contains(&late.starting_task_id), "{claimed:?}");
     assert!(claimed.contains(&early.starting_task_id), "{claimed:?}");

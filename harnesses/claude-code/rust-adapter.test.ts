@@ -56,7 +56,7 @@ import {
   LiveInputReceipt,
   memoryContext,
   NetworkRules,
-  ObjectiveSignal,
+  ProjectSignal,
   type ResolvedSkill,
   ResolvedSkillSchema,
   type SessionCheckpoint,
@@ -110,7 +110,7 @@ async function invoke({
   lostComplete = false,
   cancel = false,
   liveInput,
-  mayAskObjectiveQuestion = false,
+  mayAskProjectQuestion = false,
   lostQuestion = false,
   coordination,
   policySnapshot,
@@ -131,7 +131,7 @@ async function invoke({
   lostComplete?: boolean;
   cancel?: boolean;
   liveInput?: string;
-  mayAskObjectiveQuestion?: boolean;
+  mayAskProjectQuestion?: boolean;
   lostQuestion?: boolean;
   coordination?: Pick<AttemptCapabilities, "mayUseWorkstream" | "mayReadMailbox"> &
     Partial<
@@ -239,11 +239,9 @@ async function invoke({
             return {
               task,
               attemptId: "attempt",
-              mayAskObjectiveQuestion,
+              mayAskProjectQuestion,
               resolvedSkills,
-              ...(coordination
-                ? { coordination: { ...coordination, mayAskObjectiveQuestion } }
-                : {}),
+              ...(coordination ? { coordination: { ...coordination, mayAskProjectQuestion } } : {}),
               ...(checkpoint ? { checkpoint } : {}),
               history,
               remoteWorkspace,
@@ -310,7 +308,7 @@ async function invoke({
             return {
               taskId: "task",
               attemptId: "attempt",
-              objectiveId: "objective",
+              projectId: "project",
               text: question.text,
               askedAtMs: 1n,
             };
@@ -435,7 +433,7 @@ async function invoke({
             const kind = request.review?.kind;
             const review = {
               requestId: "review-request",
-              objectiveId: "objective",
+              projectId: "project",
               commit: reviewCommit,
               workspaceId: "repo",
               sourceTaskId: "child-task",
@@ -467,7 +465,7 @@ async function invoke({
                 text: request.text,
                 kind: request.kind,
                 origin: TagMessageOrigin.DIRECT,
-                ...(kind?.case === "commit" ? { objectiveId: review.objectiveId, review } : {}),
+                ...(kind?.case === "commit" ? { projectId: review.projectId, review } : {}),
               },
             };
           },
@@ -1361,10 +1359,10 @@ it("settles live input only after the real SDK writes it to the native prompt st
   expect(run.settlements).toEqual([LiveInputReceipt.ACCEPTED]);
 }, 30000);
 
-it("registers only the admitted Objective question in the real SDK and retries its exact receipt", async () => {
+it("registers only the admitted Project question in the real SDK and retries its exact receipt", async () => {
   const run = await invoke({
-    prompt: "objective-question",
-    mayAskObjectiveQuestion: true,
+    prompt: "project-question",
+    mayAskProjectQuestion: true,
     lostQuestion: true,
     actions: [],
   });
@@ -1385,29 +1383,29 @@ it("registers only the admitted Objective question in the real SDK and retries i
   expect(run.questions[0]?.operationId).toBeTruthy();
 }, 30000);
 
-it("reports the Objective status with its summary as the result, and never after a question", async () => {
+it("reports the Project status with its summary as the result, and never after a question", async () => {
   const reported = await invoke({
-    prompt: "objective-report",
-    mayAskObjectiveQuestion: true,
+    prompt: "project-report",
+    mayAskProjectQuestion: true,
     actions: [],
   });
   expect(reported.completions[0]?.succeeded, reported.completions[0]?.result).toBe(true);
-  expect(reported.completions[0]?.objectiveSignal).toBe(ObjectiveSignal.READY_FOR_REVIEW);
+  expect(reported.completions[0]?.projectSignal).toBe(ProjectSignal.READY_FOR_REVIEW);
   expect(reported.completions[0]?.result).toBe("Shipped the fix [REDACTED].");
 
   const asked = await invoke({
-    prompt: "objective-report-after-question",
-    mayAskObjectiveQuestion: true,
+    prompt: "project-report-after-question",
+    mayAskProjectQuestion: true,
     actions: [],
   });
   expect(asked.completions[0]?.succeeded, asked.completions[0]?.result).toBe(true);
-  expect(asked.completions[0]?.objectiveSignal).toBe(ObjectiveSignal.PROGRESS);
+  expect(asked.completions[0]?.projectSignal).toBe(ProjectSignal.PROGRESS);
   expect(asked.completions[0]?.result).toBe("Asked which branch.");
 }, 60000);
 
-it("does not register or admit the Objective question without the attached capability", async () => {
-  const run = await invoke({ prompt: "objective-question-denied" });
-  expect(run.completions[0]?.result).toContain("Objective question unavailable");
+it("does not register or admit the Project question without the attached capability", async () => {
+  const run = await invoke({ prompt: "project-question-denied" });
+  expect(run.completions[0]?.result).toContain("Project question unavailable");
   expect(run.completions[0]?.succeeded).toBe(true);
   expect(run.questions).toEqual([]);
 }, 30000);
@@ -1600,7 +1598,7 @@ it.each(["ask-first", "post-first"])(
       prompt: `mixed-tools-${order}`,
       actions: ["workstream:post"],
       coordination: { mayUseWorkstream: true, mayReadMailbox: false, mayStartWorkSession: true },
-      mayAskObjectiveQuestion: true,
+      mayAskProjectQuestion: true,
     });
     expect(
       run.completions[0]?.succeeded,

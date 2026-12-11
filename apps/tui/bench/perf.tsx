@@ -1,7 +1,7 @@
 /**
  * The performance budgets, on the real screen tree against the in-memory Gateway, in OpenTUI's
  * test renderer (native layout and cell diffing, no terminal write):
- *   keystroke: 30 Tags, 20 Objectives, 15 inbox items, 3 Teams, the lead's conversation of 300
+ *   keystroke: 30 Tags, 20 Projects, 15 inbox items, 3 Teams, the lead's conversation of 300
  *     Markdown turns; one key → committed frame.
  *     Budget p95 ≤ 8 ms at 250×70.
  *   streaming: the running turn's follow pushes pages of 32 text updates; the longest the event
@@ -58,8 +58,8 @@ function gateway(turns: number) {
   }
   for (let i = 1; i < 30; i++)
     fake.addTurn(tags[i]?.tagId as string, "status?", `All good on ${i}.`);
-  fake.objectives = Array.from({ length: 20 }, (_, i) => ({
-    objectiveId: `objective-${i}`,
+  fake.projects = Array.from({ length: 20 }, (_, i) => ({
+    projectId: `project-${i}`,
     ownerTagId: tags[i % 30]?.tagId as string,
     outcome: `Ship part ${i} of the plan`,
     budgetLimitMinor: 30_000n,
@@ -71,7 +71,7 @@ function gateway(turns: number) {
     key: `question/${i}`,
     kind: i % 2 ? InboxItemKind.APPROVAL : InboxItemKind.QUESTION,
     taskId: `task-q${i}`,
-    objectiveId: `objective-${i}`,
+    projectId: `project-${i}`,
     question: `Which branch should part ${i} use?`,
   }));
   fake.teams = Array.from({ length: 3 }, (_, i) => ({

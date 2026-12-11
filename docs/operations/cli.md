@@ -6,7 +6,7 @@ a tour by task. Every command and flag is listed in the [CLI reference](../refer
 
 Terms used here: the **Control Plane** stores your organization and schedules its work. A
 **Worker Host** is a machine or sandbox that runs that work. A **Task** is one turn of a Tag's
-work in a **Session**, one thread of work. An **Objective** is an outcome a Tag owns until it is
+work in a **Session**, one thread of work. A **Project** is an outcome a Tag owns until it is
 met. See the [glossary](../reference/glossary.md) for other terms.
 
 ## How commands find the Gateway
@@ -151,7 +151,7 @@ A script or app can run `init` without a terminal:
 | `supertag ps` | Lists this machine's services and their state, and under each Worker Host its running Workers |
 | `supertag logs -f` | Follows the service logs; name `control-plane`, `gateway`, or a host to narrow them |
 | `supertag config` | Prints the resolved `supertag.yaml`, or every problem in it |
-| `supertag status` | Shows Worker Hosts, Tags with the Workspace each works in and its folder on this machine, unfinished Objectives, reusable Auth Keys and Operator Tokens that expire within 7 days, and the operator inbox |
+| `supertag status` | Shows Worker Hosts, Tags with the Workspace each works in and its folder on this machine, unfinished Projects, reusable Auth Keys and Operator Tokens that expire within 7 days, and the operator inbox |
 | `supertag version` | Prints this CLI's version and the version of the running services |
 | `supertag update` | Installs the latest release and restarts the local services on it when no Task Attempt is running |
 
@@ -321,9 +321,9 @@ prints one in readable text:
 ```sh
 supertag get tag
 supertag get task --tag lead
-supertag describe objective flaky-tests
+supertag describe project flaky-tests
 supertag get host
-supertag watch objective flaky-tests
+supertag watch project flaky-tests
 ```
 
 `get task` without an ID lists the Tasks you may see, newest first, 20 at a time; `--tag` and `--session`
@@ -332,8 +332,8 @@ fewer than `--limit` Tasks when more would not fit in one response, and still na
 page. Each Task carries `accepted_at_ms`, `claimed_at_ms`, `started_at_ms`, and `finished_at_ms`;
 `get task ID` adds each Task Attempt under `attempts`, with its times and `reported_cost`.
 
-`watch` streams change notices and reconnects from its last resume token. `watch objective ID`
-follows one Objective as a timeline until it closes. `supertag metrics` prints counts of Tasks,
+`watch` streams change notices and reconnects from its last resume token. `watch project ID`
+follows one Project as a timeline until it closes. `supertag metrics` prints counts of Tasks,
 usage, Worker Host capacity, backlogs, and how long recent Task Attempts took from start to a ready
 Workspace, an attached harness, and the harness's first event, and from the harness finishing to
 the result being reported. With a Worker Host running on this machine, it also prints how each
@@ -363,18 +363,18 @@ supertag apply -f organization.yaml
 See [Manage Control Plane resources](resources.md) for manifests and apply sets, and
 [Organize Tags into Teams](../guides/teams.md) for Teams.
 
-## Give a Tag an Objective
+## Give a Tag a Project
 
 ```sh
-supertag objective create flaky-tests \
+supertag project create flaky-tests \
   "The checkout tests pass ten runs in a row. Evidence: links to the CI runs." \
   --owner lead --deadline 2026-12-01T17:00:00Z \
   --budget-minor 2000 --currency USD
-supertag watch objective flaky-tests
+supertag watch project flaky-tests
 ```
 
-The ID comes first and is yours to choose. See [Write an Objective](../guides/write-an-objective.md)
-and [Define and complete an Objective](../guides/objectives.md).
+The ID comes first and is yours to choose. See [Write a Project](../guides/write-a-project.md)
+and [Define and complete a Project](../guides/projects.md).
 
 ## Answer what is waiting on you
 
@@ -384,13 +384,13 @@ supertag watch inbox-item
 supertag question answer TASK_ID "Use the staging database."
 supertag approval approve APPROVAL_ID
 supertag approval deny APPROVAL_ID --reason "Not before the release freeze."
-supertag objective review flaky-tests approve
+supertag project review flaky-tests approve
 ```
 
 `watch inbox-item` prints each item once as it appears, until you stop it.
 `question answer TASK_ID -` reads the answer from standard input, which keeps a long or sensitive
 answer out of the shell history and the process list. See
-[Respond to an Objective](../guides/objective-decisions.md).
+[Respond to a Project](../guides/project-decisions.md).
 
 ## Bring delivered work into your repository
 
@@ -406,7 +406,7 @@ supertag spend --by team
 supertag audit --since 2026-11-01
 ```
 
-`spend` reports recorded spend by Objective, Tag, day, or Team. `audit` lists operator changes,
+`spend` reports recorded spend by Project, Tag, day, or Team. `audit` lists operator changes,
 newest first, with who made them.
 
 `--by team` prints the Team tree, as `supertag get org` does. A Tag's spend counts toward its
@@ -436,7 +436,7 @@ Save a shared Control Plane under a name. `connect` reads one secret, from
 
 ```sh
 supertag connect https://supertag.example.com --name team
-supertag get objective --gateway team
+supertag get project --gateway team
 ```
 
 Commands also read the names the desktop app saves. Add `--server-ca-file` when the

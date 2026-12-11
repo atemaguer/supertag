@@ -145,7 +145,7 @@ pub const CAPABILITIES: &[&str] = &[
 /// The line the Control Plane writes to standard error as it starts migrating an existing database.
 pub const MIGRATING: &str = "Migrating the database schema from version";
 
-pub const SCHEMA_VERSION: i64 = 153;
+pub const SCHEMA_VERSION: i64 = 154;
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
@@ -426,6 +426,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0151_user_reach.sql"),
                 include_str!("../migrations/sqlite/0152_session_summaries.sql"),
                 include_str!("../migrations/sqlite/0153_message_asks.sql"),
+                include_str!("../migrations/sqlite/0154_projects.sql"),
             ]
         } else {
             [
@@ -584,6 +585,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0151_user_reach.sql"),
                 include_str!("../migrations/postgresql/0152_session_summaries.sql"),
                 include_str!("../migrations/postgresql/0153_message_asks.sql"),
+                include_str!("../migrations/postgresql/0154_projects.sql"),
             ]
         };
         if version < SCHEMA_VERSION {
@@ -975,7 +977,7 @@ impl Store {
             start_rate,
             starts_in_window: 0,
             native_memory: vec![],
-            idle_objectives: vec![],
+            idle_projects: vec![],
             volume: volume.unwrap_or_default(),
             owner: row
                 .try_get::<Option<String>, _>("owner_user")?
@@ -1059,7 +1061,7 @@ impl Store {
             )
             .await?;
         }
-        crate::objectives::objective_admission_in(
+        crate::projects::project_admission_in(
             &mut transaction,
             &input.tag_id,
             &input.session_id,
@@ -1075,7 +1077,7 @@ impl Store {
             (execution_limits.as_ref(), output_policy.as_ref()),
         )
         .await?;
-        crate::objectives::objective_link_task_in(&mut transaction, &task).await?;
+        crate::projects::project_link_task_in(&mut transaction, &task).await?;
         if !artifact_inputs.is_empty() {
             Box::pin(crate::task_artifact_inputs::accept_in(
                 &mut transaction,
@@ -1372,7 +1374,7 @@ impl Store {
         Ok(assignment)
     }
 
-    /// The Objective, Mailbox and Work Session report sweeps, at most every 250 ms whoever
+    /// The Project, Mailbox and Work Session report sweeps, at most every 250 ms whoever
     /// claims. They create or settle work rather than decide what a claim may take, and the
     /// periodic maintenance pass runs them too. A Task one creates wakes the claims waiting.
     async fn sweep_after_claim(&self) -> Result<()> {
@@ -1400,7 +1402,7 @@ impl Store {
         let _wake = self.hint_after_commit();
         let (mut transaction, _) = self.write().await?;
         let now = self.execution_now_ms();
-        crate::objectives::objective_sweep_in(&mut transaction, now).await?;
+        crate::projects::project_sweep_in(&mut transaction, now).await?;
         crate::mailbox::sweep_in(&mut transaction, now).await?;
         crate::work_sessions::reports::sweep_in(&mut transaction, now).await?;
         transaction.commit().await?;
@@ -1627,7 +1629,7 @@ impl Store {
         let _wake = self.hint_after_commit();
         let (mut transaction, _) = self.write().await?;
         let now = self.execution_now_ms();
-        crate::objectives::task_objective_sweep_in(&mut transaction, &input.task_id, now).await?;
+        crate::projects::task_project_sweep_in(&mut transaction, &input.task_id, now).await?;
         let row = owned(
             &mut transaction,
             host,
@@ -1654,18 +1656,14 @@ impl Store {
                     "accepted Workspace Volume changed before start".into(),
                 ));
             }
-            if !crate::objectives::objective_task_can_start_in(
-                &mut transaction,
-                &task_row(&row)?,
-                now,
-            )
-            .await?
+            if !crate::projects::project_task_can_start_in(&mut transaction, &task_row(&row)?, now)
+                .await?
                 || crate::teams::halted_team_in(&mut transaction, &task_row(&row)?.tag_id)
                     .await?
                     .is_some()
             {
                 // This reservation never authorized native execution. Retire it
-                // immediately so a paused Objective cannot occupy its host until
+                // immediately so a paused Project cannot occupy its host until
                 // lease expiry. Its durable claim receipt remains bound to the old
                 // Attempt and cannot acquire the replacement reservation.
                 sqlx::query("UPDATE supertag_v2_tasks SET state=$1, attempt_id=NULL, host_principal=NULL, host_generation=NULL, lease_token=NULL, lease_expires_at_ms=NULL, event_sequence_base=0 WHERE task_id=$2")
@@ -1673,10 +1671,10 @@ impl Store {
                     .execute(&mut *transaction).await?;
                 transaction.commit().await?;
                 return Err(StoreError::FailedPrecondition(
-                    "its Objective or Team does not allow this Task to start".into(),
+                    "its Project or Team does not allow this Task to start".into(),
                 ));
             }
-            let deadline = crate::objectives::objective_lease_deadline_in(
+            let deadline = crate::projects::project_lease_deadline_in(
                 &mut transaction,
                 &task_row(&row)?,
                 self.running_lease_deadline(now),
@@ -1692,7 +1690,7 @@ impl Store {
         }
         let mut task = task_in(&mut transaction, &input.task_id).await?;
         if state == TaskState::Claimed as i64 {
-            crate::objectives::objective_started_in(&mut transaction, &task).await?;
+            crate::projects::project_started_in(&mut transaction, &task).await?;
             supertag_protocol::crash_point("control-plane.start", "before-commit");
         }
         crate::workspace_landings::with_author_in(&mut transaction, &mut task).await?;
@@ -1964,8 +1962,7 @@ impl Store {
         .await?;
         let mut state = task_row(&row)?.state();
         if state == TaskState::Running {
-            crate::objectives::task_objective_sweep_in(&mut transaction, &input.task_id, now)
-                .await?;
+            crate::projects::task_project_sweep_in(&mut transaction, &input.task_id, now).await?;
             state = task_in(&mut transaction, &input.task_id).await?.state();
         }
         if state == TaskState::Running && !lease_is_live(&row, now)? {
@@ -1997,8 +1994,8 @@ impl Store {
             if state != desired
                 || row.try_get::<Option<String>, _>("result")?.as_deref()
                     != Some(input.result.as_str())
-                || row.try_get::<i64, _>("finish_objective_signal")?
-                    != i64::from(input.objective_signal)
+                || row.try_get::<i64, _>("finish_project_signal")?
+                    != i64::from(input.project_signal)
                 || row.try_get::<Option<String>, _>("finish_checkpoint_sha256")?
                     != input.checkpoint_sha256
                 || crate::workspaces::delivery_from_row(&row)? != input.workspace_delivery
@@ -2031,8 +2028,8 @@ impl Store {
             let quiet =
                 crate::attention::quiet_finish_in(&mut transaction, &task_row(&row)?, input)
                     .await?;
-            sqlx::query("UPDATE supertag_v2_tasks SET state = $1, result = $2, cleanup_pending = 0, cleanup_observed = 1, cleanup_failure = NULL, finish_objective_signal = $3, finish_checkpoint_sha256 = $4, quiet = $5, failure_detail = $6, waiting_holder = NULL WHERE task_id = $7")
-                .bind(desired as i64).bind(&input.result).bind(i64::from(input.objective_signal)).bind(&input.checkpoint_sha256).bind(i64::from(quiet)).bind(&failure_detail).bind(&input.task_id)
+            sqlx::query("UPDATE supertag_v2_tasks SET state = $1, result = $2, cleanup_pending = 0, cleanup_observed = 1, cleanup_failure = NULL, finish_project_signal = $3, finish_checkpoint_sha256 = $4, quiet = $5, failure_detail = $6, waiting_holder = NULL WHERE task_id = $7")
+                .bind(desired as i64).bind(&input.result).bind(i64::from(input.project_signal)).bind(&input.checkpoint_sha256).bind(i64::from(quiet)).bind(&failure_detail).bind(&input.task_id)
                 .execute(&mut *transaction).await?;
         }
         let task = task_in(&mut transaction, &input.task_id).await?;
@@ -2052,21 +2049,16 @@ impl Store {
                 .execute(&mut *transaction)
                 .await?;
             crate::checkpoints::finish_in(&mut transaction, &task, input).await?;
-            crate::inbox::finish_in(&mut transaction, &task, input.objective_signal, now).await?;
+            crate::inbox::finish_in(&mut transaction, &task, input.project_signal, now).await?;
             crate::memories::finish_in(&mut transaction, &task, now).await?;
         }
         crate::work_sessions::reports::settle_in(&mut transaction, &task, now).await?;
         if state == TaskState::Running && task.state() == TaskState::Succeeded {
-            crate::objectives::objective_finish_in(
-                &mut transaction,
-                &task,
-                input.objective_signal,
-                now,
-            )
-            .await?;
+            crate::projects::project_finish_in(&mut transaction, &task, input.project_signal, now)
+                .await?;
         }
         if state == TaskState::Running && task.state() == TaskState::Failed {
-            crate::objectives::objective_failed_in(&mut transaction, &task, now).await?;
+            crate::projects::project_failed_in(&mut transaction, &task, now).await?;
         }
         if task.state == TaskState::Succeeded as i32 {
             enqueue_reply(&mut transaction, &task, order).await?;
@@ -2080,7 +2072,7 @@ impl Store {
         ) {
             crate::mailbox::task_ended_in(&mut transaction, &task.task_id, now).await?;
         }
-        crate::objectives::task_objective_sweep_in(&mut transaction, &task.task_id, now).await?;
+        crate::projects::task_project_sweep_in(&mut transaction, &task.task_id, now).await?;
         if state == TaskState::Running {
             supertag_protocol::crash_point("control-plane.finish", "before-commit");
         }
@@ -2145,7 +2137,7 @@ impl Store {
             return Ok(task);
         }
         crate::surface_policy::reject_generic_in(&mut transaction, account).await?;
-        crate::objectives::objective_admission_in(
+        crate::projects::project_admission_in(
             &mut transaction,
             &input.tag_id,
             &input.session_id,
@@ -2164,7 +2156,7 @@ impl Store {
             },
         ))
         .await?;
-        crate::objectives::objective_link_task_in(&mut transaction, &task).await?;
+        crate::projects::project_link_task_in(&mut transaction, &task).await?;
         sqlx::query("INSERT INTO supertag_v2_inbound_events (account_id, event_id, request_digest, task_id, conversation_id, thread_id) VALUES ($1,$2,$3,$4,$5,$6)")
             .bind(account).bind(&input.event_id).bind(digest).bind(&task.task_id).bind(&destination.conversation_id).bind(&destination.thread_id)
             .execute(&mut *transaction).await?;
@@ -2384,12 +2376,12 @@ async fn insert_task_options(
             "Work Session IDs are reserved for internal admission",
         ));
     }
-    let objective = sqlx::query("SELECT o.objective_id,o.revision,o.runtime_actions FROM supertag_v2_objective_sessions s JOIN supertag_v2_objectives o ON o.objective_id=s.objective_id WHERE s.tag_id=$1 AND s.session_id=$2")
+    let project = sqlx::query("SELECT o.project_id,o.revision,o.runtime_actions FROM supertag_v2_project_sessions s JOIN supertag_v2_projects o ON o.project_id=s.project_id WHERE s.tag_id=$1 AND s.session_id=$2")
         .bind(tag_id)
         .bind(session_id)
         .fetch_optional(&mut **transaction)
         .await?;
-    let objective_surface = surface.filter(|_| objective.is_some()).map(|surface| {
+    let project_surface = surface.filter(|_| project.is_some()).map(|surface| {
         crate::surface_policy::AdmissionSurface {
             origin: surface.origin.clone(),
             permission_set_ids: Vec::new(),
@@ -2397,14 +2389,14 @@ async fn insert_task_options(
         }
     });
     let mut accepted =
-        tag_policy_in(transaction, tag_id, objective_surface.as_ref().or(surface)).await?;
-    if let Some(objective) = objective {
-        let objective_id: String = objective.try_get("objective_id")?;
-        crate::policy::apply_objective_runtime(
+        tag_policy_in(transaction, tag_id, project_surface.as_ref().or(surface)).await?;
+    if let Some(project) = project {
+        let project_id: String = project.try_get("project_id")?;
+        crate::policy::apply_project_runtime(
             &mut accepted.policy,
-            &objective_id,
-            objective.try_get::<i64, _>("revision")? as u64,
-            serde_json::from_str(&objective.try_get::<String, _>("runtime_actions")?)?,
+            &project_id,
+            project.try_get::<i64, _>("revision")? as u64,
+            serde_json::from_str(&project.try_get::<String, _>("runtime_actions")?)?,
         )?;
     }
     crate::remote_workspaces::pins::bind_in(
@@ -2596,7 +2588,7 @@ pub(crate) async fn current_work_policy_in(
     tx: &mut Transaction<'_, Any>,
     source: &Task,
     starter: &Task,
-    objective: Option<&str>,
+    project: Option<&str>,
 ) -> Result<Task> {
     use supertag_protocol::v2::{SurfaceAccount, SurfaceLocation, SurfacePolicyOrigin};
     let mut surface = None;
@@ -2628,12 +2620,12 @@ pub(crate) async fn current_work_policy_in(
                 scope: location.scope,
                 origin_actions: origin.origin_actions.clone(),
             },
-            permission_set_ids: if objective.is_some() {
+            permission_set_ids: if project.is_some() {
                 vec![]
             } else {
                 location.permission_set_ids
             },
-            context_set_ids: if objective.is_some() {
+            context_set_ids: if project.is_some() {
                 vec![]
             } else {
                 location.context_set_ids
@@ -2647,15 +2639,15 @@ pub(crate) async fn current_work_policy_in(
     }
     let mut accepted = tag_policy_in(tx, &source.tag_id, surface.as_ref()).await?;
     crate::artifact_context::inherit(source, &mut accepted.policy)?;
-    if let Some(id) = objective {
+    if let Some(id) = project {
         let row = sqlx::query(
-            "SELECT revision,runtime_actions FROM supertag_v2_objectives WHERE objective_id=$1",
+            "SELECT revision,runtime_actions FROM supertag_v2_projects WHERE project_id=$1",
         )
         .bind(id)
         .fetch_one(&mut **tx)
         .await?;
         let actions = serde_json::from_str(&row.try_get::<String, _>("runtime_actions")?)?;
-        crate::policy::apply_objective_runtime(
+        crate::policy::apply_project_runtime(
             &mut accepted.policy,
             id,
             row.try_get::<i64, _>("revision")? as u64,
@@ -2806,8 +2798,8 @@ pub(crate) async fn reply_route_in(
     if route.is_some() {
         return Ok(route);
     }
-    // An Objective started from a surface thread answers there from its own Session.
-    Ok(sqlx::query("SELECT home.account_id, home.conversation_id, home.thread_id FROM supertag_v2_surface_objectives home JOIN supertag_v2_objectives o ON o.objective_id=home.objective_id WHERE o.owner_tag_id=$1 AND o.session_id=$2")
+    // A Project started from a surface thread answers there from its own Session.
+    Ok(sqlx::query("SELECT home.account_id, home.conversation_id, home.thread_id FROM supertag_v2_surface_projects home JOIN supertag_v2_projects o ON o.project_id=home.project_id WHERE o.owner_tag_id=$1 AND o.session_id=$2")
         .bind(&task.tag_id).bind(&task.session_id).fetch_optional(&mut **transaction).await?)
 }
 
@@ -3234,7 +3226,7 @@ pub(crate) fn actor(principal: &str) -> Result<()> {
 }
 
 /// Whether `principal` sees work owned by `owner`. Everyone sees their own work. Work with no
-/// owner (surface threads, submitted Tasks, operators' Objectives) and every person's work are
+/// owner (surface threads, submitted Tasks, operators' Projects) and every person's work are
 /// visible to operators only; a person sees nothing but their own.
 pub(crate) fn sees_owner(principal: &str, owner: &str) -> bool {
     owner == principal

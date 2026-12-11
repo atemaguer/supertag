@@ -28,7 +28,7 @@ if _version_not_supported:
 class AttemptChangedPathsStub:
     """A Worker Host reports the paths a running Attempt's local Workspace checkout has changed since
     the Attempt's start commit. The Control Plane compares reports of running Attempts of one
-    Objective in one Workspace and tells the Objective's conversation about shared paths once.
+    Project in one Workspace and tells the Project's conversation about shared paths once.
     """
 
     def __init__(self, channel):
@@ -47,7 +47,7 @@ class AttemptChangedPathsStub:
 class AttemptChangedPathsServicer:
     """A Worker Host reports the paths a running Attempt's local Workspace checkout has changed since
     the Attempt's start commit. The Control Plane compares reports of running Attempts of one
-    Objective in one Workspace and tells the Objective's conversation about shared paths once.
+    Project in one Workspace and tells the Project's conversation about shared paths once.
     """
 
     def Report(self, request, context):
@@ -75,7 +75,7 @@ def add_AttemptChangedPathsServicer_to_server(servicer, server):
 class AttemptChangedPaths:
     """A Worker Host reports the paths a running Attempt's local Workspace checkout has changed since
     the Attempt's start commit. The Control Plane compares reports of running Attempts of one
-    Objective in one Workspace and tells the Objective's conversation about shared paths once.
+    Project in one Workspace and tells the Project's conversation about shared paths once.
     """
 
     @staticmethod

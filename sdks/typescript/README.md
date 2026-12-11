@@ -51,7 +51,7 @@ certificate. Connecting times out after 30 seconds for an `https://` URL, or 5 f
 Besides the operator services, the client has `enrollments` (`whoAmI`, and `enroll` with an
 Auth Key), for operators `users` (`inviteUser`, `listUsers`, `removeUser`, and the rest of
 User management), `memories`, `networkLogs`, `schedules`, `taskFiles`, and, for operators, `spend`
-(`getSpend`, recorded spend by Objective, Tag, Team, or day), `metrics` (`getMetrics`), and `triggers`
+(`getSpend`, recorded spend by Project, Tag, Team, or day), `metrics` (`getMetrics`), and `triggers`
 (`put`, `get`, `list`, `delete`, and `listDeliveries`: what `kind: Trigger` manifests declare). A Gateway whose
 protocol version is incompatible with this client's (`PROTOCOL`) rejects every call with
 `ProtocolMismatchError`, whose `peerProtocol` and `peerBuild` name the Gateway's version and

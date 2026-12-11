@@ -41,7 +41,7 @@ export function handlers(
 ): Handlers {
   return {
     ...gatewayHandlers(gateway.state, { reveal: shell.reveal }, gateway.cacheRoot),
-    chooseProjectFolder: () => shell.chooseFolder(),
+    chooseSetupFolder: () => shell.chooseFolder(),
     ...localHandlers(local),
     async notify(args) {
       const request = notificationRequest(args);

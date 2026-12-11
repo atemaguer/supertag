@@ -23,7 +23,7 @@ pub enum HostCommand {
         #[arg(long = "tag", value_name = "TAG")]
         tags: Vec<String>,
         /// A Tag whose Work Sessions the host runs, and nothing else of that Tag: not its
-        /// conversations, inbox, or Objectives. Repeat for more Tags.
+        /// conversations, inbox, or Projects. Repeat for more Tags.
         #[arg(long, value_name = "TAG")]
         work_sessions_of: Vec<String>,
         /// Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key.

@@ -2,7 +2,7 @@
 use crate::AttemptAccess;
 use sqlx::{Any, Row, Transaction, any::AnyRow};
 use supertag_protocol::v2::{
-    AskWorkSessionQuestionRequest, FinishTaskRequest, ObjectiveSignal, Task, TaskState,
+    AskWorkSessionQuestionRequest, FinishTaskRequest, ProjectSignal, Task, TaskState,
     WorkSessionQuestion,
 };
 
@@ -125,7 +125,7 @@ pub(crate) async fn finish_in(
     if question.is_none() {
         return Ok(());
     }
-    if input.objective_signal != ObjectiveSignal::Progress as i32
+    if input.project_signal != ProjectSignal::Progress as i32
         || !input.waiting_approval_ids.is_empty()
     {
         return Err(invalid(

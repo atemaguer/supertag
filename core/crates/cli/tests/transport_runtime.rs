@@ -1931,7 +1931,7 @@ async fn operator_cli(services: &Services, tokens: &Tokens, args: &[&str]) -> Re
 
 /// Every adapter-facing call the Worker Host may repeat starts while its host
 /// cannot reach the Control Plane: usage, Mailbox read and send, Workstream read and
-/// post, an Objective question, a Work Session start, and a live-input
+/// post, a Project question, a Work Session start, and a live-input
 /// settlement. The first partition lasts 18 seconds: longer than a host
 /// channel holds one call (15 seconds) and shorter than the 30-second
 /// execution lease; the rest last 4 seconds, inside the live input's
@@ -1952,26 +1952,26 @@ async fn exercise_adapter_calls_through_partition(database: String) -> Result<()
         &["tag", "put", tag, "--instructions", "Relay calls"],
     )
     .await?;
-    let objective = operator_cli(
+    let project = operator_cli(
         &services,
         &tokens,
         &[
-            "objective",
+            "project",
             "create",
-            "partition-objective",
+            "partition-project",
             "--owner",
             tag,
             "Relay through the partition",
         ],
     )
     .await?;
-    let task_id = objective["starting_task_id"]
+    let task_id = project["starting_task_id"]
         .as_str()
-        .context("Objective starting Task")?
+        .context("Project starting Task")?
         .to_owned();
     let steps = root.join("partition-steps");
     let steps_argument = format!("--partition-steps={}", steps.display());
-    // The host runs only the Objective's turn: its Work Session and the inbox turn its ask
+    // The host runs only the Project's turn: its Work Session and the inbox turn its ask
     // wakes stay queued, so the adapter runs once.
     let host = start_host_with(
         &mut operator,
@@ -2882,7 +2882,7 @@ async fn postgres_mutual_tls_connects_all_three_service_roles() -> Result<()> {
 
 /// The protocol a SuperTag 0.3.0 service speaks.
 const OLD_EPOCH: &[u32] = &[2];
-/// The protocol a SuperTag 0.3.17 service speaks: major 8, without a minor.
+/// The protocol a SuperTag 0.3.17 service speaks: legacy major 8, the unit before this one.
 const RELEASED_0_3_17: &[u32] = &[8];
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -2918,8 +2918,8 @@ async fn services_refuse_incompatible_protocol_peers_with_a_clear_error() -> Res
     );
     old_server.abort();
 
-    // A Control Plane from 0.3.17 answers without a minor or version. This build connects to
-    // it, both may use legacy 8.0, and a call that needs legacy 8.1 names the side to upgrade.
+    // A Control Plane from 0.3.17 speaks the unit before this one. This build refuses it and
+    // names the side to upgrade.
     let (released_plane, released_server) = serve_fake(
         Server::builder().add_service(
             Negotiator::new(ServiceRole::ControlPlane, &[ServiceRole::WorkerHost])
@@ -2928,7 +2928,7 @@ async fn services_refuse_incompatible_protocol_peers_with_a_clear_error() -> Res
         ),
     )
     .await?;
-    let agreed = negotiate(
+    let refused = negotiate(
         Endpoint::from_shared(format!("http://{released_plane}"))?
             .connect()
             .await?,
@@ -2936,20 +2936,11 @@ async fn services_refuse_incompatible_protocol_peers_with_a_clear_error() -> Res
         ServiceRole::ControlPlane,
     )
     .await
-    .map_err(|error| anyhow!("{error}"))?;
-    assert_eq!(agreed.legacy().to_string(), "8.0");
-    assert_eq!(agreed.peer_legacy().to_string(), "8.0");
-    assert_eq!(agreed.protocol(), None);
-    assert_eq!(agreed.peer_build(), VERSION);
-    assert_eq!(
-        agreed
-            .at(format!("http://{released_plane}"))
-            .require_minor(1, "this call")
-            .unwrap_err()
-            .to_string(),
-        format!(
-            "This Worker Host (SuperTag {VERSION}) speaks SuperTag protocol {PROTOCOL}, but the Control Plane at http://{released_plane} runs SuperTag {VERSION} (legacy protocol 8.0), and this call needs legacy protocol 8.1. Upgrade the Control Plane."
-        )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        refused.contains("(legacy protocol 8). Upgrade the Control Plane."),
+        "{refused}"
     );
     released_server.abort();
 
@@ -3038,8 +3029,7 @@ async fn services_refuse_incompatible_protocol_peers_with_a_clear_error() -> Res
             }
         );
     }
-    // A 0.3.17 peer speaks legacy protocol 8 and sends no minor or version: it connects, and
-    // both may use legacy 8.0.
+    // A 0.3.17 peer speaks legacy protocol 8, the unit before this one: it is refused.
     let released = negotiate_versions(
         plane.clone(),
         ServiceRole::WorkerHost,
@@ -3047,10 +3037,14 @@ async fn services_refuse_incompatible_protocol_peers_with_a_clear_error() -> Res
         RELEASED_0_3_17,
     )
     .await
-    .map_err(|error| anyhow!("{error}"))?;
-    assert_eq!(released.legacy().to_string(), "8.0");
-    assert_eq!(released.peer_legacy().minor, LEGACY_PROTOCOL_MINOR);
-    assert_eq!(released.peer_protocol(), Some(PROTOCOL));
+    .unwrap_err()
+    .to_string();
+    assert!(
+        released.starts_with(
+            &format!("This Worker Host speaks SuperTag legacy protocol 8, but the Control Plane runs SuperTag {VERSION} (protocol {PROTOCOL}). Upgrade this Worker Host.")
+        ),
+        "{released}"
+    );
     let old_host = negotiate_versions(
         plane.clone(),
         ServiceRole::WorkerHost,
@@ -3142,7 +3136,7 @@ async fn exercise_protocol_fence(database: String) -> Result<()> {
     ensure!(
         refused.code() == tonic::Code::FailedPrecondition
             && refused.message().starts_with(
-                &format!("incompatible SuperTag protocol: this Control Plane (SuperTag {VERSION}) speaks protocol versions [8], but the call names protocol 2")
+                &format!("incompatible SuperTag protocol: this Control Plane (SuperTag {VERSION}) speaks protocol versions [{LEGACY_PROTOCOL_MAJOR}], but the call names protocol 2")
             ),
         "{refused:?}"
     );

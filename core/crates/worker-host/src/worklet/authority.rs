@@ -11,7 +11,7 @@ use supertag_protocol::v2::{
     AppendEventRequest, AskQuestionRequest, AttemptAuthority, AttemptCapabilities, AttemptHistory,
     CommitContextResolutionRequest, ContextResolutionManifest, GetAttemptCapabilitiesRequest,
     GetAttemptHistoryRequest, GetContextPinsRequest, HarnessCompleteRequest, InspectAttemptRequest,
-    ObjectiveQuestion, PublishTaskTextRequest, PublishTaskTextResponse, ReportAppliedLimitsRequest,
+    ProjectQuestion, PublishTaskTextRequest, PublishTaskTextResponse, ReportAppliedLimitsRequest,
     ReportAppliedLimitsResponse, ReportAttemptMilestoneRequest, ReportAttemptMilestoneResponse,
     ReportAttemptUsageRequest, ReportAttemptUsageResponse, ReportNetworkLogRequest,
     ReportNetworkLogResponse, ResolveWorkspaceRefRequest, StartTaskRequest, StartTaskResponse,
@@ -219,7 +219,7 @@ relay! {
     commit_context_resolution(CommitContextResolutionRequest) -> ContextResolutionManifest;
     append_event(AppendEventRequest) -> TaskEvent;
     publish_text(PublishTaskTextRequest) -> PublishTaskTextResponse;
-    ask_question(AskQuestionRequest) -> ObjectiveQuestion;
+    ask_question(AskQuestionRequest) -> ProjectQuestion;
     report_attempt_usage(ReportAttemptUsageRequest) -> ReportAttemptUsageResponse;
     report_attempt_milestone(ReportAttemptMilestoneRequest) -> ReportAttemptMilestoneResponse;
     report_network_log(ReportNetworkLogRequest) -> ReportNetworkLogResponse;

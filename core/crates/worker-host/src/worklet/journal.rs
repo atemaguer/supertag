@@ -209,7 +209,9 @@ pub(crate) enum Entry {
         attempt: Attempt,
         result: String,
         succeeded: bool,
-        objective_signal: i32,
+        /// Absent in an entry a release before Projects wrote, which reads as no signal.
+        #[serde(default)]
+        project_signal: i32,
         #[serde(default)]
         waiting_approval_ids: Vec<String>,
         /// The turn asked to finish quietly (`stay_quiet`).
@@ -243,7 +245,7 @@ pub(crate) enum Entry {
         result: String,
         succeeded: bool,
         #[serde(default)]
-        objective_signal: i32,
+        project_signal: i32,
         #[serde(default)]
         waiting_approval_ids: Vec<String>,
         #[serde(default)]
@@ -282,7 +284,7 @@ impl Entry {
     }
 
     /// The reply of a turn that succeeded and waits for no approval, while the Control Plane has
-    /// not acknowledged it: its Attempt, text, quiet flag, and Objective signal. The Worker reports
+    /// not acknowledged it: its Attempt, text, quiet flag, and Project signal. The Worker reports
     /// it once, in the background, as the harness finishes, and its outcome says whether the
     /// Control Plane acknowledged that report; a report it lost, or never sent because it died,
     /// would leave an Attempt that cannot finish without its reply, so the Worklet reports it
@@ -293,7 +295,7 @@ impl Entry {
                 attempt,
                 result,
                 succeeded: true,
-                objective_signal,
+                project_signal,
                 waiting_approval_ids,
                 quiet,
                 reply_reported: false,
@@ -303,13 +305,13 @@ impl Entry {
                 attempt,
                 result,
                 succeeded: true,
-                objective_signal,
+                project_signal,
                 waiting_approval_ids,
                 quiet,
                 reply_reported: false,
                 ..
             } if waiting_approval_ids.is_empty() => {
-                Some((attempt, result.as_str(), *quiet, *objective_signal))
+                Some((attempt, result.as_str(), *quiet, *project_signal))
             }
             _ => None,
         }

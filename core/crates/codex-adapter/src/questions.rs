@@ -1,4 +1,4 @@
-//! One explicitly advertised Objective tool. Native input never supplies an
+//! One explicitly advertised Project tool. Native input never supplies an
 //! Attempt identity or an operator credential; the private bridge supplies it.
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, time::Duration};
 use supertag_protocol::{
     MAX_MESSAGE_BYTES,
     v2::{
-        AttemptCapabilities, HarnessAskQuestionRequest, ObjectiveSignal,
+        AttemptCapabilities, HarnessAskQuestionRequest, ProjectSignal,
         harness_artifacts_client::HarnessArtifactsClient,
         harness_questions_client::HarnessQuestionsClient,
     },
@@ -17,7 +17,7 @@ use tonic::{Code, transport::Channel};
 use crate::coordination::{self, Arguments, Inventory, Reach};
 
 pub(crate) const NONE: &str = "none-v1";
-pub(crate) const OBJECTIVE_ASK: &str = "objective-ask-text-v1";
+pub(crate) const PROJECT_ASK: &str = "project-ask-text-v1";
 pub(crate) const FULL_COORDINATION: &str = "coordination-v1";
 pub(crate) const DIRECT_COORDINATION: &str = "coordination-v2";
 pub(crate) const WORK_SESSIONS: &str = "coordination-v3";
@@ -35,13 +35,13 @@ pub(crate) const SCHEDULE_SUFFIX: &str = "+schedule-v1";
 pub(crate) const CLOSE_SESSION_SUFFIX: &str = "+close-session-v3";
 pub(crate) const QUIET_SUFFIX: &str = "+quiet-v1";
 pub(crate) const SESSION_SUMMARY_SUFFIX: &str = "+session-summary-v1";
-pub(crate) const OBJECTIVE_REPORT_SUFFIX: &str = "+objective-report-v1";
-/// An Objective's Session: `ask_tag`, and none of the tools that reach other Tags.
+pub(crate) const PROJECT_REPORT_SUFFIX: &str = "+project-report-v1";
+/// A Project's Session: `ask_tag`, and none of the tools that reach other Tags.
 pub(crate) const ASK_TAG_SUFFIX: &str = "+ask-tag-v1";
 /// A turn that reaches no Tag: none of the tools that reach other Tags.
 pub(crate) const NO_TAGS_SUFFIX: &str = "+no-tags-v1";
-pub(crate) const ONGOING_OBJECTIVE_REPORT_SUFFIX: &str = "+objective-report-ongoing-v1";
-const ONGOING_COMPLETION_REFUSED: &str = "This Objective is ongoing, so it never completes; only an operator ends it. Report ready_for_review or blocked instead, or finish the turn without a report.";
+pub(crate) const ONGOING_PROJECT_REPORT_SUFFIX: &str = "+project-report-ongoing-v1";
+const ONGOING_COMPLETION_REFUSED: &str = "This Project is ongoing, so it never completes; only an operator ends it. Report ready_for_review or blocked instead, or finish the turn without a report.";
 const REPORT_SUMMARY_MAX: usize = 16_000;
 const QUIET_NOTE_MAX: usize = 500;
 
@@ -49,13 +49,13 @@ const QUIET_NOTE_MAX: usize = 500;
 pub(crate) struct Tools {
     pub(crate) coordination: Inventory,
     /// Which Tags the turn reaches: other Tags from the inbox Session or a person conversation,
-    /// its own Tag from an Objective's Session.
+    /// its own Tag from a Project's Session.
     pub(crate) reach: Reach,
     pub(crate) capture_artifact: bool,
     pub(crate) acquire_artifacts: bool,
     pub(crate) attach_artifacts: bool,
     /// `list_sessions`, `search_sessions`, `read_session`, `read_turn`, `read_trace`,
-    /// `search_traces`, `list_objectives`, and `read_objective` for a root turn; `read_session`,
+    /// `search_traces`, `list_projects`, and `read_project` for a root turn; `read_session`,
     /// `read_turn`, `read_trace`, and `search_traces` of its own Session for a Work Session's
     /// own Task.
     pub(crate) tag_sessions: crate::tag_sessions::Reads,
@@ -67,25 +67,25 @@ pub(crate) struct Tools {
     pub(crate) close_sessions: bool,
     /// `stay_quiet`, for a turn no person is waiting on.
     pub(crate) quiet: bool,
-    /// `report_objective`, for the owner Session of an open Objective.
-    pub(crate) report_objective: Reporting,
+    /// `report_project`, for the owner Session of an open Project.
+    pub(crate) report_project: Reporting,
 }
 
-/// Whether a turn offers `report_objective`, and which statuses it offers.
+/// Whether a turn offers `report_project`, and which statuses it offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reporting {
     None,
     /// `ready_for_review`, `completed`, or `blocked`.
     Finishing,
-    /// An ongoing Objective never completes: `ready_for_review` or `blocked`.
+    /// An ongoing Project never completes: `ready_for_review` or `blocked`.
     Ongoing,
 }
 
 impl Reporting {
     pub(crate) fn new(capabilities: &AttemptCapabilities) -> Self {
         match (
-            capabilities.may_ask_objective_question,
-            capabilities.objective_ongoing,
+            capabilities.may_ask_project_question,
+            capabilities.project_ongoing,
         ) {
             (false, _) => Self::None,
             (true, false) => Self::Finishing,
@@ -100,17 +100,17 @@ impl Reporting {
     pub(crate) fn suffix(self) -> &'static str {
         match self {
             Self::None => "",
-            Self::Finishing => OBJECTIVE_REPORT_SUFFIX,
-            Self::Ongoing => ONGOING_OBJECTIVE_REPORT_SUFFIX,
+            Self::Finishing => PROJECT_REPORT_SUFFIX,
+            Self::Ongoing => ONGOING_PROJECT_REPORT_SUFFIX,
         }
     }
 }
 
-/// The status an Objective's owner reported during this turn. It applies only when the
+/// The status a Project's owner reported during this turn. It applies only when the
 /// turn succeeds without waiting for an answer or an approval.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ObjectiveReport {
-    pub(crate) signal: ObjectiveSignal,
+pub(crate) struct ProjectReport {
+    pub(crate) signal: ProjectSignal,
     pub(crate) summary: String,
 }
 
@@ -123,7 +123,7 @@ impl Tools {
             || self.schedule
             || self.close_sessions
             || self.quiet
-            || self.report_objective.offered()
+            || self.report_project.offered()
     }
 
     /// Names the tools a native thread registers. A checkpointed thread resumes only with the
@@ -131,7 +131,7 @@ impl Tools {
     pub(crate) fn manifest(self) -> String {
         let base = match self.coordination {
             Inventory::None => NONE,
-            Inventory::Ask => OBJECTIVE_ASK,
+            Inventory::Ask => PROJECT_ASK,
             Inventory::ChildQuestions => CHILD_QUESTIONS,
             Inventory::Workstream => FULL_COORDINATION,
             Inventory::Direct => DIRECT_COORDINATION,
@@ -176,7 +176,7 @@ impl Tools {
         if self.quiet {
             manifest.push_str(QUIET_SUFFIX);
         }
-        manifest.push_str(self.report_objective.suffix());
+        manifest.push_str(self.report_project.suffix());
         manifest
     }
 
@@ -194,7 +194,7 @@ impl Tools {
                 params,
             )?));
         }
-        if params["tool"] == "report_objective" && self.report_objective.offered() {
+        if params["tool"] == "report_project" && self.report_project.offered() {
             return Ok(Arguments::Report(validate_report(params)?));
         }
         if params["tool"] == "stay_quiet" && self.quiet {
@@ -238,7 +238,7 @@ pub(crate) struct Bridge {
     calls: BTreeMap<String, (Arguments, Value)>,
     secrets: Vec<String>,
     asked: bool,
-    report: Option<ObjectiveReport>,
+    report: Option<ProjectReport>,
     quiet: Option<String>,
 }
 impl Bridge {
@@ -313,9 +313,9 @@ impl Bridge {
         ids.dedup();
         ids
     }
-    /// The Objective status this turn reported, unless it asked a question or left
+    /// The Project status this turn reported, unless it asked a question or left
     /// approvals pending. A failed turn never applies it.
-    pub(crate) fn objective_report(&self) -> Option<ObjectiveReport> {
+    pub(crate) fn project_report(&self) -> Option<ProjectReport> {
         if self.asked || !self.coordination.pending.is_empty() {
             return None;
         }
@@ -392,11 +392,11 @@ impl Bridge {
                     std::time::SystemTime::now().into(),
                 ));
         }
-        if self.tools.report_objective.offered() {
+        if self.tools.report_project.offered() {
             specs[0]["tools"]
                 .as_array_mut()
                 .expect("tool specifications")
-                .push(report_spec(self.tools.report_objective));
+                .push(report_spec(self.tools.report_project));
         }
         if self.tools.quiet {
             specs[0]["tools"]
@@ -480,7 +480,7 @@ impl Bridge {
                 reply
             }
             Arguments::Ask(text)
-                if self.capabilities.may_ask_objective_question
+                if self.capabilities.may_ask_project_question
                     && self.report.is_none()
                     && self.coordination.pending.is_empty() =>
             {
@@ -606,27 +606,27 @@ impl Bridge {
                     .call(call, operation_id, &self.token, &self.secrets)
                     .await?
             }
-            // An ongoing Objective never completes. Refuse that status so the owner
+            // An ongoing Project never completes. Refuse that status so the owner
             // can recover, rather than failing the turn at Finish.
             Arguments::Report(report)
-                if self.current.report_objective.offered()
-                    && (report.signal == ObjectiveSignal::Completed
-                        && (self.capabilities.objective_ongoing
-                            || self.tools.report_objective == Reporting::Ongoing)) =>
+                if self.current.report_project.offered()
+                    && (report.signal == ProjectSignal::Completed
+                        && (self.capabilities.project_ongoing
+                            || self.tools.report_project == Reporting::Ongoing)) =>
             {
                 coordination::response(ONGOING_COMPLETION_REFUSED, false)
             }
             Arguments::Report(report)
-                if self.current.report_objective.offered()
+                if self.current.report_project.offered()
                     && !self.asked
                     && self.coordination.pending.is_empty() =>
             {
-                self.report = Some(ObjectiveReport {
+                self.report = Some(ProjectReport {
                     signal: report.signal,
                     summary: crate::auth::redact(report.summary.clone(), &self.secrets),
                 });
                 coordination::response(
-                    "Objective status recorded. It applies when this turn ends, and your summary becomes this turn's result.",
+                    "Project status recorded. It applies when this turn ends, and your summary becomes this turn's result.",
                     true,
                 )
             }
@@ -689,14 +689,14 @@ impl Bridge {
                     ) =>
                 {
                     result = Some(
-                        json!({"success":false,"contentItems":[{"type":"inputText","text":"The Objective question was refused. End your turn and report that the question could not be accepted."}]}),
+                        json!({"success":false,"contentItems":[{"type":"inputText","text":"The Project question was refused. End your turn and report that the question could not be accepted."}]}),
                     );
                     break;
                 }
-                Err(_) => bail!("could not confirm the Objective question receipt"),
+                Err(_) => bail!("could not confirm the Project question receipt"),
             }
         }
-        result.context("could not confirm the Objective question receipt")
+        result.context("could not confirm the Project question receipt")
     }
 }
 
@@ -708,7 +708,7 @@ pub(crate) fn tool_specs(inventory: Inventory, reach: Reach) -> Value {
         )
     } else {
         (
-            "Ask the Objective's creator, or this Tag's Sponsor (the person accountable for it), one question. After this returns, end your turn with a short reply and make no further tool calls. The answer arrives in this Session's next Task.",
+            "Ask the Project's creator, or this Tag's Sponsor (the person accountable for it), one question. After this returns, end your turn with a short reply and make no further tool calls. The answer arrives in this Session's next Task.",
             16000,
         )
     };
@@ -762,17 +762,17 @@ pub(crate) fn validate_tool(params: &Value) -> Result<String> {
 fn report_spec(reporting: Reporting) -> Value {
     let (description, statuses) = if reporting == Reporting::Ongoing {
         (
-            "Report this ongoing Objective's status when the turn ends: ready_for_review when a person should review your assessment, or blocked when you cannot continue without help. An ongoing Objective never completes; only an operator ends it. The summary becomes this turn's result. Call this last, then finish the turn.",
+            "Report this ongoing Project's status when the turn ends: ready_for_review when a person should review your assessment, or blocked when you cannot continue without help. An ongoing Project never completes; only an operator ends it. The summary becomes this turn's result. Call this last, then finish the turn.",
             json!(["ready_for_review", "blocked"]),
         )
     } else {
         (
-            "Report this Objective's status when the turn ends: ready_for_review when the outcome is met and a person should review it, completed when it is met and needs no review, or blocked when you cannot continue without help. The summary becomes this turn's result. Call this last, then finish the turn.",
+            "Report this Project's status when the turn ends: ready_for_review when the outcome is met and a person should review it, completed when it is met and needs no review, or blocked when you cannot continue without help. The summary becomes this turn's result. Call this last, then finish the turn.",
             json!(["ready_for_review", "completed", "blocked"]),
         )
     };
     json!({
-        "type":"function", "name":"report_objective",
+        "type":"function", "name":"report_project",
         "description":description,
         "inputSchema":{
             "type":"object",
@@ -825,36 +825,36 @@ pub(crate) fn validate_quiet(params: &Value) -> Result<String> {
     Ok(note.into())
 }
 
-pub(crate) fn validate_report(params: &Value) -> Result<ObjectiveReport> {
+pub(crate) fn validate_report(params: &Value) -> Result<ProjectReport> {
     ensure!(
-        params["namespace"] == "supertag" && params["tool"] == "report_objective",
+        params["namespace"] == "supertag" && params["tool"] == "report_project",
         "Codex requested an unregistered coordination tool"
     );
     let args = params["arguments"]
         .as_object()
-        .context("Codex Objective report arguments must be an object")?;
+        .context("Codex Project report arguments must be an object")?;
     ensure!(
         args.len() == 2,
-        "Codex Objective report arguments do not match the admitted schema"
+        "Codex Project report arguments do not match the admitted schema"
     );
     let signal = match args.get("status").and_then(Value::as_str) {
-        Some("ready_for_review") => ObjectiveSignal::ReadyForReview,
-        Some("completed") => ObjectiveSignal::Completed,
-        Some("blocked") => ObjectiveSignal::Blocked,
-        _ => bail!("Codex Objective report status is invalid"),
+        Some("ready_for_review") => ProjectSignal::ReadyForReview,
+        Some("completed") => ProjectSignal::Completed,
+        Some("blocked") => ProjectSignal::Blocked,
+        _ => bail!("Codex Project report status is invalid"),
     };
     let summary = args
         .get("summary")
         .and_then(Value::as_str)
-        .context("Codex Objective report summary is missing")?
+        .context("Codex Project report summary is missing")?
         .trim();
     ensure!(
         !summary.is_empty()
             && summary.encode_utf16().count() <= REPORT_SUMMARY_MAX
             && !summary.contains('\0'),
-        "Codex Objective report summary is invalid"
+        "Codex Project report summary is invalid"
     );
-    Ok(ObjectiveReport {
+    Ok(ProjectReport {
         signal,
         summary: summary.into(),
     })
@@ -907,10 +907,10 @@ mod tests {
     }
 
     #[test]
-    fn an_objective_turn_asks_its_tag_and_reaches_no_other_tag() {
-        let objective = names(Inventory::WorkSessionLifecycleReview, Reach::OwnTag);
+    fn a_project_turn_asks_its_tag_and_reaches_no_other_tag() {
+        let project = names(Inventory::WorkSessionLifecycleReview, Reach::OwnTag);
         for name in ["ask", "ask_tag", "start_session", "continue_session"] {
-            assert!(objective.iter().any(|tool| tool == name), "{objective:?}");
+            assert!(project.iter().any(|tool| tool == name), "{project:?}");
         }
         for name in [
             "send_message",
@@ -919,7 +919,7 @@ mod tests {
             "read_workstream",
             "read_review_patch",
         ] {
-            assert!(!objective.iter().any(|tool| tool == name), "{objective:?}");
+            assert!(!project.iter().any(|tool| tool == name), "{project:?}");
         }
         let inbox = names(Inventory::DirectReview, Reach::Tags);
         for name in ["send_message", "read_mailbox", "post", "read_workstream"] {
@@ -941,7 +941,7 @@ mod tests {
             "{description}"
         );
         assert!(!description.contains("Team"), "{description}");
-        // The tools an Objective's Session lacks are refused even when named.
+        // The tools a Project's Session lacks are refused even when named.
         let send = json!({"namespace":"supertag","tool":"send_message",
             "arguments":{"to":"other","text":"hello"}});
         assert!(
@@ -963,15 +963,15 @@ mod tests {
     }
 
     fn call(arguments: Value) -> Value {
-        json!({"namespace":"supertag","tool":"report_objective","arguments":arguments})
+        json!({"namespace":"supertag","tool":"report_project","arguments":arguments})
     }
 
     #[test]
     fn report_maps_each_status_to_its_signal_and_trims_the_summary() -> Result<()> {
         for (status, signal) in [
-            ("ready_for_review", ObjectiveSignal::ReadyForReview),
-            ("completed", ObjectiveSignal::Completed),
-            ("blocked", ObjectiveSignal::Blocked),
+            ("ready_for_review", ProjectSignal::ReadyForReview),
+            ("completed", ProjectSignal::Completed),
+            ("blocked", ProjectSignal::Blocked),
         ] {
             let report = validate_report(&call(json!({"status":status,"summary":"  Shipped. "})))?;
             assert_eq!(report.signal, signal);
@@ -990,7 +990,7 @@ mod tests {
             json!({"status":"completed","summary":"x".repeat(REPORT_SUMMARY_MAX + 1)}),
             json!({"status":"completed"}),
             json!({"summary":"Done"}),
-            json!({"status":"completed","summary":"Done","objective_id":"other"}),
+            json!({"status":"completed","summary":"Done","project_id":"other"}),
             json!(["completed", "Done"]),
         ] {
             assert!(
@@ -1005,7 +1005,7 @@ mod tests {
 
     #[test]
     fn report_is_offered_and_parsed_only_when_admitted() -> Result<()> {
-        let tools = |report_objective: Reporting| Tools {
+        let tools = |report_project: Reporting| Tools {
             coordination: Inventory::Ask,
             reach: Reach::None,
             capture_artifact: false,
@@ -1016,14 +1016,14 @@ mod tests {
             schedule: false,
             close_sessions: false,
             quiet: false,
-            report_objective,
+            report_project,
         };
         let params = call(json!({"status":"completed","summary":"Done"}));
         assert!(matches!(
             tools(Reporting::Finishing).arguments(&params)?,
             Arguments::Report(_)
         ));
-        // An ongoing Objective's call still parses, so the bridge can refuse it and the
+        // An ongoing Project's call still parses, so the bridge can refuse it and the
         // turn continues.
         assert!(matches!(
             tools(Reporting::Ongoing).arguments(&params)?,
@@ -1047,8 +1047,8 @@ mod tests {
                 .is_some_and(|text| text.contains("never completes"))
         );
         let capabilities = |ask, ongoing| AttemptCapabilities {
-            may_ask_objective_question: ask,
-            objective_ongoing: ongoing,
+            may_ask_project_question: ask,
+            project_ongoing: ongoing,
             ..Default::default()
         };
         assert_eq!(Reporting::new(&capabilities(false, true)), Reporting::None);

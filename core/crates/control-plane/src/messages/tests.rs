@@ -106,7 +106,7 @@ fn note<'a>(
         hops: 0,
         source_task_id: None,
         origin_task_id: None,
-        objective_id: None,
+        project_id: None,
         task_id: None,
         effect_digest: None,
         addressees,
@@ -286,7 +286,7 @@ async fn contract(url: &str) {
         seq,
         hops: seq - 1,
         origin_task_id: Some(&source),
-        objective_id: None,
+        project_id: None,
         team_id: None,
         now,
     };
@@ -676,7 +676,7 @@ fn request<'a>(
         seq,
         hops: 0,
         origin_task_id: None,
-        objective_id: None,
+        project_id: None,
         team_id: None,
         now,
     }

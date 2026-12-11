@@ -170,7 +170,7 @@ class _ArtifactTools:
         limit: Annotated[int, Field(strict=True, ge=1, le=50)] | None = None,
         beforeOrder: Annotated[str, Field(pattern=r"^[0-9]{1,19}$")] | None = None,
     ) -> str:
-        """Find captured artifacts visible in this Session or Objective."""
+        """Find captured artifacts visible in this Session or Project."""
         if taskId is not None:
             self._check_id(taskId)
         if kind and (not _bounded(kind, 64) or self.redactor.redact(kind) != kind):

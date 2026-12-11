@@ -54,7 +54,7 @@ pub enum TaskCommand {
         /// Read declared output requirements from a JSON file.
         #[arg(long)]
         outputs: Option<PathBuf>,
-        /// Include one submitted artifact file from the same Objective. Repeat for more files.
+        /// Include one submitted artifact file from the same Project. Repeat for more files.
         #[arg(long = "artifact-input", value_name = "ARTIFACT_ID:PATH")]
         artifact_inputs: Vec<String>,
         prompt: String,

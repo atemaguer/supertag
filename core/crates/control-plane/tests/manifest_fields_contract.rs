@@ -126,7 +126,7 @@ async fn exercise(url: &str) {
 
     for invalid in [
         ManifestFieldResource {
-            kind: "Objective".into(),
+            kind: "Project".into(),
             ..role(A, B)
         },
         ManifestFieldResource {

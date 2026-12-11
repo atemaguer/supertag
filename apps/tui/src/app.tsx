@@ -1,8 +1,8 @@
 /**
- * The terminal UI's screen: the rail (Tags, Objectives, the inbox, Teams), the selected row's
- * pane (a Tag's conversation and composer, an Objective, an inbox item, a Team), the status
+ * The terminal UI's screen: the rail (Tags, Projects, the inbox, Teams), the selected row's
+ * pane (a Tag's conversation and composer, a Project, an inbox item, a Team), the status
  * line, and the panels over them: the palette, Gateways, Keyboard shortcuts, New Tag, the new
- * Objective form, Work Sessions, and the selected Tag's Memory, Schedules, Network and Activity.
+ * Project form, Work Sessions, and the selected Tag's Memory, Schedules, Network and Activity.
  * Everything of one Gateway lives under one `Workspace`, keyed by its cache scope, so switching
  * Gateways starts from that Gateway's own cache and nothing of one shows on another.
  */
@@ -12,9 +12,9 @@ import {
   type Conversation,
   describe,
   hostLine,
-  objectiveHomeLine,
-  objectiveOpen,
   orderTags,
+  projectHomeLine,
+  projectOpen,
   rowSummary,
   type Tag,
   type TagSummary,
@@ -58,10 +58,10 @@ import type { NotifyLevel } from "./launch";
 import { LocalPanel } from "./local";
 import { NewTagForm } from "./newtag";
 import { alertLevel } from "./notify";
-import { ObjectiveForm, ObjectiveView } from "./objective";
 import { Palette, type PaletteItem, paletteCommand } from "./palette";
 import { PANELS, type PanelKind } from "./panels";
 import { RAIL } from "./preferences";
+import { ProjectForm, ProjectView } from "./project";
 import { Rail, type RailItem, type RailRow, railItems, railKey } from "./rail";
 import { TeamView } from "./team";
 import { clip, safe } from "./text";
@@ -339,7 +339,7 @@ function Workspace({
     });
   }, [tags, summaries, byTag]);
   const tag = rows.find((row) => row.tag.tagId === selected)?.tag ?? rows[0]?.tag;
-  /** The rail row in front when it is not a Tag: an Objective, an inbox item, or a Team. */
+  /** The rail row in front when it is not a Tag: a Project, an inbox item, or a Team. */
   const [view, setView] = useState<string | undefined>();
   const select = useCallback(
     (tagId: string) => {
@@ -351,15 +351,15 @@ function Workspace({
     [gateway],
   );
 
-  // Objectives, the inbox, Teams.
+  // Projects, the inbox, Teams.
   const coordination = useCoordination(gateway, watch, connectionId !== undefined);
-  const openObjectives = useMemo(
-    () => coordination.objectives.filter(objectiveOpen),
-    [coordination.objectives],
+  const openProjects = useMemo(
+    () => coordination.projects.filter(projectOpen),
+    [coordination.projects],
   );
   const items = useMemo(
-    () => railItems(rows, openObjectives, coordination.inbox, coordination.teams),
-    [rows, openObjectives, coordination.inbox, coordination.teams],
+    () => railItems(rows, openProjects, coordination.inbox, coordination.teams),
+    [rows, openProjects, coordination.inbox, coordination.teams],
   );
   // What a row showed stays in front after it leaves the rail, as an answered question does.
   const shownItem = useRef<RailItem | undefined>(undefined);
@@ -379,16 +379,16 @@ function Workspace({
     (tagId: string) => tags.find((entry) => entry.tagId === tagId)?.name ?? tagId,
     [tags],
   );
-  const objectivesById = useMemo(
-    () => new Map(coordination.objectives.map((entry) => [entry.objectiveId, entry])),
-    [coordination.objectives],
+  const projectsById = useMemo(
+    () => new Map(coordination.projects.map((entry) => [entry.projectId, entry])),
+    [coordination.projects],
   );
   const homeLine = useCallback(
-    (objectiveId: string) => {
-      const found = objectivesById.get(objectiveId);
-      return found ? objectiveHomeLine(found) : undefined;
+    (projectId: string) => {
+      const found = projectsById.get(projectId);
+      return found ? projectHomeLine(found) : undefined;
     },
-    [objectivesById],
+    [projectsById],
   );
   /** The Sessions each Tag's conversation ran in, whose Work Sessions ↑ lists. */
   const [sessionsOf, setSessionsOf] = useState<Record<string, string[]>>({});
@@ -493,7 +493,7 @@ function Workspace({
   const [focus, setFocus] = useState<"composer" | "rail">("composer");
   const [railWidth, setRailWidth] = useState(controller.preferences.railWidth);
   const [folded, setFolded] = useState(controller.preferences.railFolded);
-  /** Moves the rail's cursor over every row: Tags, Objectives, the inbox, Teams. */
+  /** Moves the rail's cursor over every row: Tags, Projects, the inbox, Teams. */
   const lastAt = useRef(0);
   const move = useCallback(
     (by: number) => {
@@ -624,13 +624,13 @@ function Workspace({
   const panelWidth = Math.min(100, Math.max(40, width - 4));
   const closeOverlay = () => setOverlay(undefined);
   let pane: React.ReactNode;
-  if (viewItem?.kind === "objective") {
+  if (viewItem?.kind === "project") {
     pane = (
-      <ObjectiveView
+      <ProjectView
         key={viewItem.key}
         gateway={gateway}
         watch={watch}
-        objective={viewItem.objective}
+        project={viewItem.project}
         focused={paneFocused}
         tagName={tagName}
         onChanged={coordination.refresh}
@@ -746,15 +746,15 @@ function Workspace({
       ) : null}
       {overlay === "goal" && tag ? (
         <Centered>
-          <ObjectiveForm
+          <ProjectForm
             gateway={gateway}
             owner={tag.tagId}
             ownerName={tag.name ?? tag.tagId}
             width={Math.min(84, Math.max(40, width - 4))}
             onClose={closeOverlay}
-            onShow={(objectiveId) => {
+            onShow={(projectId) => {
               coordination.refresh();
-              setView(railKey.objective(objectiveId));
+              setView(railKey.project(projectId));
             }}
           />
         </Centered>

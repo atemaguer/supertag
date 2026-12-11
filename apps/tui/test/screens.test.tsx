@@ -1,6 +1,6 @@
 /**
- * Screen tests for the screens around conversations: the rail's Objectives, inbox and Teams,
- * the Objective view and form, inbox answers and approvals, a Team, Work Sessions and their
+ * Screen tests for the screens around conversations: the rail's Projects, inbox and Teams,
+ * the Project view and form, inbox answers and approvals, a Team, Work Sessions and their
  * diff, New Tag, the Tag panels (Memory, Schedules, Network, Activity), a long rail, and
  * forgetting a saved Gateway. Run with `bun test` in apps/tui.
  */
@@ -15,7 +15,7 @@ import {
   AttemptDecision,
   HarnessKind,
   InboxItemKind,
-  ObjectiveStatus,
+  ProjectStatus,
   TaskState,
 } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/runtime_pb";
 import { ScheduleState } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/schedules_pb";
@@ -33,9 +33,9 @@ const gatewayOf = (given: Setup) => given.controller.gateway as TuiGateway;
 
 function coordinated() {
   const fake = new FakeGateway(TAGS);
-  fake.objectives = [
+  fake.projects = [
     {
-      objectiveId: "ship-sso",
+      projectId: "ship-sso",
       ownerTagId: "lead",
       outcome: "Ship single sign-on",
       budgetLimitMinor: 30_000n,
@@ -44,17 +44,17 @@ function coordinated() {
       startingTaskId: "task-start",
     },
     {
-      objectiveId: "fix-ci",
+      projectId: "fix-ci",
       ownerTagId: "engineer",
       outcome: "Fix the flaky CI job",
-      status: ObjectiveStatus.BLOCKED,
+      status: ProjectStatus.BLOCKED,
       startingTaskId: "task-ci",
     },
     {
-      objectiveId: "old",
+      projectId: "old",
       ownerTagId: "lead",
       outcome: "An old finished one",
-      status: ObjectiveStatus.COMPLETED,
+      status: ProjectStatus.COMPLETED,
     },
   ];
   fake.inbox = [
@@ -62,14 +62,14 @@ function coordinated() {
       key: "question/task-q",
       kind: InboxItemKind.QUESTION,
       taskId: "task-q",
-      objectiveId: "ship-sso",
+      projectId: "ship-sso",
       question: "Which branch should I release?",
     },
     {
       key: "approval/ap-1",
       kind: InboxItemKind.APPROVAL,
       taskId: "task-a",
-      objectiveId: "ship-sso",
+      projectId: "ship-sso",
       approval: {
         approvalId: "ap-1",
         tagId: "lead",
@@ -98,11 +98,11 @@ async function railDown(screen: Awaited<ReturnType<typeof render>>, times: numbe
   for (let i = 0; i < times; i++) await screen.press("j");
 }
 
-test("the rail lists open Objectives with spend or hold, the inbox, and Teams", async () => {
+test("the rail lists open Projects with spend or hold, the inbox, and Teams", async () => {
   current = setup(coordinated());
   const screen = await render(current, { width: 120, height: 40 });
   const frame = await screen.waitFor("Waiting on you (2)");
-  expect(frame).toContain("Objectives");
+  expect(frame).toContain("Projects");
   expect(frame).toContain("$12.50 of $300");
   expect(frame).toContain("blocked");
   expect(frame).not.toContain("An old finished one");
@@ -112,12 +112,12 @@ test("the rail lists open Objectives with spend or hold, the inbox, and Teams", 
   await screen.close();
 });
 
-test("an Objective shows what describe objective shows, and m messages its owner", async () => {
+test("a Project shows what describe project shows, and m messages its owner", async () => {
   const fake = coordinated();
   current = setup(fake);
   const screen = await render(current, { width: 120, height: 40 });
   await screen.waitFor("Waiting on you (2)");
-  // lead, engineer, reviewer, then the first Objective.
+  // lead, engineer, reviewer, then the first Project.
   await railDown(screen, 3);
   const frame = await screen.waitFor("ship-sso · working");
   expect(frame).toContain("Owner: lead");
@@ -132,40 +132,40 @@ test("an Objective shows what describe objective shows, and m messages its owner
   expect(fake.submitted).toEqual([
     expect.objectContaining({
       tagId: "lead",
-      sessionId: "objective/ship-sso",
+      sessionId: "project/ship-sso",
       prompt: "Use the main branch",
     }),
   ]);
   await screen.close();
 });
 
-test("an Objective ready for review is approved with a, and its home line says so", async () => {
+test("a Project ready for review is approved with a, and its home line says so", async () => {
   const fake = coordinated();
-  const ready = fake.objectives[0];
+  const ready = fake.projects[0];
   if (ready) {
-    ready.status = ObjectiveStatus.READY_FOR_REVIEW;
+    ready.status = ProjectStatus.READY_FOR_REVIEW;
     ready.completionSummary = "SSO is live behind a flag.";
   }
   fake.addTurn(
     "lead",
     "/goal Ship single sign-on",
-    "Created Objective ship-sso: Ship single sign-on\nlead owns it, and its first turn has started.",
+    "Created Project ship-sso: Ship single sign-on\nlead owns it, and its first turn has started.",
   );
   current = setup(fake);
   const screen = await render(current, { width: 140, height: 40 });
-  await screen.waitFor("Objective ship-sso is ready for your review: SSO is live behind a flag.");
+  await screen.waitFor("Project ship-sso is ready for your review: SSO is live behind a flag.");
   await railDown(screen, 3);
   await screen.waitFor("a approve · c request changes");
   await screen.press("TAB");
   await screen.press("a");
   await screen.waitFor("ship-sso · completed");
-  expect(fake.reviews).toEqual([{ objectiveId: "ship-sso", approved: true, feedback: "" }]);
+  expect(fake.reviews).toEqual([{ projectId: "ship-sso", approved: true, feedback: "" }]);
   await screen.close();
 });
 
 test("/goal alone opens the form; it creates with a budget, and r starts one that did not", async () => {
   const fake = coordinated();
-  fake.unstartedObjectives = 1;
+  fake.unstartedProjects = 1;
   current = setup(fake);
   const screen = await render(current, { width: 120, height: 40 });
   await screen.waitFor("Message lead");
@@ -175,48 +175,48 @@ test("/goal alone opens the form; it creates with a budget, and r starts one tha
   const popup = await screen.waitFor("/goal <outcome>");
   expect(popup).not.toContain("/help");
   await screen.press("RETURN");
-  await screen.waitFor("/goal <outcome> · An Objective the Tag owns");
+  await screen.waitFor("/goal <outcome> · A Project the Tag owns");
   await screen.press("RETURN");
-  await screen.waitFor("New Objective for lead");
+  await screen.waitFor("New Project for lead");
   expect(fake.sent).toEqual([]);
   await screen.type("Cut the release");
   await screen.press("RETURN");
   await screen.type("12.5 eur");
   await screen.press("RETURN");
   await screen.waitFor("It did not start");
-  const first = fake.createdObjectives[0] as Record<string, unknown>;
+  const first = fake.createdProjects[0] as Record<string, unknown>;
   expect(first).toMatchObject({
     ownerTagId: "lead",
     outcome: "Cut the release",
     budgetLimitMinor: 1250n,
     budgetCurrency: "EUR",
   });
-  expect(String(first["objectiveId"])).toMatch(/^cut-the-release-[0-9a-f]{8}$/u);
+  expect(String(first["projectId"])).toMatch(/^cut-the-release-[0-9a-f]{8}$/u);
   await screen.press("r");
   await screen.waitFor("took its first turn");
-  expect(fake.createdObjectives.map((request) => request["objectiveId"])).toEqual([
-    first["objectiveId"],
-    first["objectiveId"],
+  expect(fake.createdProjects.map((request) => request["projectId"])).toEqual([
+    first["projectId"],
+    first["projectId"],
   ]);
   await screen.press("RETURN");
   await screen.waitFor("· working");
   await screen.close();
 });
 
-test("the Objective form refuses a budget it cannot read", async () => {
+test("the Project form refuses a budget it cannot read", async () => {
   current = setup(coordinated());
   const screen = await render(current);
   await screen.waitFor("Message lead");
   await screen.press("k", { ctrl: true });
-  await screen.type("create objective");
+  await screen.type("create project");
   await screen.press("RETURN");
-  await screen.waitFor("New Objective for lead");
+  await screen.waitFor("New Project for lead");
   await screen.type("Anything");
   await screen.press("RETURN");
   await screen.type("lots");
   await screen.press("RETURN");
   await screen.waitFor("A budget is an amount and its currency, such as 300 USD or $12.50.");
-  expect(current.fake.createdObjectives).toEqual([]);
+  expect(current.fake.createdProjects).toEqual([]);
   await screen.close();
 });
 
@@ -227,11 +227,11 @@ test("/goal with an outcome goes to the conversation like any message", async ()
   await screen.type("/goal Ship it");
   await screen.press("RETURN");
   await screen.waitFor("Process requests: /goal Ship it");
-  // From the palette too: `/goal OUTCOME` there leaves only Create Objective, and sends it.
+  // From the palette too: `/goal OUTCOME` there leaves only Create Project, and sends it.
   await screen.press("k", { ctrl: true });
   await screen.waitFor("Search Tags");
   await screen.type("/goal Ship that");
-  const palette = await screen.waitFor("Create Objective");
+  const palette = await screen.waitFor("Create Project");
   expect(palette).not.toContain("Keyboard shortcuts");
   await screen.press("RETURN");
   await screen.waitFor("Process requests: /goal Ship that");
@@ -244,9 +244,9 @@ test("an inbox question is answered in place", async () => {
   current = setup(fake);
   const screen = await render(current, { width: 120, height: 40 });
   await screen.waitFor("Waiting on you (2)");
-  // Three Tags, two Objectives, then the question.
+  // Three Tags, two Projects, then the question.
   await railDown(screen, 5);
-  await screen.waitFor("A question · Objective ship-sso");
+  await screen.waitFor("A question · Project ship-sso");
   await screen.press("TAB");
   await screen.type("Release from main");
   await screen.press("RETURN");
@@ -256,7 +256,7 @@ test("an inbox question is answered in place", async () => {
   await screen.close();
 });
 
-test("← from an Objective or an inbox item moves to the list, unless its field has text before the cursor", async () => {
+test("← from a Project or an inbox item moves to the list, unless its field has text before the cursor", async () => {
   current = setup(coordinated());
   const screen = await render(current, { width: 120, height: 40 });
   await screen.waitFor("Waiting on you (2)");
@@ -276,7 +276,7 @@ test("← from an Objective or an inbox item moves to the list, unless its field
   await screen.waitFor("aXb");
   for (let i = 0; i < 3; i++) await screen.press("ARROW_LEFT");
   await screen.press("j");
-  await screen.waitFor("A question · Objective ship-sso");
+  await screen.waitFor("A question · Project ship-sso");
   // The answer field: one ← back to the start, the next to the list.
   await screen.press("ARROW_RIGHT");
   await screen.type("z");

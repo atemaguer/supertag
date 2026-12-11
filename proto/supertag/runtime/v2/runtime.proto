@@ -229,7 +229,7 @@ enum WatchKind {
   // A message in a conversation, or its principal marking the conversation read. The change's
   // tag_id names the conversation.
   WATCH_KIND_CONVERSATION_MESSAGE = 3;
-  WATCH_KIND_OBJECTIVE = 4;
+  WATCH_KIND_PROJECT = 4;
   WATCH_KIND_TEAM = 5;
   WATCH_KIND_WORKSTREAM_POST = 6;
   // A Schedule was created or changed: paused, resumed, fired, done, or cancelled. The change's
@@ -238,7 +238,7 @@ enum WatchKind {
   reserved 8;
   reserved "WATCH_KIND_MEMORY";
   // A Tag's direct message to another Tag (Mailbox). The change's id names the message, its
-  // tag_id the recipient, and its objective_id the sender's Objective. A Workstream post addressed
+  // tag_id the recipient, and its project_id the sender's Project. A Workstream post addressed
   // to a Tag is a WATCH_KIND_WORKSTREAM_POST change only.
   WATCH_KIND_MAILBOX_MESSAGE = 9;
 }
@@ -272,30 +272,30 @@ message WatchChange {
   string id = 2;
   string tag_id = 3;
   string session_id = 4;
-  string objective_id = 5;
+  string project_id = 5;
   string team_id = 6;
   int64 changed_at_ms = 8;
   WatchReason reason = 9;
 }
 
-service Objectives {
-  rpc CreateObjective(CreateObjectiveRequest) returns (Objective);
-  rpc GetObjective(GetObjectiveRequest) returns (Objective);
-  rpc ListObjectives(ListObjectivesRequest) returns (ListObjectivesResponse);
-  rpc ListCommitReviews(ListObjectiveCommitReviewsRequest) returns (ListObjectiveCommitReviewsResponse);
-  rpc SetLimits(SetObjectiveLimitsRequest) returns (Objective);
-  rpc SetRuntimeActions(SetObjectiveRuntimeActionsRequest) returns (Objective);
-  rpc PauseObjective(ObjectiveActionRequest) returns (Objective);
-  rpc ResumeObjective(ObjectiveActionRequest) returns (Objective);
-  rpc CancelObjective(ObjectiveActionRequest) returns (Objective);
-  rpc ReviewObjective(ReviewObjectiveRequest) returns (Objective);
-  // An operator completes an Objective with an assessment of its outcome.
-  rpc CompleteObjective(CompleteObjectiveRequest) returns (Objective);
+service Projects {
+  rpc CreateProject(CreateProjectRequest) returns (Project);
+  rpc GetProject(GetProjectRequest) returns (Project);
+  rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
+  rpc ListCommitReviews(ListProjectCommitReviewsRequest) returns (ListProjectCommitReviewsResponse);
+  rpc SetLimits(SetProjectLimitsRequest) returns (Project);
+  rpc SetRuntimeActions(SetProjectRuntimeActionsRequest) returns (Project);
+  rpc PauseProject(ProjectActionRequest) returns (Project);
+  rpc ResumeProject(ProjectActionRequest) returns (Project);
+  rpc CancelProject(ProjectActionRequest) returns (Project);
+  rpc ReviewProject(ReviewProjectRequest) returns (Project);
+  // An operator completes a Project with an assessment of its outcome.
+  rpc CompleteProject(CompleteProjectRequest) returns (Project);
 }
 
 service Inbox {
   rpc ListItems(ListInboxItemsRequest) returns (ListInboxItemsResponse);
-  rpc GetQuestion(GetQuestionRequest) returns (ObjectiveQuestion);
+  rpc GetQuestion(GetQuestionRequest) returns (ProjectQuestion);
   rpc AnswerQuestion(AnswerQuestionRequest) returns (Task);
   rpc GetApproval(GetApprovalRequest) returns (Approval);
   rpc ListApprovals(ListApprovalsRequest) returns (ListApprovalsResponse);
@@ -305,8 +305,8 @@ service Inbox {
 enum InboxItemKind {
   INBOX_ITEM_KIND_UNSPECIFIED = 0;
   INBOX_ITEM_KIND_QUESTION = 1;
-  INBOX_ITEM_KIND_OBJECTIVE_BUDGET = 2;
-  INBOX_ITEM_KIND_OBJECTIVE_LIMIT = 3;
+  INBOX_ITEM_KIND_PROJECT_BUDGET = 2;
+  INBOX_ITEM_KIND_PROJECT_LIMIT = 3;
   INBOX_ITEM_KIND_TASK_ATTENTION = 4;
   INBOX_ITEM_KIND_APPROVAL = 5;
   // Tags hit a wake limit: their messages waited for a later turn instead of waking the recipient.
@@ -322,7 +322,7 @@ enum InboxItemKind {
 }
 
 message ListInboxItemsRequest {
-  string objective_id = 1;
+  string project_id = 1;
   InboxItemKind kind = 2;
   uint32 page_size = 3;
   string cursor = 4;
@@ -339,7 +339,7 @@ message InboxItem {
   string key = 1;
   string occurrence = 2;
   InboxItemKind kind = 3;
-  string objective_id = 4;
+  string project_id = 4;
   string task_id = 5;
   optional string attempt_id = 6;
   bool operator_eligible = 7;
@@ -348,7 +348,7 @@ message InboxItem {
   InboxQuestion question = 10;
   InboxApproval approval = 11;
   // Whether the operator heard about this item: through this operator's notify
-  // destinations or, for a budget or limit item, the Objective's notice thread.
+  // destinations or, for a budget or limit item, the Project's notice thread.
   InboxNotification notification = 5300;
   // For a TASK_ATTENTION item about an uncertain Task Attempt: what it blocks, what its Worker
   // Host confirmed, and whether SuperTag settles it on its own.
@@ -433,7 +433,7 @@ enum ApprovalState {
 enum ApprovalScope {
   APPROVAL_SCOPE_UNSPECIFIED = 0;
   APPROVAL_SCOPE_ONCE = 1;
-  APPROVAL_SCOPE_OBJECTIVE = 2;
+  APPROVAL_SCOPE_PROJECT = 2;
 }
 
 message Approval {
@@ -442,7 +442,7 @@ message Approval {
   string attempt_id = 3;
   string tag_id = 4;
   string session_id = 5;
-  optional string objective_id = 6;
+  optional string project_id = 6;
   string action = 7;
   string arguments_digest = 8;
   string summary = 9;
@@ -468,7 +468,7 @@ message Approval {
 message GetApprovalRequest { string approval_id = 1; }
 
 message ListApprovalsRequest {
-  string objective_id = 1;
+  string project_id = 1;
   string task_id = 2;
   ApprovalState state = 3;
   uint32 limit = 4;
@@ -518,10 +518,10 @@ message AnswerQuestionRequest {
   string text = 3;
 }
 
-message ObjectiveQuestion {
+message ProjectQuestion {
   string task_id = 1;
   string attempt_id = 2;
-  string objective_id = 3;
+  string project_id = 3;
   string text = 4;
   int64 asked_at_ms = 5;
   optional int64 published_at_ms = 6;
@@ -536,55 +536,55 @@ message AskQuestionRequest {
 }
 
 message AttemptCapabilities {
-  // Existing ask tool: an Objective question, or a Tag's question to its Sponsor.
-  bool may_ask_objective_question = 1;
+  // Existing ask tool: a Project question, or a Tag's question to its Sponsor.
+  bool may_ask_project_question = 1;
   bool may_use_workstream = 2;
   bool may_read_mailbox = 3;
   bool may_send_tag_message = 4;
   bool may_start_work_session = 5;
   bool may_continue_work_session = 6;
   bool may_ask_work_session_question = 7;
-  // An Objective owner report may request review of its own child delivery.
+  // A Project owner report may request review of its own child delivery.
   bool may_request_commit_review = 8;
-  // A root turn reads the Tag's other Sessions and its Objectives
+  // A root turn reads the Tag's other Sessions and its Projects
   // (AttemptTagSessions); a Work Session's own Task reads only its own Session
   // (`may_read_own_session`).
   bool may_read_tag_sessions = 9;
-  // A person's `/goal <outcome>` message creates its Objective in the Control
+  // A person's `/goal <outcome>` message creates its Project in the Control
   // Plane and never reaches a turn.
   reserved 10;
-  reserved "may_create_objective";
-  // The Tag's open Objectives and how to recall its other Sessions, for the
+  reserved "may_create_project";
+  // The Tag's open Projects and how to recall its other Sessions, for the
   // turn's context, with the Tag's delivered work. State, not instructions. Empty when
   // `may_read_tag_sessions` is false.
   string tag_portfolio = 11;
-  // With `may_ask_objective_question`: the Objective is ongoing, so only an operator ends it
+  // With `may_ask_project_question`: the Project is ongoing, so only an operator ends it
   // and its owner may report it ready for review or blocked, never completed.
-  bool objective_ongoing = 12;
+  bool project_ongoing = 12;
   // A root turn whose admitted actions include `schedule:create` may schedule a later turn of
   // its Tag in its Session (AttemptSchedules).
   bool may_schedule = 13;
   // The Control Plane's IANA time zone, in which `schedule` reads a time that names none.
   string time_zone = 14;
   // With `may_start_work_session`: how many Work Sessions the Tag has open, across all its
-  // conversations and Objectives, and how many it may have (the Tag's `max_work_sessions`).
+  // conversations and Projects, and how many it may have (the Tag's `max_work_sessions`).
   uint32 open_work_sessions = 15;
   uint32 max_work_sessions = 16;
   // What this turn changes in its Tag's harness memory is kept as the Tag's own: a root turn or
   // the daily memory review of a Tag with memory that no outside event, such as a GitHub or
   // Linear webhook, started. Any other turn's changes become proposals the review merges or drops.
   bool memory_trusted = 17;
-  // No person is waiting on this turn (a Schedule fire, a memory review, an inbox turn, or an
-  // Objective notice), so it may finish quietly: FinishTaskRequest.quiet. A person's message is
+  // No person is waiting on this turn (a Schedule fire, a memory review, an inbox turn, or a
+  // Project notice), so it may finish quietly: FinishTaskRequest.quiet. A person's message is
   // always answered.
   bool may_stay_quiet = 18;
   // A Work Session's own Task rereads its own Session's earlier turns with `read_session` and
   // `read_turn` (AttemptTagSessions), and no other Session. Root turns have
   // `may_read_tag_sessions` instead.
   bool may_read_own_session = 19;
-  // An Objective's Session asks its own Tag's inbox Session (AttemptMailbox.AskTag); the inbox
-  // answers with SendMessage to the Objective, and the answer is the Objective's next turn. Only
-  // the inbox Session and person conversations reach other Tags, so an Objective's Session has no
+  // A Project's Session asks its own Tag's inbox Session (AttemptMailbox.AskTag); the inbox
+  // answers with SendMessage to the Project, and the answer is the Project's next turn. Only
+  // the inbox Session and person conversations reach other Tags, so a Project's Session has no
   // `may_send_tag_message`, `may_read_mailbox`, or `may_use_workstream`.
   bool may_ask_tag = 20;
   // Where this turn's Workspace changes go: one new commit on its Session's branch, named here
@@ -629,8 +629,8 @@ enum WorkSessionCloseReason {
   WORK_SESSION_CLOSE_REASON_OPERATOR = 2;
   // Its delivery was pulled into a repository with `supertag fetch`.
   WORK_SESSION_CLOSE_REASON_DELIVERY_PULLED = 3;
-  // Its Objective closed.
-  WORK_SESSION_CLOSE_REASON_OBJECTIVE_CLOSED = 4;
+  // Its Project closed.
+  WORK_SESSION_CLOSE_REASON_PROJECT_CLOSED = 4;
   // It had finished when SuperTag began counting open Work Sessions.
   WORK_SESSION_CLOSE_REASON_UPGRADE = 5;
   // Closed after 14 days without activity: no turn, continuation, or delivery change.
@@ -670,7 +670,7 @@ message WorkSession {
   TaskState latest_task_state = 8;
   optional string report_task_id = 9;
   TaskState report_task_state = 10;
-  optional string objective_id = 11;
+  optional string project_id = 11;
   WorkspaceDeliveryReference workspace_delivery = 12;
   uint64 created_order = 13;
   WorkSessionQuestion question = 14;
@@ -750,7 +750,7 @@ message ListWorkSessionsRequest {
 message ListWorkSessionsResponse {
   repeated WorkSession work_sessions = 1;
   string next_cursor = 2;
-  // The parent Tag's open Work Sessions, across all its conversations and Objectives, and its
+  // The parent Tag's open Work Sessions, across all its conversations and Projects, and its
   // `max_work_sessions`.
   uint32 open_work_sessions = 3;
   uint32 max_work_sessions = 4;
@@ -779,7 +779,7 @@ service Mailbox {
 service AttemptMailbox {
   rpc ReadMailbox(ReadMailboxRequest) returns (ListMailboxMessagesResponse);
   rpc SendMessage(SendAttemptTagMessageRequest) returns (SendTagMessageResponse);
-  // An Objective's turn asks its own Tag's inbox Session.
+  // A Project's turn asks its own Tag's inbox Session.
   rpc AskTag(AskAttemptTagRequest) returns (AskTagResponse);
 }
 
@@ -789,7 +789,7 @@ message AskAttemptTagRequest {
 }
 
 message AskTagResponse {
-  // The stored message, in the Objective's conversation with its Tag.
+  // The stored message, in the Project's conversation with its Tag.
   string message_id = 1;
   bool duplicate = 2;
   // Why the inbox Session was not woken now, such as a wake limit; empty when it was. The message
@@ -826,12 +826,12 @@ enum TagMessageState {
 message TagMessage {
   string message_id = 1;
   string sender_tag_id = 2;
-  // Empty for an inbox Session's answer to one of its Tag's Objectives, which `objective_id`
+  // Empty for an inbox Session's answer to one of its Tag's Projects, which `project_id`
   // names.
   string recipient_tag_id = 3;
   string source_task_id = 4;
   optional string workstream_post_id = 5;
-  optional string objective_id = 6;
+  optional string project_id = 6;
   string text = 7;
   uint32 hops = 8;
   optional string task_id = 9;
@@ -871,7 +871,7 @@ message CommitReviewVerdict {
 
 message CommitReview {
   string request_id = 1;
-  string objective_id = 2;
+  string project_id = 2;
   string commit = 3;
   string workspace_id = 4;
   string source_task_id = 5; // Successful child Task that published this commit.
@@ -885,14 +885,14 @@ message SendAttemptTagMessageRequest {
   reserved 1;
   reserved "attempt";
   string operation_id = 2;
-  // Exactly one recipient: another Tag, or, from the inbox Session, one of its Tag's Objectives
+  // Exactly one recipient: another Tag, or, from the inbox Session, one of its Tag's Projects
   // that asked it.
   string recipient_tag_id = 3;
   string text = 4;
   CommitReviewSubmission review = 5;
   // Deprecated: ignored.
   MessageKind kind = 6;
-  string recipient_objective_id = 7;
+  string recipient_project_id = 7;
   // The ID of a message the sender received from `recipient_tag_id`, which this one answers. When
   // that message was sent from a Session other than its Tag's inbox, the reply runs as that
   // Session's next turn. Empty for a message that answers none.
@@ -976,7 +976,7 @@ service WorkerHost {
   // written. The Control Plane keeps it in memory only and shows it to the turn's conversation
   // until the message is recorded as an event.
   rpc PublishText(PublishTaskTextRequest) returns (PublishTaskTextResponse);
-  rpc AskQuestion(AskQuestionRequest) returns (ObjectiveQuestion);
+  rpc AskQuestion(AskQuestionRequest) returns (ProjectQuestion);
   rpc FinishTask(FinishTaskRequest) returns (Task);
   // Stores one segment of a running Attempt's trace, or for TRACE_BACKEND_HOST records one the
   // host wrote. Idempotent by Attempt, name, and segment: the same bytes again succeed, other
@@ -1040,11 +1040,11 @@ message ReportAttemptMilestoneRequest {
   AttemptMilestone milestone = 2;
   // With ATTEMPT_MILESTONE_HARNESS_FINISHED, when the harness finished the turn successfully and
   // it waits for no approval: the turn's reply, as FinishTask will report it, with its `quiet`
-  // and `objective_signal`. The Control Plane shows the reply at once as the running Task's
+  // and `project_signal`. The Control Plane shows the reply at once as the running Task's
   // result while the Worker Host finalizes, and keeps the quiet decision it makes now.
   optional string reply = 3;
   bool quiet = 4;
-  ObjectiveSignal objective_signal = 5;
+  ProjectSignal project_signal = 5;
 }
 
 message ReportAttemptMilestoneResponse {}
@@ -1223,7 +1223,7 @@ message BindHostTagsRequest {
   // Tags the host runs in full.
   repeated string tag_ids = 3;
   // Tags whose Work Sessions the host runs, and nothing else of them: never their
-  // conversations, inbox, Objective Sessions, reports, or Schedule fires.
+  // conversations, inbox, Project Sessions, reports, or Schedule fires.
   repeated string work_session_tag_ids = 4;
 }
 
@@ -1653,7 +1653,7 @@ message RemoteStdioServerOutput {
 
 // The supervising Worker Host supplies the Attempt identity for this call.
 service HarnessQuestions {
-  rpc AskQuestion(HarnessAskQuestionRequest) returns (ObjectiveQuestion);
+  rpc AskQuestion(HarnessAskQuestionRequest) returns (ProjectQuestion);
 }
 
 message HarnessAskQuestionRequest {
@@ -1730,7 +1730,7 @@ message HarnessSendTagMessageRequest {
   CommitReviewSubmission review = 4;
   // Deprecated: ignored.
   MessageKind kind = 5;
-  string recipient_objective_id = 6;
+  string recipient_project_id = 6;
   // As SendAttemptTagMessageRequest.reply_to.
   string reply_to = 7;
 }
@@ -1850,7 +1850,7 @@ message CreateAuthKeyRequest {
   // and deliver the admin operator's notifications.
   bool all_tags = 6;
   // Host keys only: Tags whose Work Sessions its hosts run, and nothing else of those Tags:
-  // never their conversations, inbox, Objective Sessions, reports, or Schedule fires. For a
+  // never their conversations, inbox, Project Sessions, reports, or Schedule fires. For a
   // contributed machine that helps a lead Tag without running the lead itself. None of them may
   // also be in `allowed_tag_ids`.
   repeated string work_session_tag_ids = 7;
@@ -1957,7 +1957,7 @@ message PutTagRequest {
   // Tag is not the lead.
   optional bool lead = 6600;
   // How many Work Sessions the Tag may have open at once, across all its conversations and
-  // Objectives; from 1 to 1,024. Omitted keeps the current value; a new Tag gets 8.
+  // Projects; from 1 to 1,024. Omitted keeps the current value; a new Tag gets 8.
   optional uint32 max_work_sessions = 6700;
   // Empty uses the Tag's harness; "any" lets an unnamed Work Session choose on first claim.
   optional string work_session_harness = 6702;
@@ -2038,8 +2038,8 @@ message Tag {
   uint32 starts_in_window = 7001;
   // What Worker Hosts hold of the Tag's harness-native memory, newest first; read with GetTag.
   repeated NativeMemoryStore native_memory = 7200;
-  // Its working Objectives that sit idle, which the caller may see; read with GetTag.
-  repeated IdleObjective idle_objectives = 7300;
+  // Its working Projects that sit idle, which the caller may see; read with GetTag.
+  repeated IdleProject idle_projects = 7300;
   // A personal Tag: the User who owns it. Empty for a shared Tag, which operators direct.
   string owner = 7400;
   // A shared Tag's Sponsor: the User accountable for it (see PutTagRequest.sponsor). Empty for
@@ -2176,15 +2176,15 @@ message OrganizationTeam {
   string stopped_by = 8;
 }
 
-// A working Objective whose owner's last turn left nothing running and asked nothing.
-message IdleObjective {
-  string objective_id = 1;
+// A working Project whose owner's last turn left nothing running and asked nothing.
+message IdleProject {
+  string project_id = 1;
   string outcome = 2;
   int64 idle_since_ms = 3;
 }
 
 // A Tag's unprompted messages: the replies of turns no person asked for (Schedule fires and
-// Objective notices) that reached a person, and the checks that found nothing and stayed quiet.
+// Project notices) that reached a person, and the checks that found nothing and stayed quiet.
 message AttentionSummary {
   uint32 posted = 1;
   // Posted messages a person read in their conversation; surfaces have no read receipts.
@@ -2266,7 +2266,7 @@ message Conversation {
   bool working = 10;
   // Set when the latest message is a Work Session's report turn, which has no caller message.
   optional string latest_work_session_report_id = 11;
-  // The latest message is the Tag's question, still unanswered: its turn asked an Objective
+  // The latest message is the Tag's question, still unanswered: its turn asked a Project
   // question that waits for an answer.
   bool asking = 12;
 }
@@ -3190,7 +3190,7 @@ message FinishTaskRequest {
   string lease_token = 3;
   string result = 4;
   bool succeeded = 5;
-  ObjectiveSignal objective_signal = 6;
+  ProjectSignal project_signal = 6;
   optional string checkpoint_sha256 = 7;
   WorkspaceDeliveryReference workspace_delivery = 8;
   repeated string waiting_approval_ids = 9;
@@ -3248,8 +3248,8 @@ enum SessionSummaryReason {
   SESSION_SUMMARY_REASON_UNSPECIFIED = 0;
   // A Work Session's own turn wrote it with `set_session_summary`, for its report.
   SESSION_SUMMARY_REASON_REPORT = 1;
-  // An Objective's turn reported its status with `report_objective`; its summary was copied.
-  SESSION_SUMMARY_REASON_OBJECTIVE = 2;
+  // A Project's turn reported its status with `report_project`; its summary was copied.
+  SESSION_SUMMARY_REASON_PROJECT = 2;
   // A root turn wrote it with `set_session_summary`.
   SESSION_SUMMARY_REASON_TOOL = 3;
 }
@@ -3271,7 +3271,7 @@ message HarnessRun {
   Task task = 1;
   string attempt_id = 2;
   SessionCheckpoint checkpoint = 3;
-  bool may_ask_objective_question = 4;
+  bool may_ask_project_question = 4;
   AttemptCapabilities coordination = 5;
   repeated ResolvedSkill resolved_skills = 6;
   // The Session's last finished turns, oldest first, as untrusted evidence. An adapter that
@@ -3283,7 +3283,7 @@ message HarnessRun {
   bool may_capture_artifacts = 9;
   reserved 10;
   reserved "shared_execution";
-  // Artifact visibility follows the accepted Session/Objective, not the byte digest.
+  // Artifact visibility follows the accepted Session/Project, not the byte digest.
   bool may_acquire_artifacts = 11;
   bool may_materialize_artifacts = 12;
   // `history`'s written summary of the Session, which a fresh native session reads ahead of the
@@ -3647,7 +3647,7 @@ message PublishTaskTextResponse {}
 message HarnessCompleteRequest {
   string result = 1;
   bool succeeded = 2;
-  ObjectiveSignal objective_signal = 3;
+  ProjectSignal project_signal = 3;
   SessionCheckpoint checkpoint = 4;
   repeated string waiting_approval_ids = 5;
   // The turn called `stay_quiet`; see FinishTaskRequest.quiet.
@@ -3773,38 +3773,38 @@ message IndexTraceStepsRequest {
 
 message IndexTraceStepsResponse {}
 
-enum ObjectiveStatus {
-  OBJECTIVE_STATUS_UNSPECIFIED = 0;
-  OBJECTIVE_STATUS_WORKING = 1;
-  OBJECTIVE_STATUS_BLOCKED = 2;
-  OBJECTIVE_STATUS_LIMITED = 3;
-  OBJECTIVE_STATUS_READY_FOR_REVIEW = 4;
-  OBJECTIVE_STATUS_COMPLETED = 5;
-  OBJECTIVE_STATUS_CANCELLED = 6;
+enum ProjectStatus {
+  PROJECT_STATUS_UNSPECIFIED = 0;
+  PROJECT_STATUS_WORKING = 1;
+  PROJECT_STATUS_BLOCKED = 2;
+  PROJECT_STATUS_LIMITED = 3;
+  PROJECT_STATUS_READY_FOR_REVIEW = 4;
+  PROJECT_STATUS_COMPLETED = 5;
+  PROJECT_STATUS_CANCELLED = 6;
 }
 
-enum ObjectiveSignal {
-  OBJECTIVE_SIGNAL_PROGRESS = 0;
-  OBJECTIVE_SIGNAL_READY_FOR_REVIEW = 1;
-  OBJECTIVE_SIGNAL_COMPLETED = 2;
-  OBJECTIVE_SIGNAL_BLOCKED = 3;
+enum ProjectSignal {
+  PROJECT_SIGNAL_PROGRESS = 0;
+  PROJECT_SIGNAL_READY_FOR_REVIEW = 1;
+  PROJECT_SIGNAL_COMPLETED = 2;
+  PROJECT_SIGNAL_BLOCKED = 3;
 }
 
-message CreateObjectiveRequest {
+message CreateProjectRequest {
   string operation_id = 1;
-  string objective_id = 2;
+  string project_id = 2;
   string owner_tag_id = 3;
   string outcome = 4;
   bool ongoing = 5;
   optional int64 deadline_ms = 6;
   optional uint64 budget_limit_minor = 7;
   optional string budget_currency = 8;
-  // An Objective names no Team: its Session reaches other Tags only through its Tag's inbox.
+  // A Project names no Team: its Session reaches other Tags only through its Tag's inbox.
   reserved 9;
   reserved "team_id";
   // Omit to capture the owner's current runtime grants. An empty selection grants none.
   RuntimeActions runtime_actions = 10;
-  // A surface Task whose thread gets the Objective's limit notices and completion
+  // A surface Task whose thread gets the Project's limit notices and completion
   // report, in place of the thread it was started in or the deployment default.
   optional string notification_task_id = 5300;
 }
@@ -3813,14 +3813,14 @@ message RuntimeActions {
   repeated string actions = 1;
 }
 
-message Objective {
-  string objective_id = 1;
+message Project {
+  string project_id = 1;
   string owner_tag_id = 2;
   string session_id = 3;
   string outcome = 4;
   bool ongoing = 5;
   string starting_task_id = 6;
-  ObjectiveStatus status = 7;
+  ProjectStatus status = 7;
   uint64 revision = 8;
   optional int64 deadline_ms = 9;
   optional uint64 budget_limit_minor = 10;
@@ -3830,18 +3830,18 @@ message Objective {
   reserved 14;
   reserved "team_id";
   RuntimeActions runtime_actions = 15;
-  // The owner's or operator's assessment recorded when the Objective was
+  // The owner's or operator's assessment recorded when the Project was
   // submitted for review or completed.
   optional string completion_summary = 3800;
   optional int64 cancelled_at_ms = 3801;
   optional string cancellation_reason = 3802;
   // The principal that created it, such as `operator:local` or
-  // `client:alice-laptop`. Empty for an Objective a surface thread started.
+  // `client:alice-laptop`. Empty for a Project a surface thread started.
   string created_by = 4100;
-  // The surface Task an operator chose for the Objective's notices.
+  // The surface Task an operator chose for the Project's notices.
   optional string notification_task_id = 5300;
-  // Set while a working Objective sits idle: when its owner's turn last ended with nothing
-  // running and nothing asked. It stays working; only report_objective changes its status from a
+  // Set while a working Project sits idle: when its owner's turn last ended with nothing
+  // running and nothing asked. It stays working; only report_project changes its status from a
   // turn, and new work clears this.
   optional int64 idle_since_ms = 7100;
   int64 created_at_ms = 7300;
@@ -3859,15 +3859,15 @@ message TeamWakeLimits {
   optional uint32 mutual_per_task = 1;
   // Tag-originated wakes of one Tag per hour (default 20).
   optional uint32 per_tag_per_hour = 2;
-  // Tag-originated wakes in one Objective per hour (default 60).
-  optional uint32 per_objective_per_hour = 3;
+  // Tag-originated wakes in one Project per hour (default 60).
+  optional uint32 per_project_per_hour = 3;
 }
 
 message Team {
   string team_id = 1;
   string name = 2;
   repeated string member_tag_ids = 3;
-  // Objectives name no Team, so a Team caps no Objective turns.
+  // Projects name no Team, so a Team caps no Project turns.
   reserved 4;
   reserved "max_concurrency";
   uint64 revision = 5;
@@ -3876,7 +3876,7 @@ message Team {
   TeamWakeLimits wake_limits = 8;
   // When an operator halted the Team; unset while it runs. A halt reaches down the tree: the
   // member Tags of a halted Team and of every Team under it start no Task Attempt, and their
-  // open Objectives stay paused until it resumes. A Team under a halted Team is stopped by it
+  // open Projects stay paused until it resumes. A Team under a halted Team is stopped by it
   // and keeps its own `halted_at_ms` unset.
   optional int64 halted_at_ms = 9;
   // The ID of the Team above this one; empty for a Team at the top. Teams form a tree at most
@@ -3945,8 +3945,8 @@ message UpdateTeamRequest {
   // When present, replaces all three limits.
   TeamWakeLimits wake_limits = 7;
   // True halts the Team: its Tags start no Task Attempt, their running Attempts are cancelled
-  // and their Tasks queued again, and its open Objectives are paused. False resumes it, and
-  // unpauses only the Objectives the halt paused.
+  // and their Tasks queued again, and its open Projects are paused. False resumes it, and
+  // unpauses only the Projects the halt paused.
   optional bool halted = 8;
   // When present, moves the Team under this one, by ID or name; empty moves it to the top.
   // Refused when it would make a cycle or a tree deeper than three levels.
@@ -4015,37 +4015,37 @@ message PostAttemptWorkstreamResponse {
   Approval approval = 3;
 }
 
-message GetObjectiveRequest {
-  string objective_id = 1;
+message GetProjectRequest {
+  string project_id = 1;
 }
 
-message ListObjectivesRequest {
-  // Most Objectives on one page, by ID: 20 when 0, at most 100.
+message ListProjectsRequest {
+  // Most Projects on one page, by ID: 20 when 0, at most 100.
   uint32 limit = 1;
   // The `next_cursor` of the previous page; empty for the first page.
   string after_id = 2;
 }
 
-message ListObjectivesResponse {
-  // A page holds fewer than `limit` Objectives when more would not fit in one response.
-  repeated Objective objectives = 1;
+message ListProjectsResponse {
+  // A page holds fewer than `limit` Projects when more would not fit in one response.
+  repeated Project projects = 1;
   // Pass as `after_id` for the next page; empty on the last page.
   string next_cursor = 2;
 }
 
-message ListObjectiveCommitReviewsRequest {
-  string objective_id = 1;
+message ListProjectCommitReviewsRequest {
+  string project_id = 1;
   uint32 limit = 2;
   uint64 before_order = 3;
 }
 
-message ListObjectiveCommitReviewsResponse {
+message ListProjectCommitReviewsResponse {
   repeated CommitReview reviews = 1;
   uint64 next_before_order = 2;
 }
 
-message SetObjectiveLimitsRequest {
-  string objective_id = 1;
+message SetProjectLimitsRequest {
+  string project_id = 1;
   string operation_id = 2;
   optional int64 deadline_ms = 3;
   bool clear_deadline = 4;
@@ -4055,33 +4055,33 @@ message SetObjectiveLimitsRequest {
   optional uint64 expected_revision = 8;
 }
 
-message SetObjectiveRuntimeActionsRequest {
-  string objective_id = 1;
+message SetProjectRuntimeActionsRequest {
+  string project_id = 1;
   string operation_id = 2;
   uint64 expected_revision = 3;
   RuntimeActions runtime_actions = 4;
 }
 
-message ObjectiveActionRequest {
-  string objective_id = 1;
+message ProjectActionRequest {
+  string project_id = 1;
   string operation_id = 2;
   string reason = 3;
 }
 
-message ReviewObjectiveRequest {
-  string objective_id = 1;
+message ReviewProjectRequest {
+  string project_id = 1;
   string operation_id = 2;
   bool approved = 3;
   string feedback = 4;
 }
 
-// Completes an open Objective, including an ongoing one, with a required
+// Completes an open Project, including an ongoing one, with a required
 // assessment. Its open Tasks are cancelled.
-message CompleteObjectiveRequest {
-  string objective_id = 1;
+message CompleteProjectRequest {
+  string project_id = 1;
   string operation_id = 2;
   string summary = 3;
-  // When set, the Objective must still be at this revision.
+  // When set, the Project must still be at this revision.
   optional uint64 expected_revision = 4;
 }
 

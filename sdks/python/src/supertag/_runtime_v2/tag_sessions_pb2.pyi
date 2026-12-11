@@ -1,6 +1,6 @@
 from . import runtime_pb2 as _runtime_pb2
 from . import artifact_pb2 as _artifact_pb2
-from . import objective_overview_pb2 as _objective_overview_pb2
+from . import project_overview_pb2 as _project_overview_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
@@ -21,7 +21,7 @@ class TagSessionKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     TAG_SESSION_KIND_UNSPECIFIED: _ClassVar[TagSessionKind]
     TAG_SESSION_KIND_CONVERSATION: _ClassVar[TagSessionKind]
     TAG_SESSION_KIND_THREAD: _ClassVar[TagSessionKind]
-    TAG_SESSION_KIND_OBJECTIVE: _ClassVar[TagSessionKind]
+    TAG_SESSION_KIND_PROJECT: _ClassVar[TagSessionKind]
     TAG_SESSION_KIND_WORK: _ClassVar[TagSessionKind]
     TAG_SESSION_KIND_INBOX: _ClassVar[TagSessionKind]
 
@@ -45,7 +45,7 @@ TAG_SESSION_AUDIENCE_PRIVATE: TagSessionAudience
 TAG_SESSION_KIND_UNSPECIFIED: TagSessionKind
 TAG_SESSION_KIND_CONVERSATION: TagSessionKind
 TAG_SESSION_KIND_THREAD: TagSessionKind
-TAG_SESSION_KIND_OBJECTIVE: TagSessionKind
+TAG_SESSION_KIND_PROJECT: TagSessionKind
 TAG_SESSION_KIND_WORK: TagSessionKind
 TAG_SESSION_KIND_INBOX: TagSessionKind
 TAG_SESSION_STATE_UNSPECIFIED: TagSessionState
@@ -73,7 +73,7 @@ class TagSessionDelivery(_message.Message):
     def __init__(self, workspace_id: _Optional[str] = ..., branch: _Optional[str] = ..., commit: _Optional[str] = ..., delivered_at_ms: _Optional[int] = ..., landing: _Optional[str] = ...) -> None: ...
 
 class TagSessionSummary(_message.Message):
-    __slots__ = ("session_id", "audience", "provider", "scope", "first_request", "last_interaction_at_ms", "kind", "parent_session_id", "objective_id", "title", "state", "waiting_on", "waiting_for", "closed_reason", "may_continue", "may_close", "harness", "deliveries", "summary")
+    __slots__ = ("session_id", "audience", "provider", "scope", "first_request", "last_interaction_at_ms", "kind", "parent_session_id", "project_id", "title", "state", "waiting_on", "waiting_for", "closed_reason", "may_continue", "may_close", "harness", "deliveries", "summary")
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     AUDIENCE_FIELD_NUMBER: _ClassVar[int]
     PROVIDER_FIELD_NUMBER: _ClassVar[int]
@@ -82,7 +82,7 @@ class TagSessionSummary(_message.Message):
     LAST_INTERACTION_AT_MS_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     PARENT_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     WAITING_ON_FIELD_NUMBER: _ClassVar[int]
@@ -101,7 +101,7 @@ class TagSessionSummary(_message.Message):
     last_interaction_at_ms: int
     kind: TagSessionKind
     parent_session_id: str
-    objective_id: str
+    project_id: str
     title: str
     state: TagSessionState
     waiting_on: TagSessionWaitingOn
@@ -112,7 +112,7 @@ class TagSessionSummary(_message.Message):
     harness: _runtime_pb2.HarnessKind
     deliveries: _containers.RepeatedCompositeFieldContainer[TagSessionDelivery]
     summary: _runtime_pb2.SessionSummary
-    def __init__(self, session_id: _Optional[str] = ..., audience: _Optional[_Union[TagSessionAudience, str]] = ..., provider: _Optional[str] = ..., scope: _Optional[str] = ..., first_request: _Optional[str] = ..., last_interaction_at_ms: _Optional[int] = ..., kind: _Optional[_Union[TagSessionKind, str]] = ..., parent_session_id: _Optional[str] = ..., objective_id: _Optional[str] = ..., title: _Optional[str] = ..., state: _Optional[_Union[TagSessionState, str]] = ..., waiting_on: _Optional[_Union[TagSessionWaitingOn, str]] = ..., waiting_for: _Optional[str] = ..., closed_reason: _Optional[str] = ..., may_continue: _Optional[bool] = ..., may_close: _Optional[bool] = ..., harness: _Optional[_Union[_runtime_pb2.HarnessKind, str]] = ..., deliveries: _Optional[_Iterable[_Union[TagSessionDelivery, _Mapping]]] = ..., summary: _Optional[_Union[_runtime_pb2.SessionSummary, _Mapping]] = ...) -> None: ...
+    def __init__(self, session_id: _Optional[str] = ..., audience: _Optional[_Union[TagSessionAudience, str]] = ..., provider: _Optional[str] = ..., scope: _Optional[str] = ..., first_request: _Optional[str] = ..., last_interaction_at_ms: _Optional[int] = ..., kind: _Optional[_Union[TagSessionKind, str]] = ..., parent_session_id: _Optional[str] = ..., project_id: _Optional[str] = ..., title: _Optional[str] = ..., state: _Optional[_Union[TagSessionState, str]] = ..., waiting_on: _Optional[_Union[TagSessionWaitingOn, str]] = ..., waiting_for: _Optional[str] = ..., closed_reason: _Optional[str] = ..., may_continue: _Optional[bool] = ..., may_close: _Optional[bool] = ..., harness: _Optional[_Union[_runtime_pb2.HarnessKind, str]] = ..., deliveries: _Optional[_Iterable[_Union[TagSessionDelivery, _Mapping]]] = ..., summary: _Optional[_Union[_runtime_pb2.SessionSummary, _Mapping]] = ...) -> None: ...
 
 class ListTagSessionsRequest(_message.Message):
     __slots__ = ("limit", "offset", "kinds", "states", "started_here")
@@ -314,25 +314,25 @@ class TagTraceSubagent(_message.Message):
     step_count: int
     def __init__(self, trajectory_id: _Optional[str] = ..., step_count: _Optional[int] = ...) -> None: ...
 
-class TagObjectiveSummary(_message.Message):
-    __slots__ = ("objective_id", "status", "outcome", "deadline_ms", "updated_at_ms", "home_provider", "home_scope")
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+class TagProjectSummary(_message.Message):
+    __slots__ = ("project_id", "status", "outcome", "deadline_ms", "updated_at_ms", "home_provider", "home_scope")
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     OUTCOME_FIELD_NUMBER: _ClassVar[int]
     DEADLINE_MS_FIELD_NUMBER: _ClassVar[int]
     UPDATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     HOME_PROVIDER_FIELD_NUMBER: _ClassVar[int]
     HOME_SCOPE_FIELD_NUMBER: _ClassVar[int]
-    objective_id: str
-    status: _runtime_pb2.ObjectiveStatus
+    project_id: str
+    status: _runtime_pb2.ProjectStatus
     outcome: str
     deadline_ms: int
     updated_at_ms: int
     home_provider: str
     home_scope: str
-    def __init__(self, objective_id: _Optional[str] = ..., status: _Optional[_Union[_runtime_pb2.ObjectiveStatus, str]] = ..., outcome: _Optional[str] = ..., deadline_ms: _Optional[int] = ..., updated_at_ms: _Optional[int] = ..., home_provider: _Optional[str] = ..., home_scope: _Optional[str] = ...) -> None: ...
+    def __init__(self, project_id: _Optional[str] = ..., status: _Optional[_Union[_runtime_pb2.ProjectStatus, str]] = ..., outcome: _Optional[str] = ..., deadline_ms: _Optional[int] = ..., updated_at_ms: _Optional[int] = ..., home_provider: _Optional[str] = ..., home_scope: _Optional[str] = ...) -> None: ...
 
-class ListTagObjectivesRequest(_message.Message):
+class ListTagProjectsRequest(_message.Message):
     __slots__ = ("limit", "offset")
     LIMIT_FIELD_NUMBER: _ClassVar[int]
     OFFSET_FIELD_NUMBER: _ClassVar[int]
@@ -340,34 +340,34 @@ class ListTagObjectivesRequest(_message.Message):
     offset: int
     def __init__(self, limit: _Optional[int] = ..., offset: _Optional[int] = ...) -> None: ...
 
-class ListTagObjectivesResponse(_message.Message):
-    __slots__ = ("objectives", "total")
-    OBJECTIVES_FIELD_NUMBER: _ClassVar[int]
+class ListTagProjectsResponse(_message.Message):
+    __slots__ = ("projects", "total")
+    PROJECTS_FIELD_NUMBER: _ClassVar[int]
     TOTAL_FIELD_NUMBER: _ClassVar[int]
-    objectives: _containers.RepeatedCompositeFieldContainer[TagObjectiveSummary]
+    projects: _containers.RepeatedCompositeFieldContainer[TagProjectSummary]
     total: int
-    def __init__(self, objectives: _Optional[_Iterable[_Union[TagObjectiveSummary, _Mapping]]] = ..., total: _Optional[int] = ...) -> None: ...
+    def __init__(self, projects: _Optional[_Iterable[_Union[TagProjectSummary, _Mapping]]] = ..., total: _Optional[int] = ...) -> None: ...
 
-class ReadTagObjectiveRequest(_message.Message):
-    __slots__ = ("objective_id",)
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
-    objective_id: str
-    def __init__(self, objective_id: _Optional[str] = ...) -> None: ...
+class ReadTagProjectRequest(_message.Message):
+    __slots__ = ("project_id",)
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    project_id: str
+    def __init__(self, project_id: _Optional[str] = ...) -> None: ...
 
-class TagObjectiveView(_message.Message):
-    __slots__ = ("objective", "pool", "deadline", "notices", "sessions", "total_sessions", "as_of_ms")
-    OBJECTIVE_FIELD_NUMBER: _ClassVar[int]
+class TagProjectView(_message.Message):
+    __slots__ = ("project", "pool", "deadline", "notices", "sessions", "total_sessions", "as_of_ms")
+    PROJECT_FIELD_NUMBER: _ClassVar[int]
     POOL_FIELD_NUMBER: _ClassVar[int]
     DEADLINE_FIELD_NUMBER: _ClassVar[int]
     NOTICES_FIELD_NUMBER: _ClassVar[int]
     SESSIONS_FIELD_NUMBER: _ClassVar[int]
     TOTAL_SESSIONS_FIELD_NUMBER: _ClassVar[int]
     AS_OF_MS_FIELD_NUMBER: _ClassVar[int]
-    objective: _runtime_pb2.Objective
-    pool: _objective_overview_pb2.ObjectiveBudgetPool
-    deadline: _objective_overview_pb2.ObjectiveDeadlineView
-    notices: _containers.RepeatedCompositeFieldContainer[_objective_overview_pb2.ObjectiveLimitNotice]
-    sessions: _containers.RepeatedCompositeFieldContainer[_objective_overview_pb2.ObjectiveSessionView]
+    project: _runtime_pb2.Project
+    pool: _project_overview_pb2.ProjectBudgetPool
+    deadline: _project_overview_pb2.ProjectDeadlineView
+    notices: _containers.RepeatedCompositeFieldContainer[_project_overview_pb2.ProjectLimitNotice]
+    sessions: _containers.RepeatedCompositeFieldContainer[_project_overview_pb2.ProjectSessionView]
     total_sessions: int
     as_of_ms: int
-    def __init__(self, objective: _Optional[_Union[_runtime_pb2.Objective, _Mapping]] = ..., pool: _Optional[_Union[_objective_overview_pb2.ObjectiveBudgetPool, _Mapping]] = ..., deadline: _Optional[_Union[_objective_overview_pb2.ObjectiveDeadlineView, _Mapping]] = ..., notices: _Optional[_Iterable[_Union[_objective_overview_pb2.ObjectiveLimitNotice, _Mapping]]] = ..., sessions: _Optional[_Iterable[_Union[_objective_overview_pb2.ObjectiveSessionView, _Mapping]]] = ..., total_sessions: _Optional[int] = ..., as_of_ms: _Optional[int] = ...) -> None: ...
+    def __init__(self, project: _Optional[_Union[_runtime_pb2.Project, _Mapping]] = ..., pool: _Optional[_Union[_project_overview_pb2.ProjectBudgetPool, _Mapping]] = ..., deadline: _Optional[_Union[_project_overview_pb2.ProjectDeadlineView, _Mapping]] = ..., notices: _Optional[_Iterable[_Union[_project_overview_pb2.ProjectLimitNotice, _Mapping]]] = ..., sessions: _Optional[_Iterable[_Union[_project_overview_pb2.ProjectSessionView, _Mapping]]] = ..., total_sessions: _Optional[int] = ..., as_of_ms: _Optional[int] = ...) -> None: ...

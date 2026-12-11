@@ -412,7 +412,7 @@ async fn session_contract(url: &str) {
     ));
     finish(&store, &host, &other).await;
 }
-async fn objective_contract(url: &str) {
+async fn project_contract(url: &str) {
     let store = Store::open(url).await.unwrap();
     for id in ["owner", "reviewer"] {
         store
@@ -420,14 +420,14 @@ async fn objective_contract(url: &str) {
             .await
             .unwrap();
     }
-    let host = support::register_host(&store, "objective-artifacts").await;
+    let host = support::register_host(&store, "project-artifacts").await;
     support::hold_artifacts(&store, &host).await;
-    let objective = store
-        .create_objective(
+    let project = store
+        .create_project(
             OP,
-            &CreateObjectiveRequest {
-                operation_id: "objective".into(),
-                objective_id: "artifact-objective".into(),
+            &CreateProjectRequest {
+                operation_id: "project".into(),
+                project_id: "artifact-project".into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Review immutable evidence".into(),
                 ongoing: true,
@@ -437,8 +437,8 @@ async fn objective_contract(url: &str) {
         .await
         .unwrap();
     let owner = claim(&store, &host, "owner").await;
-    assert_eq!(owner.task_id, objective.starting_task_id);
-    let artifact = commit(&store, &host, &owner, &capture("objective-source")).await;
+    assert_eq!(owner.task_id, project.starting_task_id);
+    let artifact = commit(&store, &host, &owner, &capture("project-source")).await;
     let child = store
         .start_work_session(
             &supertag_control_plane::AttemptAccess::new(&host, &owner),
@@ -451,7 +451,7 @@ async fn objective_contract(url: &str) {
         )
         .await
         .unwrap();
-    // The Work Session runs on the owner's Tag and reads the Objective's evidence.
+    // The Work Session runs on the owner's Tag and reads the Project's evidence.
     let reviewer = claim(&store, &host, "reviewer").await;
     assert_eq!(reviewer.task_id, child.latest_task_id);
     let visible = store
@@ -465,8 +465,8 @@ async fn objective_contract(url: &str) {
         .unwrap();
     assert_eq!(visible, artifact);
     assert_eq!(
-        visible.summary.unwrap().producer.unwrap().objective_id,
-        Some(objective.objective_id)
+        visible.summary.unwrap().producer.unwrap().project_id,
+        Some(project.project_id)
     );
     finish(&store, &host, &reviewer).await;
     finish(&store, &host, &owner).await;
@@ -538,7 +538,7 @@ async fn upgrade_contract(url: &str) {
 async fn contract(url: String) {
     Box::pin(upgrade_contract(&url)).await;
     Box::pin(session_contract(&url)).await;
-    Box::pin(objective_contract(&url)).await;
+    Box::pin(project_contract(&url)).await;
 }
 #[tokio::test]
 async fn sqlite_artifact_acquisition() {

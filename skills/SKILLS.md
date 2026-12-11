@@ -11,8 +11,8 @@ that is a different audience with different rules.
 
 | Skill | Read it when |
 | --- | --- |
-| [install-and-first-reply](install-and-first-reply/SKILL.md) | Setting SuperTag up from nothing: a first Objective in a repository, then a chat channel |
-| [operate-supertag](operate-supertag/SKILL.md) | Drafting Objectives, checking team progress, and bringing decisions back to the user |
+| [install-and-first-reply](install-and-first-reply/SKILL.md) | Setting SuperTag up from nothing: a first Project in a repository, then a chat channel |
+| [operate-supertag](operate-supertag/SKILL.md) | Drafting Projects, checking team progress, and bringing decisions back to the user |
 | [connect-a-surface](connect-a-surface/SKILL.md) | Adding Slack, GitHub, Lark/Feishu, Linear, or Teams |
 | [configure-tags](configure-tags/SKILL.md) | Creating Tags and granting authority with Permission and Context Sets |
 | [troubleshoot](troubleshoot/SKILL.md) | A mention produced no reply, or a Task is stuck |
@@ -35,7 +35,7 @@ that is a different audience with different rules.
 A team adopting SuperTag from scratch, in order:
 
 ```text
-install-and-first-reply    ->  a first Objective in a local repository, then one chat channel
+install-and-first-reply    ->  a first Project in a local repository, then one chat channel
 run-a-worker               ->  more machines and harnesses
 configure-tags             ->  authority and knowledge beyond the thread
 connect-a-surface          ->  additional surfaces

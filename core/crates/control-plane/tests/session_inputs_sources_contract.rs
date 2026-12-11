@@ -1,5 +1,5 @@
 //! A Session's internal inputs (session-input-queue design, stage 2): a Schedule fire, a work
-//! Session report, an approval decision, a question's answer, and an Objective's own turns each
+//! Session report, an approval decision, a question's answer, and a Project's own turns each
 //! record one input with the Task admitted for it, once per source event, and the Task's own
 //! claim binds it. An input in a person's conversation acts for that person, so a Schedule turn
 //! still takes in their message while it runs, and it still ends a run of their joined messages.
@@ -122,14 +122,14 @@ impl Fixture {
         );
     }
 
-    async fn finish(&self, attempt: &InspectAttemptRequest, signal: ObjectiveSignal) {
+    async fn finish(&self, attempt: &InspectAttemptRequest, signal: ProjectSignal) {
         self.finish_waiting(attempt, signal, vec![]).await;
     }
 
     async fn finish_waiting(
         &self,
         attempt: &InspectAttemptRequest,
-        signal: ObjectiveSignal,
+        signal: ProjectSignal,
         waiting_approval_ids: Vec<String>,
     ) {
         self.store
@@ -141,7 +141,7 @@ impl Fixture {
                     lease_token: attempt.lease_token.clone(),
                     result: "Handled".into(),
                     succeeded: true,
-                    objective_signal: signal as i32,
+                    project_signal: signal as i32,
                     waiting_approval_ids,
                     ..Default::default()
                 },
@@ -175,7 +175,7 @@ impl Fixture {
                 )
                 .await
                 .unwrap();
-            self.finish(&attempt, ObjectiveSignal::Progress).await;
+            self.finish(&attempt, ProjectSignal::Progress).await;
         }
     }
 
@@ -264,7 +264,7 @@ async fn contract(url: &str) {
     };
     schedule_in_a_conversation(&f).await;
     schedule_outside_a_conversation(&f).await;
-    objective_turns(&f).await;
+    project_turns(&f).await;
     question_answer(&f).await;
     approval_decision(&f).await;
     work_session_report(&f).await;
@@ -277,7 +277,7 @@ async fn contract(url: &str) {
 async fn schedule_in_a_conversation(f: &Fixture) {
     let hello = f.say("lead", "hello", "Hello").await.task.unwrap();
     let (_, first) = f.run(&hello.task_id).await;
-    f.finish(&first, ObjectiveSignal::Progress).await;
+    f.finish(&first, ProjectSignal::Progress).await;
     let schedule = f
         .store
         .create_schedule(
@@ -321,7 +321,7 @@ async fn schedule_in_a_conversation(f: &Fixture) {
     // The fire ends the run: Alice's first question joins nothing, and the fire joins nothing.
     let (assignment, attempt) = f.run(&before.task_id).await;
     assert!(assignment.joined.is_empty(), "{:?}", assignment.joined);
-    f.finish(&attempt, ObjectiveSignal::Progress).await;
+    f.finish(&attempt, ProjectSignal::Progress).await;
     let (assignment, attempt) = f.run(&fired).await;
     assert!(assignment.joined.is_empty(), "{:?}", assignment.joined);
     f.bound(&fired).await;
@@ -334,7 +334,7 @@ async fn schedule_in_a_conversation(f: &Fixture) {
             .map(|input| input.task_id.as_str()),
         Some(fired.as_str())
     );
-    f.finish(&attempt, ObjectiveSignal::Progress).await;
+    f.finish(&attempt, ProjectSignal::Progress).await;
     assert_ne!(after.task_id, fired);
     f.drain().await;
 }
@@ -372,7 +372,7 @@ async fn schedule_outside_a_conversation(f: &Fixture) {
         .unwrap()
         .schedule
         .unwrap();
-    f.finish(&turn, ObjectiveSignal::Progress).await;
+    f.finish(&turn, ProjectSignal::Progress).await;
     f.advance(30 * MINUTE);
     assert_eq!(f.store.sweep_schedules().await.unwrap(), 1);
     let fired = f
@@ -396,62 +396,55 @@ async fn schedule_outside_a_conversation(f: &Fixture) {
     .await;
     let (_, attempt) = f.run(&task_id).await;
     f.bound(&task_id).await;
-    f.finish(&attempt, ObjectiveSignal::Progress).await;
+    f.finish(&attempt, ProjectSignal::Progress).await;
     f.drain().await;
 }
 
-/// An Objective's starting Task, its idle notice, and review feedback act for its creator.
-async fn objective_turns(f: &Fixture) {
-    let request = CreateObjectiveRequest {
-        objective_id: "ship".into(),
+/// A Project's starting Task, its idle notice, and review feedback act for its creator.
+async fn project_turns(f: &Fixture) {
+    let request = CreateProjectRequest {
+        project_id: "ship".into(),
         operation_id: "create-ship".into(),
         owner_tag_id: "owner".into(),
         outcome: "Ship the change".into(),
         ..Default::default()
     };
-    let objective = f.store.create_objective(ALICE, &request).await.unwrap();
+    let project = f.store.create_project(ALICE, &request).await.unwrap();
     assert_eq!(
-        f.store.create_objective(ALICE, &request).await.unwrap(),
-        objective
+        f.store.create_project(ALICE, &request).await.unwrap(),
+        project
     );
-    let home = objective.starting_task_id.clone();
-    f.admitted(&home, 1, "objective-home\nship", ALICE, "")
-        .await;
+    let home = project.starting_task_id.clone();
+    f.admitted(&home, 1, "project-home\nship", ALICE, "").await;
     let (_, attempt) = f.run(&home).await;
     f.bound(&home).await;
-    f.finish(&attempt, ObjectiveSignal::Progress).await;
+    f.finish(&attempt, ProjectSignal::Progress).await;
 
     let idle: String = sqlx::query_scalar(
-        "SELECT task_id FROM supertag_v2_objective_notices WHERE objective_id='ship'",
+        "SELECT task_id FROM supertag_v2_project_notices WHERE project_id='ship'",
     )
     .fetch_one(&f.pool)
     .await
     .unwrap();
-    f.admitted(
-        &idle,
-        8,
-        &format!("objective\nship\nidle:{home}"),
-        ALICE,
-        "",
-    )
-    .await;
+    f.admitted(&idle, 8, &format!("project\nship\nidle:{home}"), ALICE, "")
+        .await;
     let (_, attempt) = f.run(&idle).await;
     f.bound(&idle).await;
-    f.finish(&attempt, ObjectiveSignal::ReadyForReview).await;
+    f.finish(&attempt, ProjectSignal::ReadyForReview).await;
 
-    let review = ReviewObjectiveRequest {
-        objective_id: "ship".into(),
+    let review = ReviewProjectRequest {
+        project_id: "ship".into(),
         operation_id: "changes".into(),
         approved: false,
         feedback: "Add failure coverage".into(),
     };
-    let reviewed = f.store.review_objective(ALICE, &review).await.unwrap();
+    let reviewed = f.store.review_project(ALICE, &review).await.unwrap();
     assert_eq!(
-        f.store.review_objective(ALICE, &review).await.unwrap(),
+        f.store.review_project(ALICE, &review).await.unwrap(),
         reviewed
     );
     let feedback: String = sqlx::query_scalar(
-        "SELECT task_id FROM supertag_v2_objective_notices WHERE objective_id='ship'
+        "SELECT task_id FROM supertag_v2_project_notices WHERE project_id='ship'
          AND substr(notice_key,1,7)='review:'",
     )
     .fetch_one(&f.pool)
@@ -462,22 +455,22 @@ async fn objective_turns(f: &Fixture) {
         (own.kind, own.requester.as_str(), own.task_id),
         (7, ALICE, None)
     );
-    assert!(own.source_key.starts_with("objective\nship\nreview:"));
-    assert_eq!(f.count("objective\nship\nreview:").await, 1);
+    assert!(own.source_key.starts_with("project\nship\nreview:"));
+    assert_eq!(f.count("project\nship\nreview:").await, 1);
     let (_, attempt) = f.run(&feedback).await;
     f.bound(&feedback).await;
-    f.finish(&attempt, ObjectiveSignal::Progress).await;
+    f.finish(&attempt, ProjectSignal::Progress).await;
     cancel(f, "ship").await;
 }
 
 /// A question's answer acts for the person who answered, once per operation.
 async fn question_answer(f: &Fixture) {
-    let objective = f
+    let project = f
         .store
-        .create_objective(
+        .create_project(
             ALICE,
-            &CreateObjectiveRequest {
-                objective_id: "ask".into(),
+            &CreateProjectRequest {
+                project_id: "ask".into(),
                 operation_id: "create-ask".into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Choose an option".into(),
@@ -486,7 +479,7 @@ async fn question_answer(f: &Fixture) {
         )
         .await
         .unwrap();
-    let (_, attempt) = f.run(&objective.starting_task_id).await;
+    let (_, attempt) = f.run(&project.starting_task_id).await;
     f.store
         .ask_question(
             &AttemptAccess::new(&f.host, &attempt),
@@ -497,7 +490,7 @@ async fn question_answer(f: &Fixture) {
         )
         .await
         .unwrap();
-    f.finish(&attempt, ObjectiveSignal::Progress).await;
+    f.finish(&attempt, ProjectSignal::Progress).await;
     let answer = AnswerQuestionRequest {
         task_id: attempt.task_id.clone(),
         operation_id: "answer".into(),
@@ -515,7 +508,7 @@ async fn question_answer(f: &Fixture) {
     .await;
     let (_, attempt) = f.run(&task.task_id).await;
     f.bound(&task.task_id).await;
-    f.finish(&attempt, ObjectiveSignal::Progress).await;
+    f.finish(&attempt, ProjectSignal::Progress).await;
     cancel(f, "ask").await;
 }
 
@@ -543,7 +536,7 @@ async fn approval_decision(f: &Fixture) {
         .unwrap();
     f.finish_waiting(
         &attempt,
-        ObjectiveSignal::Progress,
+        ProjectSignal::Progress,
         vec![approval.approval_id.clone()],
     )
     .await;
@@ -572,7 +565,7 @@ async fn approval_decision(f: &Fixture) {
     .await;
     let (_, attempt) = f.run(&continuation).await;
     f.bound(&continuation).await;
-    f.finish(&attempt, ObjectiveSignal::Progress).await;
+    f.finish(&attempt, ProjectSignal::Progress).await;
     f.drain().await;
 }
 
@@ -597,11 +590,11 @@ async fn work_session_report(f: &Fixture) {
         )
         .await
         .unwrap();
-    f.finish(&parent_attempt, ObjectiveSignal::Progress).await;
+    f.finish(&parent_attempt, ProjectSignal::Progress).await;
     let (_, child) = f.run(&work.latest_task_id).await;
-    f.finish(&child, ObjectiveSignal::Progress).await;
+    f.finish(&child, ProjectSignal::Progress).await;
     // A replayed finish settles nothing more.
-    f.finish(&child, ObjectiveSignal::Progress).await;
+    f.finish(&child, ProjectSignal::Progress).await;
     let report: String = sqlx::query_scalar(
         "SELECT report_task_id FROM supertag_v2_work_session_reports WHERE child_task_id=$1",
     )
@@ -619,17 +612,17 @@ async fn work_session_report(f: &Fixture) {
     .await;
     let (_, attempt) = f.run(&report).await;
     f.bound(&report).await;
-    f.finish(&attempt, ObjectiveSignal::Progress).await;
+    f.finish(&attempt, ProjectSignal::Progress).await;
     f.drain().await;
 }
 
-async fn cancel(f: &Fixture, objective_id: &str) {
+async fn cancel(f: &Fixture, project_id: &str) {
     f.store
-        .cancel_objective(
+        .cancel_project(
             ALICE,
-            &ObjectiveActionRequest {
-                objective_id: objective_id.into(),
-                operation_id: format!("cancel-{objective_id}"),
+            &ProjectActionRequest {
+                project_id: project_id.into(),
+                operation_id: format!("cancel-{project_id}"),
                 reason: "Done testing".into(),
             },
         )

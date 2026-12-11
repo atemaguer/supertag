@@ -90,16 +90,16 @@ pub const TABLE: &[(&str, &str, u16)] = &[
     ("Conversations", "GetMessage", OC),
     ("Conversations", "MarkConversationRead", OC),
     ("Conversations", "FollowConversation", OC),
-    ("Objectives", "*", O),
-    ("Objectives", "CreateObjective", OC),
-    ("Objectives", "GetObjective", OC),
-    ("Objectives", "ListObjectives", OC),
-    ("Objectives", "ListCommitReviews", OC),
-    ("Objectives", "PauseObjective", OC),
-    ("Objectives", "ResumeObjective", OC),
-    ("Objectives", "CancelObjective", OC),
-    ("Objectives", "ReviewObjective", OC),
-    ("Objectives", "CompleteObjective", OC),
+    ("Projects", "*", O),
+    ("Projects", "CreateProject", OC),
+    ("Projects", "GetProject", OC),
+    ("Projects", "ListProjects", OC),
+    ("Projects", "ListCommitReviews", OC),
+    ("Projects", "PauseProject", OC),
+    ("Projects", "ResumeProject", OC),
+    ("Projects", "CancelProject", OC),
+    ("Projects", "ReviewProject", OC),
+    ("Projects", "CompleteProject", OC),
     // A client sees and changes the Schedules of its own conversations.
     ("Schedules", "*", O),
     ("Schedules", "Create", OC),
@@ -118,8 +118,8 @@ pub const TABLE: &[(&str, &str, u16)] = &[
     // A network log names the origins and paths of other people's Tasks.
     ("NetworkLogs", "List", O),
     ("TaskFiles", "Locate", OC),
-    ("ObjectiveOverviews", "*", O),
-    ("ObjectiveOverviews", "GetObjectiveOverview", OC),
+    ("ProjectOverviews", "*", O),
+    ("ProjectOverviews", "GetProjectOverview", OC),
     ("OperatorEvents", "*", O),
     ("OperatorEvents", "Watch", OC),
     ("LiveInputs", "*", O),
@@ -165,7 +165,7 @@ pub const TABLE: &[(&str, &str, u16)] = &[
     ("AttemptInputs", "*", ATTEMPT),
     ("AttemptWorkstreams", "*", ATTEMPT),
     ("AttemptMailbox", "*", ATTEMPT),
-    // A root turn reads its own Tag's Sessions and Objectives.
+    // A root turn reads its own Tag's Sessions and Projects.
     ("AttemptTagSessions", "*", ATTEMPT),
     ("AttemptSchedules", "*", ATTEMPT),
     ("AttemptMemory", "*", ATTEMPT),
@@ -313,8 +313,8 @@ mod tests {
         assert_eq!(roles("Operator/ListHosts"), ["operator"]);
         assert_eq!(roles("Operator/GetTag"), ["operator", "client"]);
         assert_eq!(roles("Conversations/SendMessage"), ["operator", "client"]);
-        assert_eq!(roles("Objectives/CreateObjective"), ["operator", "client"]);
-        assert_eq!(roles("Objectives/SetLimits"), ["operator"]);
+        assert_eq!(roles("Projects/CreateProject"), ["operator", "client"]);
+        assert_eq!(roles("Projects/SetLimits"), ["operator"]);
         assert_eq!(roles("Inbox/DecideApproval"), ["operator", "client"]);
         assert_eq!(roles("WorkerHost/ClaimTask"), ["host"]);
         assert_eq!(roles("WorkerHost/ReclaimAttempt"), ["host"]);

@@ -17,7 +17,7 @@ service WorkspaceLandings {
   // FAILED_PRECONDITION: the landing waits for a person.
   rpc ReturnCheckFailure(ReturnLandingCheckFailureRequest) returns (Task);
   // A local Workspace's Session merged into its target, or stopped and waits for a person: the
-  // Objective its Work Session serves, if any, is told, and a blocked one works again.
+  // Project its Work Session serves, if any, is told, and a blocked one works again.
   rpc RecordLocal(RecordLocalLandingRequest) returns (RecordLocalLandingResponse);
 }
 
@@ -143,7 +143,7 @@ message RecordLocalLandingRequest {
   string reason = 6;
 }
 message RecordLocalLandingResponse {
-  // Whether an Objective's owner was told.
+  // Whether a Project's owner was told.
   bool notified = 1;
 }
 message ListWorkspaceLandingsRequest {

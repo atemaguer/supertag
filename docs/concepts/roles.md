@@ -8,9 +8,9 @@ an employee: its purpose, its responsibilities, how it works, what success looks
 knowledge, and its permissions. Other terms on this page (see the
 [glossary](../reference/glossary.md)): a **Task** is one accepted assignment; a
 **Mailbox** is the Tag's inbox for messages from other Tags; a **Team** is a flat list of member
-Tags; an **Objective** is an outcome owned by a Tag; a **Worker Host** is the machine that
+Tags; a **Project** is an outcome owned by a Tag; a **Worker Host** is the machine that
 runs a Task. Together, your Teams of Tags make up an **autonomous organization**: Teams may
-pursue different Objectives but share one Control Plane, its rules, and its record of the work.
+pursue different Projects but share one Control Plane, its rules, and its record of the work.
 
 A Role can include:
 
@@ -28,30 +28,30 @@ A Role does not act on its own. It cannot own Tasks, receive mail, run an agent 
 a Team. The Tag still performs the work. Team membership places the Tag in the organization, and
 each Task tells it what to do now.
 
-A Role describes the job. The live, tracked work is an **Objective**: an outcome a Tag owns, with
+A Role describes the job. The live, tracked work is a **Project**: an outcome a Tag owns, with
 a status. A `Reliability Engineer` Role lists "keep main green" among its responsibilities and
 holds the standards and permissions for reliability work. If a statement would make sense on two
-Tags, put it in a Role; if it has a deadline, a budget, or a status of its own, make it an
-Objective.
+Tags, put it in a Role; if it has a deadline, a budget, or a status of its own, make it a
+Project.
 
 ### Standing responsibilities
 
 Most responsibilities only describe the job. Mark one **standing** when every Tag in the job
 should track it as live work. For each Tag that holds the Role, the Control Plane keeps one open,
-ongoing Objective per standing responsibility, owned by that Tag:
+ongoing Project per standing responsibility, owned by that Tag:
 
-- Assigning the Role, or adding or marking a standing responsibility, opens the Objective. Like any
-  new Objective, it starts a first turn of the Tag.
+- Assigning the Role, or adding or marking a standing responsibility, opens the Project. Like any
+  new Project, it starts a first turn of the Tag.
 - Removing the Role from the Tag, or removing or unmarking the responsibility, cancels the
-  Objective. It is closed, not deleted, so its history stays.
+  Project. It is closed, not deleted, so its history stays.
 - Changing the Role again changes nothing for responsibilities that stay.
 
-The Control Plane finds a standing responsibility's Objective by the Role and the responsibility's
-ID. Give a standing responsibility an `id` to keep its Objective when you reword it; without one,
-its ID comes from its text, so rewording it cancels the old Objective and opens a new one. An
-Objective keeps the outcome text it started with. If you cancel a standing Objective yourself, the
+The Control Plane finds a standing responsibility's Project by the Role and the responsibility's
+ID. Give a standing responsibility an `id` to keep its Project when you reword it; without one,
+its ID comes from its text, so rewording it cancels the old Project and opens a new one. A
+Project keeps the outcome text it started with. If you cancel a standing Project yourself, the
 Control Plane does not reopen it until the Tag loses and regains the responsibility. A standing
-Objective does not keep its Tag from retiring: retiring the Tag cancels it.
+Project does not keep its Tag from retiring: retiring the Tag cancels it.
 
 A Tag can hold several Roles, as a person can hold more than one job. All active Roles listed on
 a Tag apply to all of that Tag's work. Assign only Roles that can coexist. Two Roles that set one execution setting, such as the model, to different values
@@ -132,7 +132,7 @@ medium or high effort. A Tag's own settings override its Roles'. See
 [execution settings](../reference/resource-model.md#execution-settings).
 
 Apply the Tag manifest again whenever its Role list changes. Removing a Role from `Tag.spec.roles`
-removes its instructions and sets from future Tasks, and cancels the Tag's Objectives for the
+removes its instructions and sets from future Tasks, and cancels the Tag's Projects for the
 Role's standing responsibilities. A Role's status shows which Tags use it, but you edit
 the Tags to change that list.
 
@@ -162,4 +162,4 @@ state, the Worker Host's harness sandbox, and provider-native access can still n
 
 - Return to [core concepts](README.md).
 - Learn how [Context Sets and Permission Sets](context-and-permissions.md) carry knowledge and authority.
-- Follow [Define and complete an Objective](../guides/objectives.md) to use Roles in a running organization.
+- Follow [Define and complete a Project](../guides/projects.md) to use Roles in a running organization.

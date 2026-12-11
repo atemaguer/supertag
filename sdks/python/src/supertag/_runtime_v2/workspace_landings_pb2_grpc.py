@@ -101,7 +101,7 @@ class WorkspaceLandingsServicer:
 
     def RecordLocal(self, request, context):
         """A local Workspace's Session merged into its target, or stopped and waits for a person: the
-        Objective its Work Session serves, if any, is told, and a blocked one works again.
+        Project its Work Session serves, if any, is told, and a blocked one works again.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

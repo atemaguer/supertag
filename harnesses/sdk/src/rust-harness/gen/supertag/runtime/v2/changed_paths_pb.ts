@@ -43,14 +43,14 @@ export const ReportChangedPathsRequestSchema: GenMessage<ReportChangedPathsReque
  */
 export type ReportChangedPathsResponse = Message<"supertag.runtime.v2.ReportChangedPathsResponse"> & {
   /**
-   * Running Attempts of the same Objective and Workspace whose reported paths overlap.
+   * Running Attempts of the same Project and Workspace whose reported paths overlap.
    *
    * @generated from field: repeated string overlapping_attempt_ids = 1;
    */
   overlappingAttemptIds: string[];
 
   /**
-   * False when the Attempt has no Objective or no Workspace. Its host stops reporting.
+   * False when the Attempt has no Project or no Workspace. Its host stops reporting.
    *
    * @generated from field: bool compared = 2;
    */
@@ -67,7 +67,7 @@ export const ReportChangedPathsResponseSchema: GenMessage<ReportChangedPathsResp
 /**
  * A Worker Host reports the paths a running Attempt's local Workspace checkout has changed since
  * the Attempt's start commit. The Control Plane compares reports of running Attempts of one
- * Objective in one Workspace and tells the Objective's conversation about shared paths once.
+ * Project in one Workspace and tells the Project's conversation about shared paths once.
  *
  * @generated from service supertag.runtime.v2.AttemptChangedPaths
  */

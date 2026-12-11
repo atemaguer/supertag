@@ -99,13 +99,13 @@ impl Fixture {
             .await
     }
 
-    async fn objective(&self, id: &str) -> Objective {
+    async fn project(&self, id: &str) -> Project {
         self.store
-            .create_objective(
+            .create_project(
                 OPERATOR,
-                &CreateObjectiveRequest {
+                &CreateProjectRequest {
                     operation_id: format!("create-{id}"),
-                    objective_id: id.into(),
+                    project_id: id.into(),
                     owner_tag_id: "owner".into(),
                     outcome: "Ship the fix".into(),
                     ..Default::default()
@@ -115,10 +115,10 @@ impl Fixture {
             .unwrap()
     }
 
-    /// The notification status the Inbox shows for an Objective's item of `kind`.
+    /// The notification status the Inbox shows for a Project's item of `kind`.
     async fn status(
         &self,
-        objective: &str,
+        project: &str,
         kind: InboxItemKind,
     ) -> (InboxNotificationStatus, String) {
         let page = self
@@ -126,7 +126,7 @@ impl Fixture {
             .list_inbox_items(
                 OPERATOR,
                 &ListInboxItemsRequest {
-                    objective_id: objective.into(),
+                    project_id: project.into(),
                     kind: kind as i32,
                     ..Default::default()
                 },
@@ -193,8 +193,8 @@ impl Fixture {
     }
 
     async fn ask(&self, id: &str) {
-        let objective = self.objective(id).await;
-        let attempt = self.running(&objective.starting_task_id).await;
+        let project = self.project(id).await;
+        let attempt = self.running(&project.starting_task_id).await;
         self.store
             .ask_question(
                 &supertag_control_plane::AttemptAccess::new(&self.host, &attempt),
@@ -246,7 +246,7 @@ async fn contract(url: &str) {
     let f = Fixture { store, clock, host };
 
     // Nothing is configured: nothing is recorded or sent.
-    let first = f.objective("first").await;
+    let first = f.project("first").await;
     let attempt = f.running(&first.starting_task_id).await;
     f.expire().await;
     assert!(f.claim(&[]).await.is_none());
@@ -281,18 +281,18 @@ async fn contract(url: &str) {
         Err(StoreError::PermissionDenied)
     ));
 
-    // One message per Objective per window, then a summary of what waited.
+    // One message per Project per window, then a summary of what waited.
     let (message, lease) = f.claim(&[slack()]).await.expect("first message");
     assert_eq!(
         message.text,
         format!(
-            "Objective first needs you: Task {task} is uncertain: Attempt {attempt} may have executed, and only an operator on its Worker Host can recover it\n`supertag describe objective first`",
+            "Project first needs you: Task {task} is uncertain: Attempt {attempt} may have executed, and only an operator on its Worker Host can recover it\n`supertag describe project first`",
             task = first.starting_task_id,
             attempt = attempt.attempt_id
         )
     );
     assert_eq!(message.kinds, ["task_attention"]);
-    assert_eq!(message.command, "supertag describe objective first");
+    assert_eq!(message.command, "supertag describe project first");
     assert_eq!(message.attempt_count, 1);
     assert_eq!(message.max_attempts, 5);
     assert_eq!(message.status(), OperatorNotificationStatus::Delivering);
@@ -326,15 +326,12 @@ async fn contract(url: &str) {
     assert_eq!(
         summary.text,
         format!(
-            "Objective first has 1 more item that needs you:\n- Task {task} is uncertain: Attempt {attempt} may have executed, and only an operator on its Worker Host can recover it: `supertag task resolve-attempt {task} {attempt} --decision retry --evidence TEXT --confirmed-stopped`\n`supertag get inbox-items --objective first`",
+            "Project first has 1 more item that needs you:\n- Task {task} is uncertain: Attempt {attempt} may have executed, and only an operator on its Worker Host can recover it: `supertag task resolve-attempt {task} {attempt} --decision retry --evidence TEXT --confirmed-stopped`\n`supertag get inbox-items --project first`",
             task = first.starting_task_id,
             attempt = second.attempt_id
         )
     );
-    assert_eq!(
-        summary.command,
-        "supertag get inbox-items --objective first"
-    );
+    assert_eq!(summary.command, "supertag get inbox-items --project first");
 
     // A failed delivery is retried after backoff, with URLs removed from its error.
     let failed = f
@@ -368,7 +365,7 @@ async fn contract(url: &str) {
     assert_eq!(latest.attempt_count, 2);
     assert!(latest.last_error.is_none());
 
-    // Each destination keeps its own ledger, one message per Objective. An item resolved
+    // Each destination keeps its own ledger, one message per Project. An item resolved
     // before delivery is dropped without sending.
     f.ask("question").await;
     let mut webhook_messages = 0;
@@ -380,10 +377,10 @@ async fn contract(url: &str) {
     }
     assert_eq!(webhook_messages, 2);
     f.store
-        .cancel_objective(
+        .cancel_project(
             OPERATOR,
-            &ObjectiveActionRequest {
-                objective_id: "question".into(),
+            &ProjectActionRequest {
+                project_id: "question".into(),
                 operation_id: "cancel-question".into(),
                 reason: "Superseded".into(),
             },
@@ -396,14 +393,14 @@ async fn contract(url: &str) {
         key: format!("webhook:{}", "f".repeat(64)),
         provider: NotificationProvider::Webhook as i32,
     };
-    let abandoned = f.objective("abandoned").await;
+    let abandoned = f.project("abandoned").await;
     f.running(&abandoned.starting_task_id).await;
     f.expire().await;
     f.advance(WINDOW_MS);
     // This destination is new, so it first hears about every open item.
     let (lapsed, first_lease) = loop {
         match f.claim(std::slice::from_ref(&lapsing)).await {
-            Some((other, lease)) if other.objective_id != "abandoned" => {
+            Some((other, lease)) if other.project_id != "abandoned" => {
                 f.settle(&other, &lease, Ok("other")).await.unwrap();
             }
             Some(claimed) => break claimed,

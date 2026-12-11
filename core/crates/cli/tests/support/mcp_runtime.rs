@@ -232,7 +232,7 @@ fn write_login(store: &Path, login: &Value) -> Result<()> {
 /// An OAuth server refuses the stored access token: the Worker Host refreshes once, resends,
 /// and withholds a result that echoes the login's refresh token. When the authorization server
 /// later refuses the refresh, the login lapses: the Attempt fails naming the login command,
-/// the host stops offering the server, an Objective Task that needs it waits with an
+/// the host stops offering the server, a Project Task that needs it waits with an
 /// `mcp_login` Inbox item, and a new login releases it.
 async fn exercise_oauth_mcp(directory: &Path, database: &str) -> Result<()> {
     let node =
@@ -436,10 +436,10 @@ async fn exercise_oauth_mcp(directory: &Path, database: &str) -> Result<()> {
         "{listed}"
     );
 
-    // An Objective Task that needs the server waits on this host, and the Inbox says why.
-    let objective = services
+    // A Project Task that needs the server waits on this host, and the Inbox says why.
+    let project = services
         .operator(&[
-            "objective",
+            "project",
             "create",
             "docs",
             "--owner",
@@ -449,9 +449,9 @@ async fn exercise_oauth_mcp(directory: &Path, database: &str) -> Result<()> {
             "Answer from the catalog",
         ])
         .await?;
-    let held = objective["starting_task_id"]
+    let held = project["starting_task_id"]
         .as_str()
-        .context("Objective Task")?
+        .context("Project Task")?
         .to_owned();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     let item = loop {
@@ -471,7 +471,7 @@ async fn exercise_oauth_mcp(directory: &Path, database: &str) -> Result<()> {
         tokio::time::sleep(Duration::from_millis(250)).await;
     };
     assert_eq!(item["kind"], "mcp_login");
-    assert_eq!(item["objective_id"], "docs");
+    assert_eq!(item["project_id"], "docs");
     assert!(
         item["reason"]
             .as_str()

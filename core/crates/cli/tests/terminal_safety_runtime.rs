@@ -96,16 +96,16 @@ async fn stored_text_cannot_drive_the_terminal(database: String) -> Result<()> {
 
     let outcome = format!("Ship the release. {HOSTILE}");
     services
-        .ok(&["objective", "create", "ship", &outcome, "--owner", "lead"])
+        .ok(&["project", "create", "ship", &outcome, "--owner", "lead"])
         .await?;
-    let objective = services.ok(&["get", "objective", "ship"]).await?;
-    assert_terminal_safe(&objective);
-    let parsed: Value = serde_json::from_str(&objective)?;
+    let project = services.ok(&["get", "project", "ship"]).await?;
+    assert_terminal_safe(&project);
+    let parsed: Value = serde_json::from_str(&project)?;
     assert_eq!(parsed["outcome"], outcome.as_str());
-    let listed = services.ok(&["get", "objectives"]).await?;
+    let listed = services.ok(&["get", "projects"]).await?;
     assert_terminal_safe(&listed);
 
-    assert_readable(&services.ok(&["describe", "objective", "ship"]).await?);
+    assert_readable(&services.ok(&["describe", "project", "ship"]).await?);
     let status = services.ok(&["status"]).await?;
     assert_terminal_safe(&status);
     assert!(status.contains("lead (Lead   tsil)"), "{status}");
@@ -156,10 +156,10 @@ async fn stored_text_cannot_drive_the_terminal(database: String) -> Result<()> {
 
     let reason = format!("Paused for review. {HOSTILE}");
     services
-        .ok(&["objective", "pause", "ship", "--reason", &reason])
+        .ok(&["project", "pause", "ship", "--reason", &reason])
         .await?;
-    let paused: Value = serde_json::from_str(&services.ok(&["get", "objective", "ship"]).await?)
-        .context("parse paused Objective")?;
+    let paused: Value = serde_json::from_str(&services.ok(&["get", "project", "ship"]).await?)
+        .context("parse paused Project")?;
     assert!(paused["paused_at_ms"].is_number(), "{paused}");
     services.stop().await
 }

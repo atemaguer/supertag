@@ -26,9 +26,9 @@ pub enum TestCommand {
         /// Local state directory (default: ~/.supertag or SUPERTAG_STATE_DIR).
         #[arg(long)]
         state_directory: Option<PathBuf>,
-        /// Link the sample to this Objective.
+        /// Link the sample to this Project.
         #[arg(long, default_value = "")]
-        objective: String,
+        project: String,
     },
 }
 
@@ -36,7 +36,7 @@ pub async fn run(command: TestCommand) -> Result<()> {
     let TestCommand::Notification {
         gateway,
         state_directory,
-        objective,
+        project,
     } = command;
     let (url, token) = match gateway {
         Some(url) => (url, crate::required_env("SUPERTAG_OPERATOR_TOKEN")?),
@@ -50,7 +50,7 @@ pub async fn run(command: TestCommand) -> Result<()> {
         .max_encoding_message_size(MAX_MESSAGE_BYTES)
         .send_test_notification(request(
             SendTestNotificationRequest {
-                objective_id: objective.trim().to_owned(),
+                project_id: project.trim().to_owned(),
             },
             &token,
         )?)

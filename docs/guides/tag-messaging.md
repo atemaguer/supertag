@@ -25,7 +25,7 @@ start of their next inbox turn.
 - **Seen means taken by a turn.** A message counts as read when an inbox turn takes it. Tags send
   no read receipts.
 - **A message grants nothing.** It arrives as another Tag's text, not a person's. It cannot
-  change the recipient's Roles, its Objectives, or the permissions of the turn that reads it.
+  change the recipient's Roles, its Projects, or the permissions of the turn that reads it.
 - **A reply returns to whoever asked.** The recipient answers with `send_message` to the original
   sender and gives the message's ID as `replyTo`. When the first message came from a
   conversation, such as the sender's conversation with a person, the reply runs as that
@@ -97,8 +97,8 @@ A Tag sends with the `send_message` coordination tool, which takes `to` (a Tag n
 ```
 
 `send_message` is available in a Tag's conversations with people and in the Tag's own inbox
-turn. It is not available in an Objective's conversation or in a work Session: they know only
-their own Tag. A work Session addresses only the Session that started it, and an Objective's
+turn. It is not available in a Project's conversation or in a work Session: they know only
+their own Tag. A work Session addresses only the Session that started it, and a Project's
 conversation asks its own Tag, as the next section describes.
 
 `backend` takes the message in its next inbox turn, together with anything else waiting, each
@@ -118,10 +118,10 @@ conversation's next turn. The turn keeps the conversation's audience, waits behi
 running there, and may end without posting when the answer needs no word to the person. Each
 message gets one reply this way; a second reply to it goes to `support`'s inbox.
 
-## Ask the Tag from an Objective
+## Ask the Tag from a Project
 
-An [Objective](objectives.md) is an outcome a Tag owns. Its turns never message other Tags.
-When the Objective needs another Tag, its turn asks its own Tag's inbox with `ask_tag`, which
+A [Project](projects.md) is an outcome a Tag owns. Its turns never message other Tags.
+When the Project needs another Tag, its turn asks its own Tag's inbox with `ask_tag`, which
 takes only `text`:
 
 ```json
@@ -131,36 +131,36 @@ takes only `text`:
 ```
 
 Asking does not end the turn. The ask is a question in the Tag's inbox, under the same debounce
-and [wake limits](#wake-limits) as a message from another Tag. The inbox turn sees it as an
-`<objective-message objective="ID">` entry, may message `backend` and wait for its answer in a
-later inbox turn, and then answers the Objective with `send_message` naming `objective` instead
+and [wake limits](#wake-limits) as a message from another Tag. The inbox turn sees it as a
+`<project-message project="ID">` entry, may message `backend` and wait for its answer in a
+later inbox turn, and then answers the Project with `send_message` naming `project` instead
 of `to`:
 
 ```json
 {
-  "objective": "usage-billing",
+  "project": "usage-billing",
   "text": "backend says the event carries plan_id since v42; older events lack it."
 }
 ```
 
-The answer becomes the Objective's next turn. Only the inbox turn sends to an Objective, and only
-to one of its own Tag's Objectives with an unanswered question. While an answer is due, the
-Objective waits instead of going idle.
+The answer becomes the Project's next turn. Only the inbox turn sends to a Project, and only
+to one of its own Tag's Projects with an unanswered question. While an answer is due, the
+Project waits instead of going idle.
 
 ## Request a commit review
 
-An Objective can have another Tag, such as one on another Team, review a Git commit its work
-Session delivered. The Objective's turn asks its own Tag with `ask_tag`, naming the commit. The
+A Project can have another Tag, such as one on another Team, review a Git commit its work
+Session delivered. The Project's turn asks its own Tag with `ask_tag`, naming the commit. The
 inbox turn requests the review: it sets `review.commit` to the full hash in `send_message` to the
 reviewer. The commit must be a current verified delivery of a work Session of one of the Tag's
-open Objectives. The reviewer gets the request in its Mailbox with the Objective, commit, and
+open Projects. The reviewer gets the request in its Mailbox with the Project, commit, and
 request message ID, and reads the commit's patch with `read_review_patch`.
 
 The reviewer uses `send_message` with the requester as `to` and its evidence as `text`.
 Set `review.requestId` to the request message ID and `review.verdict` to `approved` or
 `changes_requested`. Both directions use the usual Mailbox grants. SuperTag records the
-verdict on the Objective for that commit and brings it to the owner's Objective conversation.
-See it with `supertag objective commit-reviews OBJECTIVE_ID`. A new
+verdict on the Project for that commit and brings it to the owner's Project conversation.
+See it with `supertag project commit-reviews PROJECT_ID`. A new
 commit needs its own request. The operator still decides whether to accept the result.
 
 <a id="wake-limits"></a>
@@ -175,7 +175,7 @@ never count.
 | --- | --- | --- |
 | Wakes between two Tags for one originating Task, both directions | 3 | `spec.wakeLimits.mutualPerTask` |
 | Wakes of one Tag by other Tags per hour | 20 | `spec.wakeLimits.perTagPerHour` |
-| Wakes by one Objective's Tags per hour | 60 | `spec.wakeLimits.perObjectivePerHour` |
+| Wakes by one Project's Tags per hour | 60 | `spec.wakeLimits.perProjectPerHour` |
 
 The originating Task is the turn that started the chain: an inbox turn continues the chain of the
 messages it was given. Hours are fixed clock hours.
@@ -233,11 +233,11 @@ instead.
   recipient's next turn or when the limit resets. If the Tags are looping, give the work to one
   of them; if the traffic is expected, raise the Team's `spec.wakeLimits`.
 - **The recipient did nothing.** A message is information; the recipient decides under its own
-  Roles whether to act. Give a Tag work you expect done through an
-  [Objective](objectives.md) instead.
+  Roles whether to act. Give a Tag work you expect done through a
+  [Project](projects.md) instead.
 
 ## Next
 
 - [Share a Team's Workstream](workstreams.md)
 - [Organize Tags into Teams](teams.md)
-- [Define and complete an Objective](objectives.md)
+- [Define and complete a Project](projects.md)

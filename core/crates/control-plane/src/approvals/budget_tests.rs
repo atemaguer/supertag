@@ -275,7 +275,7 @@ async fn contract(url: &str) {
         );
         assert_eq!((input.audience.as_str(), input.task_id), (OPERATOR, None));
     }
-    objective_notice_case(&store, &host).await;
+    project_notice_case(&store, &host).await;
     store.close().await;
 }
 
@@ -290,12 +290,12 @@ async fn own_input(store: &Store, task_id: &str) -> crate::session_inputs::Input
     input
 }
 
-async fn objective_notice_case(store: &Store, host: &HostAuthority) {
-    let objective = store
-        .create_objective(
+async fn project_notice_case(store: &Store, host: &HostAuthority) {
+    let project = store
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
-                objective_id: "notice-budget".into(),
+            &CreateProjectRequest {
+                project_id: "notice-budget".into(),
                 operation_id: "create-notice-budget".into(),
                 owner_tag_id: "lead".into(),
                 outcome: "Verify a budget warning cannot replace a pending decision".into(),
@@ -308,13 +308,13 @@ async fn objective_notice_case(store: &Store, host: &HostAuthority) {
         .await
         .unwrap();
     let assignment = store
-        .claim_task(host, "objective-claim")
+        .claim_task(host, "project-claim")
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(assignment.task.unwrap().task_id, objective.starting_task_id);
+    assert_eq!(assignment.task.unwrap().task_id, project.starting_task_id);
     let attempt = InspectAttemptRequest {
-        task_id: objective.starting_task_id,
+        task_id: project.starting_task_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
@@ -341,7 +341,7 @@ async fn objective_notice_case(store: &Store, host: &HostAuthority) {
         )
         .await
         .unwrap();
-    let notices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_objective_tasks link JOIN supertag_v2_tasks n ON n.task_id=link.task_id JOIN supertag_v2_tasks owner ON owner.task_id=$1 WHERE link.objective_id=$2 AND link.kind='notice' AND n.accepted_order>owner.accepted_order").bind(&attempt.task_id).bind(&objective.objective_id).fetch_one(&store.pool).await.unwrap();
+    let notices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_project_tasks link JOIN supertag_v2_tasks n ON n.task_id=link.task_id JOIN supertag_v2_tasks owner ON owner.task_id=$1 WHERE link.project_id=$2 AND link.kind='notice' AND n.accepted_order>owner.accepted_order").bind(&attempt.task_id).bind(&project.project_id).fetch_one(&store.pool).await.unwrap();
     assert!(
         notices > 0,
         "fixture must create a later administrative budget warning"
@@ -385,7 +385,7 @@ async fn objective_notice_case(store: &Store, host: &HostAuthority) {
         .list_inbox_items(
             OPERATOR,
             &ListInboxItemsRequest {
-                objective_id: objective.objective_id,
+                project_id: project.project_id,
                 kind: InboxItemKind::Approval as i32,
                 ..Default::default()
             },

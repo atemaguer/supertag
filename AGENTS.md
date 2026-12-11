@@ -92,7 +92,7 @@ Before 1.0.0, `0.MINOR` is the unit of compatibility, as in Cargo:
 From 1.0.0, MAJOR is the unit: a breaking change bumps MAJOR, an addition bumps MINOR, and a fix
 bumps PATCH.
 
-A breaking change also bumps `LEGACY_PROTOCOL_MAJOR` by one (`0.1` is 8, `0.2` will be 9) and
+A breaking change also bumps `LEGACY_PROTOCOL_MAJOR` by one (`0.1` was 8, `0.2` is 9) and
 writes it to the lock's `legacy` line. Releases before protocol versions (0.3.32 and earlier)
 read only that legacy major and `LEGACY_PROTOCOL_MINOR`, which stays frozen, so they keep
 connecting within the unit and are refused outside it.
@@ -118,7 +118,7 @@ example, and when the concept is useful. Put commands after the concept and prot
 details in reference sections or reference pages. Define controlled terms before using them. Prefer
 "accept," "store," "allowed actions," and "source" until exact terms such as admission,
 reconciliation, authorization snapshot, and origin are needed. Define every SuperTag term (Tag,
-Objective, Task, Worker Host, and so on) at its first use on each page, in plain words or with a
+Project, Task, Worker Host, and so on) at its first use on each page, in plain words or with a
 link to its definition, because readers often land on a page directly.
 Do not assume a reader followed links in a particular order. A landing page must briefly define a
 controlled term before using it in navigation or explanation, and a page that can be opened directly

@@ -12,8 +12,8 @@ import {
 import type {
   ApprovalDetails,
   InboxItem,
-  NewObjective,
-  Objective,
+  NewProject,
+  Project,
   Team,
   WorkBranch,
   WorkSession,
@@ -611,45 +611,43 @@ export class GatewayState {
     });
   }
 
-  // Objectives, the inbox, Teams, Work Sessions
+  // Projects, the inbox, Teams, Work Sessions
 
-  /** Every Objective the caller can see, open and closed. */
-  objectives(connectionId: string): Promise<Objective[]> {
-    return this.call(connectionId, (session) => coordination.listObjectives(session.client));
+  /** Every Project the caller can see, open and closed. */
+  projects(connectionId: string): Promise<Project[]> {
+    return this.call(connectionId, (session) => coordination.listProjects(session.client));
   }
 
-  objective(connectionId: string, objectiveId: string): Promise<Objective> {
+  project(connectionId: string, projectId: string): Promise<Project> {
+    return this.call(connectionId, (session) => coordination.getProject(session.client, projectId));
+  }
+
+  /** Creates a Project; the same ID again starts one that could not start. */
+  createProject(connectionId: string, created: NewProject): Promise<Project> {
     return this.call(connectionId, (session) =>
-      coordination.getObjective(session.client, objectiveId),
+      coordination.createProject(session.client, created),
     );
   }
 
-  /** Creates an Objective; the same ID again starts one that could not start. */
-  createObjective(connectionId: string, created: NewObjective): Promise<Objective> {
-    return this.call(connectionId, (session) =>
-      coordination.createObjective(session.client, created),
-    );
-  }
-
-  /** Sends a follow-up to the Objective's owner in its Session; returns the Task it queued. */
-  messageObjective(
+  /** Sends a follow-up to the Project's owner in its Session; returns the Task it queued. */
+  messageProject(
     connectionId: string,
-    objectiveId: string,
+    projectId: string,
     text: string,
   ): Promise<{ taskId: string; tagId: string }> {
     return this.call(connectionId, (session) =>
-      coordination.messageObjective(session.client, objectiveId, text),
+      coordination.messageProject(session.client, projectId, text),
     );
   }
 
-  reviewObjective(
+  reviewProject(
     connectionId: string,
-    objectiveId: string,
+    projectId: string,
     approved: boolean,
     feedback: string,
-  ): Promise<Objective> {
+  ): Promise<Project> {
     return this.call(connectionId, (session) =>
-      coordination.reviewObjective(session.client, objectiveId, approved, feedback),
+      coordination.reviewProject(session.client, projectId, approved, feedback),
     );
   }
 

@@ -1,6 +1,6 @@
 use sqlx::{Any, Row, Transaction, any::AnyRow};
 use supertag_protocol::v2::{
-    ObjectiveStatus, PermissionSet, PutTagRequest, RetireTagResponse, RoleAssignmentStatus, Tag,
+    PermissionSet, ProjectStatus, PutTagRequest, RetireTagResponse, RoleAssignmentStatus, Tag,
     TaskState,
 };
 use tokio_stream::StreamExt;
@@ -169,7 +169,7 @@ pub(crate) fn tag_from_row(row: &AnyRow) -> Result<Tag> {
         start_rate: crate::start_rates::from_row(row)?,
         starts_in_window: 0,
         native_memory: vec![],
-        idle_objectives: vec![],
+        idle_projects: vec![],
         volume: row
             .try_get::<Option<String>, _>("volume")?
             .unwrap_or_default(),
@@ -263,16 +263,16 @@ pub(crate) async fn follow_sponsors_in(
     tx: &mut Transaction<'_, Any>,
     tag_id: Option<&str>,
 ) -> Result<()> {
-    // Only a question asked outside an Objective names a recipient: the Sponsor of its time.
+    // Only a question asked outside a Project names a recipient: the Sponsor of its time.
     sqlx::query(&format!(
-        "UPDATE supertag_v2_objective_questions SET recipient_user=({current})
+        "UPDATE supertag_v2_project_questions SET recipient_user=({current})
          WHERE recipient_user IS NOT NULL AND answer_task_id IS NULL
          AND ({current})<>recipient_user
          AND ($1='' OR task_id IN (SELECT task_id FROM supertag_v2_tasks WHERE tag_id=$1))",
         current = format_args!(
             "SELECT {SPONSOR_SQL} FROM supertag_v2_tasks task
              JOIN supertag_v2_tags tag ON tag.tag_id=task.tag_id
-             WHERE task.task_id=supertag_v2_objective_questions.task_id"
+             WHERE task.task_id=supertag_v2_project_questions.task_id"
         )
     ))
     .bind(tag_id.unwrap_or_default())
@@ -560,8 +560,8 @@ async fn retire_unused_in(
     .bind(RoleAssignmentStatus::Active as i64)
     .execute(&mut **tx)
     .await?;
-    // Without Roles the Tag wants no standing Objective, so this only closes them.
-    crate::standing_objectives::reconcile_tag_in(tx, "", tag_id, now_ms).await?;
+    // Without Roles the Tag wants no standing Project, so this only closes them.
+    crate::standing_projects::reconcile_tag_in(tx, "", tag_id, now_ms).await?;
     let row = sqlx::query(
         "UPDATE supertag_v2_tags SET retired_at_ms=$1,revision=revision+1
          WHERE tag_id=$2 RETURNING *",
@@ -728,10 +728,10 @@ async fn blockers(tx: &mut Transaction<'_, Any>, tag_id: &str) -> Result<Vec<Str
              (t.tag_id=$1 OR EXISTS (SELECT 1 FROM supertag_v2_work_sessions w
               WHERE w.latest_task_id=t.task_id AND w.parent_tag_id=$1))
            UNION ALL
-           SELECT 'Objective ' || objective_id || ' (owner)'
-           FROM supertag_v2_objectives o WHERE owner_tag_id=$1 AND status NOT IN ($6,$7)
-             AND NOT EXISTS (SELECT 1 FROM supertag_v2_standing_objectives s
-               WHERE s.objective_id=o.objective_id AND s.released_at_ms IS NULL)
+           SELECT 'Project ' || project_id || ' (owner)'
+           FROM supertag_v2_projects o WHERE owner_tag_id=$1 AND status NOT IN ($6,$7)
+             AND NOT EXISTS (SELECT 1 FROM supertag_v2_standing_projects s
+               WHERE s.project_id=o.project_id AND s.released_at_ms IS NULL)
            UNION ALL
            SELECT 'Team ' || team_id || ' (member)' FROM supertag_v2_team_members WHERE tag_id=$1
          ) refs ORDER BY reason LIMIT 10",
@@ -741,8 +741,8 @@ async fn blockers(tx: &mut Transaction<'_, Any>, tag_id: &str) -> Result<Vec<Str
     .bind(TaskState::Claimed as i64)
     .bind(TaskState::Running as i64)
     .bind(TaskState::Uncertain as i64)
-    .bind(ObjectiveStatus::Completed as i64)
-    .bind(ObjectiveStatus::Cancelled as i64)
+    .bind(ProjectStatus::Completed as i64)
+    .bind(ProjectStatus::Cancelled as i64)
     .fetch_all(&mut **tx)
     .await?;
     if reasons.len() < 10 {

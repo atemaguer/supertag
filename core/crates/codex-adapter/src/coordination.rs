@@ -39,7 +39,7 @@ pub(crate) enum Arguments {
     TagSessions(crate::tag_sessions::Call),
     CloseSession(String, bool),
     Schedule(crate::schedules::Call),
-    Report(crate::questions::ObjectiveReport),
+    Report(crate::questions::ProjectReport),
     Quiet(String),
 }
 
@@ -58,7 +58,7 @@ pub(crate) enum Inventory {
 }
 
 /// Which Tags a turn reaches. Only a Tag's inbox Session and person conversations reach other
-/// Tags; an Objective's Session asks its own Tag instead.
+/// Tags; a Project's Session asks its own Tag instead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reach {
     /// `post`, `read_workstream`, `read_mailbox`, and `send_message`.
@@ -145,11 +145,11 @@ impl StartSession {
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DirectMessage {
-    /// Another Tag; empty when the message answers `objective`.
+    /// Another Tag; empty when the message answers `project`.
     #[serde(default)]
     to: String,
-    /// From the inbox Session: one of this Tag's Objectives that asked it.
-    objective: Option<String>,
+    /// From the inbox Session: one of this Tag's Projects that asked it.
+    project: Option<String>,
     text: String,
     review: Option<DirectReview>,
     /// The ID of the message this one answers.
@@ -355,13 +355,13 @@ pub(crate) fn arguments(params: &Value, inventory: Inventory, reach: Reach) -> R
                 review.normalize()?;
             }
             message.text = message.text.trim().to_owned();
-            let recipient = match &message.objective {
-                // An answer to an Objective is text only.
-                Some(objective) => {
+            let recipient = match &message.project {
+                // An answer to a Project is text only.
+                Some(project) => {
                     message.to.is_empty()
                         && message.review.is_none()
                         && message.reply_to.is_none()
-                        && bounded_identity(objective)
+                        && bounded_identity(project)
                 }
                 None => {
                     bounded_identity(&message.to)
@@ -485,11 +485,11 @@ pub(crate) fn close_arguments(params: &Value) -> Result<Option<(String, bool)>> 
 
 const POST_DESCRIPTION: &str = "Record progress, findings, or a decision in the Team Workstream, the Team's shared record. A post wakes nobody: every member sees it at the start of its next inbox turn. Optional Tag IDs in to mark the post as addressed to them. A pending approval requires ending the turn and waiting for a decision.";
 
-/// `ask_tag`, for an Objective's Session.
+/// `ask_tag`, for a Project's Session.
 pub(crate) fn ask_tag_spec() -> Value {
     json!({
         "type":"function", "name":"ask_tag",
-        "description":"Ask this Tag's inbox Session for something this Objective needs from outside it, such as another Tag's work, an answer only another Tag has, or a review of a verified commit. This Objective's Session reaches no other Tag; the inbox Session does, and its answer runs as this Objective's next turn. Asking does not end this turn: keep working, and finish the turn when nothing else is left. Say what you need and why in text.",
+        "description":"Ask this Tag's inbox Session for something this Project needs from outside it, such as another Tag's work, an answer only another Tag has, or a review of a verified commit. This Project's Session reaches no other Tag; the inbox Session does, and its answer runs as this Project's next turn. Asking does not end this turn: keep working, and finish the turn when nothing else is left. Say what you need and why in text.",
         "inputSchema":{"type":"object","properties":{
             "text":{"type":"string","minLength":1,"maxLength":8000}
         },"required":["text"],"additionalProperties":false}
@@ -568,17 +568,17 @@ fn messaging_specs(inventory: Inventory) -> Vec<Value> {
     if inventory >= Inventory::Direct {
         let mut send = json!({
             "type":"function", "name":"send_message",
-            "description":"Send a private message to another Tag; it wakes the Tag for a turn of its own. When it answers a message, give that message's id as replyTo. Record progress and decisions with post instead. In this Tag's inbox, answer one of this Tag's Objectives that asked with objective instead of to. A pending approval requires ending the turn and waiting for a decision.",
+            "description":"Send a private message to another Tag; it wakes the Tag for a turn of its own. When it answers a message, give that message's id as replyTo. Record progress and decisions with post instead. In this Tag's inbox, answer one of this Tag's Projects that asked with project instead of to. A pending approval requires ending the turn and waiting for a decision.",
             "inputSchema":{"type":"object","properties":{
                 "to":{"type":"string","minLength":1,"maxLength":256},
-                "objective":{"type":"string","minLength":1,"maxLength":256},
+                "project":{"type":"string","minLength":1,"maxLength":256},
                 "text":{"type":"string","minLength":1,"maxLength":8000},
                 "replyTo":{"type":"string","minLength":1,"maxLength":256}
             },"required":["text"],"additionalProperties":false}
         });
         if inventory.supports_reviews() {
             send["description"] = json!(
-                "Send a private message that another Tag handles in a later turn of its own; it wakes the Tag. When it answers a message, give that message's id as replyTo. Record progress and decisions with post instead. At most 3 new messages per Task. In this Tag's inbox, answer one of this Tag's Objectives that asked with objective instead of to. To request review of an Objective's verified commit, provide the full commit hash. To record a verdict, provide the review request ID and verdict. A pending approval requires ending the turn and waiting for a decision."
+                "Send a private message that another Tag handles in a later turn of its own; it wakes the Tag. When it answers a message, give that message's id as replyTo. Record progress and decisions with post instead. At most 3 new messages per Task. In this Tag's inbox, answer one of this Tag's Projects that asked with project instead of to. To request review of a Project's verified commit, provide the full commit hash. To record a verdict, provide the review request ID and verdict. A pending approval requires ending the turn and waiting for a decision."
             );
             send["inputSchema"]["properties"]["review"] = json!({
                 "type":"object", "additionalProperties":false, "properties":{
@@ -959,7 +959,7 @@ impl Client {
         let input = HarnessSendTagMessageRequest {
             operation_id,
             recipient_tag_id: message.to.clone(),
-            recipient_objective_id: message.objective.clone().unwrap_or_default(),
+            recipient_project_id: message.project.clone().unwrap_or_default(),
             text: text.clone(),
             review: message
                 .review
@@ -986,18 +986,18 @@ impl Client {
                 let unknown = retry_same(
                     "send_message",
                     "sent the message",
-                    "to, objective, text, review and type",
+                    "to, project, text, review and type",
                 );
                 return Ok(failed("send_message", failure, &unknown, secrets));
             }
         };
         match (result.message, result.approval, result.review) {
             (Some(sent), None, None) => {
-                // An answer to an Objective names it and no recipient Tag.
-                let recipient = match &message.objective {
-                    Some(objective) => {
+                // An answer to a Project names it and no recipient Tag.
+                let recipient = match &message.project {
+                    Some(project) => {
                         sent.recipient_tag_id.is_empty()
-                            && sent.objective_id.as_deref() == Some(objective.as_str())
+                            && sent.project_id.as_deref() == Some(project.as_str())
                     }
                     None => sent.recipient_tag_id == message.to,
                 };
@@ -1016,7 +1016,7 @@ impl Client {
                                     && review.request_id == sent.message_id
                                     && review.requester_tag_id == tag_id
                                     && review.reviewer_tag_id == message.to
-                                    && sent.objective_id.as_deref() == Some(&review.objective_id)
+                                    && sent.project_id.as_deref() == Some(&review.project_id)
                                     && review.commit == *commit
                             }
                             _ => false,
@@ -1086,7 +1086,7 @@ impl Client {
         }
     }
 
-    /// `ask_tag`: an Objective's turn asks its own Tag's inbox Session; the turn goes on.
+    /// `ask_tag`: a Project's turn asks its own Tag's inbox Session; the turn goes on.
     pub(crate) async fn ask_tag(
         &mut self,
         text: &str,
@@ -1110,7 +1110,7 @@ impl Client {
         .await;
         let receipt = match result {
             Ok(receipt) => receipt,
-            // A spent ask limit or a closed Objective: the model can say so and go on.
+            // A spent ask limit or a closed Project: the model can say so and go on.
             Err(failure) => {
                 let unknown = retry_same("ask_tag", "asked", "text");
                 return Ok(failed("ask_tag", failure, &unknown, secrets));
@@ -1124,7 +1124,7 @@ impl Client {
             "status": "asked",
             "messageId": receipt.message_id,
             "duplicate": receipt.duplicate,
-            "note": "The answer runs as this Objective's next turn. Keep working; finish the turn when nothing else is left.",
+            "note": "The answer runs as this Project's next turn. Keep working; finish the turn when nothing else is left.",
         });
         if !receipt.wake_deferred.is_empty() {
             output["wakeDeferred"] = json!(crate::auth::redact(receipt.wake_deferred, secrets));
@@ -1298,7 +1298,7 @@ impl Client {
                     && review.request_id == message.message_id
                     && review.requester_tag_id == message.sender_tag_id
                     && review.reviewer_tag_id == message.recipient_tag_id
-                    && message.objective_id.as_deref() == Some(&review.objective_id),
+                    && message.project_id.as_deref() == Some(&review.project_id),
                     "Mailbox review receipt has mismatched identity");
                 output["review"] = json!({
                     "requestId":crate::auth::redact(review.request_id,secrets),
@@ -1325,7 +1325,7 @@ fn valid_review(review: &CommitReview) -> bool {
     review_identity(&review.request_id)
         && valid_git_commit(&review.commit)
         && valid_resource_id(&review.workspace_id)
-        && bounded_identity(&review.objective_id)
+        && bounded_identity(&review.project_id)
         && bounded_identity(&review.source_task_id)
         && bounded_identity(&review.requester_tag_id)
         && bounded_identity(&review.reviewer_tag_id)
@@ -1697,18 +1697,18 @@ mod tests {
     #[test]
     fn commit_review_schema_is_versioned_and_arguments_are_exclusive() {
         let answer = json!({"namespace":"supertag","tool":"send_message",
-            "arguments":{"objective":"goal","text":"Here is the answer."}});
+            "arguments":{"project":"goal","text":"Here is the answer."}});
         assert!(arguments(&answer, Inventory::DirectReview, Reach::Tags).is_ok());
         let both = json!({"namespace":"supertag","tool":"send_message",
-            "arguments":{"objective":"goal","to":"other","text":"Both."}});
+            "arguments":{"project":"goal","to":"other","text":"Both."}});
         assert!(arguments(&both, Inventory::DirectReview, Reach::Tags).is_err());
         let reviewed = json!({"namespace":"supertag","tool":"send_message",
-            "arguments":{"objective":"goal","text":"Answer.","review":{"commit":"ab".repeat(20)}}});
+            "arguments":{"project":"goal","text":"Answer.","review":{"commit":"ab".repeat(20)}}});
         assert!(arguments(&reviewed, Inventory::DirectReview, Reach::Tags).is_err());
         let typed = json!({"namespace":"supertag","tool":"send_message",
             "arguments":{"to":"other","text":"Typed.","type":"question"}});
         assert!(arguments(&typed, Inventory::DirectReview, Reach::Tags).is_err());
-        // A reply names the message it answers; an Objective answer and a review do not.
+        // A reply names the message it answers; a Project answer and a review do not.
         let reply = |extra: Value| {
             let mut call = json!({"namespace":"supertag","tool":"send_message",
                 "arguments":{"text":"Yes.","replyTo":"message-1"}});
@@ -1719,7 +1719,7 @@ mod tests {
             arguments(&call, Inventory::DirectReview, Reach::Tags)
         };
         assert!(reply(json!({"to":"other"})).is_ok());
-        assert!(reply(json!({"objective":"goal"})).is_err());
+        assert!(reply(json!({"project":"goal"})).is_err());
         assert!(reply(json!({"to":"other","replyTo":"two\nlines"})).is_err());
         assert!(reply(json!({"to":"other","review":{"commit":"ab".repeat(20)}})).is_err());
         let send_schema = |inventory| {

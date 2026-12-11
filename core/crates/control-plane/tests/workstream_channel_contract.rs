@@ -29,7 +29,7 @@ async fn claim(store: &Store, host: &HostAuthority) -> InspectAttemptRequest {
     }
 }
 
-/// Claims the Tag's inbox turn, finishing any other turn the Objective queued first.
+/// Claims the Tag's inbox turn, finishing any other turn the Project queued first.
 async fn claim_inbox(store: &Store, host: &HostAuthority, tag: &str) -> InspectAttemptRequest {
     for _ in 0..4 {
         let attempt = claim(store, host).await;
@@ -133,7 +133,7 @@ async fn contract(url: String) {
         .await
         .unwrap();
     // Only the inbox Session and person conversations reach other Tags: the lead posts from a
-    // root Session that is not an Objective's.
+    // root Session that is not a Project's.
     let shipping = store
         .submit_task(
             OPERATOR,
@@ -247,7 +247,7 @@ async fn contract(url: String) {
     );
     let as_reviewer = AttemptAccess::new(&host, &reviewer);
 
-    // An unaddressed post from an inbox turn goes to nobody: no Objective owner is woken.
+    // An unaddressed post from an inbox turn goes to nobody: no Project owner is woken.
     let evidence = store
         .post_attempt_workstream(
             &as_reviewer,

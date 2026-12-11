@@ -91,10 +91,10 @@ mod tests {
 
     #[test]
     fn s3_volume_source_is_exact_and_credential_free() {
-        let source = "s3://artifacts.example/objectives/team-a_1";
+        let source = "s3://artifacts.example/projects/team-a_1";
         assert_eq!(
             s3_volume_source(source).unwrap(),
-            ("artifacts.example", "objectives/team-a_1")
+            ("artifacts.example", "projects/team-a_1")
         );
         assert!(validate_volume_source(source).is_ok());
         for source in [

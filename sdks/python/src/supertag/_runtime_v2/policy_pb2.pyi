@@ -437,20 +437,20 @@ class RuntimeApprovalRequirement(_message.Message):
     def __init__(self, action: _Optional[str] = ..., permission_set_ids: _Optional[_Iterable[str]] = ..., approvers: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class TaskRuntimeAuthority(_message.Message):
-    __slots__ = ("actions", "approvals", "objective_id", "objective_revision", "files", "network")
+    __slots__ = ("actions", "approvals", "project_id", "project_revision", "files", "network")
     ACTIONS_FIELD_NUMBER: _ClassVar[int]
     APPROVALS_FIELD_NUMBER: _ClassVar[int]
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
-    OBJECTIVE_REVISION_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_REVISION_FIELD_NUMBER: _ClassVar[int]
     FILES_FIELD_NUMBER: _ClassVar[int]
     NETWORK_FIELD_NUMBER: _ClassVar[int]
     actions: _containers.RepeatedScalarFieldContainer[str]
     approvals: _containers.RepeatedCompositeFieldContainer[RuntimeApprovalRequirement]
-    objective_id: str
-    objective_revision: int
+    project_id: str
+    project_revision: int
     files: FileScope
     network: NetworkScope
-    def __init__(self, actions: _Optional[_Iterable[str]] = ..., approvals: _Optional[_Iterable[_Union[RuntimeApprovalRequirement, _Mapping]]] = ..., objective_id: _Optional[str] = ..., objective_revision: _Optional[int] = ..., files: _Optional[_Union[FileScope, _Mapping]] = ..., network: _Optional[_Union[NetworkScope, _Mapping]] = ...) -> None: ...
+    def __init__(self, actions: _Optional[_Iterable[str]] = ..., approvals: _Optional[_Iterable[_Union[RuntimeApprovalRequirement, _Mapping]]] = ..., project_id: _Optional[str] = ..., project_revision: _Optional[int] = ..., files: _Optional[_Union[FileScope, _Mapping]] = ..., network: _Optional[_Union[NetworkScope, _Mapping]] = ...) -> None: ...
 
 class FileScope(_message.Message):
     __slots__ = ("write", "read_only", "hidden", "outside_write", "outside_read")
@@ -623,7 +623,7 @@ class PolicyArtifactContextSnapshot(_message.Message):
     def __init__(self, source: _Optional[_Union[SurfacePolicyOrigin, _Mapping]] = ..., artifacts: _Optional[_Iterable[_Union[PolicyArtifactContextEntry, _Mapping]]] = ...) -> None: ...
 
 class PolicyArtifactContextEntry(_message.Message):
-    __slots__ = ("artifact_id", "title", "kind", "summary", "task_id", "attempt_id", "tag_id", "session_id", "objective_id", "captured_at_ms", "file_count", "byte_length")
+    __slots__ = ("artifact_id", "title", "kind", "summary", "task_id", "attempt_id", "tag_id", "session_id", "project_id", "captured_at_ms", "file_count", "byte_length")
     ARTIFACT_ID_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
@@ -632,7 +632,7 @@ class PolicyArtifactContextEntry(_message.Message):
     ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     CAPTURED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     FILE_COUNT_FIELD_NUMBER: _ClassVar[int]
     BYTE_LENGTH_FIELD_NUMBER: _ClassVar[int]
@@ -644,8 +644,8 @@ class PolicyArtifactContextEntry(_message.Message):
     attempt_id: str
     tag_id: str
     session_id: str
-    objective_id: str
+    project_id: str
     captured_at_ms: int
     file_count: int
     byte_length: int
-    def __init__(self, artifact_id: _Optional[str] = ..., title: _Optional[str] = ..., kind: _Optional[str] = ..., summary: _Optional[str] = ..., task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., objective_id: _Optional[str] = ..., captured_at_ms: _Optional[int] = ..., file_count: _Optional[int] = ..., byte_length: _Optional[int] = ...) -> None: ...
+    def __init__(self, artifact_id: _Optional[str] = ..., title: _Optional[str] = ..., kind: _Optional[str] = ..., summary: _Optional[str] = ..., task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., project_id: _Optional[str] = ..., captured_at_ms: _Optional[int] = ..., file_count: _Optional[int] = ..., byte_length: _Optional[int] = ...) -> None: ...

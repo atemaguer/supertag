@@ -62,7 +62,7 @@ pub enum TeamCommand {
         #[arg(long)]
         operation_id: Option<String>,
     },
-    /// Halt a Team: its Tags start no Task Attempt, their running Attempts stop and run again after resume, and their open Objectives pause.
+    /// Halt a Team: its Tags start no Task Attempt, their running Attempts stop and run again after resume, and their open Projects pause.
     Halt {
         /// The Team, by ID or name.
         team: String,
@@ -70,7 +70,7 @@ pub enum TeamCommand {
         #[arg(long)]
         operation_id: Option<String>,
     },
-    /// Resume a halted Team, unpausing only the Objectives its halt paused.
+    /// Resume a halted Team, unpausing only the Projects its halt paused.
     Resume {
         /// The Team, by ID or name.
         team: String,
@@ -151,7 +151,7 @@ pub(crate) async fn list(connection: Connection, args: ListArgs) -> Result<Value
     )
 }
 
-/// Deletes a Team and its Workstream after its Objectives close.
+/// Deletes a Team and its Workstream after its Projects close.
 pub(crate) async fn list_posts(connection: Connection, args: PostListArgs) -> Result<Value> {
     let (channel, token) = connect_operator(connection).await?;
     let page = client(channel)
@@ -363,11 +363,11 @@ pub(crate) fn team_json(team: Team) -> Value {
         "lead": (!team.lead.is_empty()).then_some(&team.lead),
         "parent": (!team.parent.is_empty()).then_some(&team.parent),
         // Each absent limit is the default: 3 mutual wakes per Task, 20 per Tag and 60 per
-        // Objective per hour.
+        // Project per hour.
         "wake_limits": team.wake_limits.map(|limits| json!({
             "mutual_per_task": limits.mutual_per_task,
             "per_tag_per_hour": limits.per_tag_per_hour,
-            "per_objective_per_hour": limits.per_objective_per_hour,
+            "per_project_per_hour": limits.per_project_per_hour,
         })),
         "revision": team.revision,
         "created_at_ms": team.created_at_ms,

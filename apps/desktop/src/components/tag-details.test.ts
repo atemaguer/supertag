@@ -233,16 +233,14 @@ it("opens the Activity disclosure and rereads it when one of the Tag's turns end
   expect(tagActivity).toHaveBeenCalledTimes(2);
   expect(section?.textContent).toContain("6 posted · 4 read · 2 answered · 19 stayed quiet");
   expect(section?.textContent).toContain("At most 10 per hour · 3 started in the last hour");
-  expect(section?.textContent).not.toContain("Idle Objectives");
+  expect(section?.textContent).not.toContain("Idle Projects");
   activity = {
     ...activity,
-    idleObjectives: [
-      { objectiveId: "ship", outcome: "Ship SSO\nwith tests", idleSinceMs: Date.now() },
-    ],
+    idleProjects: [{ projectId: "ship", outcome: "Ship SSO\nwith tests", idleSinceMs: Date.now() }],
   };
   act(() => feed.publish({ kind: "conversation", tagId: "lead" }));
   await settle();
-  expect(section?.textContent).toContain("Idle Objectives");
+  expect(section?.textContent).toContain("Idle Projects");
   expect(section?.textContent).toMatch(/Ship SSO · idle since /);
 });
 

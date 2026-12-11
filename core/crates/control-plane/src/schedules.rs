@@ -2,10 +2,10 @@
 //! zone.
 //!
 //! A Tag creates one with its `schedule` tool; it is staged against the turn and becomes active
-//! only when that turn succeeds, as questions and `report_objective` do. Operators and clients
+//! only when that turn succeeds, as questions and `report_project` do. Operators and clients
 //! create active ones in their own conversation with the Tag. The maintenance sweep finds due
 //! Schedules, advances or completes each with a compare-and-set, and queues an ordinary Task in
-//! its Session. It never starts a run: the Session queue, the Objective's pause, limits and budget,
+//! its Session. It never starts a run: the Session queue, the Project's pause, limits and budget,
 //! and the Tag's current policy decide when and how the turn runs.
 use crate::AttemptAccess;
 use chrono::{DateTime, LocalResult, NaiveDateTime, TimeZone};
@@ -252,7 +252,7 @@ pub(crate) fn schedule_row(row: &AnyRow) -> Result<Schedule> {
         next_due_at_ms: row.try_get("next_due_at_ms")?,
         created_by: row.try_get("created_by")?,
         created_at_ms: row.try_get("created_at_ms")?,
-        objective_id: row.try_get("objective_id")?,
+        project_id: row.try_get("project_id")?,
         fire_count: row.try_get::<i64, _>("fire_count")? as u64,
         missed_count: row.try_get::<i64, _>("missed_count")? as u64,
         last_task_id: row.try_get("last_task_id")?,
@@ -271,14 +271,14 @@ async fn schedule_in(tx: &mut Transaction<'_, Any>, id: &str) -> Result<(Schedul
     Ok((schedule_row(&row)?, row))
 }
 
-/// The Objective whose Session this is.
-async fn objective_of_in(
+/// The Project whose Session this is.
+async fn project_of_in(
     tx: &mut Transaction<'_, Any>,
     tag: &str,
     session: &str,
 ) -> Result<Option<String>> {
     Ok(sqlx::query_scalar(
-        "SELECT objective_id FROM supertag_v2_objective_sessions WHERE tag_id=$1 AND session_id=$2",
+        "SELECT project_id FROM supertag_v2_project_sessions WHERE tag_id=$1 AND session_id=$2",
     )
     .bind(tag)
     .bind(session)
@@ -325,17 +325,17 @@ async fn insert_in(
     let id = value
         .id
         .map_or_else(|| format!("sch_{}", Uuid::new_v4().simple()), str::to_owned);
-    let objective = objective_of_in(tx, value.tag, value.session).await?;
+    let project = project_of_in(tx, value.tag, value.session).await?;
     let (at, cron, zone) = match value.when {
         When::At(due) => (Some(*due), None, None),
         When::Every { cron, zone } => (None, Some(cron.clone()), Some(zone.name().to_owned())),
     };
     let due = first_due(value.when, now_ms)?;
-    sqlx::query("INSERT INTO supertag_v2_schedules (schedule_id,tag_id,session_id,audience_principal,note,at_ms,cron,time_zone,state,next_due_at_ms,created_by,origin_task_id,origin_attempt_id,objective_id,created_at_ms,updated_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15)")
+    sqlx::query("INSERT INTO supertag_v2_schedules (schedule_id,tag_id,session_id,audience_principal,note,at_ms,cron,time_zone,state,next_due_at_ms,created_by,origin_task_id,origin_attempt_id,project_id,created_at_ms,updated_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15)")
         .bind(&id).bind(value.tag).bind(value.session).bind(value.audience).bind(value.note)
         .bind(at).bind(cron).bind(zone).bind(value.state).bind(due).bind(value.created_by)
         .bind(value.origin.map(|(task, _)| task)).bind(value.origin.map(|(_, attempt)| attempt))
-        .bind(objective).bind(now_ms)
+        .bind(project).bind(now_ms)
         .execute(&mut **tx).await?;
     Ok(schedule_in(tx, &id).await?.0)
 }
@@ -417,7 +417,7 @@ async fn scheduling_turn_in(
 }
 
 /// A turn may schedule when its admitted actions include `schedule:create`: a root turn, or any
-/// turn of an Objective's owner Session; never a Work Session's Task, a conversation's report, or
+/// turn of a Project's owner Session; never a Work Session's Task, a conversation's report, or
 /// a Mailbox delivery.
 pub(crate) async fn may_schedule_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<bool> {
     if !task
@@ -430,12 +430,12 @@ pub(crate) async fn may_schedule_in(tx: &mut Transaction<'_, Any>, task: &Task) 
     {
         return Ok(false);
     }
-    // A Work Session report in a conversation schedules nothing; every turn of an Objective's
+    // A Work Session report in a conversation schedules nothing; every turn of a Project's
     // owner Session may.
     Ok(crate::work_sessions::task_scope_in(tx, &task.task_id)
         .await?
         .is_none()
-        || crate::objectives::owner_session_objective_in(tx, task)
+        || crate::projects::owner_session_project_in(tx, task)
             .await?
             .is_some())
 }
@@ -1124,9 +1124,9 @@ async fn queue_turn_in(
     };
     let order = next_order(tx).await?;
     let task = Box::pin(insert_task(tx, order, &schedule.tag_id, &session, prompt)).await?;
-    crate::objectives::objective_link_task_in(tx, &task).await?;
+    crate::projects::project_link_task_in(tx, &task).await?;
     // A planned continuation is a fresh opportunity to make progress, like a person's message.
-    sqlx::query("UPDATE supertag_v2_objectives SET idle_wake_count=0, idle_since_ms=NULL WHERE objective_id IN (SELECT objective_id FROM supertag_v2_objective_sessions WHERE tag_id=$1 AND session_id=$2)")
+    sqlx::query("UPDATE supertag_v2_projects SET idle_wake_count=0, idle_since_ms=NULL WHERE project_id IN (SELECT project_id FROM supertag_v2_project_sessions WHERE tag_id=$1 AND session_id=$2)")
         .bind(&task.tag_id).bind(&task.session_id).execute(&mut **tx).await?;
     let operation = format!("schedule/{}/{due}", schedule.schedule_id);
     match &schedule.audience {
@@ -1264,29 +1264,29 @@ pub(crate) async fn finish_in(tx: &mut Transaction<'_, Any>, task: &Task, now: i
     Ok(())
 }
 
-/// Whether an active Schedule will wake the Objective's owner: waiting on it is not idleness.
-pub(crate) async fn objective_waits_in(
+/// Whether an active Schedule will wake the Project's owner: waiting on it is not idleness.
+pub(crate) async fn project_waits_in(
     tx: &mut Transaction<'_, Any>,
-    objective_id: &str,
+    project_id: &str,
 ) -> Result<bool> {
     let waiting: Option<String> = sqlx::query_scalar(
-        "SELECT schedule_id FROM supertag_v2_schedules WHERE objective_id=$1 AND state=$2 LIMIT 1",
+        "SELECT schedule_id FROM supertag_v2_schedules WHERE project_id=$1 AND state=$2 LIMIT 1",
     )
-    .bind(objective_id)
+    .bind(project_id)
     .bind(ACTIVE)
     .fetch_optional(&mut **tx)
     .await?;
     Ok(waiting.is_some())
 }
 
-/// A closed Objective's Schedules stop.
-pub(crate) async fn close_objective_in(
+/// A closed Project's Schedules stop.
+pub(crate) async fn close_project_in(
     tx: &mut Transaction<'_, Any>,
-    objective_id: &str,
+    project_id: &str,
     now: i64,
 ) -> Result<()> {
-    sqlx::query("UPDATE supertag_v2_schedules SET state=$1,next_due_at_ms=NULL,updated_at_ms=$2 WHERE objective_id=$3 AND state IN ($4,$5,$6)")
-        .bind(CANCELLED).bind(now).bind(objective_id).bind(STAGED).bind(ACTIVE).bind(PAUSED)
+    sqlx::query("UPDATE supertag_v2_schedules SET state=$1,next_due_at_ms=NULL,updated_at_ms=$2 WHERE project_id=$3 AND state IN ($4,$5,$6)")
+        .bind(CANCELLED).bind(now).bind(project_id).bind(STAGED).bind(ACTIVE).bind(PAUSED)
         .execute(&mut **tx).await?;
     Ok(())
 }

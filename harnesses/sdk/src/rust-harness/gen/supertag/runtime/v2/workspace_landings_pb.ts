@@ -355,7 +355,7 @@ export const RecordLocalLandingRequestSchema: GenMessage<RecordLocalLandingReque
  */
 export type RecordLocalLandingResponse = Message<"supertag.runtime.v2.RecordLocalLandingResponse"> & {
   /**
-   * Whether an Objective's owner was told.
+   * Whether a Project's owner was told.
    *
    * @generated from field: bool notified = 1;
    */
@@ -933,7 +933,7 @@ export const WorkspaceLandings: GenService<{
   },
   /**
    * A local Workspace's Session merged into its target, or stopped and waits for a person: the
-   * Objective its Work Session serves, if any, is told, and a blocked one works again.
+   * Project its Work Session serves, if any, is told, and a blocked one works again.
    *
    * @generated from rpc supertag.runtime.v2.WorkspaceLandings.RecordLocal
    */

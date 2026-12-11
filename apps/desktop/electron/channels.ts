@@ -146,7 +146,7 @@ export interface Commands {
   localUpdatePending: Call<NoArgs, boolean>;
   // Onboarding
   checkSetup: Call<{ directory?: string; harness?: string }, SetupCheck>;
-  chooseProjectFolder: Call<NoArgs, string | null>;
+  chooseSetupFolder: Call<NoArgs, string | null>;
   setUpSupertag: Call<{ directory: string; harness: string }, unknown>;
   // The shell: notifications, the Dock badge, web links
   notify: Call<NotificationRequest, void>;
@@ -217,7 +217,7 @@ export const CHANNELS = {
   restartLocalServices: "progress",
   localUpdatePending: "call",
   checkSetup: "call",
-  chooseProjectFolder: "call",
+  chooseSetupFolder: "call",
   setUpSupertag: "call",
   notify: "call",
   setBadge: "call",

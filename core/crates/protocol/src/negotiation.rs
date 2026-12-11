@@ -47,11 +47,11 @@ use crate::v2::{
 };
 
 /// The protocol version this build speaks.
-pub const PROTOCOL: Version = Version::new(0, 1, 9);
+pub const PROTOCOL: Version = Version::new(0, 2, 0);
 /// The legacy major of [`PROTOCOL`]'s compatibility unit, which releases before protocol
 /// versions read, and which every call names in [`PROTOCOL_HEADER`]. It changes only when the
-/// unit does: `0.1` is 8, and `0.2` will be 9.
-pub const LEGACY_PROTOCOL_MAJOR: u32 = 8;
+/// unit does: `0.1` was 8, and `0.2` is 9.
+pub const LEGACY_PROTOCOL_MAJOR: u32 = 9;
 /// The legacy minor this build sends. Frozen: releases before protocol versions gate calls on
 /// it, and this build serves everything they know.
 pub const LEGACY_PROTOCOL_MINOR: u32 = 8;
@@ -1655,8 +1655,9 @@ mod tests {
     }
 
     #[test]
-    fn a_0_3_17_client_connects_to_this_build_and_reads_its_answer() {
-        // The bytes a 0.3.17 Worker Host sends: legacy major 8 and no minor or version.
+    fn a_0_3_17_client_is_refused_and_a_legacy_request_in_this_unit_reads_the_answer() {
+        // The bytes a 0.3.17 Worker Host sends: legacy major 8 and no minor or version. Its
+        // unit ended with protocol 0.1, so this build refuses it and says which side to upgrade.
         let request: NegotiateProtocolRequest = over_the_wire(&Released0317Request {
             role: ServiceRole::WorkerHost as i32,
             protocol_versions: vec![8],
@@ -1664,23 +1665,38 @@ mod tests {
         });
         assert_eq!(request.protocol_minor, 0);
         assert_eq!(request.protocol, "");
-        let answer = Negotiator::new(ServiceRole::ControlPlane, &[ServiceRole::WorkerHost])
+        let negotiator = Negotiator::new(ServiceRole::ControlPlane, &[ServiceRole::WorkerHost]);
+        let refused = negotiator.answer(&request).unwrap_err();
+        assert!(
+            refused
+                .message()
+                .ends_with("; upgrade the connecting Worker Host"),
+            "{}",
+            refused.message()
+        );
+        // A request of the same shape that names this unit's legacy major is answered.
+        let request: NegotiateProtocolRequest = over_the_wire(&Released0317Request {
+            role: ServiceRole::WorkerHost as i32,
+            protocol_versions: vec![LEGACY_PROTOCOL_MAJOR],
+            build_version: "0.3.17".into(),
+        });
+        let answer = negotiator
             .answer(&request)
-            .expect("this build accepts a 0.3.17 peer");
+            .expect("this build accepts a legacy request in its unit");
         assert_eq!(answer.protocol_minor, LEGACY_PROTOCOL_MINOR);
-        // 0.3.17 skips the fields it does not know and accepts the answer as it checks it:
-        // the selected version is its own and is one the answering service lists.
+        // A reader of the 0.3.17 shape skips the fields it does not know and accepts the answer
+        // as it checks it: the selected version is its own and is one the answering service lists.
         let read: Released0317Response = over_the_wire(&answer);
         assert_eq!(
             read,
             Released0317Response {
                 role: ServiceRole::ControlPlane as i32,
-                protocol_version: 8,
-                protocol_versions: vec![8],
+                protocol_version: LEGACY_PROTOCOL_MAJOR,
+                protocol_versions: vec![LEGACY_PROTOCOL_MAJOR],
                 build_version: build_version().into(),
             }
         );
-        // 0.3.32 also reads the frozen legacy minor, so it allows every call it knows.
+        // A reader of the 0.3.32 shape also reads the frozen legacy minor.
         let read: Released0332Response = over_the_wire(&answer);
         assert_eq!(read.protocol_minor, LEGACY_PROTOCOL_MINOR);
     }
@@ -1695,7 +1711,7 @@ mod tests {
             protocol_minor: LEGACY_PROTOCOL_MINOR,
             protocol: PROTOCOL.to_string(),
         });
-        assert_eq!(read.protocol_versions, vec![8]);
+        assert_eq!(read.protocol_versions, vec![LEGACY_PROTOCOL_MAJOR]);
         assert_eq!(read.role, ServiceRole::Client as i32);
         // The bytes a 0.3.32 Control Plane answers with: no version or status, which read as a
         // release before protocol versions whose answer is current.
@@ -1821,7 +1837,12 @@ mod tests {
                 .refusal("/grpc.health.v1.Health/Check", &headers(None))
                 .is_none()
         );
-        assert!(fence.refusal(operator, &headers(Some("8"))).is_none());
+        let current = LEGACY_PROTOCOL_MAJOR.to_string();
+        assert!(
+            fence
+                .refusal(operator, &headers(Some(current.as_str())))
+                .is_none()
+        );
         let skipped = fence.refusal(operator, &headers(None)).unwrap();
         assert_eq!(skipped.code(), Code::FailedPrecondition);
         assert!(
@@ -1834,7 +1855,7 @@ mod tests {
         let old = fence.refusal(operator, &headers(Some("2"))).unwrap();
         assert!(
             old.message().starts_with(
-                &format!("incompatible SuperTag protocol: this Gateway (SuperTag {}) speaks protocol versions [8], but the call names protocol 2", build_version())
+                &format!("incompatible SuperTag protocol: this Gateway (SuperTag {}) speaks protocol versions [{LEGACY_PROTOCOL_MAJOR}], but the call names protocol 2", build_version())
             ),
             "{}",
             old.message()
@@ -1843,7 +1864,7 @@ mod tests {
             let refused = fence.refusal(operator, &headers(Some(invalid))).unwrap();
             assert!(refused.message().contains("invalid"), "{invalid}");
         }
-        let mut repeated = headers(Some("8"));
+        let mut repeated = headers(Some(current.as_str()));
         repeated.append(PROTOCOL_HEADER, "4".parse().unwrap());
         assert!(fence.refusal(operator, &repeated).is_some());
     }

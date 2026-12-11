@@ -30,12 +30,12 @@ describe("operator documentation discovery", () => {
     expect(content).toMatch(/pending questions\s+\*{0,2}before\s+(?:sending|messaging)/iu);
     expect(content).toContain("supertag question answer TASK_ID");
     expect(content).toMatch(/text read from the\s+private file/u);
-    expect(content).not.toMatch(/supertag message (?:tag|objective)/u);
+    expect(content).not.toMatch(/supertag message (?:tag|project)/u);
   });
   it("guards administrator credentials in the skill", () => {
     expect(content).toMatch(/administrator CLI credential/iu);
     expect(content).toMatch(/never read or print `~\/.supertag`/iu);
-    expect(content).toMatch(/secrets in Objective or message text/iu);
+    expect(content).toMatch(/secrets in Project or message text/iu);
   });
   it("keeps message and outcome text out of shell heredocs in the skill", () => {
     expect(content).not.toMatch(/<<-?\s*['"]?(?:MESSAGE|OUTCOME)['"]?/u);

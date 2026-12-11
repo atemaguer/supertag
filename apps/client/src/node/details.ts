@@ -28,11 +28,11 @@ export function activity(tag: Tag): TagActivity {
       rate !== undefined && rate.starts > 0
         ? { starts: rate.starts, perMs: num(rate.perMs), inWindow: tag.startsInWindow }
         : undefined,
-    idleObjectives:
-      tag.idleObjectives.length === 0
+    idleProjects:
+      tag.idleProjects.length === 0
         ? undefined
-        : tag.idleObjectives.map((idle) => ({
-            objectiveId: idle.objectiveId,
+        : tag.idleProjects.map((idle) => ({
+            projectId: idle.projectId,
             outcome: idle.outcome,
             idleSinceMs: num(idle.idleSinceMs),
           })),

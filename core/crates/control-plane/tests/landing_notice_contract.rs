@@ -1,6 +1,6 @@
-//! A local Workspace's landing reaches the Objective its Work Session serves: when the Session
+//! A local Workspace's landing reaches the Project its Work Session serves: when the Session
 //! merges, or stops and waits for a person, `RecordLocal` queues a notice turn for the
-//! Objective's owner, once per operation, and a blocked Objective works again.
+//! Project's owner, once per operation, and a blocked Project works again.
 mod support;
 
 use sha2::{Digest, Sha256};
@@ -44,7 +44,7 @@ async fn finish(
     store: &Store,
     host: &HostAuthority,
     attempt: &InspectAttemptRequest,
-    signal: ObjectiveSignal,
+    signal: ProjectSignal,
     head: Option<&str>,
 ) {
     let delivery = Some(deliver(store, host, attempt, head).await);
@@ -57,7 +57,7 @@ async fn finish(
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
                 result: "Waiting for the Work Session to land.".into(),
-                objective_signal: signal as i32,
+                project_signal: signal as i32,
                 workspace_delivery: delivery,
                 ..Default::default()
             },
@@ -117,7 +117,7 @@ async fn deliver(
     delivery.delivery.unwrap()
 }
 
-/// The queued Tasks in the Objective's Session, by prompt.
+/// The queued Tasks in the Project's Session, by prompt.
 async fn queued(url: &str, session: &str) -> Vec<(String, String)> {
     let mut database = sqlx::AnyConnection::connect(url).await.unwrap();
     let rows: Vec<(String, String)> = sqlx::query_as(
@@ -163,12 +163,12 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     let host = support::register_host(&store, "landing-host").await;
-    let objective = store
-        .create_objective(
+    let project = store
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: "retention".into(),
-                objective_id: "retention".into(),
+                project_id: "retention".into(),
                 owner_tag_id: "lead".into(),
                 outcome: "Land the retention change".into(),
                 ..Default::default()
@@ -178,7 +178,7 @@ async fn contract(url: &str) {
         .unwrap();
 
     // The owner starts a Work Session and waits for it.
-    let first = start(&store, &host, &objective.starting_task_id).await;
+    let first = start(&store, &host, &project.starting_task_id).await;
     let work = store
         .start_work_session(
             &AttemptAccess::new(&host, &first),
@@ -191,12 +191,12 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    finish(&store, &host, &first, ObjectiveSignal::Progress, None).await;
+    finish(&store, &host, &first, ProjectSignal::Progress, None).await;
 
     // The Work Session delivers; its report turn reaches the owner, who reports it is blocked
     // on the landing it cannot see.
     let child = start(&store, &host, &work.latest_task_id).await;
-    finish(&store, &host, &child, ObjectiveSignal::Progress, Some(HEAD)).await;
+    finish(&store, &host, &child, ProjectSignal::Progress, Some(HEAD)).await;
     let report = store
         .get_work_session(OPERATOR, &work.work_session_id)
         .await
@@ -204,18 +204,18 @@ async fn contract(url: &str) {
         .report_task_id
         .expect("a report turn");
     let reported = start(&store, &host, &report).await;
-    finish(&store, &host, &reported, ObjectiveSignal::Blocked, None).await;
+    finish(&store, &host, &reported, ProjectSignal::Blocked, None).await;
     assert_eq!(
         store
-            .get_objective(OPERATOR, "retention")
+            .get_project(OPERATOR, "retention")
             .await
             .unwrap()
             .status(),
-        ObjectiveStatus::Blocked
+        ProjectStatus::Blocked
     );
-    assert!(queued(url, &objective.session_id).await.is_empty());
+    assert!(queued(url, &project.session_id).await.is_empty());
 
-    // The merge lands: the owner is told, and the Objective works again.
+    // The merge lands: the owner is told, and the Project works again.
     let landed = landing("landed-1", &work.work_session_id, LANDED, "");
     assert!(
         store
@@ -226,13 +226,13 @@ async fn contract(url: &str) {
     );
     assert_eq!(
         store
-            .get_objective(OPERATOR, "retention")
+            .get_project(OPERATOR, "retention")
             .await
             .unwrap()
             .status(),
-        ObjectiveStatus::Working
+        ProjectStatus::Working
     );
-    let told = queued(url, &objective.session_id).await;
+    let told = queued(url, &project.session_id).await;
     assert_eq!(told.len(), 1, "{told:?}");
     assert!(
         told[0].1.contains(&format!(
@@ -250,7 +250,7 @@ async fn contract(url: &str) {
             .unwrap()
             .notified
     );
-    assert_eq!(queued(url, &objective.session_id).await.len(), 1);
+    assert_eq!(queued(url, &project.session_id).await.len(), 1);
 
     // A landing that waits for a person is news too, once.
     let waiting = landing(
@@ -266,7 +266,7 @@ async fn contract(url: &str) {
             .unwrap()
             .notified
     );
-    let told = queued(url, &objective.session_id).await;
+    let told = queued(url, &project.session_id).await;
     assert_eq!(told.len(), 2, "{told:?}");
     assert!(
         told[1].1.contains(
@@ -286,7 +286,7 @@ async fn contract(url: &str) {
             Err(supertag_control_plane::StoreError::InvalidArgument(_))
         ));
     }
-    // A Session outside any Objective has no one to tell.
+    // A Session outside any Project has no one to tell.
     assert!(
         store
             .record_local_landing(OPERATOR, &landing("none", "missing", LANDED, ""))

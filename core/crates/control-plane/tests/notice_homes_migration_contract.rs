@@ -1,4 +1,4 @@
-//! Upgrading to notice homes keeps every earlier Objective report keyed to the start thread it
+//! Upgrading to notice homes keeps every earlier Project report keyed to the start thread it
 //! was posted to, so no report is posted a second time after the upgrade.
 use std::future::Future;
 
@@ -6,7 +6,7 @@ use sqlx::{Connection, Executor};
 use supertag_control_plane::Store;
 use uuid::Uuid;
 
-/// The schema version just before `0073_objective_notice_homes`.
+/// The schema version just before `0073_project_notice_homes`.
 const PRIOR: u32 = 72;
 
 async fn seed_prior_version(url: &str) {
@@ -46,10 +46,10 @@ async fn seed_prior_version(url: &str) {
         "INSERT INTO supertag_v2_tags (tag_id,instructions,allowed_actions,revision)
          VALUES ('owner','Accepted before the migration','[]',1);
          INSERT INTO supertag_v2_tasks (task_id,tag_id,session_id,prompt,instructions,allowed_actions,tag_revision,state,accepted_order)
-         VALUES ('old-report','owner','surface-status:old','Objective old report budget-80','Accepted before the migration','[]',1,3,1),
-                ('old-notice','owner','surface-status:other','Objective old other notice','Accepted before the migration','[]',1,3,2);
+         VALUES ('old-report','owner','surface-status:old','Project old report budget-80','Accepted before the migration','[]',1,3,1),
+                ('old-notice','owner','surface-status:other','Project old other notice','Accepted before the migration','[]',1,3,2);
          INSERT INTO supertag_v2_objectives (objective_id,owner_tag_id,session_id,outcome,ongoing,status,revision,limit_state,created_at_ms,updated_at_ms)
-         VALUES ('old','owner','objective-session','Release the importer',0,1,1,'{}',1,1);
+         VALUES ('old','owner','project-session','Release the importer',0,1,1,'{}',1,1);
          INSERT INTO supertag_v2_objective_notices (objective_id,notice_key,task_id)
          VALUES ('old','report:budget-80','old-report'),('old','approval:other','old-notice');
          UPDATE supertag_v2_write_order SET revision=2 WHERE singleton=1;",
@@ -67,7 +67,7 @@ async fn contract(url: String) {
     store.close().await;
     let pool = sqlx::AnyPool::connect(&url).await.unwrap();
     let rows: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT notice_key, home FROM supertag_v2_objective_notices WHERE objective_id='old' ORDER BY notice_key",
+        "SELECT notice_key, home FROM supertag_v2_project_notices WHERE project_id='old' ORDER BY notice_key",
     )
     .fetch_all(&pool)
     .await

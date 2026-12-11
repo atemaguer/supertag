@@ -458,12 +458,12 @@ export function attentionLine(activity: TagActivity): string {
   ].join(" · ");
 }
 
-/** An idle Objective in one line: `Ship SSO · idle since 4:01 PM`. */
-export function idleObjectiveLine(
-  idle: NonNullable<TagActivity["idleObjectives"]>[number],
+/** An idle Project in one line: `Ship SSO · idle since 4:01 PM`. */
+export function idleProjectLine(
+  idle: NonNullable<TagActivity["idleProjects"]>[number],
   now = Date.now(),
 ): string {
-  const outcome = idle.outcome.split("\n")[0]?.trim() || idle.objectiveId;
+  const outcome = idle.outcome.split("\n")[0]?.trim() || idle.projectId;
   return `${outcome} · idle since ${relativeTime(idle.idleSinceMs, now)}`;
 }
 
@@ -523,17 +523,17 @@ export function ActivitySection({
       ) : (
         <dl className="tag-activity">
           <dt>Unprompted, last {days} days</dt>
-          <dd title="Schedule wake-ups and Objective notices. Read counts only conversations; other surfaces have no read receipts.">
+          <dd title="Schedule wake-ups and Project notices. Read counts only conversations; other surfaces have no read receipts.">
             {sent ? attentionLine(activity) : `${name} sent nothing unprompted.`}
           </dd>
           <dt>Start rate</dt>
           <dd>{activity.startRate ? startRateLine(activity.startRate) : "None"}</dd>
-          {activity.idleObjectives && activity.idleObjectives.length > 0 && (
+          {activity.idleProjects && activity.idleProjects.length > 0 && (
             <>
-              <dt>Idle Objectives</dt>
-              {activity.idleObjectives.map((idle) => (
-                <dd key={idle.objectiveId} title={idle.objectiveId}>
-                  {idleObjectiveLine(idle)}
+              <dt>Idle Projects</dt>
+              {activity.idleProjects.map((idle) => (
+                <dd key={idle.projectId} title={idle.projectId}>
+                  {idleProjectLine(idle)}
                 </dd>
               ))}
             </>

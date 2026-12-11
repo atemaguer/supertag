@@ -2,7 +2,7 @@
 //! do with it, and what it produced.
 //!
 //! A page costs a fixed number of queries, whatever its size: the grouped Task rows, then, for
-//! each round of [`CHUNK`] candidates, their Work Sessions, Objectives, latest Tasks, approvals,
+//! each round of [`CHUNK`] candidates, their Work Sessions, Projects, latest Tasks, approvals,
 //! and questions; then, for the page, its first Tasks, deliveries, landings, and summaries. Only
 //! each candidate's audience is read one Session at a time, as every read of these Sessions does,
 //! and only once its state and kind already match the filters.
@@ -61,7 +61,7 @@ struct Work {
     title: String,
     parent_tag: String,
     parent_session: String,
-    objective: Option<String>,
+    project: Option<String>,
     /// Why it closed, when it did.
     closed: Option<i64>,
     /// The Tag it runs on.
@@ -77,9 +77,9 @@ struct Work {
 }
 
 #[derive(Clone)]
-struct Objective {
-    objective_id: String,
-    status: ObjectiveStatus,
+struct Project {
+    project_id: String,
+    status: ProjectStatus,
     outcome: String,
     /// The Session whose `/goal` created it.
     home_session: Option<String>,
@@ -91,7 +91,7 @@ struct Objective {
 #[derive(Default)]
 struct Facts {
     work: HashMap<String, Work>,
-    objectives: HashMap<String, Objective>,
+    projects: HashMap<String, Project>,
     /// Each candidate's latest Task, by accepted order: its ID and harness.
     latest: HashMap<i64, (String, i32)>,
     /// A pending approval's summary, by the Task that asked for it.
@@ -118,7 +118,7 @@ async fn facts_in(
     let sessions: Vec<&str> = candidates.iter().map(|c| c.session_id.as_str()).collect();
     for chunk in sessions.chunks(ID_BATCH) {
         let sql = format!(
-            "SELECT w.work_session_id,w.title,w.parent_tag_id,w.parent_session_id,w.objective_id,w.closed_at_ms,w.close_reason,w.tag_id AS target,
+            "SELECT w.work_session_id,w.title,w.parent_tag_id,w.parent_session_id,w.project_id,w.closed_at_ms,w.close_reason,w.tag_id AS target,
                     c.state AS child_state,c.cleanup_pending AS child_cleanup,starter.accepted_order AS starter_order,
                     r.report_task_id,rt.state AS report_state,rt.cleanup_pending AS report_cleanup,q.text AS question
              FROM supertag_v2_work_sessions w
@@ -145,7 +145,7 @@ async fn facts_in(
                     title: row.try_get("title")?,
                     parent_tag: row.try_get("parent_tag_id")?,
                     parent_session: row.try_get("parent_session_id")?,
-                    objective: row.try_get("objective_id")?,
+                    project: row.try_get("project_id")?,
                     closed: row
                         .try_get::<Option<i64>, _>("closed_at_ms")?
                         .map(|_| row.try_get::<i64, _>("close_reason"))
@@ -166,8 +166,8 @@ async fn facts_in(
             );
         }
         let sql = format!(
-            "SELECT s.session_id,o.objective_id,o.status,o.outcome,o.paused_at_ms,h.session_id AS home_session
-             FROM supertag_v2_objective_sessions s JOIN supertag_v2_objectives o ON o.objective_id=s.objective_id
+            "SELECT s.session_id,o.project_id,o.status,o.outcome,o.paused_at_ms,h.session_id AS home_session
+             FROM supertag_v2_project_sessions s JOIN supertag_v2_projects o ON o.project_id=s.project_id
              LEFT JOIN supertag_v2_tasks h ON h.task_id=o.home_task_id AND h.tag_id=$1
              WHERE s.tag_id=$1 AND s.session_id IN ({})",
             placeholders(2, chunk.len())
@@ -177,17 +177,17 @@ async fn facts_in(
             query = query.bind(*session);
         }
         for row in query.fetch_all(&mut **tx).await? {
-            let status = ObjectiveStatus::try_from(row.try_get::<i64, _>("status")? as i32)
+            let status = ProjectStatus::try_from(row.try_get::<i64, _>("status")? as i32)
                 .unwrap_or_default();
-            facts.objectives.insert(
+            facts.projects.insert(
                 row.try_get("session_id")?,
-                Objective {
-                    objective_id: row.try_get("objective_id")?,
+                Project {
+                    project_id: row.try_get("project_id")?,
                     status,
                     outcome: row.try_get("outcome")?,
                     home_session: row.try_get("home_session")?,
                     held: row.try_get::<Option<i64>, _>("paused_at_ms")?.is_some()
-                        || status == ObjectiveStatus::Limited,
+                        || status == ProjectStatus::Limited,
                 },
             );
         }
@@ -291,11 +291,11 @@ impl Facts {
         if let Some(summary) = approval {
             return Standing::waiting(TagSessionWaitingOn::Approval, summary);
         }
-        // A paused or limited Objective's queued turn waits for it.
+        // A paused or limited Project's queued turn waits for it.
         let held = self
-            .objectives
+            .projects
             .get(session)
-            .is_some_and(|objective| objective.held);
+            .is_some_and(|project| project.held);
         if candidate.busy || (candidate.queued && !held) {
             return Standing::plain(TagSessionState::Running);
         }
@@ -308,38 +308,34 @@ impl Facts {
         if let Some(reason) = work.and_then(|work| work.closed) {
             return Standing::closed(crate::work_sessions::close_words(reason));
         }
-        match self
-            .objectives
-            .get(session)
-            .map(|objective| objective.status)
-        {
-            Some(ObjectiveStatus::Completed) => Standing::closed("completed"),
-            Some(ObjectiveStatus::Cancelled) => Standing::closed("cancelled"),
+        match self.projects.get(session).map(|project| project.status) {
+            Some(ProjectStatus::Completed) => Standing::closed("completed"),
+            Some(ProjectStatus::Cancelled) => Standing::closed("cancelled"),
             _ => Standing::plain(TagSessionState::Open),
         }
     }
 
-    /// The kind its records alone decide: a Work Session, the inbox, or an Objective's. A
+    /// The kind its records alone decide: a Work Session, the inbox, or a Project's. A
     /// conversation and a thread differ only by audience.
     fn known_kind(&self, session: &str) -> Option<TagSessionKind> {
         if self.work.contains_key(session) {
             Some(TagSessionKind::Work)
         } else if crate::mailbox::private_session(session) {
             Some(TagSessionKind::Inbox)
-        } else if self.objectives.contains_key(session) {
-            Some(TagSessionKind::Objective)
+        } else if self.projects.contains_key(session) {
+            Some(TagSessionKind::Project)
         } else {
             None
         }
     }
 
-    /// Whether the viewer's Session started it: a Work Session it started, or an Objective its
+    /// Whether the viewer's Session started it: a Work Session it started, or a Project its
     /// `/goal` created.
     fn started_by(&self, session: &str, viewer: &Viewer) -> bool {
         self.work.get(session).is_some_and(|work| {
             work.parent_tag == viewer.task.tag_id && work.parent_session == viewer.task.session_id
-        }) || self.objectives.get(session).is_some_and(|objective| {
-            objective.home_session.as_deref() == Some(viewer.task.session_id.as_str())
+        }) || self.projects.get(session).is_some_and(|project| {
+            project.home_session.as_deref() == Some(viewer.task.session_id.as_str())
         })
     }
 }
@@ -350,7 +346,7 @@ struct Authority {
     may_start: bool,
     may_continue: bool,
     scope: Option<WorkSessionTaskScope>,
-    owner_objective: bool,
+    owner_project: bool,
     /// The Work Session this turn reports, when it is a report.
     reports: Option<String>,
     order: i64,
@@ -367,7 +363,7 @@ impl Authority {
                 may_start: false,
                 may_continue: false,
                 scope: None,
-                owner_objective: false,
+                owner_project: false,
                 reports: None,
                 order: 0,
                 at_limit: true,
@@ -378,7 +374,7 @@ impl Authority {
         let may_start = crate::work_sessions::may_start_in(tx, task).await?;
         let may_continue =
             crate::work_sessions::continuation::may_continue_in(tx, task, scope.as_ref()).await?;
-        let owner_objective = crate::objectives::owner_session_objective_in(tx, task)
+        let owner_project = crate::projects::owner_session_project_in(tx, task)
             .await?
             .is_some();
         let reports: Option<String> = sqlx::query_scalar(
@@ -397,7 +393,7 @@ impl Authority {
             may_start,
             may_continue,
             scope,
-            owner_objective,
+            owner_project,
             reports,
             order,
             at_limit: open >= max,
@@ -412,7 +408,7 @@ impl Authority {
     }
 
     fn may_continue(&self, viewer: &Viewer, id: &str, work: &Work) -> bool {
-        let confined = if self.owner_objective {
+        let confined = if self.owner_project {
             None
         } else {
             self.scope.as_ref()
@@ -447,16 +443,16 @@ impl Authority {
         {
             return false;
         }
-        let objective_report = !running
-            && work.objective.is_some()
+        let project_report = !running
+            && work.project.is_some()
             && self.scope.as_ref().is_some_and(|scope| {
                 scope.kind == REPORT && work.report_task.as_deref() == Some(scope.task_id.as_str())
             });
-        if confined.is_some() && !objective_report {
+        if confined.is_some() && !project_report {
             return false;
         }
         running
-            || objective_report
+            || project_report
             || (matches!(
                 work.report_state,
                 TaskState::Succeeded | TaskState::Failed | TaskState::Cancelled
@@ -471,7 +467,7 @@ pub(super) struct Picked {
     kind: TagSessionKind,
     standing: Standing,
     work: Option<Work>,
-    objective: Option<Objective>,
+    project: Option<Project>,
     harness: i32,
 }
 
@@ -489,7 +485,7 @@ impl Facts {
             .map_or(0, |(_, harness)| *harness);
         Picked {
             work: self.work.get(&candidate.session_id).cloned(),
-            objective: self.objectives.get(&candidate.session_id).cloned(),
+            project: self.projects.get(&candidate.session_id).cloned(),
             candidate,
             audience,
             kind,
@@ -588,9 +584,9 @@ async fn entries_in(
             }
             None => Default::default(),
         };
-        let title = match (&picked.work, &picked.objective) {
+        let title = match (&picked.work, &picked.project) {
             (Some(work), _) => shorten(work.title.trim(), FIRST_REQUEST_CHARS),
-            (None, Some(objective)) => shorten(objective.outcome.trim(), FIRST_REQUEST_CHARS),
+            (None, Some(project)) => shorten(project.outcome.trim(), FIRST_REQUEST_CHARS),
             (None, None) => first_request.clone(),
         };
         let deliveries = deliveries
@@ -624,11 +620,11 @@ async fn entries_in(
                 .filter(|work| work.parent_tag == tag)
                 .map(|work| work.parent_session.clone())
                 .unwrap_or_default(),
-            objective_id: picked
-                .objective
+            project_id: picked
+                .project
                 .as_ref()
-                .map(|objective| objective.objective_id.clone())
-                .or_else(|| work.and_then(|work| work.objective.clone()))
+                .map(|project| project.project_id.clone())
+                .or_else(|| work.and_then(|work| work.project.clone()))
                 .unwrap_or_default(),
             title,
             state: picked.standing.state as i32,
@@ -660,7 +656,7 @@ impl Filter {
             .iter()
             .map(|kind| match TagSessionKind::try_from(*kind) {
                 Ok(TagSessionKind::Unspecified) | Err(_) => Err(invalid(
-                    "kind must be conversation, thread, objective, work, or inbox",
+                    "kind must be conversation, thread, project, work, or inbox",
                 )),
                 Ok(kind) => Ok(kind),
             })

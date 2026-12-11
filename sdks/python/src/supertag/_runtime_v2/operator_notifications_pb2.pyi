@@ -44,10 +44,10 @@ class ClaimOperatorNotificationRequest(_message.Message):
     def __init__(self, destinations: _Optional[_Iterable[_Union[NotificationDestination, _Mapping]]] = ...) -> None: ...
 
 class OperatorNotification(_message.Message):
-    __slots__ = ("notification_id", "destination_key", "objective_id", "text", "item_keys", "kinds", "command", "status", "attempt_count", "max_attempts", "last_error", "external_message_id")
+    __slots__ = ("notification_id", "destination_key", "project_id", "text", "item_keys", "kinds", "command", "status", "attempt_count", "max_attempts", "last_error", "external_message_id")
     NOTIFICATION_ID_FIELD_NUMBER: _ClassVar[int]
     DESTINATION_KEY_FIELD_NUMBER: _ClassVar[int]
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     ITEM_KEYS_FIELD_NUMBER: _ClassVar[int]
     KINDS_FIELD_NUMBER: _ClassVar[int]
@@ -59,7 +59,7 @@ class OperatorNotification(_message.Message):
     EXTERNAL_MESSAGE_ID_FIELD_NUMBER: _ClassVar[int]
     notification_id: str
     destination_key: str
-    objective_id: str
+    project_id: str
     text: str
     item_keys: _containers.RepeatedScalarFieldContainer[str]
     kinds: _containers.RepeatedScalarFieldContainer[str]
@@ -69,7 +69,7 @@ class OperatorNotification(_message.Message):
     max_attempts: int
     last_error: str
     external_message_id: str
-    def __init__(self, notification_id: _Optional[str] = ..., destination_key: _Optional[str] = ..., objective_id: _Optional[str] = ..., text: _Optional[str] = ..., item_keys: _Optional[_Iterable[str]] = ..., kinds: _Optional[_Iterable[str]] = ..., command: _Optional[str] = ..., status: _Optional[_Union[OperatorNotificationStatus, str]] = ..., attempt_count: _Optional[int] = ..., max_attempts: _Optional[int] = ..., last_error: _Optional[str] = ..., external_message_id: _Optional[str] = ...) -> None: ...
+    def __init__(self, notification_id: _Optional[str] = ..., destination_key: _Optional[str] = ..., project_id: _Optional[str] = ..., text: _Optional[str] = ..., item_keys: _Optional[_Iterable[str]] = ..., kinds: _Optional[_Iterable[str]] = ..., command: _Optional[str] = ..., status: _Optional[_Union[OperatorNotificationStatus, str]] = ..., attempt_count: _Optional[int] = ..., max_attempts: _Optional[int] = ..., last_error: _Optional[str] = ..., external_message_id: _Optional[str] = ...) -> None: ...
 
 class ClaimOperatorNotificationResponse(_message.Message):
     __slots__ = ("notification", "lease_token")
@@ -94,10 +94,10 @@ class SettleOperatorNotificationRequest(_message.Message):
     def __init__(self, notification_id: _Optional[str] = ..., lease_token: _Optional[str] = ..., delivered: _Optional[bool] = ..., external_message_id: _Optional[str] = ..., error: _Optional[str] = ...) -> None: ...
 
 class SendTestNotificationRequest(_message.Message):
-    __slots__ = ("objective_id",)
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
-    objective_id: str
-    def __init__(self, objective_id: _Optional[str] = ...) -> None: ...
+    __slots__ = ("project_id",)
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    project_id: str
+    def __init__(self, project_id: _Optional[str] = ...) -> None: ...
 
 class TestNotificationResult(_message.Message):
     __slots__ = ("provider", "delivered", "error")

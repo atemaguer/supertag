@@ -76,7 +76,7 @@ export function verifiedReview(review: CommitReview) {
     reviewId.safeParse(review.requestId).success &&
     gitCommit(review.commit) &&
     workspaceId.test(review.workspaceId) &&
-    identity(review.objectiveId) &&
+    identity(review.projectId) &&
     identity(review.sourceTaskId) &&
     identity(review.requesterTagId) &&
     identity(review.reviewerTagId) &&

@@ -180,7 +180,7 @@ async fn contract(store: &Store) {
         lease_token: start.lease_token.clone(),
         result: "Review complete".into(),
         succeeded: true,
-        objective_signal: 0,
+        project_signal: 0,
         checkpoint_sha256: None,
         quiet: false,
     };
@@ -279,7 +279,7 @@ async fn contract(store: &Store) {
         lease_token: start.lease_token,
         result: "late success".into(),
         succeeded: true,
-        objective_signal: 0,
+        project_signal: 0,
         checkpoint_sha256: None,
         quiet: false,
     };
@@ -326,7 +326,7 @@ async fn contract(store: &Store) {
             lease_token: start.lease_token,
             result: "done".into(),
             succeeded: true,
-            objective_signal: 0,
+            project_signal: 0,
             checkpoint_sha256: None,
             quiet: false,
         };

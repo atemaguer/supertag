@@ -75,9 +75,9 @@ async fn seed_prior_version(url: &str) {
                 ('q-redelivered','alpha','ops','again','x','[]',1,1,23,230,NULL),
                 ('q-none','alpha','ops','none','x','[]',1,1,24,240,NULL),
                 ('done','alpha','ops','done','x','[]',1,3,25,250,NULL),
-                ('q-notice','alpha','objective/o1','notice','x','[]',1,1,26,260,NULL),
-                ('q-review','alpha','objective/o1','review','x','[]',1,1,27,270,NULL),
-                ('q-home','alpha','objective/o2','home','x','[]',1,1,28,280,NULL),
+                ('q-notice','alpha','project/o1','notice','x','[]',1,1,26,260,NULL),
+                ('q-review','alpha','project/o1','review','x','[]',1,1,27,270,NULL),
+                ('q-home','alpha','project/o2','home','x','[]',1,1,28,280,NULL),
                 ('inbox-done','beta','inbox:beta','Inbox','x','[]',1,3,30,300,NULL),
                 ('inbox-wait','beta','inbox:beta','Inbox','x','[]',1,1,31,310,NULL),
                 ('inbox-empty','delta','inbox:delta','Inbox','x','[]',1,1,32,320,NULL);
@@ -117,8 +117,8 @@ async fn seed_prior_version(url: &str) {
          VALUES ('operator:alice','op-r','dr','q-request'),('operator:alice','op-x','dx','q-redelivered'),
                 ('operator:alice','op-d','dd','done');
          INSERT INTO supertag_v2_objectives (objective_id,owner_tag_id,session_id,outcome,ongoing,status,revision,limit_state,created_at_ms,updated_at_ms)
-         VALUES ('o1','alpha','objective/o1','Ship',0,1,1,'{}',1,1),
-                ('o2','alpha','objective/o2','Ship more',0,1,1,'{}',1,1);
+         VALUES ('o1','alpha','project/o1','Ship',0,1,1,'{}',1,1),
+                ('o2','alpha','project/o2','Ship more',0,1,1,'{}',1,1);
          UPDATE supertag_v2_objectives SET created_by='client:bob',starting_task_id='q-home' WHERE objective_id='o2';
          INSERT INTO supertag_v2_objective_tasks (task_id,objective_id,kind)
          VALUES ('q-notice','o1','notice'),('q-review','o1','work');
@@ -316,20 +316,20 @@ async fn contract(url: String) {
         ),
         input(
             "m122-task-q-notice",
-            ("alpha", "objective/o1", 26, 8),
-            ("objective\no1\nbudget", "objective:o1", ""),
+            ("alpha", "project/o1", 26, 8),
+            ("project\no1\nbudget", "project:o1", ""),
             (Some("q-notice"), None),
         ),
         input(
             "m122-task-q-review",
-            ("alpha", "objective/o1", 27, 7),
-            ("objective\no1\nreview/1", "objective:o1", ""),
+            ("alpha", "project/o1", 27, 7),
+            ("project\no1\nreview/1", "project:o1", ""),
             (Some("q-review"), None),
         ),
         input(
             "m122-task-q-home",
-            ("alpha", "objective/o2", 28, 1),
-            ("objective-home\no2", "client:bob", ""),
+            ("alpha", "project/o2", 28, 1),
+            ("project-home\no2", "client:bob", ""),
             (Some("q-home"), None),
         ),
         // Wakes in creation order after every Task, then the held message.

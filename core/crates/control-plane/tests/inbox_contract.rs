@@ -12,13 +12,13 @@ use uuid::Uuid;
 
 const OPERATOR: &str = "operator:inbox-test";
 const NOW: i64 = 1_900_000_000_000;
-async fn create(store: &Store, id: &str) -> Objective {
+async fn create(store: &Store, id: &str) -> Project {
     store
-        .create_objective(
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: format!("create-{id}"),
-                objective_id: id.into(),
+                project_id: id.into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Resolve the decision".into(),
                 ..Default::default()
@@ -80,7 +80,7 @@ async fn list(store: &Store, id: &str) -> ListInboxItemsResponse {
         .list_inbox_items(
             OPERATOR,
             &ListInboxItemsRequest {
-                objective_id: id.into(),
+                project_id: id.into(),
                 ..Default::default()
             },
         )
@@ -89,10 +89,10 @@ async fn list(store: &Store, id: &str) -> ListInboxItemsResponse {
 }
 async fn cancel(store: &Store, id: &str) {
     store
-        .cancel_objective(
+        .cancel_project(
             OPERATOR,
-            &ObjectiveActionRequest {
-                objective_id: id.into(),
+            &ProjectActionRequest {
+                project_id: id.into(),
                 operation_id: format!("cancel-{id}"),
                 reason: "Complete test".into(),
             },
@@ -105,9 +105,9 @@ async fn ready_question(
     host: &HostAuthority,
     id: &str,
     text: &str,
-) -> (Objective, InspectAttemptRequest) {
-    let objective = create(store, id).await;
-    let attempt = claim(store, host, &objective.starting_task_id).await;
+) -> (Project, InspectAttemptRequest) {
+    let project = create(store, id).await;
+    let attempt = claim(store, host, &project.starting_task_id).await;
     start(store, host, &attempt).await;
     store
         .ask_question(
@@ -117,7 +117,7 @@ async fn ready_question(
         .await
         .unwrap();
     finish(store, host, &attempt).await;
-    (objective, attempt)
+    (project, attempt)
 }
 async fn contract(url: &str) {
     let clock = Arc::new(AtomicI64::new(NOW));
@@ -132,8 +132,8 @@ async fn contract(url: &str) {
         .unwrap();
     let host = support::register_host(&store, "question-host").await;
     let other = support::register_host(&store, "other-host").await;
-    let objective = create(&store, "question").await;
-    let attempt = claim(&store, &host, &objective.starting_task_id).await;
+    let project = create(&store, "question").await;
+    let attempt = claim(&store, &host, &project.starting_task_id).await;
     let text = format!("Which option? {}", "x".repeat(600));
     let input = ask(&format!("  {text}  "));
     assert!(matches!(
@@ -156,8 +156,8 @@ async fn contract(url: &str) {
         .attempt_capabilities(&supertag_control_plane::AttemptAccess::new(&host, &attempt))
         .await
         .unwrap();
-    assert!(capabilities.may_ask_objective_question);
-    assert!(!capabilities.objective_ongoing);
+    assert!(capabilities.may_ask_project_question);
+    assert!(!capabilities.project_ongoing);
     assert!(matches!(
         store
             .attempt_capabilities(&supertag_control_plane::AttemptAccess::new(
@@ -223,7 +223,7 @@ async fn contract(url: &str) {
         store.get_question(OPERATOR, &attempt.task_id).await,
         Err(StoreError::NotFound(_))
     ));
-    // Asking and completing the Objective in the same result are incompatible.
+    // Asking and completing the Project in the same result are incompatible.
     assert!(matches!(
         store
             .finish_task(
@@ -234,7 +234,7 @@ async fn contract(url: &str) {
                     lease_token: attempt.lease_token.clone(),
                     succeeded: true,
                     result: "Finished".into(),
-                    objective_signal: ObjectiveSignal::Completed as i32,
+                    project_signal: ProjectSignal::Completed as i32,
                     ..Default::default()
                 }
             )
@@ -243,7 +243,7 @@ async fn contract(url: &str) {
     ));
     finish(&store, &host, &attempt).await;
     finish(&store, &host, &attempt).await;
-    store.sweep_objectives().await.unwrap();
+    store.sweep_projects().await.unwrap();
     assert!(
         store
             .claim_task(&other, "question-prevents-idle")
@@ -296,7 +296,7 @@ async fn contract(url: &str) {
     );
     let answer_task = one.unwrap();
     assert_eq!(answer_task, two.unwrap());
-    assert_eq!(answer_task.session_id, objective.session_id);
+    assert_eq!(answer_task.session_id, project.session_id);
     assert_eq!(answer_task.prompt, "Use the safe option.");
     assert_eq!(answer_task.instructions, "New accepted policy");
     assert_eq!(
@@ -369,7 +369,7 @@ async fn contract(url: &str) {
         one.as_ref().err().or(two.as_ref().err()),
         Some(StoreError::FailedPrecondition(_))
     ));
-    cancel(&store, &race.objective_id).await;
+    cancel(&store, &race.project_id).await;
     let (race, race_attempt) = ready_question(&store, &host, "cancel-race", "May I proceed?").await;
     let input = AnswerQuestionRequest {
         task_id: race_attempt.task_id,
@@ -378,9 +378,9 @@ async fn contract(url: &str) {
     };
     let (answer, ()) = tokio::join!(
         store.answer_question(OPERATOR, &input),
-        cancel(&store, &race.objective_id)
+        cancel(&store, &race.project_id)
     );
-    assert!(list(&store, &race.objective_id).await.items.is_empty());
+    assert!(list(&store, &race.project_id).await.items.is_empty());
     if let Ok(task) = answer {
         assert_eq!(
             store.get_task(&task.task_id).await.unwrap().state(),
@@ -404,7 +404,7 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    // A newer turn does not retire the Objective's question: it waits until it is answered.
+    // A newer turn does not retire the Project's question: it waits until it is answered.
     assert_eq!(list(&store, "stale").await.items.len(), 1);
     store
         .answer_question(
@@ -470,10 +470,10 @@ async fn contract(url: &str) {
     let (paused, paused_attempt) =
         ready_question(&store, &host, "paused", "Can this continue?").await;
     store
-        .pause_objective(
+        .pause_project(
             OPERATOR,
-            &ObjectiveActionRequest {
-                objective_id: paused.objective_id.clone(),
+            &ProjectActionRequest {
+                project_id: paused.project_id.clone(),
                 operation_id: "pause-question".into(),
                 reason: "Wait".into(),
             },
@@ -566,11 +566,11 @@ async fn contract(url: &str) {
     );
     cancel(&store, "expired").await;
     let budget = store
-        .create_objective(
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: "create-budget".into(),
-                objective_id: "budget".into(),
+                project_id: "budget".into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Stay within budget".into(),
                 budget_limit_minor: Some(100),
@@ -599,14 +599,14 @@ async fn contract(url: &str) {
     assert!(
         items
             .iter()
-            .any(|i| i.kind() == InboxItemKind::ObjectiveBudget)
+            .any(|i| i.kind() == InboxItemKind::ProjectBudget)
     );
     finish(&store, &host, &attempt).await;
     store
-        .set_objective_limits(
+        .set_project_limits(
             OPERATOR,
-            &SetObjectiveLimitsRequest {
-                objective_id: "budget".into(),
+            &SetProjectLimitsRequest {
+                project_id: "budget".into(),
                 operation_id: "raise-budget".into(),
                 budget_limit_minor: Some(200),
                 budget_currency: Some("USD".into()),
@@ -620,16 +620,16 @@ async fn contract(url: &str) {
             .await
             .items
             .iter()
-            .any(|i| i.kind() == InboxItemKind::ObjectiveBudget)
+            .any(|i| i.kind() == InboxItemKind::ProjectBudget)
     );
     cancel(&store, "budget").await;
     let deadline_ms = clock.load(Ordering::SeqCst) + 120_000;
     let deadline = store
-        .create_objective(
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: "create-deadline".into(),
-                objective_id: "deadline".into(),
+                project_id: "deadline".into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Finish before the deadline".into(),
                 deadline_ms: Some(deadline_ms),
@@ -642,17 +642,17 @@ async fn contract(url: &str) {
     start(&store, &host, &attempt).await;
     finish(&store, &host, &attempt).await;
     clock.store(deadline_ms + 1, Ordering::SeqCst);
-    store.sweep_objectives().await.unwrap();
+    store.sweep_projects().await.unwrap();
     let page = list(&store, "deadline").await;
     assert!(
         page.items
             .iter()
-            .any(|i| i.kind() == InboxItemKind::ObjectiveLimit)
+            .any(|i| i.kind() == InboxItemKind::ProjectLimit)
     );
     for item in page
         .items
         .iter()
-        .filter(|i| i.kind() == InboxItemKind::ObjectiveLimit)
+        .filter(|i| i.kind() == InboxItemKind::ProjectLimit)
     {
         assert!(item.reason.contains("has passed"));
         assert!(!item.reason.contains("seconds remain"));
@@ -711,13 +711,13 @@ async fn personal_question_contract(store: &Store, url: &str, host: &HostAuthori
             .attempt_capabilities(&access)
             .await
             .unwrap()
-            .may_ask_objective_question
+            .may_ask_project_question
     );
     let question = store
         .ask_question(&access, &ask("Which release?"))
         .await
         .unwrap();
-    assert!(question.objective_id.is_empty());
+    assert!(question.project_id.is_empty());
     finish(store, host, &attempt).await;
     let page = |user| async move {
         store
@@ -865,7 +865,7 @@ async fn personal_question_contract(store: &Store, url: &str, host: &HostAuthori
             .attempt_capabilities(&own_access)
             .await
             .unwrap()
-            .may_ask_objective_question
+            .may_ask_project_question
     );
     assert!(matches!(
         store
@@ -900,7 +900,7 @@ async fn personal_question_contract(store: &Store, url: &str, host: &HostAuthori
             .attempt_capabilities(&child_access)
             .await
             .unwrap()
-            .may_ask_objective_question
+            .may_ask_project_question
     );
     assert!(matches!(
         store.ask_question(&child_access, &ask("Wrong scope")).await,
@@ -943,10 +943,10 @@ async fn postgres_inbox_contract() {
     result.unwrap();
 }
 
-/// The owner of an ongoing Objective learns it is ongoing, so its harness never offers
+/// The owner of an ongoing Project learns it is ongoing, so its harness never offers
 /// `completed`.
 #[tokio::test]
-async fn ongoing_objective_owner_turn_carries_objective_ongoing() {
+async fn ongoing_project_owner_turn_carries_project_ongoing() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&format!(
         "sqlite://{}?mode=rwc",
@@ -960,12 +960,12 @@ async fn ongoing_objective_owner_turn_carries_objective_ongoing() {
         .await
         .unwrap();
     let host = support::register_host(&store, "ongoing-host").await;
-    let objective = store
-        .create_objective(
+    let project = store
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: "create-ongoing".into(),
-                objective_id: "ongoing".into(),
+                project_id: "ongoing".into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Keep the docs current".into(),
                 ongoing: true,
@@ -974,12 +974,12 @@ async fn ongoing_objective_owner_turn_carries_objective_ongoing() {
         )
         .await
         .unwrap();
-    let attempt = claim(&store, &host, &objective.starting_task_id).await;
+    let attempt = claim(&store, &host, &project.starting_task_id).await;
     start(&store, &host, &attempt).await;
     let capabilities = store
         .attempt_capabilities(&supertag_control_plane::AttemptAccess::new(&host, &attempt))
         .await
         .unwrap();
-    assert!(capabilities.may_ask_objective_question);
-    assert!(capabilities.objective_ongoing);
+    assert!(capabilities.may_ask_project_question);
+    assert!(capabilities.project_ongoing);
 }

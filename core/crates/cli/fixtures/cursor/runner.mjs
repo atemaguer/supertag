@@ -87,7 +87,7 @@ async function runFixture() {
     assert.equal(request.model, "fixture-model");
     assert.ok(!request.prompt.includes(key));
     const current = request.prompt.replace(/<supertag-history>[\s\S]*?<\/supertag-history>/gu, "");
-    // The Task prompt comes last; the SuperTag context before it can name Objective outcomes
+    // The Task prompt comes last; the SuperTag context before it can name Project outcomes
     // that are themselves fixture prompts.
     const mode = [...current.matchAll(/fixture:([a-z-]+)/gu)].at(-1)?.[1];
     assert.ok(

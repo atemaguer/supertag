@@ -14,12 +14,12 @@ async fn contract(url: &str) {
     let host = support::register_host(&store, "budget-question").await;
     for stale in [false, true] {
         let id = if stale { "stale" } else { "answer" };
-        let objective = store
-            .create_objective(
+        let project = store
+            .create_project(
                 OP,
-                &CreateObjectiveRequest {
+                &CreateProjectRequest {
                     operation_id: format!("create-{id}"),
-                    objective_id: id.into(),
+                    project_id: id.into(),
                     owner_tag_id: "owner".into(),
                     outcome: "Ask a decision".into(),
                     ongoing: true,
@@ -35,9 +35,9 @@ async fn contract(url: &str) {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(claim.task.unwrap().task_id, objective.starting_task_id);
+        assert_eq!(claim.task.unwrap().task_id, project.starting_task_id);
         let attempt = InspectAttemptRequest {
-            task_id: objective.starting_task_id.clone(),
+            task_id: project.starting_task_id.clone(),
             attempt_id: claim.attempt_id,
             lease_token: claim.lease_token,
         };
@@ -89,13 +89,13 @@ async fn contract(url: &str) {
             .await
             .unwrap();
         let mut connection = sqlx::AnyConnection::connect(url).await.unwrap();
-        let notices:i64=sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_objective_tasks n JOIN supertag_v2_tasks notice ON notice.task_id=n.task_id JOIN supertag_v2_tasks owner ON owner.task_id=$1 WHERE n.objective_id=$2 AND n.kind='notice' AND notice.accepted_order>owner.accepted_order").bind(&attempt.task_id).bind(id).fetch_one(&mut connection).await.unwrap();
+        let notices:i64=sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_project_tasks n JOIN supertag_v2_tasks notice ON notice.task_id=n.task_id JOIN supertag_v2_tasks owner ON owner.task_id=$1 WHERE n.project_id=$2 AND n.kind='notice' AND notice.accepted_order>owner.accepted_order").bind(&attempt.task_id).bind(id).fetch_one(&mut connection).await.unwrap();
         assert_eq!(notices, 1);
         connection.close().await.unwrap();
         store.close().await;
         store = Store::open(url).await.unwrap().with_execution_clock(|| NOW);
         let request = ListInboxItemsRequest {
-            objective_id: id.into(),
+            project_id: id.into(),
             kind: InboxItemKind::Question.into(),
             ..Default::default()
         };
@@ -108,7 +108,7 @@ async fn contract(url: &str) {
                     OP,
                     &SubmitTaskRequest {
                         tag_id: "owner".into(),
-                        session_id: objective.session_id,
+                        session_id: project.session_id,
                         operation_id: "new-real-turn".into(),
                         prompt: "Use a different plan".into(),
                         ..Default::default()
@@ -116,7 +116,7 @@ async fn contract(url: &str) {
                 )
                 .await
                 .unwrap();
-            // A later turn leaves the Objective's question open.
+            // A later turn leaves the Project's question open.
             assert_eq!(
                 store
                     .list_inbox_items(OP, &request)
@@ -151,10 +151,10 @@ async fn contract(url: &str) {
             );
         }
         store
-            .cancel_objective(
+            .cancel_project(
                 OP,
-                &ObjectiveActionRequest {
-                    objective_id: id.into(),
+                &ProjectActionRequest {
+                    project_id: id.into(),
                     operation_id: format!("cancel-{id}"),
                     reason: "Fixture complete".into(),
                 },

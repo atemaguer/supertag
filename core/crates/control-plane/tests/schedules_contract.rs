@@ -1,5 +1,5 @@
 //! Schedules: a one-off fires once, a recurrence catches up once and coalesces, a Tag's
-//! Schedule takes effect only when its turn succeeds, limits refuse, Objectives treat an active
+//! Schedule takes effect only when its turn succeeds, limits refuse, Projects treat an active
 //! Schedule as a wait, and replicas fire each occurrence once.
 mod support;
 
@@ -141,7 +141,7 @@ async fn contract(url: String) {
     tag_schedules_take_effect_when_the_turn_succeeds(&store, &host, &clock).await;
     a_tag_without_the_action_cannot_schedule(&store, &host).await;
     limits_refuse(&store, &clock).await;
-    objectives_wait_on_schedules(&store, &host, &clock).await;
+    projects_wait_on_schedules(&store, &host, &clock).await;
     retiring_a_tag_cancels_its_schedules(&store).await;
     replicas_fire_each_occurrence_once(&url, &store, &host, &clock).await;
     declared_schedules_and_their_watch_notices(&url, &store, &clock).await;
@@ -716,14 +716,14 @@ async fn limits_refuse(store: &Store, clock: &Arc<AtomicI64>) {
     }
 }
 
-async fn objectives_wait_on_schedules(store: &Store, host: &HostAuthority, clock: &Arc<AtomicI64>) {
+async fn projects_wait_on_schedules(store: &Store, host: &HostAuthority, clock: &Arc<AtomicI64>) {
     let start = NOW + 30 * 24 * HOUR;
     clock.store(start, Ordering::SeqCst);
-    let objective = store
-        .create_objective(
+    let project = store
+        .create_project(
             ALICE,
-            &CreateObjectiveRequest {
-                objective_id: "watch".into(),
+            &CreateProjectRequest {
+                project_id: "watch".into(),
                 operation_id: "create-watch".into(),
                 owner_tag_id: "lead".into(),
                 outcome: "Land PR 412".into(),
@@ -732,10 +732,10 @@ async fn objectives_wait_on_schedules(store: &Store, host: &HostAuthority, clock
         )
         .await
         .unwrap();
-    let status = || async { store.get_objective(ALICE, "watch").await.unwrap().status() };
+    let status = || async { store.get_project(ALICE, "watch").await.unwrap().status() };
     // A turn that ends with nothing running is woken once.
     let (task, turn) = next(store, host).await.unwrap();
-    assert_eq!(task.task_id, objective.starting_task_id);
+    assert_eq!(task.task_id, project.starting_task_id);
     finish(store, host, &turn, true).await;
     let (idle, turn) = next(store, host).await.unwrap();
     assert!(
@@ -752,9 +752,9 @@ async fn objectives_wait_on_schedules(store: &Store, host: &HostAuthority, clock
         .unwrap()
         .schedule
         .unwrap();
-    assert_eq!(check.objective_id.as_deref(), Some("watch"));
+    assert_eq!(check.project_id.as_deref(), Some("watch"));
     finish(store, host, &turn, true).await;
-    assert_eq!(status().await, ObjectiveStatus::Working);
+    assert_eq!(status().await, ProjectStatus::Working);
     assert!(next(store, host).await.is_none());
     // The wake-up is a fresh opportunity: ending it with nothing scheduled wakes once more
     // instead of blocking.
@@ -771,12 +771,12 @@ async fn objectives_wait_on_schedules(store: &Store, host: &HostAuthority, clock
         .await
         .unwrap();
     finish(store, host, &turn, true).await;
-    assert_eq!(status().await, ObjectiveStatus::Working);
+    assert_eq!(status().await, ProjectStatus::Working);
     store
-        .pause_objective(
+        .pause_project(
             ALICE,
-            &ObjectiveActionRequest {
-                objective_id: "watch".into(),
+            &ProjectActionRequest {
+                project_id: "watch".into(),
                 operation_id: "pause-watch".into(),
                 reason: String::new(),
             },
@@ -787,13 +787,13 @@ async fn objectives_wait_on_schedules(store: &Store, host: &HostAuthority, clock
     assert_eq!(store.sweep_schedules().await.unwrap(), 1);
     assert!(
         next(store, host).await.is_none(),
-        "a paused Objective holds the turn"
+        "a paused Project holds the turn"
     );
     store
-        .resume_objective(
+        .resume_project(
             ALICE,
-            &ObjectiveActionRequest {
-                objective_id: "watch".into(),
+            &ProjectActionRequest {
+                project_id: "watch".into(),
                 operation_id: "resume-watch".into(),
                 reason: String::new(),
             },
@@ -811,12 +811,12 @@ async fn objectives_wait_on_schedules(store: &Store, host: &HostAuthority, clock
         .schedule
         .unwrap();
     finish(store, host, &turn, true).await;
-    // Closing the Objective cancels its Schedules.
+    // Closing the Project cancels its Schedules.
     store
-        .cancel_objective(
+        .cancel_project(
             ALICE,
-            &ObjectiveActionRequest {
-                objective_id: "watch".into(),
+            &ProjectActionRequest {
+                project_id: "watch".into(),
                 operation_id: "cancel-watch".into(),
                 reason: String::new(),
             },
@@ -835,10 +835,10 @@ async fn objectives_wait_on_schedules(store: &Store, host: &HostAuthority, clock
     let start = start + 10 * HOUR;
     clock.store(start, Ordering::SeqCst);
     store
-        .create_objective(
+        .create_project(
             ALICE,
-            &CreateObjectiveRequest {
-                objective_id: "reset".into(),
+            &CreateProjectRequest {
+                project_id: "reset".into(),
                 operation_id: "create-reset".into(),
                 owner_tag_id: "releaser".into(),
                 outcome: "Watch the release".into(),
@@ -863,8 +863,8 @@ async fn objectives_wait_on_schedules(store: &Store, host: &HostAuthority, clock
     let (_, turn) = next(store, host).await.unwrap();
     finish(store, host, &turn, true).await;
     assert_eq!(
-        store.get_objective(ALICE, "reset").await.unwrap().status(),
-        ObjectiveStatus::Working,
+        store.get_project(ALICE, "reset").await.unwrap().status(),
+        ProjectStatus::Working,
         "the fired turn reset the idle count"
     );
     let (idle, turn) = next(store, host).await.unwrap();
@@ -873,9 +873,9 @@ async fn objectives_wait_on_schedules(store: &Store, host: &HostAuthority, clock
             .contains("Your last turn ended with nothing running")
     );
     finish(store, host, &turn, true).await;
-    // A second idle turn leaves it working and idle: only report_objective changes its status.
-    let idle = store.get_objective(ALICE, "reset").await.unwrap();
-    assert_eq!(idle.status(), ObjectiveStatus::Working);
+    // A second idle turn leaves it working and idle: only report_project changes its status.
+    let idle = store.get_project(ALICE, "reset").await.unwrap();
+    assert_eq!(idle.status(), ProjectStatus::Working);
     assert!(idle.idle_since_ms.is_some());
 }
 

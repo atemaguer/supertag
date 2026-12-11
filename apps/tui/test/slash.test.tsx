@@ -79,7 +79,7 @@ test("Tab completes the name; a command that takes an argument waits for it", as
   await screen.type("/go");
   await screen.waitFor("/goal <outcome>");
   await screen.press("TAB");
-  frame = await screen.waitFor("/goal <outcome> · An Objective the Tag owns");
+  frame = await screen.waitFor("/goal <outcome> · A Project the Tag owns");
   expect(composer(frame)).toContain("/goal");
   await screen.type("Ship it");
   await screen.press("RETURN");

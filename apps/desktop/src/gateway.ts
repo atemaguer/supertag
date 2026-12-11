@@ -90,7 +90,7 @@ export const nativeSetup = {
       ...(directory === undefined ? {} : { directory }),
       ...(harness === undefined ? {} : { harness }),
     }),
-  chooseFolder: () => desktop().chooseProjectFolder({}),
+  chooseFolder: () => desktop().chooseSetupFolder({}),
   setUp: (directory: string, harness: string) => desktop().setUpSupertag({ directory, harness }),
 };
 

@@ -239,7 +239,7 @@ fn schedule_json(schedule: &Schedule) -> Value {
         "next_due_at": at(schedule.next_due_at_ms),
         "created_by": schedule.created_by,
         "created_at": at(Some(schedule.created_at_ms)),
-        "objective_id": schedule.objective_id,
+        "project_id": schedule.project_id,
         "fire_count": schedule.fire_count,
         "missed_count": schedule.missed_count,
         "last_task_id": schedule.last_task_id,

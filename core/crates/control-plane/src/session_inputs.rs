@@ -27,7 +27,7 @@ use crate::{StoreError, store::Result};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i64)]
 pub(crate) enum InputKind {
-    /// A SubmitTask request, or an Objective's starting Task.
+    /// A SubmitTask request, or a Project's starting Task.
     Request = 1,
     /// A person's message: in a conversation, in a chat thread, or as live input.
     Person = 2,
@@ -38,9 +38,9 @@ pub(crate) enum InputKind {
     ScheduleFire = 5,
     /// A work Session's report to its parent.
     Report = 6,
-    /// An approval decision, a question's answer, or Objective review feedback.
+    /// An approval decision, a question's answer, or Project review feedback.
     Decision = 7,
-    /// An Objective budget, deadline, idle, or resume notice; an approval budget stop.
+    /// A Project budget, deadline, idle, or resume notice; an approval budget stop.
     Notice = 8,
 }
 

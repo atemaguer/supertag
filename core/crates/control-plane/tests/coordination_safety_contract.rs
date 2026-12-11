@@ -28,12 +28,12 @@ async fn tag(store: &Store, id: &str) {
         .unwrap();
 }
 
-async fn objective(store: &Store, id: &str, owner: &str) {
+async fn project(store: &Store, id: &str, owner: &str) {
     store
-        .create_objective(
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
-                objective_id: id.into(),
+            &CreateProjectRequest {
+                project_id: id.into(),
                 operation_id: format!("create-{id}"),
                 owner_tag_id: owner.into(),
                 outcome: "Ship the release notes".into(),
@@ -90,7 +90,7 @@ async fn report(
 }
 
 async fn notices(pool: &sqlx::AnyPool) -> Vec<String> {
-    sqlx::query_scalar("SELECT t.prompt FROM supertag_v2_objective_notices n JOIN supertag_v2_tasks t ON t.task_id=n.task_id WHERE n.objective_id='release' AND n.notice_key LIKE 'overlap:%' ORDER BY t.accepted_order")
+    sqlx::query_scalar("SELECT t.prompt FROM supertag_v2_project_notices n JOIN supertag_v2_tasks t ON t.task_id=n.task_id WHERE n.project_id='release' AND n.notice_key LIKE 'overlap:%' ORDER BY t.accepted_order")
         .fetch_all(pool)
         .await
         .unwrap()
@@ -102,7 +102,7 @@ async fn overlap(url: &str) {
     let pool = sqlx::AnyPool::connect(url).await.unwrap();
     tag(&store, "owner").await;
     tag(&store, "other-owner").await;
-    objective(&store, "release", "owner").await;
+    project(&store, "release", "owner").await;
     let parent = run(&store, "parent").await;
     for index in 1..=3 {
         store
@@ -121,10 +121,10 @@ async fn overlap(url: &str) {
     let a = run(&store, "child-a").await;
     let b = run(&store, "child-b").await;
     let c = run(&store, "child-c").await;
-    objective(&store, "other", "other-owner").await;
+    project(&store, "other", "other-owner").await;
     let other = run(&store, "other").await;
 
-    // Different files, a truncated scan, and another Objective never overlap.
+    // Different files, a truncated scan, and another Project never overlap.
     assert_eq!(
         report(&store, &a, &["src/a.ts"], false).await.unwrap(),
         ReportChangedPathsResponse {
@@ -156,7 +156,7 @@ async fn overlap(url: &str) {
     assert_eq!(
         told,
         [format!(
-            "Tasks {} and {} of this Objective are both changing src/a.ts in Workspace project. Coordinate them before their changes conflict: continue one work Session with what the other changes, or let one finish first.",
+            "Tasks {} and {} of this Project are both changing src/a.ts in Workspace project. Coordinate them before their changes conflict: continue one work Session with what the other changes, or let one finish first.",
             b.1.task_id, a.1.task_id
         )]
     );
@@ -244,7 +244,7 @@ async fn overlap(url: &str) {
     assert_eq!(told.len(), 4);
     assert!(told[3].contains("changing src/z.ts in Workspace project"));
 
-    // An Attempt without an Objective is not compared, so its host stops reporting.
+    // An Attempt without a Project is not compared, so its host stops reporting.
     store
         .submit_task(
             OPERATOR,
@@ -252,7 +252,7 @@ async fn overlap(url: &str) {
                 tag_id: "owner".into(),
                 session_id: "plain".into(),
                 operation_id: "plain".into(),
-                prompt: "No Objective".into(),
+                prompt: "No Project".into(),
                 ..Default::default()
             },
         )
@@ -645,14 +645,14 @@ async fn effects(url: &str) {
 }
 
 /// Two Attempts' scans of the same files run at once, repeatedly. Each shared path is recorded and
-/// told to the Objective once, whichever scan sees it first: a scan that sees the other Attempt's
+/// told to the Project once, whichever scan sees it first: a scan that sees the other Attempt's
 /// earlier report tells only the paths shared so far, and a later scan tells only the rest.
 async fn concurrent_overlap(url: &str) {
     let store = Store::open(url).await.unwrap();
     sqlx::any::install_default_drivers();
     let pool = sqlx::AnyPool::connect(url).await.unwrap();
     tag(&store, "owner").await;
-    objective(&store, "release", "owner").await;
+    project(&store, "release", "owner").await;
     let parent = run(&store, "parent").await;
     for index in 1..=2 {
         store
@@ -684,7 +684,7 @@ async fn concurrent_overlap(url: &str) {
         right.unwrap();
     }
     let recorded: Vec<String> = sqlx::query_scalar(
-        "SELECT path FROM supertag_v2_attempt_overlaps WHERE objective_id='release' ORDER BY path",
+        "SELECT path FROM supertag_v2_attempt_overlaps WHERE project_id='release' ORDER BY path",
     )
     .fetch_all(&pool)
     .await

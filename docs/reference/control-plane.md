@@ -7,7 +7,7 @@ each connected by its [Worklet](glossary.md#worklet). A [Gateway](glossary.md#ga
 endpoint clients connect to, and it connects collaboration surfaces.
 
 This page uses these SuperTag terms, each defined in the glossary: [Tag](glossary.md#tag),
-[Role](glossary.md#role), [Objective](glossary.md#objective), [Team](glossary.md#team),
+[Role](glossary.md#role), [Project](glossary.md#project), [Team](glossary.md#team),
 [Workstream](glossary.md#workstream), [Task](glossary.md#task),
 [Task Attempt](glossary.md#task-attempt), [Session](glossary.md#session),
 [Context Set](glossary.md#context-set), [Permission Set](glossary.md#permission-set), and
@@ -35,7 +35,7 @@ Slack / GitHub / Linear / Lark / Teams     CLI / desktop app / applications
 
 The Control Plane owns:
 
-- Tags, Roles, Objectives, Teams, Workstreams, Tasks, Sessions, and Mailboxes;
+- Tags, Roles, Projects, Teams, Workstreams, Tasks, Sessions, and Mailboxes;
 - Context Sets, Permission Sets, admission, identity, policy, and budgets;
 - scheduling, leases, recovery decisions, cancellation, and reconciliation; and
 - events and audit history.
@@ -81,7 +81,7 @@ minutes by the Worklet of a Worker Host that maps a file Volume.
 | A Session keeps only its newest checkpoint | A successful turn's checkpoint replaces the Session's earlier ones |
 | A checkpoint over 8 MiB is never kept or resumed | Half the 16 MiB limit, leaving room for one more long turn |
 | An idle Session's checkpoint is dropped | 14 days after the Session's last finished turn |
-| An ended Objective's checkpoints are dropped | 3 days after the Objective completes or is cancelled, before its Sessions would go idle |
+| An ended Project's checkpoints are dropped | 3 days after the Project completes or is cancelled, before its Sessions would go idle |
 | A failed or cancelled Task Attempt's checkpoint is dropped | At the next maintenance pass |
 
 A Worklet deletes a checkpoint file when a newer one replaces it, when the Control Plane no
@@ -283,7 +283,7 @@ are not indexed afterwards. A Worker Host from an earlier release sends no entri
 traces are stored and readable but not found by a search.
 
 Traces need protocol 8.7 on the Worker Host and the Control Plane. The times of Tasks, Task
-Attempts, events, and Objectives need protocol 8.8 on the Control Plane. The search index needs
+Attempts, events, and Projects need protocol 8.8 on the Control Plane. The search index needs
 protocol 0.1.2 on both, and a Control Plane that has it reports the `trace-search`
 [capability](control-plane-api.md#server-information). Workspace references need protocol 0.1.3 on both: a Control
 Plane that has them reports the `workspace-references` capability, and a Worker Host from an
@@ -342,15 +342,15 @@ credential is refused on the next call and ends open streams within about a seco
 | --- | --- |
 | Admin operator | Everything an operator may, plus Operator Tokens |
 | Operator | Configuration, fleet, recovery, audit, Auth Keys and enrollments, and all work |
-| Client | The Tags its User may talk to, Teams made only of those Tags, its User's own conversations, Objectives, Sessions, and their Inbox items |
+| Client | The Tags its User may talk to, Teams made only of those Tags, its User's own conversations, Projects, Sessions, and their Inbox items |
 | Worker Host | Registration, claims, leases, finishing, checkpoints, and transfers of the work its Worklet claims, for its current generation |
 | Task Attempt | The data calls of the one Task Attempt its credential names, while its lease lives: events, text, questions, usage, milestones, its network log, history and Context Item pins, and the `Attempt…` services. Never a lease operation |
 | Gateway | Connector and reply progress calls for the Surface Accounts that name it. With `--all-tags` on its key, also accounts no Surface Account names and the admin operator's notifications |
 
 A client is a device, and it acts for its User. The User sees only the work they started, on any
 of their devices, never work without an owner, and never Worker Host status. Their Inbox lists the
-questions and limits of their own Objectives, never execution recovery or MCP logins, which are
-Worker Host work. They start work through conversations, Objectives, and `SubmitTask` in a
+questions and limits of their own Projects, never execution recovery or MCP logins, which are
+Worker Host work. They start work through conversations, Projects, and `SubmitTask` in a
 Session named for them, `user/NAME/ID`: a new one, or one whose first Task they submitted. Never
 a Session someone else started there, and never one outside it. They change only their own personal Tag's instructions, harness, model settings, Workspace, and display name. The
 Workspace may be one their own hosts map; pointing the Tag at a cataloged remote Workspace, or

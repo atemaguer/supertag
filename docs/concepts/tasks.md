@@ -1,8 +1,8 @@
 # Tasks and Sessions
 
 A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Session**
-is one thread of that Tag's work: a conversation with a person, the conversation of an
-**Objective** it owns, its inbox, or a piece of work started beneath one of those. A **Task** is
+is one thread of that Tag's work: a conversation with a person, the conversation of a
+**Project** it owns, its inbox, or a piece of work started beneath one of those. A **Task** is
 one turn of a Session. SuperTag stores each Task so the work can be inspected, retried, or
 recovered.
 
@@ -26,25 +26,25 @@ Tag works and what it may do. **Context Sets** select reusable knowledge, and
 **Permission Sets** select allowed actions. SuperTag records these decisions on the Task. A later
 policy change affects later Tasks without rewriting work that was already accepted.
 
-## An Objective's conversation
+## A Project's conversation
 
-An Objective is a conversation with a goal. It runs where it was created, such as a Slack thread,
+A Project is a conversation with a goal. It runs where it was created, such as a Slack thread,
 a GitHub issue, or a conversation in the desktop app. Each turn is a Task of the owner Tag, and
 the owner replies in the same conversation.
 
-Turns are delivered, never scheduled. A turn runs when the Objective starts, when a Session
+Turns are delivered, never scheduled. A turn runs when the Project starts, when a Session
 beneath it reports, when a person messages it, when an approval is decided, and when SuperTag
 sends a budget or deadline notice. Each turn ends done or waiting. When a turn ends with nothing
-running and nothing asked while the Objective is still working, SuperTag wakes the Objective once
-to continue or finish. The owner finishes it, or reports it blocked, with `report_objective`;
-only `report_objective` changes an Objective's status from a turn. If the woken turn also ends
-idle, the Objective stays working and shows as idle until a person acts.
+running and nothing asked while the Project is still working, SuperTag wakes the Project once
+to continue or finish. The owner finishes it, or reports it blocked, with `report_project`;
+only `report_project` changes a Project's status from a turn. If the woken turn also ends
+idle, the Project stays working and shows as idle until a person acts.
 
-A person directs the Objective from the CLI or by replying in its home thread. The
+A person directs the Project from the CLI or by replying in its home thread. The
 owner asks the person a question with `ask`, which ends the turn. The question stays open through
-later turns until the person answers it, the owner replaces it or reports the Objective's status,
-or the Objective closes. The answer arrives as the next turn. Every turn of the Objective's
-conversation has the same tools, whatever delivered it. See [Define and complete an Objective](../guides/objectives.md).
+later turns until the person answers it, the owner replaces it or reports the Project's status,
+or the Project closes. The answer arrives as the next turn. Every turn of the Project's
+conversation has the same tools, whatever delivered it. See [Define and complete a Project](../guides/projects.md).
 
 ## Task
 
@@ -87,8 +87,8 @@ receives the recap alongside a resume.
 The recap begins with the Session's summary, when a turn wrote one. A summary is one short
 Markdown note per Session: what it is for, what is done, decisions, open issues, and next steps.
 A turn writes it with `set_session_summary`, which replaces the last one. A work Session's own
-turn is asked to write it before it finishes, and when an Objective's turn reports its status
-with `report_objective`, that summary becomes its Session's. So a Session that started fresh
+turn is asked to write it before it finishes, and when a Project's turn reports its status
+with `report_project`, that summary becomes its Session's. So a Session that started fresh
 still knows what happened before its last ten turns. Without a written summary, `read_session`
 shows one SuperTag builds from the Session's record: what kind of Session it is, whether it waits
 for an answer, how many turns finished, the latest request and result, and its latest delivery.
@@ -112,7 +112,7 @@ from the recap:
 
 - the Session has been idle for 14 days;
 - the native state is larger than 8 MiB, or the harness could not keep it at all;
-- the Session's Objective ended 3 days ago;
+- the Session's Project ended 3 days ago;
 - on Codex, the Tag's tools changed, so the fresh session registers today's tools.
 
 So a conversation never grows too large to continue, and a Tag can change model without losing
@@ -142,13 +142,13 @@ runs, waits, or closed, whether this turn may continue or close it, and what it 
 is private to that person. See
 [across Sessions](multiplayer.md#across-sessions-one-tag-many-conversations).
 
-A conversation, or an Objective's conversation, can hand longer work to a **work Session** with
+A conversation, or a Project's conversation, can hand longer work to a **work Session** with
 `start_session`. A work Session is a Session whose parent is the Session that started it. Its
 first Task runs an instruction the Tag wrote, under the permissions and Context Sets of the Task
 that started it, never more. It has its own native harness session, so its tool output stays out
 of the conversation, and it inherits the conversation's audience. It
 [sees only its own work](#what-a-work-session-sees). A work Session can't start more work
-Sessions or create an Objective. Worker Host capacity controls how many run at once beneath one
+Sessions or create a Project. Worker Host capacity controls how many run at once beneath one
 Session. One Task starts or continues at most 16, or its `maxNativeAgents`
 when lower, and in a conversation they [share its budget](#how-work-sessions-share-a-budget). A
 Session holds at most the Tag's `maxWorkSessions` unfinished work Sessions.
@@ -171,10 +171,10 @@ report turn: a new Task that resumes that Session's native session. It carries
 the work Session's title, status, its summary when its turn wrote one, and its result, and the
 Tag reports it to the person in the original conversation. SuperTag records each report once, even across a restart. The report turn
 has the starting Task's permissions and
-can't create an Objective, because no person asked for one. An Objective's owner reviews a report
+can't create a Project, because no person asked for one. A Project's owner reviews a report
 by reading it, then accepts it in its reply or sends fixes with `continue_session`.
 
-An Objective started in a conversation reports back there: its questions, progress, approval
+A Project started in a conversation reports back there: its questions, progress, approval
 notices, and completion. The work itself runs in the Sessions started beneath it, so planning and
 tool output stay out of the thread.
 
@@ -195,16 +195,16 @@ from the sender. A grant is exactly that: this recipient accepts messages from t
 [Send messages between Tags](../guides/tag-messaging.md).
 
 The inbox is the Tag's main Session. Only it and the Tag's conversations with people reach other
-Tags. An Objective's conversation and its work Sessions know only their own Tag. When an
-Objective needs something from another Tag, its turn asks its own Tag's inbox with `ask_tag`,
-and goes on working. The inbox turn may message other Tags, then answers the Objective with
-`send_message`. The answer arrives as the Objective's next turn, like a work Session's report.
-While an answer is due, the Objective is waiting, not idle.
+Tags. A Project's conversation and its work Sessions know only their own Tag. When a
+Project needs something from another Tag, its turn asks its own Tag's inbox with `ask_tag`,
+and goes on working. The inbox turn may message other Tags, then answers the Project with
+`send_message`. The answer arrives as the Project's next turn, like a work Session's report.
+While an answer is due, the Project is waiting, not idle.
 
 ### What a work Session sees
 
-A work Session sees only its own work. It doesn't get the Tag's open Objectives, and it can't
-read the Tag's other Sessions or Objectives. Its own history comes from its native session, and
+A work Session sees only its own work. It doesn't get the Tag's open Projects, and it can't
+read the Tag's other Sessions or Projects. Its own history comes from its native session, and
 it can reread its own earlier turns with `read_session`, `read_turn`, and `read_trace`, and
 search them with `search_traces`, so the Tag's instruction has to carry everything else it needs. Information passes between work
 Sessions only through the conversation.
@@ -251,7 +251,7 @@ conversation is told why.
 
 ### Where a work Session's edits go
 
-A work Session keeps its edits the way an Objective Task does. It works in the Workspace of the
+A work Session keeps its edits the way a Project Task does. It works in the Workspace of the
 Task that started it, even when it runs on another Tag, and the Worklet commits its changes
 to the work Session's own branch, such as `supertag/session/0f3c2a9e`. A Task with no Workspace
 starts its work Sessions without one. See
@@ -287,15 +287,15 @@ one of the pool's limits, such as a Codex Tag under a cost limit, runs without i
 still counts against the pool. Report turns sit outside the pool and run
 under the starting Task's full limits, so a result reaches the person even when the pool is spent.
 
-### One budget pool per Objective
+### One budget pool per Project
 
-An Objective has one budget pool, and everything beneath it draws from the same pool: its own
+A Project has one budget pool, and everything beneath it draws from the same pool: its own
 turns and every work Session started under it. Each turn may spend at most what the budget has
-left, in the Objective's currency. When less than a twentieth of the budget is left, the pool is
+left, in the Project's currency. When less than a twentieth of the budget is left, the pool is
 spent: SuperTag admits no new turn and refuses `start_session`. A finished work Session's report
 turn still comes in, capped at what is left. Once the running Task Attempts settle, the
-Objective's status becomes `limited`, and SuperTag tells the person in its thread.
-Raise the budget with `supertag objective set-limits ID --budget-minor N` to continue.
+Project's status becomes `limited`, and SuperTag tells the person in its thread.
+Raise the budget with `supertag project set-limits ID --budget-minor N` to continue.
 
 ## Task Attempt
 
@@ -336,11 +336,11 @@ renewal. It does not become successful conversation history.
 
 An execution budget is an allocation for one Task Attempt, not a guarantee that the work will fit.
 SuperTag records a confirmed budget stop on the Task and leaves unfinished work stopped. It does
-not automatically grant another allocation. Accepted artifacts and completed Objectives keep their
+not automatically grant another allocation. Accepted artifacts and completed Projects keep their
 outcomes; a later overrun does not revoke them.
 
-A Tag cannot raise its own limits. A person raises an Objective's budget with
-`supertag objective set-limits ID --budget-minor N`; the Objective's next turn runs against the larger
+A Tag cannot raise its own limits. A person raises a Project's budget with
+`supertag project set-limits ID --budget-minor N`; the Project's next turn runs against the larger
 pool. Raising it starts a new Task Attempt on a Task stopped by the budget. Earlier usage and
 allocations remain in its history. A compatible, successfully archived native session can preserve
 progress; it does not preserve a workspace or grant new permissions. If no safe archive exists,
@@ -350,9 +350,9 @@ archive. Codex's reported-token control may overshoot between usage reports; thi
 separately from delivery status.
 
 Allocation fields, charging, and reserved versus spent amounts are defined in
-[Budgets and allocation](../reference/coordination.md#budgets-and-allocation). To raise an
-Objective's budget, follow
-[Respond to budget and operator requests](../guides/objective-decisions.md).
+[Budgets and allocation](../reference/coordination.md#budgets-and-allocation). To raise a
+Project's budget, follow
+[Respond to budget and operator requests](../guides/project-decisions.md).
 
 ## Results and reusable artifacts
 
@@ -397,8 +397,8 @@ harness that produced it. A Tag keeps the harness it was created with: `supertag
 
 ### Cancelling a Task
 
-An operator cancels one Task with `supertag task cancel ID`, and every open Task of an Objective
-with `supertag objective cancel ID`. Cancellation stops further
+An operator cancels one Task with `supertag task cancel ID`, and every open Task of a Project
+with `supertag project cancel ID`. Cancellation stops further
 results from that execution from being accepted, and the Worklet stops its Worker.
 The Task event history records who cancelled it, when, and its previous status. This event is
 saved with the cancellation itself, so an interrupted Worklet does not need to report the
@@ -417,7 +417,7 @@ steering behavior. An accepted input is not also executed as a separate Task, un
 withdraws it unread at the final result, as described below. Messages with different execution
 requirements or authority wait for a separate execution, and so does input queued by someone
 other than the person the running turn answers: it waits for its own turn. A `/goal` message never
-reaches a turn: the Control Plane creates its Objective and answers it. SuperTag never interrupts a
+reaches a turn: the Control Plane creates its Project and answers it. SuperTag never interrupts a
 running turn for a new message.
 
 An uncertain acknowledgement holds the message to avoid duplicate delivery. If the same Task

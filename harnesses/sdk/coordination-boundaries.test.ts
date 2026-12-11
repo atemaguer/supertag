@@ -44,7 +44,7 @@ function register(
           senderTagId: "lead",
           recipientTagId: "",
           sourceTaskId: "task",
-          objectiveId: input.recipientObjectiveId,
+          projectId: input.recipientProjectId,
           text: input.text,
           origin: TagMessageOrigin.DIRECT,
         },
@@ -61,7 +61,7 @@ function register(
     clients,
     {
       task: { taskId: "task", tagId: "lead", sessionId: "session" } as HarnessRun["task"],
-      mayAskObjectiveQuestion: coordination.mayAskObjectiveQuestion ?? false,
+      mayAskProjectQuestion: coordination.mayAskProjectQuestion ?? false,
       coordination: coordination as HarnessRun["coordination"],
     },
     {
@@ -80,25 +80,25 @@ function register(
 const call = (handler: Handler | undefined, input: Record<string, unknown>) =>
   handler?.(input, { signal: new AbortController().signal });
 
-it("gives an Objective's Session ask_tag and no tool that reaches another Tag", async () => {
-  const objective = register({
-    mayAskObjectiveQuestion: true,
+it("gives a Project's Session ask_tag and no tool that reaches another Tag", async () => {
+  const project = register({
+    mayAskProjectQuestion: true,
     mayStartWorkSession: true,
     mayContinueWorkSession: true,
     mayAskTag: true,
   });
-  expect(objective.tools).toEqual(
+  expect(project.tools).toEqual(
     expect.arrayContaining(["ask", "ask_tag", "start_session", "continue_session"]),
   );
   for (const tool of ["send_message", "read_mailbox", "post", "read_workstream"])
-    expect(objective.tools).not.toContain(tool);
+    expect(project.tools).not.toContain(tool);
   // A Work Session always runs on its parent's Tag: start_session takes no Tag.
-  const start = objective.registered.get("start_session")?.spec.inputSchema as {
+  const start = project.registered.get("start_session")?.spec.inputSchema as {
     shape: Record<string, unknown>;
   };
   expect(Object.keys(start.shape)).not.toContain("tag");
 
-  const asked = await call(objective.registered.get("ask_tag")?.handler, {
+  const asked = await call(project.registered.get("ask_tag")?.handler, {
     text: "Have a Tag review commit abc",
   });
   expect(asked?.isError).toBeUndefined();
@@ -106,7 +106,7 @@ it("gives an Objective's Session ask_tag and no tool that reaches another Tag", 
     status: "asked",
     messageId: "ask-1",
   });
-  expect(objective.requests).toEqual([
+  expect(project.requests).toEqual([
     {
       method: "askTag",
       input: expect.objectContaining({ text: "Have a Tag review commit abc" }),
@@ -114,14 +114,14 @@ it("gives an Objective's Session ask_tag and no tool that reaches another Tag", 
   ]);
 });
 
-it("lets the inbox Session reach other Tags and answer its Objectives", async () => {
+it("lets the inbox Session reach other Tags and answer its Projects", async () => {
   const inbox = register({ maySendTagMessage: true, mayReadMailbox: true, mayUseWorkstream: true });
   expect(inbox.tools).toEqual(
     expect.arrayContaining(["send_message", "read_mailbox", "post", "read_workstream"]),
   );
   expect(inbox.tools).not.toContain("ask_tag");
   const send = inbox.registered.get("send_message")?.handler;
-  const answered = await call(send, { objective: "goal", text: "Reviewed: approved." });
+  const answered = await call(send, { project: "goal", text: "Reviewed: approved." });
   expect(JSON.parse(answered?.content[0]?.text ?? "{}")).toMatchObject({
     status: "answered",
     messageId: "answer-1",
@@ -130,15 +130,15 @@ it("lets the inbox Session reach other Tags and answer its Objectives", async ()
     {
       method: "sendMessage",
       input: expect.objectContaining({
-        recipientObjectiveId: "goal",
+        recipientProjectId: "goal",
         text: "Reviewed: approved.",
       }),
     },
   ]);
   // An answer names one recipient and carries no review.
   for (const input of [
-    { objective: "goal", to: "other", text: "Both." },
-    { objective: "goal", text: "Answer.", review: { commit: "ab".repeat(20) } },
+    { project: "goal", to: "other", text: "Both." },
+    { project: "goal", text: "Answer.", review: { commit: "ab".repeat(20) } },
   ])
     expect((await call(send, input))?.isError).toBe(true);
 });

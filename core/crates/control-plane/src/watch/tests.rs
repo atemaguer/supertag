@@ -238,7 +238,7 @@ async fn private_work_sessions(
     ));
 
     let (mut tx, _) = store.write().await?;
-    sqlx::query("INSERT INTO supertag_v2_work_sessions (work_session_id,title,parent_tag_id,parent_session_id,starter_task_id,tag_id,latest_task_id,objective_id,created_order) VALUES ($1,'Private work',$2,$3,$4,$2,$5,NULL,$6)")
+    sqlx::query("INSERT INTO supertag_v2_work_sessions (work_session_id,title,parent_tag_id,parent_session_id,starter_task_id,tag_id,latest_task_id,project_id,created_order) VALUES ($1,'Private work',$2,$3,$4,$2,$5,NULL,$6)")
         .bind(work_session_id).bind(&parent.tag_id).bind(&parent.session_id)
         .bind(&parent.task_id).bind(&child.task_id).bind(order).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO supertag_v2_work_session_tasks (task_id,work_session_id,kind) VALUES ($1,$2,1)")

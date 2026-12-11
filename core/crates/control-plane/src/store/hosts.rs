@@ -366,7 +366,7 @@ impl Store {
             revoke_enrollment_in(&mut transaction, Role::Host, &id, now).await?;
             removed.push(id);
         }
-        crate::objectives::objective_sweep_in(&mut transaction, now).await?;
+        crate::projects::project_sweep_in(&mut transaction, now).await?;
         transaction.commit().await?;
         Ok(removed)
     }
@@ -455,7 +455,7 @@ async fn fence_execution_in(
     if generation == 0 {
         return Ok(());
     }
-    crate::objectives::objective_sweep_in(transaction, now).await?;
+    crate::projects::project_sweep_in(transaction, now).await?;
     let principal = format!("host:{id}");
     sqlx::query("UPDATE supertag_v2_tasks SET state=$1,attempt_id=NULL,host_principal=NULL,host_generation=NULL,lease_token=NULL,lease_expires_at_ms=NULL,event_sequence_base=0 WHERE host_principal=$2 AND host_generation=$3 AND state=$4")
         .bind(TaskState::Queued as i64).bind(&principal).bind(generation).bind(TaskState::Claimed as i64)

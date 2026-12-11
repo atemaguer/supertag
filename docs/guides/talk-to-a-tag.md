@@ -5,8 +5,8 @@ collaboration surface. A Tag is a persistent, proactive, multiplayer AI actor wi
 work history. You have one conversation with each Tag. It continues a **Session**, a thread of
 work, and a **Task** is one turn in it, so follow-ups continue where you left off.
 
-Use this for questions and small requests. To give a Tag an outcome to own, create an
-[Objective](objectives.md).
+Use this for questions and small requests. To give a Tag an outcome to own, create a
+[Project](projects.md).
 
 ## Open a conversation
 
@@ -51,10 +51,10 @@ Tag on the branch checked out there. A Claude Code, Cursor, or OpenCode Tag gets
 `commands:execute` only when a host lets that harness run commands, as `supertag init` sets up
 its lead; the form says when it reads and edits files only.
 
-To give `lead` an **Objective**, an outcome it owns, send `/goal` followed by the outcome and how
+To give `lead` a **Project**, an outcome it owns, send `/goal` followed by the outcome and how
 to verify it. The message goes to the conversation like any other, and the Control Plane creates
-the Objective, answers with its ID, and starts its first turn. `supertag describe objective ID`
-shows its progress. To choose a Team or budget before starting, use `supertag objective create`.
+the Project, answers with its ID, and starts its first turn. `supertag describe project ID`
+shows its progress. To choose a Team or budget before starting, use `supertag project create`.
 `/goal` works the same way in the desktop app, where selecting a Tag opens your conversation with
 it. A currency budget stops a Claude Code turn when it is spent; with other
 [harnesses](../concepts/workers.md) it stops the next turn.
@@ -110,7 +110,7 @@ it, ⌘1 to ⌘9 open a Tag directly, and Esc closes the search.
 You have one conversation with each Tag, and selecting the Tag opens it where you left off. The
 desktop app, `supertag message`, and any other client with your credential use the same
 conversation. The Tag sees its earlier messages. For an independent topic, send it from a script
-in its own Session, or give the Tag an Objective.
+in its own Session, or give the Tag a Project.
 
 ## Follow longer work
 
@@ -232,16 +232,16 @@ From the CLI, use `supertag get approval` to inspect a request, then `supertag a
 A decision lets the work Session continue on its own. If it cannot continue, the conversation
 shows the reason.
 
-## Talk to an Objective
+## Talk to a Project
 
-To give an Objective a new direction or request a revision, send its owner a turn in the
-Objective's Session; see [Send messages from scripts](#send-messages-from-scripts). If the
-Objective has a pending question, answer it with `supertag question answer TASK_ID TEXT`. For an
-Objective on Slack or another collaboration surface, the owner's reply appears in the home thread.
+To give a Project a new direction or request a revision, send its owner a turn in the
+Project's Session; see [Send messages from scripts](#send-messages-from-scripts). If the
+Project has a pending question, answer it with `supertag question answer TASK_ID TEXT`. For a
+Project on Slack or another collaboration surface, the owner's reply appears in the home thread.
 
-The Objective keeps working as its Sessions report back. It shares a budget across its own
+The Project keeps working as its Sessions report back. It shares a budget across its own
 turns and every Session it starts. When it names a Team, the owner can start a Session of
-another member. See [Define and complete an Objective](objectives.md).
+another member. See [Define and complete a Project](projects.md).
 
 ## Send messages from scripts
 
@@ -289,8 +289,8 @@ Worker Hosts can take it and why the others cannot.
 `task submit` also takes execution limits, such as `--max-reported-tokens`. A limit the Tag's
 harness cannot enforce is refused at submission, with the limits that harness supports.
 
-To give a working Objective a follow-up, submit to its owner in the Objective's Session, the
-`session_id` that `supertag get objective ID` prints. Applications call the same operations
+To give a working Project a follow-up, submit to its owner in the Project's Session, the
+`session_id` that `supertag get project ID` prints. Applications call the same operations
 through the [Control Plane API](../reference/control-plane-api.md).
 
 For a coding agent that operates SuperTag from a separate conversation, see
@@ -299,7 +299,7 @@ For a coding agent that operates SuperTag from a separate conversation, see
 ## Check that it worked
 
 Your conversation shows under its Tag with its latest message, and the
-desktop app marks replies you have not read. The desktop app's Dock badge counts them; see [Notifications in the apps](#notifications-in-the-apps). What you have read is kept once for each conversation, so reading a reply in one app clears it in the others. An Objective's conversation is titled by the Objective. A work Session the Tag started appears
+desktop app marks replies you have not read. The desktop app's Dock badge counts them; see [Notifications in the apps](#notifications-in-the-apps). What you have read is kept once for each conversation, so reading a reply in one app clears it in the others. A Project's conversation is titled by the Project. A work Session the Tag started appears
 beneath the conversation that started it; `supertag get session --parent-tag lead --parent-session SESSION_ID`
 lists them, and `supertag describe session ID` shows one with its latest Task and report.
 
@@ -319,11 +319,11 @@ lists them, and `supertag describe session ID` shows one with its latest Task an
   [Send messages between Tags](tag-messaging.md).
 - **A work Session has the conversation's permissions, never more.** It runs with the same
   permissions as the message that started it. It can't start more work Sessions or
-  create Objectives. A work Session started from your private conversation is private to you too.
+  create Projects. A work Session started from your private conversation is private to you too.
 - **Your conversation uses only MCP servers its Worker Hosts declare.** Work Sessions also get the
   servers their Workspace provides; see [MCP server placement](../reference/iam.md#placement).
 - **A work Session sees only its own work.** It can't read your conversation, the Tag's other
-  Sessions, or its Objectives, so the Tag gives it everything it needs when it starts it.
+  Sessions, or its Projects, so the Tag gives it everything it needs when it starts it.
 - **A work Session commits its edits to its own branch.** When the Tag is bound to a Workspace,
   the work Session edits that Workspace, the same one as the turn that started it, and the Worklet
   delivers its commits to the Session's own branch under `supertag/session/`, such as
@@ -369,4 +369,4 @@ lists them, and `supertag describe session ID` shows one with its latest Task an
 ## Next
 
 - [Across Sessions: one Tag, many conversations](../concepts/multiplayer.md#across-sessions-one-tag-many-conversations)
-- [Define and complete an Objective](objectives.md)
+- [Define and complete a Project](projects.md)

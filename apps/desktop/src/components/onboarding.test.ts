@@ -28,7 +28,7 @@ const harness = (id: string, extra: Partial<SetupHarness> = {}): SetupHarness =>
   ...extra,
 });
 
-const project: SetupCheck = {
+const setup: SetupCheck = {
   cli: "/Users/me/.local/bin/supertag",
   ready: true,
   repository: {
@@ -58,11 +58,11 @@ const button = (text: string) =>
   buttons().find((candidate) => candidate.textContent?.includes(text));
 
 it("words a folder and a harness as the checks report them", () => {
-  expect(repositoryLine(project)).toEqual({ ok: true, text: "app · main" });
+  expect(repositoryLine(setup)).toEqual({ ok: true, text: "app · main" });
   expect(
     repositoryLine({
       repository: {
-        ...(project.repository as NonNullable<SetupCheck["repository"]>),
+        ...(setup.repository as NonNullable<SetupCheck["repository"]>),
         has_commits: false,
         fix: "No commits yet: make one.",
       },
@@ -79,14 +79,14 @@ it("words a folder and a harness as the checks report them", () => {
 it("sets SuperTag up from a chosen folder with a signed-in harness, after a re-check", async () => {
   const api: SetupApi = {
     check: vi.fn(async (_directory?: string, only?: string) =>
-      only === "codex" ? { ...project, harnesses: [harness("codex")] } : project,
+      only === "codex" ? { ...setup, harnesses: [harness("codex")] } : setup,
     ),
     chooseFolder: vi.fn(async () => "/Users/me/code/app"),
     setUp: vi.fn(async () => ({ tag: "lead" })),
   };
   const onReady = vi.fn();
   await act(async () => {
-    root.render(createElement(Onboarding, { api, initial: { cli: project.cli }, onReady }));
+    root.render(createElement(Onboarding, { api, initial: { cli: setup.cli }, onReady }));
   });
   expect(button("Set up and start")?.disabled).toBe(true);
 
@@ -144,7 +144,7 @@ it("never checks on its own, however often it renders, and runs one check at a t
     check: vi.fn(
       () =>
         new Promise<SetupCheck>((resolve) => {
-          finish = () => resolve(project);
+          finish = () => resolve(setup);
         }),
     ),
     chooseFolder: vi.fn(async () => "/Users/me/code/app"),
@@ -153,7 +153,7 @@ it("never checks on its own, however often it renders, and runs one check at a t
   // A parent re-renders with fresh props, as App does on every state change.
   for (let render = 0; render < 5; render++)
     await act(async () => {
-      root.render(createElement(Onboarding, { api, initial: { ...project }, onReady: () => {} }));
+      root.render(createElement(Onboarding, { api, initial: { ...setup }, onReady: () => {} }));
     });
   expect(api.check).not.toHaveBeenCalled();
   // Check again, pressed twice while the first check is still running, checks once.

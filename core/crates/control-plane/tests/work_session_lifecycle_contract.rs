@@ -92,12 +92,12 @@ async fn finish(
         attempt,
         succeeded,
         head,
-        ObjectiveSignal::Progress,
+        ProjectSignal::Progress,
     )
     .await;
 }
 
-/// `finish` with an Objective signal: an owner turn that waits on a landing reports itself
+/// `finish` with a Project signal: an owner turn that waits on a landing reports itself
 /// blocked, so no idle wake queues behind it.
 async fn finish_with(
     store: &Store,
@@ -105,7 +105,7 @@ async fn finish_with(
     attempt: &InspectAttemptRequest,
     succeeded: bool,
     head: Option<&str>,
-    signal: ObjectiveSignal,
+    signal: ProjectSignal,
 ) {
     let delivery = match head {
         Some(head) => Some(deliver(store, host, attempt, head).await),
@@ -130,7 +130,7 @@ async fn finish_with(
                     vec!["the Worklet is shutting down".into()]
                 },
                 workspace_delivery: delivery,
-                objective_signal: signal as i32,
+                project_signal: signal as i32,
                 ..Default::default()
             },
         )
@@ -376,13 +376,13 @@ async fn report_is_a_durable_outbox(url: &str) {
     store.close().await;
 }
 
-async fn objective(store: &Store, id: &str) -> Objective {
+async fn project(store: &Store, id: &str) -> Project {
     store
-        .create_objective(
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: id.into(),
-                objective_id: id.into(),
+                project_id: id.into(),
                 owner_tag_id: "lead".into(),
                 outcome: "Land the change".into(),
                 ..Default::default()
@@ -392,18 +392,14 @@ async fn objective(store: &Store, id: &str) -> Objective {
         .unwrap()
 }
 
-/// Starts a Work Session from the Objective's first turn, has it deliver HEAD, and closes it to
+/// Starts a Work Session from the Project's first turn, has it deliver HEAD, and closes it to
 /// land from its report turn. Returns the Work Session.
-async fn delivered_and_closed(
-    store: &Store,
-    host: &HostAuthority,
-    goal: &Objective,
-) -> WorkSession {
+async fn delivered_and_closed(store: &Store, host: &HostAuthority, goal: &Project) -> WorkSession {
     let owner = start(store, host, &goal.starting_task_id).await;
     let started = store
         .start_work_session(
             &AttemptAccess::new(host, &owner),
-            &work(&format!("{}-work", goal.objective_id), "Retention"),
+            &work(&format!("{}-work", goal.project_id), "Retention"),
         )
         .await
         .unwrap();
@@ -442,7 +438,7 @@ async fn delivered_and_closed(
         &report,
         true,
         Some(FIRST),
-        ObjectiveSignal::Blocked,
+        ProjectSignal::Blocked,
     )
     .await;
     started
@@ -491,7 +487,7 @@ async fn close_means_land_when_green(url: &str) {
         )
         .await
         .unwrap();
-    let goal = objective(&store, "retention").await;
+    let goal = project(&store, "retention").await;
     let session = delivered_and_closed(&store, &host, &goal).await;
     let id = session.work_session_id.clone();
     assert!(
@@ -547,12 +543,12 @@ async fn close_means_land_when_green(url: &str) {
     let told = queued(url, &goal.session_id).await;
     assert_eq!(told.len(), 1, "{told:?}");
     assert!(told[0].1.contains("landed"), "{}", told[0].1);
-    // The owner reads it with its Objective.
+    // The owner reads it with its Project.
     let notice = start(&store, &host, &told[0].0).await;
     let view = store
-        .read_tag_objective(
+        .read_tag_project(
             &AttemptAccess::new(&host, &notice),
-            &ReadTagObjectiveRequest::default(),
+            &ReadTagProjectRequest::default(),
         )
         .await
         .unwrap();
@@ -574,12 +570,12 @@ async fn close_means_land_when_green(url: &str) {
         &notice,
         true,
         Some(FIRST),
-        ObjectiveSignal::Blocked,
+        ProjectSignal::Blocked,
     )
     .await;
 
     // A discard while a follow-up works stops it, and nothing lands.
-    let goal = objective(&store, "discarded").await;
+    let goal = project(&store, "discarded").await;
     let session = delivered_and_closed(&store, &host, &goal).await;
     let id = session.work_session_id.clone();
     let closed_at = session.closed_at_ms;
@@ -620,7 +616,7 @@ async fn close_means_land_when_green(url: &str) {
     store.close().await;
 }
 
-/// A closed Work Session leaves no queued Task behind, a closed Objective gets no follow-up that
+/// A closed Work Session leaves no queued Task behind, a closed Project gets no follow-up that
 /// could never run, and the open Work Sessions listed are the ones counted.
 async fn no_orphans(url: &str) {
     let store = Store::open(url).await.unwrap();
@@ -676,14 +672,14 @@ async fn no_orphans(url: &str) {
         None
     );
 
-    // A landing conflict after the Objective was cancelled starts no follow-up.
-    let goal = objective(&store, "cancelled").await;
+    // A landing conflict after the Project was cancelled starts no follow-up.
+    let goal = project(&store, "cancelled").await;
     let session = delivered_and_closed(&store, &host, &goal).await;
     store
-        .cancel_objective(
+        .cancel_project(
             OPERATOR,
-            &ObjectiveActionRequest {
-                objective_id: goal.objective_id.clone(),
+            &ProjectActionRequest {
+                project_id: goal.project_id.clone(),
                 operation_id: "cancel".into(),
                 reason: String::new(),
             },
@@ -704,7 +700,7 @@ async fn no_orphans(url: &str) {
                 },
             )
             .await,
-        Err(StoreError::FailedPrecondition(message)) if message.contains("Objective closed")
+        Err(StoreError::FailedPrecondition(message)) if message.contains("Project closed")
     ));
     assert!(queued(url, &session.work_session_id).await.is_empty());
 

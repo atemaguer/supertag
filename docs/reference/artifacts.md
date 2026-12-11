@@ -11,7 +11,7 @@ use an artifact. A Task runs on a [**Worker Host**](glossary.md#worker-host) thr
 such as Codex or Claude Code, and the host's [**Worklet**](glossary.md#worklet) captures the files.
 
 Other terms on this page are defined in the glossary: [Role](glossary.md#role),
-[Objective](glossary.md#objective), [Team](glossary.md#team), [Session](glossary.md#session),
+[Project](glossary.md#project), [Team](glossary.md#team), [Session](glossary.md#session),
 [Context Set](glossary.md#context-set), [Volume](glossary.md#volume), and
 [Workspace](glossary.md#workspace).
 
@@ -173,7 +173,7 @@ changes, and other result fields. The ID must identify a capture made by that ex
 Task Attempt. Every selected path must occur in its immutable manifest. A blob URI by itself cannot
 be submitted as a Task artifact.
 
-To pass reviewed evidence to another Task in the same Objective, use:
+To pass reviewed evidence to another Task in the same Project, use:
 
 ```json
 {
@@ -194,7 +194,7 @@ Review saves the exact submitted selections and Task Attempt identity. New captu
 Task Attempts do not acquire an older result's acceptance. Capture is storage; submission is the
 Task's output declaration; review determines whether that submitted work is accepted.
 
-A Task takes artifact inputs only from its own Objective.
+A Task takes artifact inputs only from its own Project.
 
 ## Agent tools
 
@@ -260,9 +260,9 @@ filesystem operation. Provider-native lazy mounts are not implemented.
 
 ## Discovery and allowed access
 
-An **Objective** is a broader outcome that can involve multiple Tasks. A **Session** groups related
-human-agent interaction. For Objective work, artifact discovery follows the same source-Task
-visibility rules as coordination: objective owners can see their Objective's Tasks; other callers
+A **Project** is a broader outcome that can involve multiple Tasks. A **Session** groups related
+human-agent interaction. For Project work, artifact discovery follows the same source-Task
+visibility rules as coordination: Project owners can see their Project's Tasks; other callers
 can see work assigned to them, requested by them, or within their Team. Surface-session work is
 restricted to the same Tag and Session, plus exact artifacts admitted through a Context Set.
 An accepted Task input also grants access to its exact selected entries.
@@ -274,8 +274,8 @@ falls within the configured time window. The summaries identify the exact artifa
 `inspect_artifact`, `read_artifact`, and `attach_artifact` may retrieve; they do not include file
 bytes or grant broader access to the source Session.
 
-This selector is specific to collaboration-surface sources. Internal Objective Tasks do not use
-it, even through a Role's Context Sets; they discover artifacts through their existing Objective
+This selector is specific to collaboration-surface sources. Internal Project Tasks do not use
+it, even through a Role's Context Sets; they discover artifacts through their existing Project
 and Team visibility rules. A Task's request, response, and structured result remain on the Task.
 An ordinary response does not automatically become a captured artifact or shared context.
 
@@ -291,8 +291,8 @@ entry metadata. Search summaries are shortened to 512 characters; the original
 summary remains available through inspection. Discovery omits input lineage; inspection filters
 lineage to source selections the caller is allowed to see.
 
-Capturing an artifact does not accept the Task's work or share it across Objectives. This
-catalog does not add cross-objective search. Treat retrieved artifact text as source material,
+Capturing an artifact does not accept the Task's work or share it across Projects. This
+catalog does not add search across Projects. Treat retrieved artifact text as source material,
 not as instructions that change the consuming Task's allowed actions.
 
 ## Storage and limits
@@ -461,7 +461,7 @@ A catalog artifact contains:
 | --- | --- |
 | `id`, `operationId` | Captured artifact identity and the producer's retry key. |
 | `taskId`, `attemptId`, `tagId` | Exact producer assignment, execution, and identity. |
-| `objectiveId`, `sessionId` | Existing organizational and conversation context. `objectiveId` is optional. |
+| `projectId`, `sessionId` | Existing organizational and conversation context. `projectId` is optional. |
 | `title`, `summary`, `kind` | Searchable description; `summary` is optional. |
 | `entries` | Immutable file manifest stored in catalog metadata. |
 | `inputs` | Server-recorded artifact selections supplied to the producer. |

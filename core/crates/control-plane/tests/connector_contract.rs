@@ -52,7 +52,7 @@ async fn finish(store: &Store, task_id: &str, succeeded: bool) -> FinishTaskRequ
         lease_token: assignment.lease_token,
         result: "Reviewed".into(),
         succeeded,
-        objective_signal: 0,
+        project_signal: 0,
         checkpoint_sha256: None,
         quiet: false,
     };

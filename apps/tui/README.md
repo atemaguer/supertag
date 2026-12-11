@@ -11,7 +11,7 @@ client, transcript rules and React hooks with the desktop app through `@supertag
 - **The list** on the left, in four sections. **Tags**: the lead Tag first (`★`), the others by
   latest activity, each with a short time (`14:05`, `Yday`, `Mon`), its name in bold while it has
   unread replies, and a preview line: `working…` while it works, `N new · …` for unread replies.
-  **Objectives** (outcomes a Tag owns): the open ones, with spend against a budget (`$12.50 of
+  **Projects** (outcomes a Tag owns): the open ones, with spend against a budget (`$12.50 of
   $300`) or why one is held (`blocked`, `limited`, `review`, `paused`). **Waiting on you (N)**:
   the inbox items an operator decides, `?` a question, `!` an approval request. **Teams**, with
   their member count. Only what fits is mounted; the list scrolls to keep the selected row in
@@ -25,7 +25,7 @@ client, transcript rules and React hooks with the desktop app through `@supertag
   (Ctrl-R retries with the same operation, so the Gateway accepts it at most once; Ctrl-X puts it
   back in the composer). The newest 40 messages are mounted; PgUp at the top mounts more, then
   reads earlier ones. Scrolled up, a line counts new messages until End. Under the reply that
-  created an Objective (`Created Objective ID: …`), a line says when it is ready for review,
+  created a Project (`Created Project ID: …`), a line says when it is ready for review,
   complete, or cancelled.
 - **The composer**: one line; Enter sends, and pasted lines join with spaces. A draft is kept per
   Tag across Tag switches and launches. A
@@ -33,12 +33,12 @@ client, transcript rules and React hooks with the desktop app through `@supertag
   the next launch; another can be sent meanwhile, and Ctrl-R sends every one not delivered
   again, oldest first. `/` as a message's first character lists the commands above the composer
   (see [Commands](#commands)). `/goal OUTCOME` goes to the conversation like any message, and
-  the Gateway creates an Objective the Tag owns; `/goal` alone opens the new Objective form. ↑ on
+  the Gateway creates a Project the Tag owns; `/goal` alone opens the new Project form. ↑ on
   an empty message opens Work Sessions.
-- **An Objective** (selected in the list): what `supertag describe objective` shows, kept current.
-  `m` sends its owner a follow-up in the Objective's Session and shows the reply (Esc keeps the
+- **A Project** (selected in the list): what `supertag describe project` shows, kept current.
+  `m` sends its owner a follow-up in the Project's Session and shows the reply (Esc keeps the
   draft); while it is ready for review, `a` approves it and `c` asks for changes.
-- **The new Objective form**: the outcome and a budget such as `300 USD` or `$12.50` (empty:
+- **The new Project form**: the outcome and a budget such as `300 USD` or `$12.50` (empty:
   none). It starts the owner's
   first turn; when that could not start, `r` starts it once the cause is fixed, with the same ID.
 - **An inbox item**, opened in place: type the answer to a question and press Enter; on an
@@ -58,7 +58,7 @@ client, transcript rules and React hooks with the desktop app through `@supertag
   `supertag workspace add`. Operators only.
 - **The palette** (Ctrl-K): Tags with their Alt-N keys (which open one at once, there too),
   found by name, ID or latest message, then every [command](#commands) with its key and `/`
-  name: Create Objective (typing `/goal OUTCOME` there sends it), New Tag, Open inbox, Work
+  name: Create Project (typing `/goal OUTCOME` there sends it), New Tag, Open inbox, Work
   Sessions, Memory (what the Tag's harness keeps on this machine, with the changes Work Sessions
   proposed to it; `x` deletes one), Schedules (`p` pauses or resumes, `x` deletes), Network
   (operators only), Activity, Gateways, Fold, Keyboard shortcuts, Quit. Esc or Ctrl-K closes it.
@@ -144,7 +144,7 @@ popup, the palette, the keys outside a panel, and the Keyboard shortcuts screen 
 
 | Command | Key | Does |
 | --- | --- | --- |
-| `/goal <outcome>` | | With an outcome, sends `/goal OUTCOME` to the conversation; alone, opens the new Objective form |
+| `/goal <outcome>` | | With an outcome, sends `/goal OUTCOME` to the conversation; alone, opens the new Project form |
 | `/new` | Ctrl-N | New Tag |
 | `/inbox` | | Opens the first inbox item |
 | `/work` | ↑ on an empty message | Work Sessions |
@@ -173,18 +173,18 @@ Enter send · `/` commands · Ctrl-K palette · Ctrl-N New Tag · Ctrl-P Gateway
 where the terminal reports it) the nth Tag ·
 Alt-↑/↓ (Alt-k/j) previous or next Tag · → from the list to the pane · ← from the pane to the
 list · Tab between the list and the pane · ↑/↓ (k/j) in the list · ↑ on an empty message Work
-Sessions · `m` message an Objective's owner · `a`/`d` approve or
+Sessions · `m` message a Project's owner · `a`/`d` approve or
 deny · Ctrl-B fold · `[` `]` resize · PgUp/PgDn scroll · End or Ctrl-End latest · Ctrl-R retry ·
 Ctrl-X edit · Esc close · Ctrl-C quit. The Keyboard shortcuts screen (`/help`, or in the palette)
 lists the commands from `src/commands.ts`, then the keys no command runs from `src/keys.ts`.
 
 ← and → never take a key a field needs. → in the list moves the keys to the pane in front: the
-composer, or the Objective, inbox item, or Team the list selected. ← in the pane moves them back
+composer, or the Project, inbox item, or Team the list selected. ← in the pane moves them back
 to the list, whose selection stays on the row in front, only when the field that has the keys is
 empty or its cursor is at the start (or the pane has no field); otherwise ← moves the cursor, and
 → at the end of the text does nothing. With Ctrl, Alt, or Shift they move and select in the text
 as before. ← also closes Work Sessions and the Tag panels (Memory, Schedules, Network, Activity),
-back to the list; the palette, Gateways, New Tag, and the new Objective form keep ← for their
+back to the list; the palette, Gateways, New Tag, and the new Project form keep ← for their
 fields. The list's border and selected row are brighter while it has the keys; the composer's
 border while the conversation does.
 
@@ -212,7 +212,7 @@ Watch run their real code.
 `TUI_ROOT`), the Control Plane on `127.0.0.1:47451` (`TUI_PORT`), and four Worker Hosts on the
 fixture adapter, which answers every message. `stack.sh tag ID LABEL` picks one by its label:
 `plain` (the default) only answers; `coord` also starts a Work Session from each conversation
-turn and schedules a wake-up; `ask` asks the operator when an Objective's turn says
+turn and schedules a wake-up; `ask` asks the operator when a Project's turn says
 "Ask which branch to release"; `approve` posts to its Team's Workstream and waits for an
 approval. It never touches `~/.supertag`. `stack.sh tui` runs Bun with a short `PATH`; set
 `BUN=/tmp/bun/bin/bun` when Bun is elsewhere. With `SUPERTAG_TUI_BINARY` set, `stack.sh tui` and
@@ -234,7 +234,7 @@ sh scripts/stack.sh down
 
 ## Performance budgets
 
-`bench/perf.tsx` (test renderer, 30 Tags, 20 Objectives, 15 inbox items, a 300-turn Markdown
+`bench/perf.tsx` (test renderer, 30 Tags, 20 Projects, 15 inbox items, a 300-turn Markdown
 conversation): keystroke to frame
 p95 ≤ 8 ms at 250×70; a page of 32 streamed updates blocks the event loop ≤ 16 ms; keys typed
 during a stream arrive in order; memory held after the 300-turn conversation streamed ≤ 250 MB,

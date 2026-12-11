@@ -142,7 +142,7 @@ pub(crate) fn view(session: &WorkSession) -> Value {
         "latest_task_state": session.latest_task_state().as_str_name(),
         "report_task_id": session.report_task_id,
         "report_task_state": session.report_task_state().as_str_name(),
-        "objective_id": session.objective_id,
+        "project_id": session.project_id,
         "closed_at_ms": session.closed_at_ms,
         "close_reason": session.closed_at_ms.map(|_| session.close_reason().as_str_name()),
         "question": session.question.as_ref().map(|question| json!({

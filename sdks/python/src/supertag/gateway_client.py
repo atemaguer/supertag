@@ -125,10 +125,10 @@ def _connection(url: str, token: str, *, ca: bytes | None, identity: tuple[bytes
 
 # This client's SuperTag protocol version, MAJOR.MINOR.PATCH. Before 1.0.0, 0.MINOR is the unit
 # of compatibility; from 1.0.0, MAJOR is.
-_PROTOCOL = "0.1.9"
+_PROTOCOL = "0.2.0"
 # The legacy major of this version's unit, which Gateways before protocol versions read. Every
 # call names it, and the Gateway refuses a call without it. It changes only when the unit does.
-_LEGACY_PROTOCOL_MAJOR = 8
+_LEGACY_PROTOCOL_MAJOR = 9
 # The legacy minor this client sends, frozen at the last legacy minor.
 _LEGACY_PROTOCOL_MINOR = 8
 _PROTOCOL_HEADER = "x-supertag-protocol"
@@ -509,7 +509,7 @@ class _Services:
         self.operator = runtime_pb2_grpc.OperatorStub(channel)
         self.conversations = runtime_pb2_grpc.ConversationsStub(channel)
         self.events = runtime_pb2_grpc.OperatorEventsStub(channel)
-        self.objectives = runtime_pb2_grpc.ObjectivesStub(channel)
+        self.projects = runtime_pb2_grpc.ProjectsStub(channel)
         self.inbox = runtime_pb2_grpc.InboxStub(channel)
         self.work_sessions = runtime_pb2_grpc.WorkSessionsStub(channel)
         self.teams = runtime_pb2_grpc.TeamsStub(channel)

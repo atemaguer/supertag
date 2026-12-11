@@ -1,4 +1,4 @@
-//! Reports a running Attempt's changed Workspace paths for Objective overlap warnings.
+//! Reports a running Attempt's changed Workspace paths for Project overlap warnings.
 //! TypeScript parity: `scanRunningAttempts` in `apps/cli/src/worker-changed-paths.ts`, which ran
 //! on each host heartbeat (about 30 seconds). A failed scan or report never affects execution.
 use std::time::Duration;

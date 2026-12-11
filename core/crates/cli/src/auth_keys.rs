@@ -76,7 +76,7 @@ pub enum AuthKeyCommand {
         #[arg(long, conflicts_with = "all_tags")]
         tag: Vec<String>,
         /// Host keys: a Tag whose Work Sessions the host runs, and nothing else of that Tag:
-        /// not its conversations, inbox, or Objectives. For a machine that helps a lead Tag
+        /// not its conversations, inbox, or Projects. For a machine that helps a lead Tag
         /// without running the lead. Repeat for more Tags.
         #[arg(
             long = "work-sessions-of",

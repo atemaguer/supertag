@@ -99,7 +99,7 @@ pub(crate) struct NewMessage<'a> {
     pub source_task_id: Option<&'a str>,
     /// The Task that started the chain this message continues.
     pub origin_task_id: Option<&'a str>,
-    pub objective_id: Option<&'a str>,
+    pub project_id: Option<&'a str>,
     /// A person conversation's turn: the Task the message is.
     pub task_id: Option<&'a str>,
     pub effect_digest: Option<&'a str>,
@@ -125,7 +125,7 @@ pub(crate) struct MessageRow {
     pub hops: i64,
     pub source_task_id: Option<String>,
     pub origin_task_id: Option<String>,
-    pub objective_id: Option<String>,
+    pub project_id: Option<String>,
     pub task_id: Option<String>,
     pub effect_digest: Option<String>,
     pub created_at_ms: i64,
@@ -194,17 +194,17 @@ pub(crate) async fn direct_conversation_in(
     Ok(id)
 }
 
-/// Gets or creates the conversation of an Objective with its Tag: a direct conversation keyed
-/// `o:<objective>` whose one member is the Tag. The Objective's asks and its inbox Session's
-/// answers are its messages (`crate::mailbox::objective_asks`).
-pub(crate) async fn objective_conversation_in(
+/// Gets or creates the conversation of a Project with its Tag: a direct conversation keyed
+/// `o:<project>` whose one member is the Tag. The Project's asks and its inbox Session's
+/// answers are its messages (`crate::mailbox::project_asks`).
+pub(crate) async fn project_conversation_in(
     tx: &mut Transaction<'_, Any>,
     tag_id: &str,
-    objective_id: &str,
+    project_id: &str,
     now: i64,
 ) -> Result<String> {
-    name("Objective ID", objective_id)?;
-    let key = format!("o:{objective_id}");
+    name("Project ID", project_id)?;
+    let key = format!("o:{project_id}");
     sqlx::query(
         "INSERT INTO supertag_v2_conversations (conversation_id,kind,direct_key,created_at_ms)
          VALUES ($1,1,$2,$3) ON CONFLICT(direct_key) DO NOTHING",
@@ -224,8 +224,8 @@ pub(crate) async fn objective_conversation_in(
     Ok(id)
 }
 
-/// The Objective whose conversation with its Tag this is, if it is one.
-pub(crate) async fn conversation_objective_in(
+/// The Project whose conversation with its Tag this is, if it is one.
+pub(crate) async fn conversation_project_in(
     tx: &mut Transaction<'_, Any>,
     conversation_id: &str,
 ) -> Result<Option<String>> {
@@ -418,7 +418,7 @@ pub(crate) async fn insert_message_in(
     sqlx::query(
         "INSERT INTO supertag_v2_messages
             (conversation_id,seq,message_id,sender_kind,sender_id,kind,text,hops,source_task_id,
-             origin_task_id,objective_id,task_id,effect_digest,created_at_ms)
+             origin_task_id,project_id,task_id,effect_digest,created_at_ms)
          VALUES ($1,$2,$3,$4,$5,1,$6,$7,$8,$9,$10,$11,$12,$13)",
     )
     .bind(message.conversation_id)
@@ -430,7 +430,7 @@ pub(crate) async fn insert_message_in(
     .bind(message.hops)
     .bind(message.source_task_id)
     .bind(message.origin_task_id)
-    .bind(message.objective_id)
+    .bind(message.project_id)
     .bind(message.task_id)
     .bind(message.effect_digest)
     .bind(message.now)
@@ -517,7 +517,7 @@ fn message_row(row: &AnyRow) -> Result<MessageRow> {
         hops: row.try_get("hops")?,
         source_task_id: row.try_get("source_task_id")?,
         origin_task_id: row.try_get("origin_task_id")?,
-        objective_id: row.try_get("objective_id")?,
+        project_id: row.try_get("project_id")?,
         task_id: row.try_get("task_id")?,
         effect_digest: row.try_get("effect_digest")?,
         created_at_ms: row.try_get("created_at_ms")?,

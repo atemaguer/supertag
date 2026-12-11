@@ -1652,7 +1652,7 @@ class ManifestRelationships:
             _registered_method=True)
 
 
-class ObjectivesStub:
+class ProjectsStub:
     """Missing associated documentation comment in .proto file."""
 
     def __init__(self, channel):
@@ -1661,79 +1661,79 @@ class ObjectivesStub:
         Args:
             channel: A grpc.Channel.
         """
-        self.CreateObjective = channel.unary_unary(
-                '/supertag.runtime.v2.Objectives/CreateObjective',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CreateObjectiveRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.FromString,
+        self.CreateProject = channel.unary_unary(
+                '/supertag.runtime.v2.Projects/CreateProject',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CreateProjectRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
                 _registered_method=True)
-        self.GetObjective = channel.unary_unary(
-                '/supertag.runtime.v2.Objectives/GetObjective',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetObjectiveRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.FromString,
+        self.GetProject = channel.unary_unary(
+                '/supertag.runtime.v2.Projects/GetProject',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetProjectRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
                 _registered_method=True)
-        self.ListObjectives = channel.unary_unary(
-                '/supertag.runtime.v2.Objectives/ListObjectives',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListObjectivesRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListObjectivesResponse.FromString,
+        self.ListProjects = channel.unary_unary(
+                '/supertag.runtime.v2.Projects/ListProjects',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListProjectsRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListProjectsResponse.FromString,
                 _registered_method=True)
         self.ListCommitReviews = channel.unary_unary(
-                '/supertag.runtime.v2.Objectives/ListCommitReviews',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListObjectiveCommitReviewsRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListObjectiveCommitReviewsResponse.FromString,
+                '/supertag.runtime.v2.Projects/ListCommitReviews',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListProjectCommitReviewsRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListProjectCommitReviewsResponse.FromString,
                 _registered_method=True)
         self.SetLimits = channel.unary_unary(
-                '/supertag.runtime.v2.Objectives/SetLimits',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetObjectiveLimitsRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.FromString,
+                '/supertag.runtime.v2.Projects/SetLimits',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetProjectLimitsRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
                 _registered_method=True)
         self.SetRuntimeActions = channel.unary_unary(
-                '/supertag.runtime.v2.Objectives/SetRuntimeActions',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetObjectiveRuntimeActionsRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.FromString,
+                '/supertag.runtime.v2.Projects/SetRuntimeActions',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetProjectRuntimeActionsRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
                 _registered_method=True)
-        self.PauseObjective = channel.unary_unary(
-                '/supertag.runtime.v2.Objectives/PauseObjective',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ObjectiveActionRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.FromString,
+        self.PauseProject = channel.unary_unary(
+                '/supertag.runtime.v2.Projects/PauseProject',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectActionRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
                 _registered_method=True)
-        self.ResumeObjective = channel.unary_unary(
-                '/supertag.runtime.v2.Objectives/ResumeObjective',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ObjectiveActionRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.FromString,
+        self.ResumeProject = channel.unary_unary(
+                '/supertag.runtime.v2.Projects/ResumeProject',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectActionRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
                 _registered_method=True)
-        self.CancelObjective = channel.unary_unary(
-                '/supertag.runtime.v2.Objectives/CancelObjective',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ObjectiveActionRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.FromString,
+        self.CancelProject = channel.unary_unary(
+                '/supertag.runtime.v2.Projects/CancelProject',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectActionRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
                 _registered_method=True)
-        self.ReviewObjective = channel.unary_unary(
-                '/supertag.runtime.v2.Objectives/ReviewObjective',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReviewObjectiveRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.FromString,
+        self.ReviewProject = channel.unary_unary(
+                '/supertag.runtime.v2.Projects/ReviewProject',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReviewProjectRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
                 _registered_method=True)
-        self.CompleteObjective = channel.unary_unary(
-                '/supertag.runtime.v2.Objectives/CompleteObjective',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CompleteObjectiveRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.FromString,
+        self.CompleteProject = channel.unary_unary(
+                '/supertag.runtime.v2.Projects/CompleteProject',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CompleteProjectRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
                 _registered_method=True)
 
 
-class ObjectivesServicer:
+class ProjectsServicer:
     """Missing associated documentation comment in .proto file."""
 
-    def CreateObjective(self, request, context):
+    def CreateProject(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def GetObjective(self, request, context):
+    def GetProject(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def ListObjectives(self, request, context):
+    def ListProjects(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -1757,108 +1757,108 @@ class ObjectivesServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def PauseObjective(self, request, context):
+    def PauseProject(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def ResumeObjective(self, request, context):
+    def ResumeProject(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def CancelObjective(self, request, context):
+    def CancelProject(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def ReviewObjective(self, request, context):
+    def ReviewProject(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def CompleteObjective(self, request, context):
-        """An operator completes an Objective with an assessment of its outcome.
+    def CompleteProject(self, request, context):
+        """An operator completes a Project with an assessment of its outcome.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
 
-def add_ObjectivesServicer_to_server(servicer, server):
+def add_ProjectsServicer_to_server(servicer, server):
     rpc_method_handlers = {
-            'CreateObjective': grpc.unary_unary_rpc_method_handler(
-                    servicer.CreateObjective,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CreateObjectiveRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.SerializeToString,
+            'CreateProject': grpc.unary_unary_rpc_method_handler(
+                    servicer.CreateProject,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CreateProjectRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.SerializeToString,
             ),
-            'GetObjective': grpc.unary_unary_rpc_method_handler(
-                    servicer.GetObjective,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetObjectiveRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.SerializeToString,
+            'GetProject': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetProject,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetProjectRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.SerializeToString,
             ),
-            'ListObjectives': grpc.unary_unary_rpc_method_handler(
-                    servicer.ListObjectives,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListObjectivesRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListObjectivesResponse.SerializeToString,
+            'ListProjects': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListProjects,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListProjectsRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListProjectsResponse.SerializeToString,
             ),
             'ListCommitReviews': grpc.unary_unary_rpc_method_handler(
                     servicer.ListCommitReviews,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListObjectiveCommitReviewsRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListObjectiveCommitReviewsResponse.SerializeToString,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListProjectCommitReviewsRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListProjectCommitReviewsResponse.SerializeToString,
             ),
             'SetLimits': grpc.unary_unary_rpc_method_handler(
                     servicer.SetLimits,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetObjectiveLimitsRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.SerializeToString,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetProjectLimitsRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.SerializeToString,
             ),
             'SetRuntimeActions': grpc.unary_unary_rpc_method_handler(
                     servicer.SetRuntimeActions,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetObjectiveRuntimeActionsRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.SerializeToString,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetProjectRuntimeActionsRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.SerializeToString,
             ),
-            'PauseObjective': grpc.unary_unary_rpc_method_handler(
-                    servicer.PauseObjective,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ObjectiveActionRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.SerializeToString,
+            'PauseProject': grpc.unary_unary_rpc_method_handler(
+                    servicer.PauseProject,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectActionRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.SerializeToString,
             ),
-            'ResumeObjective': grpc.unary_unary_rpc_method_handler(
-                    servicer.ResumeObjective,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ObjectiveActionRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.SerializeToString,
+            'ResumeProject': grpc.unary_unary_rpc_method_handler(
+                    servicer.ResumeProject,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectActionRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.SerializeToString,
             ),
-            'CancelObjective': grpc.unary_unary_rpc_method_handler(
-                    servicer.CancelObjective,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ObjectiveActionRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.SerializeToString,
+            'CancelProject': grpc.unary_unary_rpc_method_handler(
+                    servicer.CancelProject,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectActionRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.SerializeToString,
             ),
-            'ReviewObjective': grpc.unary_unary_rpc_method_handler(
-                    servicer.ReviewObjective,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReviewObjectiveRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.SerializeToString,
+            'ReviewProject': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReviewProject,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReviewProjectRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.SerializeToString,
             ),
-            'CompleteObjective': grpc.unary_unary_rpc_method_handler(
-                    servicer.CompleteObjective,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CompleteObjectiveRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.SerializeToString,
+            'CompleteProject': grpc.unary_unary_rpc_method_handler(
+                    servicer.CompleteProject,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CompleteProjectRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
-            'supertag.runtime.v2.Objectives', rpc_method_handlers)
+            'supertag.runtime.v2.Projects', rpc_method_handlers)
     server.add_generic_rpc_handlers((generic_handler,))
-    server.add_registered_method_handlers('supertag.runtime.v2.Objectives', rpc_method_handlers)
+    server.add_registered_method_handlers('supertag.runtime.v2.Projects', rpc_method_handlers)
 
 
  # This class is part of an EXPERIMENTAL API.
-class Objectives:
+class Projects:
     """Missing associated documentation comment in .proto file."""
 
     @staticmethod
-    def CreateObjective(request,
+    def CreateProject(request,
             target,
             options=(),
             channel_credentials=None,
@@ -1871,9 +1871,9 @@ class Objectives:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.Objectives/CreateObjective',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.CreateObjectiveRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.FromString,
+            '/supertag.runtime.v2.Projects/CreateProject',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.CreateProjectRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
             options,
             channel_credentials,
             insecure,
@@ -1885,7 +1885,7 @@ class Objectives:
             _registered_method=True)
 
     @staticmethod
-    def GetObjective(request,
+    def GetProject(request,
             target,
             options=(),
             channel_credentials=None,
@@ -1898,9 +1898,9 @@ class Objectives:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.Objectives/GetObjective',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetObjectiveRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.FromString,
+            '/supertag.runtime.v2.Projects/GetProject',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetProjectRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
             options,
             channel_credentials,
             insecure,
@@ -1912,7 +1912,7 @@ class Objectives:
             _registered_method=True)
 
     @staticmethod
-    def ListObjectives(request,
+    def ListProjects(request,
             target,
             options=(),
             channel_credentials=None,
@@ -1925,9 +1925,9 @@ class Objectives:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.Objectives/ListObjectives',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListObjectivesRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListObjectivesResponse.FromString,
+            '/supertag.runtime.v2.Projects/ListProjects',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListProjectsRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListProjectsResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -1952,9 +1952,9 @@ class Objectives:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.Objectives/ListCommitReviews',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListObjectiveCommitReviewsRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListObjectiveCommitReviewsResponse.FromString,
+            '/supertag.runtime.v2.Projects/ListCommitReviews',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListProjectCommitReviewsRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListProjectCommitReviewsResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -1979,9 +1979,9 @@ class Objectives:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.Objectives/SetLimits',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetObjectiveLimitsRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.FromString,
+            '/supertag.runtime.v2.Projects/SetLimits',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetProjectLimitsRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
             options,
             channel_credentials,
             insecure,
@@ -2006,9 +2006,9 @@ class Objectives:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.Objectives/SetRuntimeActions',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetObjectiveRuntimeActionsRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.FromString,
+            '/supertag.runtime.v2.Projects/SetRuntimeActions',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetProjectRuntimeActionsRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
             options,
             channel_credentials,
             insecure,
@@ -2020,7 +2020,7 @@ class Objectives:
             _registered_method=True)
 
     @staticmethod
-    def PauseObjective(request,
+    def PauseProject(request,
             target,
             options=(),
             channel_credentials=None,
@@ -2033,9 +2033,9 @@ class Objectives:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.Objectives/PauseObjective',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ObjectiveActionRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.FromString,
+            '/supertag.runtime.v2.Projects/PauseProject',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectActionRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
             options,
             channel_credentials,
             insecure,
@@ -2047,7 +2047,7 @@ class Objectives:
             _registered_method=True)
 
     @staticmethod
-    def ResumeObjective(request,
+    def ResumeProject(request,
             target,
             options=(),
             channel_credentials=None,
@@ -2060,9 +2060,9 @@ class Objectives:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.Objectives/ResumeObjective',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ObjectiveActionRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.FromString,
+            '/supertag.runtime.v2.Projects/ResumeProject',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectActionRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
             options,
             channel_credentials,
             insecure,
@@ -2074,7 +2074,7 @@ class Objectives:
             _registered_method=True)
 
     @staticmethod
-    def CancelObjective(request,
+    def CancelProject(request,
             target,
             options=(),
             channel_credentials=None,
@@ -2087,9 +2087,9 @@ class Objectives:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.Objectives/CancelObjective',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ObjectiveActionRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.FromString,
+            '/supertag.runtime.v2.Projects/CancelProject',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectActionRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
             options,
             channel_credentials,
             insecure,
@@ -2101,7 +2101,7 @@ class Objectives:
             _registered_method=True)
 
     @staticmethod
-    def ReviewObjective(request,
+    def ReviewProject(request,
             target,
             options=(),
             channel_credentials=None,
@@ -2114,9 +2114,9 @@ class Objectives:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.Objectives/ReviewObjective',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReviewObjectiveRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.FromString,
+            '/supertag.runtime.v2.Projects/ReviewProject',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReviewProjectRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
             options,
             channel_credentials,
             insecure,
@@ -2128,7 +2128,7 @@ class Objectives:
             _registered_method=True)
 
     @staticmethod
-    def CompleteObjective(request,
+    def CompleteProject(request,
             target,
             options=(),
             channel_credentials=None,
@@ -2141,9 +2141,9 @@ class Objectives:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.Objectives/CompleteObjective',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.CompleteObjectiveRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Objective.FromString,
+            '/supertag.runtime.v2.Projects/CompleteProject',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.CompleteProjectRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
             options,
             channel_credentials,
             insecure,
@@ -2172,7 +2172,7 @@ class InboxStub:
         self.GetQuestion = channel.unary_unary(
                 '/supertag.runtime.v2.Inbox/GetQuestion',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetQuestionRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ObjectiveQuestion.FromString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectQuestion.FromString,
                 _registered_method=True)
         self.AnswerQuestion = channel.unary_unary(
                 '/supertag.runtime.v2.Inbox/AnswerQuestion',
@@ -2246,7 +2246,7 @@ def add_InboxServicer_to_server(servicer, server):
             'GetQuestion': grpc.unary_unary_rpc_method_handler(
                     servicer.GetQuestion,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetQuestionRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ObjectiveQuestion.SerializeToString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectQuestion.SerializeToString,
             ),
             'AnswerQuestion': grpc.unary_unary_rpc_method_handler(
                     servicer.AnswerQuestion,
@@ -2322,7 +2322,7 @@ class Inbox:
             target,
             '/supertag.runtime.v2.Inbox/GetQuestion',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetQuestionRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ObjectiveQuestion.FromString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectQuestion.FromString,
             options,
             channel_credentials,
             insecure,
@@ -3409,7 +3409,7 @@ class AttemptMailboxServicer:
         raise NotImplementedError('Method not implemented!')
 
     def AskTag(self, request, context):
-        """An Objective's turn asks its own Tag's inbox Session.
+        """A Project's turn asks its own Tag's inbox Session.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -3611,7 +3611,7 @@ class WorkerHostStub:
         self.AskQuestion = channel.unary_unary(
                 '/supertag.runtime.v2.WorkerHost/AskQuestion',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.AskQuestionRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ObjectiveQuestion.FromString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectQuestion.FromString,
                 _registered_method=True)
         self.FinishTask = channel.unary_unary(
                 '/supertag.runtime.v2.WorkerHost/FinishTask',
@@ -3985,7 +3985,7 @@ def add_WorkerHostServicer_to_server(servicer, server):
             'AskQuestion': grpc.unary_unary_rpc_method_handler(
                     servicer.AskQuestion,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.AskQuestionRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ObjectiveQuestion.SerializeToString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectQuestion.SerializeToString,
             ),
             'FinishTask': grpc.unary_unary_rpc_method_handler(
                     servicer.FinishTask,
@@ -4470,7 +4470,7 @@ class WorkerHost:
             target,
             '/supertag.runtime.v2.WorkerHost/AskQuestion',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.AskQuestionRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ObjectiveQuestion.FromString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectQuestion.FromString,
             options,
             channel_credentials,
             insecure,
@@ -7215,7 +7215,7 @@ class HarnessQuestionsStub:
         self.AskQuestion = channel.unary_unary(
                 '/supertag.runtime.v2.HarnessQuestions/AskQuestion',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.HarnessAskQuestionRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ObjectiveQuestion.FromString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectQuestion.FromString,
                 _registered_method=True)
 
 
@@ -7235,7 +7235,7 @@ def add_HarnessQuestionsServicer_to_server(servicer, server):
             'AskQuestion': grpc.unary_unary_rpc_method_handler(
                     servicer.AskQuestion,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.HarnessAskQuestionRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ObjectiveQuestion.SerializeToString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectQuestion.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -7265,7 +7265,7 @@ class HarnessQuestions:
             target,
             '/supertag.runtime.v2.HarnessQuestions/AskQuestion',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.HarnessAskQuestionRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ObjectiveQuestion.FromString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectQuestion.FromString,
             options,
             channel_credentials,
             insecure,

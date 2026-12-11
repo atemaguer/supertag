@@ -132,7 +132,7 @@ def artifact_context_text(snapshot: Mapping[str, Any]) -> str:
                 "taskId",
                 "attemptId",
                 "tagId",
-                "objectiveId",
+                "projectId",
                 "sessionId",
                 "createdAt",
                 "entryCount",

@@ -408,17 +408,17 @@ async fn approved_effect(store: &Store, host: &HostAuthority) {
     finish(store, host, &resumed, vec![]).await;
 }
 
-/// Only an MCP effect can be gated inside an Objective now: an Objective's Session has no
-/// Workstream post or Tag message to gate. Its turn waits on the approval, the Objective is
-/// not idle while it waits, and the approval continues the same Objective's Session, where
+/// Only an MCP effect can be gated inside a Project now: a Project's Session has no
+/// Workstream post or Tag message to gate. Its turn waits on the approval, the Project is
+/// not idle while it waits, and the approval continues the same Project's Session, where
 /// the approved effect dispatches once.
-async fn objective_effect(store: &Store, host: &HostAuthority) {
-    let objective = store
-        .create_objective(
+async fn project_effect(store: &Store, host: &HostAuthority) {
+    let project = store
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: "release-goal".into(),
-                objective_id: "release-goal".into(),
+                project_id: "release-goal".into(),
                 owner_tag_id: TAG.into(),
                 outcome: "Publish the release entry".into(),
                 ..Default::default()
@@ -428,25 +428,25 @@ async fn objective_effect(store: &Store, host: &HostAuthority) {
         .unwrap();
     let first = start(store, host, 'a').await;
     let turn = store.get_task(&first.task_id).await.unwrap();
-    assert_eq!(turn.session_id, objective.session_id);
+    assert_eq!(turn.session_id, project.session_id);
     let access = supertag_control_plane::AttemptAccess::new(host, &first);
     let pending = store
-        .reserve_mcp_effect(&access, &request("objective-effect", ARGUMENTS))
+        .reserve_mcp_effect(&access, &request("project-effect", ARGUMENTS))
         .await
         .unwrap();
     assert!(pending.dispatch_id.is_none());
     let approval = pending.approval.unwrap();
     assert_eq!(approval.state(), ApprovalState::Pending);
     finish(store, host, &first, vec![approval.approval_id.clone()]).await;
-    let waiting = store.get_objective(OPERATOR, "release-goal").await.unwrap();
+    let waiting = store.get_project(OPERATOR, "release-goal").await.unwrap();
     assert!(waiting.idle_since_ms.is_none(), "{waiting:?}");
     // A later turn of the owner Session leaves the approval waiting, so it ends without an idle
     // wake, and the decision still continues the waiting turn.
-    let message = submit(store, &objective.session_id).await;
+    let message = submit(store, &project.session_id).await;
     let later = start(store, host, 'a').await;
     assert_eq!(later.task_id, message.task_id);
     finish(store, host, &later, vec![]).await;
-    let waiting = store.get_objective(OPERATOR, "release-goal").await.unwrap();
+    let waiting = store.get_project(OPERATOR, "release-goal").await.unwrap();
     assert!(waiting.idle_since_ms.is_none(), "{waiting:?}");
     decide(store, OPERATOR, &approval, true).await.unwrap();
 
@@ -454,10 +454,10 @@ async fn objective_effect(store: &Store, host: &HostAuthority) {
     assert_ne!(resumed.task_id, first.task_id);
     assert_ne!(resumed.task_id, message.task_id);
     let continuation = store.get_task(&resumed.task_id).await.unwrap();
-    assert_eq!(continuation.session_id, objective.session_id);
+    assert_eq!(continuation.session_id, project.session_id);
     let access = supertag_control_plane::AttemptAccess::new(host, &resumed);
     let reserved = store
-        .reserve_mcp_effect(&access, &request("objective-effect-approved", REORDERED))
+        .reserve_mcp_effect(&access, &request("project-effect-approved", REORDERED))
         .await
         .unwrap();
     assert_eq!(reserved.approval.unwrap().approval_id, approval.approval_id);
@@ -468,7 +468,7 @@ async fn objective_effect(store: &Store, host: &HostAuthority) {
         .settle_mcp_effect(
             &access,
             &SettleMcpEffectRequest {
-                operation_id: "objective-effect-approved".into(),
+                operation_id: "project-effect-approved".into(),
                 dispatch_id: dispatch,
                 result_json: Some(r#"{"content":[]}"#.into()),
             },
@@ -476,7 +476,7 @@ async fn objective_effect(store: &Store, host: &HostAuthority) {
         .await
         .unwrap();
     let again = store
-        .reserve_mcp_effect(&access, &request("objective-effect-again", ARGUMENTS))
+        .reserve_mcp_effect(&access, &request("project-effect-again", ARGUMENTS))
         .await
         .unwrap();
     assert!(again.dispatch_id.is_none());
@@ -484,10 +484,10 @@ async fn objective_effect(store: &Store, host: &HostAuthority) {
     finish(store, host, &resumed, vec![]).await;
     // End it, so its idle wake does not take the next claim.
     store
-        .cancel_objective(
+        .cancel_project(
             OPERATOR,
-            &ObjectiveActionRequest {
-                objective_id: "release-goal".into(),
+            &ProjectActionRequest {
+                project_id: "release-goal".into(),
                 operation_id: "release-goal-cancel".into(),
                 reason: "Published".into(),
             },
@@ -564,7 +564,7 @@ async fn contract(url: &str) {
     store.close().await;
     let store = Store::open(url).await.unwrap();
     Box::pin(approved_effect(&store, &host)).await;
-    Box::pin(objective_effect(&store, &host)).await;
+    Box::pin(project_effect(&store, &host)).await;
     Box::pin(denied_and_changed_provider(&store, &host)).await;
     store.close().await;
     Box::pin(lost_dispatch_after_restart(url)).await;

@@ -3,7 +3,7 @@
 Read, watch, declare, and delete the resources that make up your organization in a **Control
 Plane**, the service that stores it and schedules its work. Tags are persistent, proactive, multiplayer AI actors with
 their own identities, responsibilities, permissions, and work histories; Roles, Permission Sets, Context Sets, Teams,
-Objectives, Surface Accounts, and Workspaces shape what they do. See the
+Projects, Surface Accounts, and Workspaces shape what they do. See the
 [resource model](../reference/resource-model.md) for every kind and the
 [glossary](../reference/glossary.md) for terms.
 
@@ -18,7 +18,7 @@ readable text, or the full record with `--output json`:
 
 ```sh
 supertag get tag
-supertag get objective flaky-tests
+supertag get project flaky-tests
 supertag describe tag lead
 supertag describe task TASK_ID --output json
 ```
@@ -28,17 +28,17 @@ pass the returned cursor with `--cursor`. Pipe JSON through `jq` to filter it.
 
 ## Watch
 
-`watch` streams change notices for Tags, Tasks, conversation messages, Objectives, Teams,
+`watch` streams change notices for Tags, Tasks, conversation messages, Projects, Teams,
 Mailbox messages, Workstream posts, Schedules, and Memories:
 
 ```sh
-supertag watch task objective
-supertag watch objective flaky-tests
+supertag watch task project
+supertag watch project flaky-tests
 ```
 
 A notice says what changed; read the resource for its contents. `watch` reconnects from its last
 resume token for 60 seconds after a disconnect, and `--resume-token` continues a previous watch.
-`watch objective ID` follows one Objective as a timeline until it closes.
+`watch project ID` follows one Project as a timeline until it closes.
 
 ## Check that it worked
 
@@ -70,7 +70,7 @@ metadata: { name: builder }
 spec:
   displayName: Builder
   purpose: Implement bounded changes with tests.
-  instructions: Run the project's checks before reporting, and report the exact commands.
+  instructions: Run the repository's checks before reporting, and report the exact commands.
   permissionSets: [local-tools]
   execution: { harness: codex, models: [gpt-6-sol], efforts: [medium, high] }
 ---
@@ -154,8 +154,8 @@ a network scope is in [Network scopes](../reference/iam.md#network-scopes).
 | `ContextSet` | Knowledge items a Task may receive, each with an `itemKey`, `type`, `version`, and `config`, and optionally `required` |
 | `Role` | `purpose`, `responsibilities` (plain text, or `text` with `standing` and `id`), `instructions`, `success`, `permissionSets`, `contextSets`, and `execution`; see [Role responsibilities](../reference/resource-model.md#role-responsibilities) |
 | `Tag` | `roles`, `permissionSets` and `contextSets` (the sets the Tag holds itself, outside any Role), `instructions`, `allowedActions`, `execution`, `workspace`, `runsOn`, `acceptsMessagesFrom`, `lead`, `maxWorkSessions`, `workSessionHarness`, `memory`, `startRate`, `volume`, and `sponsor` |
-| `Team` | `members` (Tags), `memberUsers` (Users), `lead` (`user:NAME`, or `tag:ID` for a member Tag; `""` removes it), `parent` (the ID of the Team above; `""` moves it to the top), and `wakeLimits` (`mutualPerTask`, `perTagPerHour`, `perObjectivePerHour`, each 0–1,000); see [Teams](../reference/coordination.md#teams) and [Wake limits](../guides/tag-messaging.md#wake-limits). A Team is applied after the Team it names as its parent. A Tag's home Team is set with `supertag tag put --home-team`, not in a manifest |
-| `Objective` | An outcome; see [Declare Objectives](#declare-objectives) |
+| `Team` | `members` (Tags), `memberUsers` (Users), `lead` (`user:NAME`, or `tag:ID` for a member Tag; `""` removes it), `parent` (the ID of the Team above; `""` moves it to the top), and `wakeLimits` (`mutualPerTask`, `perTagPerHour`, `perProjectPerHour`, each 0–1,000); see [Teams](../reference/coordination.md#teams) and [Wake limits](../guides/tag-messaging.md#wake-limits). A Team is applied after the Team it names as its parent. A Tag's home Team is set with `supertag tag put --home-team`, not in a manifest |
+| `Project` | An outcome; see [Declare Projects](#declare-projects) |
 | `Schedule` | A recurring wake-up of a Tag: `tag`, `every`, `note`, and optionally `timeZone`; see [Declared Schedules](../reference/resource-model.md#declared-schedules) |
 | `Trigger` | Another system wakes a Tag with a signed event: `tag`, `secret` (`{file: PATH}`), `prompt`, and optionally `session`, `dedupe`, `filter`, and `enabled`; see [Wake a Tag from another system](../guides/triggers.md) |
 | `Workspace` | A GitHub repository source: `github` with `accountId`, `repositoryId`, `repository`, and a `revision` or `commitSha`, and optionally `pullRequestBase`. A repository on a Worker Host is not a manifest; map it in the host's `workspaces` in `supertag.yaml` |
@@ -165,11 +165,11 @@ a network scope is in [Network scopes](../reference/iam.md#network-scopes).
 A manifest never holds a secret. See [Resource model](../reference/resource-model.md) for every
 field.
 
-### Declare Objectives
+### Declare Projects
 
 ```yaml
 apiVersion: supertag/v1
-kind: Objective
+kind: Project
 metadata: { name: dependency-upkeep }
 spec:
   ownerTagId: lead
@@ -179,10 +179,10 @@ spec:
   budgetCurrency: USD
 ```
 
-Applying an Objective that does not exist creates it and queues its owner's first turn, as
-`supertag objective create` does. Applying it again updates a changed `deadline` or budget on an
-Objective that is not completed or cancelled, and refuses a changed `ownerTagId`, `outcome`,
-`ongoing`, or `runtimeActions`. Change a running Objective's state with `objective pause`,
+Applying a Project that does not exist creates it and queues its owner's first turn, as
+`supertag project create` does. Applying it again updates a changed `deadline` or budget on a
+Project that is not completed or cancelled, and refuses a changed `ownerTagId`, `outcome`,
+`ongoing`, or `runtimeActions`. Change a running Project's state with `project pause`,
 `resume`, `cancel`, or `complete`. `deadline` takes an
 RFC 3339 time with a time zone, and `runtimeActions` narrows what its turns may do.
 
@@ -280,8 +280,8 @@ supertag task cancel TASK_ID
 
 ## Inspect Sessions
 
-A **work Session** is a thread of work a Tag starts beneath another Session, such as an
-Objective's. List those started from a Session, or read one with its latest Task and report:
+A **work Session** is a thread of work a Tag starts beneath another Session, such as a
+Project's. List those started from a Session, or read one with its latest Task and report:
 
 ```sh
 supertag get session --parent-tag TAG --parent-session SESSION_ID

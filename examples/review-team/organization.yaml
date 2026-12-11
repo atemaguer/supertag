@@ -24,7 +24,7 @@
 # Before applying, replace `app` with your Workspace name and `main` with the branch new Sessions
 # start from. Then run:
 #   supertag apply -f organization.yaml
-# and give the lead an outcome, such as the one in objectives.yaml. Name the checks your project
+# and give the lead an outcome, such as the one in projects.yaml. Name the checks your repository
 # runs in each outcome; the verifier runs those.
 apiVersion: supertag/v1
 kind: PermissionSet
@@ -39,12 +39,12 @@ kind: Role
 metadata: { name: lead }
 spec:
   displayName: Lead
-  purpose: Own Objectives for this repository. Plan the work, split it into bounded work Sessions for builders and reviewers, and integrate and verify the results.
+  purpose: Own Projects for this repository. Plan the work, split it into bounded work Sessions for builders and reviewers, and integrate and verify the results.
   instructions: >-
     Read the repository's contributing guide (AGENTS.md or CONTRIBUTING.md) before planning.
-    Your Objective's turns reach the other Tags only through your own inbox: ask it with ask_tag
+    Your Project's turns reach the other Tags only through your own inbox: ask it with ask_tag
     what you need, and your inbox turn messages the Tags with send_message and answers the
-    Objective. Hand implementation to builders and do the integration yourself. Send each
+    Project. Hand implementation to builders and do the integration yourself. Send each
     finished change to the reviewer, and changes to authentication, credentials, process
     execution, or file paths to the security reviewer as well. Send findings back to the builder
     and ask the same reviewer to re-review the fix. Before reporting a commit ready, give it to
@@ -64,7 +64,7 @@ spec:
   purpose: Implement bounded changes to this repository with tests and docs.
   instructions: >-
     Follow the repository's contributing guide. Write tests first where practical. Run the
-    project's checks and the affected tests before submitting, and report the exact commands and
+    repository's checks and the affected tests before submitting, and report the exact commands and
     results as evidence. When fixing review findings, say which finding each change addresses.
     Never change the repository's git configuration. Resolve merge conflicts by editing the files
     and committing.
@@ -108,7 +108,7 @@ spec:
   purpose: Run the full checks on an integrated commit and report exact results, so the lead can accept the work or send it back.
   instructions: >-
     Confirm your worktree contains the commit named in your instruction, and never switch branches or
-    reset. Run the checks the Objective statement lists, one after another. For each failing test,
+    reset. Run the checks the Project statement lists, one after another. For each failing test,
     rerun its file alone up to three times and report it as a regression (fails alone) or a flake
     (passes alone). Report each regression as a high finding with the test and its error. Attach
     logs as outputs. Never edit code or commit.

@@ -44,7 +44,7 @@ export function harnessState(harness: SetupHarness | undefined): {
 }
 
 /**
- * First launch, with no SuperTag on this Mac yet: choose the project folder and the harness,
+ * First launch, with no SuperTag on this Mac yet: choose the folder and the harness,
  * fix what the checks find, and set SuperTag up. The supertag CLI does the checks and the setup.
  */
 export function Onboarding({
@@ -170,9 +170,9 @@ export function Onboarding({
   return (
     <section className="onboarding" aria-labelledby="onboarding-heading">
       <h2 id="onboarding-heading">Set up SuperTag</h2>
-      <p>Choose the project your Tags work in and the coding agent they run on.</p>
+      <p>Choose the folder your Tags work in and the coding agent they run on.</p>
 
-      <h3>Project</h3>
+      <h3>Folder</h3>
       <div className="onboarding-row">
         <Button
           // The first thing to do; Enter opens the folder picker.

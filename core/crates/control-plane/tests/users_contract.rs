@@ -645,10 +645,10 @@ async fn exercise(url: &str) {
         .await
         .unwrap();
     store
-        .create_objective(
+        .create_project(
             "user:bob",
-            &CreateObjectiveRequest {
-                objective_id: "bob-goal".into(),
+            &CreateProjectRequest {
+                project_id: "bob-goal".into(),
                 operation_id: "bob-goal".into(),
                 owner_tag_id: "bob".into(),
                 outcome: "Ship the exporter".into(),
@@ -685,7 +685,7 @@ async fn exercise(url: &str) {
             .is_some()
     );
 
-    // Casey takes over: Bob's devices, host, and keys stop at once, and his Tag and Objective
+    // Casey takes over: Bob's devices, host, and keys stop at once, and his Tag and Project
     // become Casey's, run on Casey's host.
     store
         .invite_user(OPERATOR, &invite("casey", "Casey", "k8"))
@@ -705,7 +705,7 @@ async fn exercise(url: &str) {
     assert!(removed.user.as_ref().unwrap().removed_at_ms.is_some());
     assert_eq!(removed.user.as_ref().unwrap().transferred_to, "casey");
     assert_eq!(removed.transferred_tag_ids, ["bob"]);
-    assert_eq!(removed.transferred_objective_ids, ["bob-goal"]);
+    assert_eq!(removed.transferred_project_ids, ["bob-goal"]);
     assert_eq!(
         removed.revoked_principals,
         ["client:bob-phone", "host:bob-box"]
@@ -732,7 +732,7 @@ async fn exercise(url: &str) {
     assert_eq!(store.get_tag("bob").await.unwrap().owner, "casey");
     assert_eq!(
         store
-            .get_objective(OPERATOR, "bob-goal")
+            .get_project(OPERATOR, "bob-goal")
             .await
             .unwrap()
             .created_by,

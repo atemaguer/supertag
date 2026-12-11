@@ -30,7 +30,7 @@ export interface EntryProps {
   writing?: string | undefined;
   delivery?: string | undefined;
   divider?: number | undefined;
-  /** Under the reply that created an Objective: how it stands, once it needs a person or ended. */
+  /** Under the reply that created a Project: how it stands, once it needs a person or ended. */
   home?: string | undefined;
   /** Under an uncertain turn: what it waits for and the keys that decide about it. */
   decide?: string | undefined;

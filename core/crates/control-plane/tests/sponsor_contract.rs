@@ -434,7 +434,7 @@ async fn contract(url: &str) {
             .attempt_capabilities(&access)
             .await
             .unwrap()
-            .may_ask_objective_question
+            .may_ask_project_question
     );
     let question = store
         .ask_question(
@@ -446,7 +446,7 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    assert!(question.objective_id.is_empty());
+    assert!(question.project_id.is_empty());
     finish(&store, &host, &asking).await;
     let asked = |items: Vec<InboxItem>| {
         items
@@ -477,7 +477,7 @@ async fn contract(url: &str) {
         asked(inbox(&store, "user:bob").await).as_deref(),
         Some("bob")
     );
-    // A Tag with no Sponsor has no one to ask outside an Objective.
+    // A Tag with no Sponsor has no one to ask outside a Project.
     let silent = run(&store, url, &host, "plain", "ask-2", true).await;
     let access = AttemptAccess::new(&host, &silent);
     assert!(
@@ -485,7 +485,7 @@ async fn contract(url: &str) {
             .attempt_capabilities(&access)
             .await
             .unwrap()
-            .may_ask_objective_question
+            .may_ask_project_question
     );
     assert!(matches!(
         store

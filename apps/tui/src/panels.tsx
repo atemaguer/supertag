@@ -341,8 +341,8 @@ export function ActivityPanel(props: PanelProps) {
               far.
             </text>
           ) : null}
-          {(value.idleObjectives ?? []).map((idle) => (
-            <text key={idle.objectiveId} fg={color.warning}>
+          {(value.idleProjects ?? []).map((idle) => (
+            <text key={idle.projectId} fg={color.warning}>
               {clip(`Idle since ${shortTime(idle.idleSinceMs)}: ${idle.outcome}`, props.width - 4)}
             </text>
           ))}

@@ -41,7 +41,7 @@ async fn seed_prior_version(url: &str) -> i64 {
             .await
             .unwrap();
     }
-    // The builder works on an Objective; the reviewer's inbox took two turns, so its direct
+    // The builder works on a Project; the reviewer's inbox took two turns, so its direct
     // messages from the builder were split across two inbox Tasks. A review request and later
     // notes are still pending. A deleted Team left an addressed copy of its post behind.
     sqlx::raw_sql(
@@ -54,7 +54,7 @@ async fn seed_prior_version(url: &str) -> i64 {
                 ('rsrc','reviewer','ordinary','x','x','[]',1,3,4,1000),
                 ('hsrc','helper','ordinary','x','x','[]',1,3,5,1000);
          INSERT INTO supertag_v2_objectives (objective_id,owner_tag_id,session_id,outcome,ongoing,status,revision,limit_state,created_at_ms,updated_at_ms)
-         VALUES ('obj','builder','objective/obj','Ship',0,1,1,'{}',1,1);
+         VALUES ('obj','builder','project/obj','Ship',0,1,1,'{}',1,1);
          INSERT INTO supertag_v2_objective_tasks (task_id,objective_id,kind) VALUES ('src','obj','work');
          INSERT INTO supertag_v2_teams (team_id,name,revision,created_at_ms,updated_at_ms,next_post_sequence)
          VALUES ('team','Team',1,500,500,4);
@@ -161,7 +161,7 @@ async fn contract(url: String) {
     let messages = rows(
         &pool,
         "SELECT c.kind,m.seq,m.message_id,m.sender_id,m.kind,m.text,m.hops,
-                COALESCE(m.objective_id,'-'),COALESCE(m.origin_task_id,'-'),COALESCE(m.effect_digest,'-')
+                COALESCE(m.project_id,'-'),COALESCE(m.origin_task_id,'-'),COALESCE(m.effect_digest,'-')
          FROM supertag_v2_messages m JOIN supertag_v2_conversations c ON c.conversation_id=m.conversation_id
          ORDER BY c.kind,COALESCE(c.team_id,''),m.seq",
     )

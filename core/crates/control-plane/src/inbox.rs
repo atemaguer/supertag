@@ -1,4 +1,4 @@
-//! The Inbox is a bounded read model over durable questions, Objective
+//! The Inbox is a bounded read model over durable questions, Project
 //! limits, and uncertain execution. Decisions always revalidate their source.
 use crate::AttemptAccess;
 use serde::{Deserialize, Serialize};
@@ -8,10 +8,10 @@ use supertag_protocol::{MAX_MESSAGE_BYTES, v2::*};
 use tonic::{Request, Response, Status};
 
 use crate::{
-    ControlPlane, Store, StoreError, objective_limits as limits,
-    objectives::{
-        ensure_objective_access_in, objective_admission_in, objective_link_task_in,
-        owner_session_objective_in,
+    ControlPlane, Store, StoreError, project_limits as limits,
+    projects::{
+        ensure_project_access_in, owner_session_project_in, project_admission_in,
+        project_link_task_in,
     },
     store::{Result, insert_task, invalid, lease_is_live, name, owned, task_in},
 };
@@ -24,7 +24,7 @@ const PREVIEW: usize = 500;
 struct Cursor {
     version: u8,
     scope: String,
-    objective_id: String,
+    project_id: String,
     kind: i32,
     as_of_ms: i64,
     upper_order: i64,
@@ -61,11 +61,11 @@ impl Store {
             ));
         }
         let task = crate::store::task_row(&row)?;
-        let objective = owner_session_objective_in(&mut tx, &task).await?;
-        let objective_ongoing = match &objective {
+        let project = owner_session_project_in(&mut tx, &task).await?;
+        let project_ongoing = match &project {
             Some(id) => {
                 sqlx::query_scalar::<_, i64>(
-                    "SELECT ongoing FROM supertag_v2_objectives WHERE objective_id=$1",
+                    "SELECT ongoing FROM supertag_v2_projects WHERE project_id=$1",
                 )
                 .bind(id)
                 .fetch_one(&mut *tx)
@@ -82,25 +82,25 @@ impl Store {
         let review = crate::memories::review_session(&session);
         let is_root =
             !crate::work_sessions::reserved_session(&session) && kind.is_none() && !review;
-        // Only the inbox Session and person conversations reach other Tags. An Objective's
+        // Only the inbox Session and person conversations reach other Tags. A Project's
         // Session asks its Tag instead.
-        let objective_session =
-            crate::mailbox::objective_asks::objective_session_in(&mut tx, &task.tag_id, &session)
+        let project_session =
+            crate::mailbox::project_asks::project_session_in(&mut tx, &task.tag_id, &session)
                 .await?
                 .is_some();
-        let reaches_tags = is_root && !objective_session;
-        let may_ask_objective_question = objective.is_some()
+        let reaches_tags = is_root && !project_session;
+        let may_ask_project_question = project.is_some()
             || sponsor_question_recipient_in(&mut tx, &task)
                 .await?
                 .is_some();
         // Every later turn of a Session that asked is told the question still waits.
-        let open_question = if may_ask_objective_question {
+        let open_question = if may_ask_project_question {
             open_question_in(&mut tx, &task.tag_id, &task.session_id).await?
         } else {
             None
         };
-        // Every turn of an Objective's owner Session may ask its Tag.
-        let may_ask_tag = objective.is_some();
+        // Every turn of a Project's owner Session may ask its Tag.
+        let may_ask_tag = project.is_some();
         let may_request_commit_review =
             crate::commit_reviews::may_request_in(&mut tx, &task).await?;
         let may_continue_work_session =
@@ -132,7 +132,7 @@ impl Store {
         let may_stay_quiet = crate::attention::may_stay_quiet_in(&mut tx, &task).await?;
         let tag: String = row.try_get("tag_id")?;
         let may_use_workstream = !review
-            && !objective_session
+            && !project_session
             && match crate::teams::workstreams::workstream_for_task_in(
                 &mut tx,
                 &attempt.task_id,
@@ -150,7 +150,7 @@ impl Store {
             };
         tx.commit().await?;
         Ok(AttemptCapabilities {
-            may_ask_objective_question,
+            may_ask_project_question,
             may_use_workstream,
             may_read_mailbox: reaches_tags,
             may_send_tag_message: reaches_tags,
@@ -165,7 +165,7 @@ impl Store {
             may_set_session_summary: (tag_portfolio.is_some() && !review)
                 || kind == Some(crate::work_sessions::CHILD),
             tag_portfolio: tag_portfolio.unwrap_or_default(),
-            objective_ongoing,
+            project_ongoing,
             may_schedule,
             time_zone: self.time_zone().name().to_owned(),
             open_work_sessions,
@@ -196,7 +196,7 @@ impl Store {
         &self,
         authority: &AttemptAccess,
         input: &AskQuestionRequest,
-    ) -> Result<ObjectiveQuestion> {
+    ) -> Result<ProjectQuestion> {
         let host = authority.host();
         let attempt = authority.lease();
         name("operation ID", &input.operation_id)?;
@@ -212,7 +212,7 @@ impl Store {
         .await?;
         // An exact durable Ask receipt remains replayable after Finish or expiry.
         if let Some(prior) =
-            sqlx::query("SELECT * FROM supertag_v2_objective_questions WHERE attempt_id=$1")
+            sqlx::query("SELECT * FROM supertag_v2_project_questions WHERE attempt_id=$1")
                 .bind(&attempt.attempt_id)
                 .fetch_optional(&mut *tx)
                 .await?
@@ -237,24 +237,24 @@ impl Store {
             ));
         }
         let task = crate::store::task_row(&row)?;
-        let objective_id = owner_session_objective_in(&mut tx, &task).await?;
-        let recipient_user = if objective_id.is_none() {
+        let project_id = owner_session_project_in(&mut tx, &task).await?;
+        let recipient_user = if project_id.is_none() {
             sponsor_question_recipient_in(&mut tx, &task).await?
         } else {
             None
         };
-        if objective_id.is_none() && recipient_user.is_none() {
-            return Err(StoreError::FailedPrecondition("asking requires an open Objective, or a root turn of a Tag with a Sponsor outside the Sponsor's own conversation".into()));
+        if project_id.is_none() && recipient_user.is_none() {
+            return Err(StoreError::FailedPrecondition("asking requires an open Project, or a root turn of a Tag with a Sponsor outside the Sponsor's own conversation".into()));
         }
         crate::mcp_effects::require_no_pending_approval_in(&mut tx, &attempt.attempt_id).await?;
-        sqlx::query("INSERT INTO supertag_v2_objective_questions (attempt_id,task_id,objective_id,recipient_user,operation_id,text,asked_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7)")
-            .bind(&attempt.attempt_id).bind(&attempt.task_id).bind(objective_id).bind(recipient_user).bind(&input.operation_id).bind(text).bind(now).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO supertag_v2_project_questions (attempt_id,task_id,project_id,recipient_user,operation_id,text,asked_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+            .bind(&attempt.attempt_id).bind(&attempt.task_id).bind(project_id).bind(recipient_user).bind(&input.operation_id).bind(text).bind(now).execute(&mut *tx).await?;
         let question = question_in(&mut tx, &attempt.task_id, false).await?;
         tx.commit().await?;
         Ok(question)
     }
 
-    pub async fn get_question(&self, principal: &str, task_id: &str) -> Result<ObjectiveQuestion> {
+    pub async fn get_question(&self, principal: &str, task_id: &str) -> Result<ProjectQuestion> {
         crate::store::actor(principal)?;
         name("question Task ID", task_id)?;
         let mut tx = self.pool.begin().await?;
@@ -292,8 +292,8 @@ impl Store {
             ));
         }
         let source = task_in(&mut tx, &input.task_id).await?;
-        if !question.objective_id.is_empty() {
-            objective_admission_in(
+        if !question.project_id.is_empty() {
+            project_admission_in(
                 &mut tx,
                 &source.tag_id,
                 &source.session_id,
@@ -309,10 +309,10 @@ impl Store {
             ));
         }
         let task = insert_task(&mut tx, order, &source.tag_id, &source.session_id, text).await?;
-        if !question.objective_id.is_empty() {
-            objective_link_task_in(&mut tx, &task).await?;
+        if !question.project_id.is_empty() {
+            project_link_task_in(&mut tx, &task).await?;
         }
-        sqlx::query("UPDATE supertag_v2_objective_questions SET answer_task_id=$1 WHERE attempt_id=$2 AND answer_task_id IS NULL").bind(&task.task_id).bind(&question.attempt_id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE supertag_v2_project_questions SET answer_task_id=$1 WHERE attempt_id=$2 AND answer_task_id IS NULL").bind(&task.task_id).bind(&question.attempt_id).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO supertag_v2_question_answers (principal,operation_id,request_digest,question_attempt_id,answer_task_id) VALUES ($1,$2,$3,$4,$5)")
             .bind(principal).bind(&input.operation_id).bind(digest).bind(&question.attempt_id).bind(&task.task_id).execute(&mut *tx).await?;
         // The answer is the next turn's input; it acts for the person who answered.
@@ -363,12 +363,12 @@ pub(crate) async fn inbox_page_in(
     input: &ListInboxItemsRequest,
 ) -> Result<ListInboxItemsResponse> {
     crate::store::actor(principal)?;
-    if !input.objective_id.is_empty() {
-        name("Objective ID", &input.objective_id)?;
+    if !input.project_id.is_empty() {
+        name("Project ID", &input.project_id)?;
     }
     let kind = InboxItemKind::try_from(input.kind).map_err(|_| invalid("unknown Inbox kind"))?;
     let scope = format!("{:x}", Sha256::digest(principal.as_bytes()));
-    // A User sees their Objectives and the questions of the Tags they sponsor. Execution recovery and MCP
+    // A User sees their Projects and the questions of the Tags they sponsor. Execution recovery and MCP
     // logins are Worker Host work, which only operators see and act on.
     let creator = if crate::store::person(principal) {
         principal
@@ -379,7 +379,7 @@ pub(crate) async fn inbox_page_in(
         Cursor {
             version: 1,
             scope: scope.clone(),
-            objective_id: input.objective_id.clone(),
+            project_id: input.project_id.clone(),
             kind: kind as i32,
             as_of_ms: now,
             upper_order: order - 1,
@@ -398,7 +398,7 @@ pub(crate) async fn inbox_page_in(
             || cursor.upper_order > order - 1
             || cursor.upper_order < 0
             || InboxItemKind::try_from(cursor.kind).is_err()
-            || (!input.objective_id.is_empty() && input.objective_id != cursor.objective_id)
+            || (!input.project_id.is_empty() && input.project_id != cursor.project_id)
             || (kind != InboxItemKind::Unspecified && input.kind != cursor.kind)
         {
             return Err(invalid("Inbox cursor does not match this request"));
@@ -408,8 +408,8 @@ pub(crate) async fn inbox_page_in(
     let mut items = vec![];
     let mut truncated = vec![];
     if wants(&cursor, InboxItemKind::Question) {
-        let rows = sqlx::query("SELECT q.* FROM supertag_v2_objective_questions q JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id LEFT JOIN supertag_v2_objectives o ON o.objective_id=q.objective_id WHERE q.published_at_ms IS NOT NULL AND q.published_at_ms<=$1 AND q.published_order<=$2 AND q.answer_task_id IS NULL AND t.state=$3 AND ( (q.objective_id IS NOT NULL AND o.status NOT IN ($4,$5) AND t.tag_id=o.owner_tag_id AND t.session_id=o.session_id AND ($6='' OR q.objective_id=$6) AND ($8='' OR o.created_by=$8) AND q.closed_at_ms IS NULL) OR (q.recipient_user IS NOT NULL AND $6='' AND (substr(CAST($9 AS TEXT),1,9)='operator:' OR $9='user:'||q.recipient_user) AND q.closed_at_ms IS NULL) ) ORDER BY q.published_at_ms,q.task_id LIMIT $7")
-            .bind(cursor.as_of_ms).bind(cursor.upper_order).bind(TaskState::Succeeded as i64).bind(ObjectiveStatus::Completed as i64).bind(ObjectiveStatus::Cancelled as i64).bind(&cursor.objective_id).bind((SCAN + 1) as i64).bind(creator).bind(principal).fetch_all(&mut **tx).await?;
+        let rows = sqlx::query("SELECT q.* FROM supertag_v2_project_questions q JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id LEFT JOIN supertag_v2_projects o ON o.project_id=q.project_id WHERE q.published_at_ms IS NOT NULL AND q.published_at_ms<=$1 AND q.published_order<=$2 AND q.answer_task_id IS NULL AND t.state=$3 AND ( (q.project_id IS NOT NULL AND o.status NOT IN ($4,$5) AND t.tag_id=o.owner_tag_id AND t.session_id=o.session_id AND ($6='' OR q.project_id=$6) AND ($8='' OR o.created_by=$8) AND q.closed_at_ms IS NULL) OR (q.recipient_user IS NOT NULL AND $6='' AND (substr(CAST($9 AS TEXT),1,9)='operator:' OR $9='user:'||q.recipient_user) AND q.closed_at_ms IS NULL) ) ORDER BY q.published_at_ms,q.task_id LIMIT $7")
+            .bind(cursor.as_of_ms).bind(cursor.upper_order).bind(TaskState::Succeeded as i64).bind(ProjectStatus::Completed as i64).bind(ProjectStatus::Cancelled as i64).bind(&cursor.project_id).bind((SCAN + 1) as i64).bind(creator).bind(principal).fetch_all(&mut **tx).await?;
         if rows.len() > SCAN {
             truncated.push(InboxItemKind::Question as i32);
         }
@@ -421,15 +421,15 @@ pub(crate) async fn inbox_page_in(
                 key: key.clone(),
                 occurrence: format!("{key}:{}", question.attempt_id),
                 kind: InboxItemKind::Question as i32,
-                objective_id: question.objective_id.clone(),
+                project_id: question.project_id.clone(),
                 task_id: question.task_id,
                 attempt_id: Some(question.attempt_id),
                 operator_eligible: true,
                 actionable_since_ms: question.published_at_ms.unwrap_or(question.asked_at_ms),
-                reason: if question.objective_id.is_empty() {
+                reason: if question.project_id.is_empty() {
                     "A Tag you answer for finished a turn and waits for your answer."
                 } else {
-                    "The Objective owner finished a turn and waits for your answer."
+                    "The Project owner finished a turn and waits for your answer."
                 }
                 .into(),
                 question: Some(InboxQuestion {
@@ -448,45 +448,40 @@ pub(crate) async fn inbox_page_in(
             });
         }
     }
-    if wants(&cursor, InboxItemKind::ObjectiveBudget)
-        || wants(&cursor, InboxItemKind::ObjectiveLimit)
-    {
-        let rows = sqlx::query("SELECT * FROM supertag_v2_objectives WHERE status NOT IN ($1,$2) AND created_at_ms<=$3 AND ($4='' OR objective_id=$4) AND ($6='' OR created_by=$6) AND EXISTS (SELECT 1 FROM supertag_v2_attempt_usage usage JOIN supertag_v2_objective_tasks ot ON ot.task_id=usage.task_id WHERE ot.objective_id=supertag_v2_objectives.objective_id) ORDER BY created_at_ms,objective_id LIMIT $5")
-            .bind(ObjectiveStatus::Completed as i64).bind(ObjectiveStatus::Cancelled as i64).bind(cursor.as_of_ms).bind(&cursor.objective_id).bind((SCAN + 1) as i64).bind(creator).fetch_all(&mut **tx).await?;
+    if wants(&cursor, InboxItemKind::ProjectBudget) || wants(&cursor, InboxItemKind::ProjectLimit) {
+        let rows = sqlx::query("SELECT * FROM supertag_v2_projects WHERE status NOT IN ($1,$2) AND created_at_ms<=$3 AND ($4='' OR project_id=$4) AND ($6='' OR created_by=$6) AND EXISTS (SELECT 1 FROM supertag_v2_attempt_usage usage JOIN supertag_v2_project_tasks ot ON ot.task_id=usage.task_id WHERE ot.project_id=supertag_v2_projects.project_id) ORDER BY created_at_ms,project_id LIMIT $5")
+            .bind(ProjectStatus::Completed as i64).bind(ProjectStatus::Cancelled as i64).bind(cursor.as_of_ms).bind(&cursor.project_id).bind((SCAN + 1) as i64).bind(creator).fetch_all(&mut **tx).await?;
         if rows.len() > SCAN {
-            for kind in [
-                InboxItemKind::ObjectiveBudget,
-                InboxItemKind::ObjectiveLimit,
-            ] {
+            for kind in [InboxItemKind::ProjectBudget, InboxItemKind::ProjectLimit] {
                 if wants(&cursor, kind) {
                     truncated.push(kind as i32);
                 }
             }
         }
         for row in rows.iter().take(SCAN) {
-            let limits = crate::objectives::inbox_limits_row(row)?;
+            let limits = crate::projects::inbox_limits_row(row)?;
             for event in limits::limit_events(&limits) {
-                let kind = if event.kind == limits::NoticeKind::ObjectiveBudgetExhausted {
-                    InboxItemKind::ObjectiveBudget
+                let kind = if event.kind == limits::NoticeKind::ProjectBudgetExhausted {
+                    InboxItemKind::ProjectBudget
                 } else {
-                    InboxItemKind::ObjectiveLimit
+                    InboxItemKind::ProjectLimit
                 };
                 if !wants(&cursor, kind) || event.at.as_millis() > cursor.as_of_ms {
                     continue;
                 }
-                let objective: String = row.try_get("objective_id")?;
+                let project: String = row.try_get("project_id")?;
                 let key = format!(
-                    "{}:{objective}:{}",
-                    if kind == InboxItemKind::ObjectiveBudget {
-                        "objective_budget"
+                    "{}:{project}:{}",
+                    if kind == InboxItemKind::ProjectBudget {
+                        "project_budget"
                     } else {
-                        "objective_limit"
+                        "project_limit"
                     },
                     event.key
                 );
                 let reason = if matches!(
                     event.kind,
-                    limits::NoticeKind::ObjectiveDeadlineApproaching
+                    limits::NoticeKind::ProjectDeadlineApproaching
                         | limits::NoticeKind::DeadlinePassed
                 ) {
                     deadline_reason(limits.deadline, cursor.as_of_ms)
@@ -497,7 +492,7 @@ pub(crate) async fn inbox_page_in(
                     key: key.clone(),
                     occurrence: format!("{key}:{}", event.at.as_millis()),
                     kind: kind as i32,
-                    objective_id: objective,
+                    project_id: project,
                     task_id: String::new(),
                     attempt_id: None,
                     operator_eligible: true,
@@ -531,7 +526,7 @@ pub(crate) async fn inbox_page_in(
         let pending = crate::approvals::pending_in(
             tx,
             principal,
-            &cursor.objective_id,
+            &cursor.project_id,
             cursor.as_of_ms,
             cursor.upper_order,
             SCAN + 1,
@@ -556,10 +551,8 @@ pub(crate) async fn inbox_page_in(
         }
         items.extend(trips);
     }
-    // A halted Team is the operator's to resume, so a User sees none, and it has no Objective.
-    if creator.is_empty()
-        && cursor.objective_id.is_empty()
-        && wants(&cursor, InboxItemKind::TeamHalt)
+    // A halted Team is the operator's to resume, so a User sees none, and it has no Project.
+    if creator.is_empty() && cursor.project_id.is_empty() && wants(&cursor, InboxItemKind::TeamHalt)
     {
         let (teams, more) =
             crate::teams::halted_teams_in(tx, principal, cursor.as_of_ms, SCAN).await?;
@@ -568,9 +561,9 @@ pub(crate) async fn inbox_page_in(
         }
         items.extend(teams.into_iter().map(team_halt_item));
     }
-    // Credentials are operator business and belong to no Objective.
+    // Credentials are operator business and belong to no Project.
     if principal.starts_with("operator:")
-        && cursor.objective_id.is_empty()
+        && cursor.project_id.is_empty()
         && wants(&cursor, InboxItemKind::CredentialExpiry)
     {
         let (expiring, more) = credential_expiries_in(tx, principal, cursor.as_of_ms).await?;
@@ -608,7 +601,7 @@ pub(crate) async fn inbox_page_in(
     })
 }
 
-/// Uncertain Task Attempts of every Task the caller sees: a conversation turn, an Objective's or a
+/// Uncertain Task Attempts of every Task the caller sees: a conversation turn, a Project's or a
 /// Work Session's. Each blocks its Session's later turns until it is resolved, by a person or,
 /// when its host confirmed it stopped and it recorded no effect, by SuperTag after a short grace
 /// period; the item goes when the Attempt is resolved. A client sees only its own Tasks. The item
@@ -619,22 +612,22 @@ async fn uncertain_attempts_in(
     principal: &str,
 ) -> Result<(Vec<InboxItem>, bool)> {
     let rows = sqlx::query(
-        "SELECT t.*, COALESCE((SELECT MIN(link.objective_id) FROM supertag_v2_objective_tasks link
-                               WHERE link.task_id=t.task_id),'') AS inbox_objective_id
+        "SELECT t.*, COALESCE((SELECT MIN(link.project_id) FROM supertag_v2_project_tasks link
+                               WHERE link.task_id=t.task_id),'') AS inbox_project_id
          FROM supertag_v2_tasks t
          WHERE t.state=$1 AND t.lease_expires_at_ms<=$2
-           AND ($3='' OR EXISTS (SELECT 1 FROM supertag_v2_objective_tasks link
-                                 WHERE link.task_id=t.task_id AND link.objective_id=$3))
-           AND NOT EXISTS (SELECT 1 FROM supertag_v2_objective_tasks link
-                           JOIN supertag_v2_objectives o ON o.objective_id=link.objective_id
+           AND ($3='' OR EXISTS (SELECT 1 FROM supertag_v2_project_tasks link
+                                 WHERE link.task_id=t.task_id AND link.project_id=$3))
+           AND NOT EXISTS (SELECT 1 FROM supertag_v2_project_tasks link
+                           JOIN supertag_v2_projects o ON o.project_id=link.project_id
                            WHERE link.task_id=t.task_id AND o.status IN ($4,$5))
          ORDER BY t.lease_expires_at_ms,t.task_id LIMIT $6",
     )
     .bind(TaskState::Uncertain as i64)
     .bind(cursor.as_of_ms)
-    .bind(&cursor.objective_id)
-    .bind(ObjectiveStatus::Completed as i64)
-    .bind(ObjectiveStatus::Cancelled as i64)
+    .bind(&cursor.project_id)
+    .bind(ProjectStatus::Completed as i64)
+    .bind(ProjectStatus::Cancelled as i64)
     .bind((SCAN + 1) as i64)
     .fetch_all(&mut **tx)
     .await?;
@@ -687,7 +680,7 @@ async fn uncertain_attempts_in(
             occurrence: format!("{key}:{}", task.attempt_id.as_deref().unwrap_or("")),
             key,
             kind: InboxItemKind::TaskAttention as i32,
-            objective_id: row.try_get("inbox_objective_id")?,
+            project_id: row.try_get("inbox_project_id")?,
             task_id: task.task_id.clone(),
             attempt_id: task.attempt_id.clone(),
             operator_eligible: true,
@@ -721,17 +714,17 @@ async fn not_redelivered_in(
 ) -> Result<(Vec<InboxItem>, bool)> {
     let rows = sqlx::query(
         "SELECT r.task_id,r.attempt_id,r.resolved_at_ms,r.not_redelivered_reason,t.tag_id,
-                COALESCE((SELECT MIN(link.objective_id) FROM supertag_v2_objective_tasks link
-                          WHERE link.task_id=r.task_id),'') AS objective_id
+                COALESCE((SELECT MIN(link.project_id) FROM supertag_v2_project_tasks link
+                          WHERE link.task_id=r.task_id),'') AS project_id
          FROM supertag_v2_attempt_resolutions r JOIN supertag_v2_tasks t ON t.task_id=r.task_id
          WHERE r.not_redelivered_reason IS NOT NULL AND r.resolved_at_ms>$1 AND r.resolved_at_ms<=$2
-           AND ($3='' OR EXISTS (SELECT 1 FROM supertag_v2_objective_tasks link
-                                 WHERE link.task_id=r.task_id AND link.objective_id=$3))
+           AND ($3='' OR EXISTS (SELECT 1 FROM supertag_v2_project_tasks link
+                                 WHERE link.task_id=r.task_id AND link.project_id=$3))
          ORDER BY r.resolved_at_ms,r.task_id LIMIT $4",
     )
     .bind(cursor.as_of_ms - crate::store::NOT_REDELIVERED_SHOWN_MS)
     .bind(cursor.as_of_ms)
-    .bind(&cursor.objective_id)
+    .bind(&cursor.project_id)
     .bind((SCAN + 1) as i64)
     .fetch_all(&mut **tx)
     .await?;
@@ -749,7 +742,7 @@ async fn not_redelivered_in(
             occurrence: format!("{key}:{attempt_id}"),
             key,
             kind: InboxItemKind::TaskAttention as i32,
-            objective_id: row.try_get("objective_id")?,
+            project_id: row.try_get("project_id")?,
             reason: crate::store::not_redelivered_notice(&task_id, &tag_id, &reason),
             task_id,
             attempt_id: Some(attempt_id),
@@ -766,7 +759,7 @@ async fn not_redelivered_in(
     Ok((items, rows.len() > SCAN))
 }
 
-/// Queued Objective Tasks that wait for an OAuth MCP server whose login lapsed: no live
+/// Queued Project Tasks that wait for an OAuth MCP server whose login lapsed: no live
 /// Worker Host that may run the Task provides the server, and one of them reports its login
 /// lapsed. The item stays until a host provides the server again.
 async fn mcp_logins_in(
@@ -807,8 +800,8 @@ async fn mcp_logins_in(
     .bind(cursor.as_of_ms)
     .fetch_all(&mut **tx)
     .await?;
-    let rows = sqlx::query("SELECT t.*,o.objective_id AS inbox_objective_id FROM supertag_v2_tasks t JOIN supertag_v2_objective_tasks link ON link.task_id=t.task_id JOIN supertag_v2_objectives o ON o.objective_id=link.objective_id WHERE t.state=$1 AND o.status NOT IN ($2,$3) AND ($4='' OR o.objective_id=$4) ORDER BY t.accepted_order LIMIT $5")
-        .bind(TaskState::Queued as i64).bind(ObjectiveStatus::Completed as i64).bind(ObjectiveStatus::Cancelled as i64).bind(&cursor.objective_id).bind((SCAN + 1) as i64)
+    let rows = sqlx::query("SELECT t.*,o.project_id AS inbox_project_id FROM supertag_v2_tasks t JOIN supertag_v2_project_tasks link ON link.task_id=t.task_id JOIN supertag_v2_projects o ON o.project_id=link.project_id WHERE t.state=$1 AND o.status NOT IN ($2,$3) AND ($4='' OR o.project_id=$4) ORDER BY t.accepted_order LIMIT $5")
+        .bind(TaskState::Queued as i64).bind(ProjectStatus::Completed as i64).bind(ProjectStatus::Cancelled as i64).bind(&cursor.project_id).bind((SCAN + 1) as i64)
         .fetch_all(&mut **tx).await?;
     let owned: Vec<String> =
         sqlx::query_scalar("SELECT tag_id FROM supertag_v2_tags WHERE owner_user IS NOT NULL")
@@ -863,7 +856,7 @@ async fn mcp_logins_in(
                 key: key.clone(),
                 occurrence: format!("{key}:{since}"),
                 kind: InboxItemKind::McpLogin as i32,
-                objective_id: row.try_get("inbox_objective_id")?,
+                project_id: row.try_get("inbox_project_id")?,
                 task_id: task.task_id.clone(),
                 attempt_id: None,
                 operator_eligible: true,
@@ -892,18 +885,18 @@ async fn wake_limits_in(
     cursor: &Cursor,
     creator: &str,
 ) -> Result<(Vec<InboxItem>, bool)> {
-    use crate::messages::wakes::{LIMIT_OBJECTIVE, LIMIT_PAIR, LIMIT_TAG};
+    use crate::messages::wakes::{LIMIT_PAIR, LIMIT_PROJECT, LIMIT_TAG};
     const DAY_MS: i64 = 86_400_000;
     let rows = sqlx::query(
         "SELECT trip.* FROM supertag_v2_wake_limit_trips trip
-         LEFT JOIN supertag_v2_objectives o ON o.objective_id=trip.objective_id
+         LEFT JOIN supertag_v2_projects o ON o.project_id=trip.project_id
          WHERE trip.tripped_at_ms>$1 AND trip.tripped_at_ms<=$2
-           AND ($3='' OR trip.objective_id=$3) AND ($4='' OR o.created_by=$4)
+           AND ($3='' OR trip.project_id=$3) AND ($4='' OR o.created_by=$4)
          ORDER BY trip.tripped_at_ms,trip.scope,trip.scope_id LIMIT $5",
     )
     .bind(cursor.as_of_ms - DAY_MS)
     .bind(cursor.as_of_ms)
-    .bind(&cursor.objective_id)
+    .bind(&cursor.project_id)
     .bind(creator)
     .bind((SCAN + 1) as i64)
     .fetch_all(&mut **tx)
@@ -941,8 +934,8 @@ async fn wake_limits_in(
             LIMIT_TAG => format!(
                 "Tag {scope_id} hit the hourly wake limit ({limit}) for wakes by other Tags; {waited}."
             ),
-            LIMIT_OBJECTIVE => format!(
-                "Objective {scope_id} hit the hourly wake limit ({limit}) for its Tags; {waited}."
+            LIMIT_PROJECT => format!(
+                "Project {scope_id} hit the hourly wake limit ({limit}) for its Tags; {waited}."
             ),
             _ => continue,
         };
@@ -954,8 +947,8 @@ async fn wake_limits_in(
             key: key.clone(),
             occurrence: format!("{key}:{since}"),
             kind: InboxItemKind::WakeLimit as i32,
-            objective_id: row
-                .try_get::<Option<String>, _>("objective_id")?
+            project_id: row
+                .try_get::<Option<String>, _>("project_id")?
                 .unwrap_or_default(),
             task_id: String::new(),
             attempt_id: None,
@@ -982,7 +975,7 @@ fn team_halt_item(team: Team) -> InboxItem {
         occurrence: format!("{key}:{halted_at_ms}"),
         key,
         kind: InboxItemKind::TeamHalt as i32,
-        objective_id: String::new(),
+        project_id: String::new(),
         task_id: String::new(),
         attempt_id: None,
         operator_eligible: true,
@@ -1063,7 +1056,7 @@ fn credential_expiry_item(
         occurrence: format!("{key}:{expires_at_ms}"),
         key,
         kind: InboxItemKind::CredentialExpiry as i32,
-        objective_id: String::new(),
+        project_id: String::new(),
         task_id: String::new(),
         attempt_id: None,
         operator_eligible: true,
@@ -1098,7 +1091,7 @@ async fn sponsor_question_recipient_in(
         || crate::work_sessions::task_scope_in(tx, &task.task_id)
             .await?
             .is_some()
-        || crate::mailbox::objective_asks::objective_session_in(tx, &task.tag_id, &task.session_id)
+        || crate::mailbox::project_asks::project_session_in(tx, &task.tag_id, &task.session_id)
             .await?
             .is_some()
         || !(task.session_id == format!("inbox:{}", task.tag_id)
@@ -1122,15 +1115,15 @@ async fn sponsor_question_recipient_in(
 async fn question_access_in(
     tx: &mut Transaction<'_, Any>,
     principal: &str,
-    question: &ObjectiveQuestion,
+    question: &ProjectQuestion,
 ) -> Result<()> {
-    if !question.objective_id.is_empty() {
-        return ensure_objective_access_in(tx, principal, &question.objective_id)
+    if !question.project_id.is_empty() {
+        return ensure_project_access_in(tx, principal, &question.project_id)
             .await
             .map_err(|_| StoreError::NotFound("question was not found".into()));
     }
     let owner: Option<String> = sqlx::query_scalar(
-        "SELECT recipient_user FROM supertag_v2_objective_questions WHERE attempt_id=$1",
+        "SELECT recipient_user FROM supertag_v2_project_questions WHERE attempt_id=$1",
     )
     .bind(&question.attempt_id)
     .fetch_one(&mut **tx)
@@ -1150,21 +1143,21 @@ fn wants(cursor: &Cursor, kind: InboxItemKind) -> bool {
 fn deadline_reason(deadline: Option<limits::Timestamp>, now: i64) -> String {
     match deadline {
         Some(deadline) if deadline.as_millis() > now => format!(
-            "The Objective deadline is {deadline}; {} seconds remain.",
+            "The Project deadline is {deadline}; {} seconds remain.",
             (deadline.as_millis() - now) / 1_000
         ),
         Some(deadline) => format!(
-            "The Objective deadline {deadline} has passed. New work is refused until an operator changes the limit."
+            "The Project deadline {deadline} has passed. New work is refused until an operator changes the limit."
         ),
-        None => "The Objective reached a deadline limit.".into(),
+        None => "The Project reached a deadline limit.".into(),
     }
 }
-fn question_row(row: &AnyRow) -> Result<ObjectiveQuestion> {
-    Ok(ObjectiveQuestion {
+fn question_row(row: &AnyRow) -> Result<ProjectQuestion> {
+    Ok(ProjectQuestion {
         task_id: row.try_get("task_id")?,
         attempt_id: row.try_get("attempt_id")?,
-        objective_id: row
-            .try_get::<Option<String>, _>("objective_id")?
+        project_id: row
+            .try_get::<Option<String>, _>("project_id")?
             .unwrap_or_default(),
         text: row.try_get("text")?,
         asked_at_ms: row.try_get("asked_at_ms")?,
@@ -1176,13 +1169,13 @@ async fn question_in(
     tx: &mut Transaction<'_, Any>,
     task_id: &str,
     published: bool,
-) -> Result<ObjectiveQuestion> {
-    let row = sqlx::query("SELECT q.* FROM supertag_v2_objective_questions q JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id WHERE q.task_id=$1 AND ($2=0 OR q.published_at_ms IS NOT NULL)").bind(task_id).bind(i64::from(published)).fetch_optional(&mut **tx).await?.ok_or_else(|| StoreError::NotFound("published question was not found".into()))?;
+) -> Result<ProjectQuestion> {
+    let row = sqlx::query("SELECT q.* FROM supertag_v2_project_questions q JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id WHERE q.task_id=$1 AND ($2=0 OR q.published_at_ms IS NOT NULL)").bind(task_id).bind(i64::from(published)).fetch_optional(&mut **tx).await?.ok_or_else(|| StoreError::NotFound("published question was not found".into()))?;
     question_row(&row)
 }
 pub(crate) async fn task_waits_in(tx: &mut Transaction<'_, Any>, task_id: &str) -> Result<bool> {
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_objective_questions q JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id LEFT JOIN supertag_v2_objectives o ON o.objective_id=q.objective_id WHERE q.task_id=$1 AND q.published_at_ms IS NOT NULL AND q.answer_task_id IS NULL AND t.state=$2 AND ((q.objective_id IS NOT NULL AND o.status NOT IN ($3,$4) AND t.tag_id=o.owner_tag_id AND t.session_id=o.session_id AND q.closed_at_ms IS NULL) OR (q.recipient_user IS NOT NULL AND q.closed_at_ms IS NULL))")
-        .bind(task_id).bind(TaskState::Succeeded as i64).bind(ObjectiveStatus::Completed as i64).bind(ObjectiveStatus::Cancelled as i64).fetch_one(&mut **tx).await?;
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_project_questions q JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id LEFT JOIN supertag_v2_projects o ON o.project_id=q.project_id WHERE q.task_id=$1 AND q.published_at_ms IS NOT NULL AND q.answer_task_id IS NULL AND t.state=$2 AND ((q.project_id IS NOT NULL AND o.status NOT IN ($3,$4) AND t.tag_id=o.owner_tag_id AND t.session_id=o.session_id AND q.closed_at_ms IS NULL) OR (q.recipient_user IS NOT NULL AND q.closed_at_ms IS NULL))")
+        .bind(task_id).bind(TaskState::Succeeded as i64).bind(ProjectStatus::Completed as i64).bind(ProjectStatus::Cancelled as i64).fetch_one(&mut **tx).await?;
     Ok(count != 0)
 }
 pub(crate) async fn finish_in(
@@ -1195,7 +1188,7 @@ pub(crate) async fn finish_in(
         return Ok(());
     };
     let exists: Option<String> = sqlx::query_scalar(
-        "SELECT attempt_id FROM supertag_v2_objective_questions WHERE task_id=$1 AND attempt_id=$2",
+        "SELECT attempt_id FROM supertag_v2_project_questions WHERE task_id=$1 AND attempt_id=$2",
     )
     .bind(&task.task_id)
     .bind(attempt)
@@ -1204,31 +1197,31 @@ pub(crate) async fn finish_in(
     if exists.is_none() {
         return Ok(());
     }
-    if signal != ObjectiveSignal::Progress as i32 {
+    if signal != ProjectSignal::Progress as i32 {
         return Err(invalid(
-            "a question cannot be combined with an Objective completion or status signal",
+            "a question cannot be combined with a Project completion or status signal",
         ));
     }
     if task.state() != TaskState::Succeeded {
         return Ok(());
     }
-    sqlx::query("UPDATE supertag_v2_objective_questions SET published_at_ms=$1,published_order=(SELECT revision FROM supertag_v2_write_order WHERE singleton=1) WHERE attempt_id=$2 AND published_at_ms IS NULL")
+    sqlx::query("UPDATE supertag_v2_project_questions SET published_at_ms=$1,published_order=(SELECT revision FROM supertag_v2_write_order WHERE singleton=1) WHERE attempt_id=$2 AND published_at_ms IS NULL")
         .bind(now).bind(attempt).execute(&mut **tx).await?;
     // A Session's new question replaces the one it asked before.
-    sqlx::query("UPDATE supertag_v2_objective_questions SET closed_at_ms=$1 WHERE attempt_id<>$2 AND answer_task_id IS NULL AND closed_at_ms IS NULL AND task_id IN (SELECT t.task_id FROM supertag_v2_tasks t WHERE t.tag_id=$3 AND t.session_id=$4)")
+    sqlx::query("UPDATE supertag_v2_project_questions SET closed_at_ms=$1 WHERE attempt_id<>$2 AND answer_task_id IS NULL AND closed_at_ms IS NULL AND task_id IN (SELECT t.task_id FROM supertag_v2_tasks t WHERE t.tag_id=$3 AND t.session_id=$4)")
         .bind(now).bind(attempt).bind(&task.tag_id).bind(&task.session_id).execute(&mut **tx).await?;
     Ok(())
 }
 
-/// The question the Session waits on, if any: an Objective owner's, or a Tag's to its Sponsor.
-/// It stays open until it is answered or replaced by the Session's next question; an
-/// Objective's also closes on a reported status or when the Objective closes. No other turn
+/// The question the Session waits on, if any: a Project owner's, or a Tag's to its Sponsor.
+/// It stays open until it is answered or replaced by the Session's next question; a
+/// Project's also closes on a reported status or when the Project closes. No other turn
 /// retires it.
 pub(crate) async fn open_question_in(
     tx: &mut Transaction<'_, Any>,
     tag_id: &str,
     session_id: &str,
-) -> Result<Option<ObjectiveQuestion>> {
+) -> Result<Option<ProjectQuestion>> {
     Ok(open_questions_in(tx, tag_id, &[session_id])
         .await?
         .remove(session_id))
@@ -1239,18 +1232,18 @@ pub(crate) async fn open_questions_in(
     tx: &mut Transaction<'_, Any>,
     tag_id: &str,
     session_ids: &[&str],
-) -> Result<std::collections::HashMap<String, ObjectiveQuestion>> {
+) -> Result<std::collections::HashMap<String, ProjectQuestion>> {
     let mut questions = std::collections::HashMap::new();
     for chunk in session_ids.chunks(crate::store::ID_BATCH) {
         let sql = format!(
-            "SELECT q.*,t.session_id AS question_session_id FROM supertag_v2_objective_questions q JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id LEFT JOIN supertag_v2_objectives o ON o.objective_id=q.objective_id WHERE t.tag_id=$1 AND t.session_id IN ({}) AND q.published_at_ms IS NOT NULL AND q.answer_task_id IS NULL AND q.closed_at_ms IS NULL AND t.state=$2 AND (q.objective_id IS NULL OR (o.status NOT IN ($3,$4) AND o.owner_tag_id=t.tag_id AND o.session_id=t.session_id)) ORDER BY q.published_order DESC",
+            "SELECT q.*,t.session_id AS question_session_id FROM supertag_v2_project_questions q JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id LEFT JOIN supertag_v2_projects o ON o.project_id=q.project_id WHERE t.tag_id=$1 AND t.session_id IN ({}) AND q.published_at_ms IS NOT NULL AND q.answer_task_id IS NULL AND q.closed_at_ms IS NULL AND t.state=$2 AND (q.project_id IS NULL OR (o.status NOT IN ($3,$4) AND o.owner_tag_id=t.tag_id AND o.session_id=t.session_id)) ORDER BY q.published_order DESC",
             crate::store::placeholders(5, chunk.len())
         );
         let mut query = sqlx::query(&sql)
             .bind(tag_id)
             .bind(TaskState::Succeeded as i64)
-            .bind(ObjectiveStatus::Completed as i64)
-            .bind(ObjectiveStatus::Cancelled as i64);
+            .bind(ProjectStatus::Completed as i64)
+            .bind(ProjectStatus::Cancelled as i64);
         for session in chunk {
             query = query.bind(*session);
         }
@@ -1264,19 +1257,19 @@ pub(crate) async fn open_questions_in(
     Ok(questions)
 }
 
-/// A reported Objective status supersedes the owner's open question.
+/// A reported Project status supersedes the owner's open question.
 pub(crate) async fn close_questions_in(
     tx: &mut Transaction<'_, Any>,
-    objective_id: &str,
+    project_id: &str,
     now: i64,
 ) -> Result<()> {
-    sqlx::query("UPDATE supertag_v2_objective_questions SET closed_at_ms=$1 WHERE objective_id=$2 AND answer_task_id IS NULL AND closed_at_ms IS NULL")
-        .bind(now).bind(objective_id).execute(&mut **tx).await?;
+    sqlx::query("UPDATE supertag_v2_project_questions SET closed_at_ms=$1 WHERE project_id=$2 AND answer_task_id IS NULL AND closed_at_ms IS NULL")
+        .bind(now).bind(project_id).execute(&mut **tx).await?;
     Ok(())
 }
 
 /// What every later turn of the Session is told about the question it still waits on.
-fn open_question_note(question: &ObjectiveQuestion) -> String {
+fn open_question_note(question: &ProjectQuestion) -> String {
     const SHOWN: usize = 2_000;
     let mut text: String = question.text.chars().take(SHOWN).collect();
     if question.text.chars().count() > SHOWN {
@@ -1286,7 +1279,7 @@ fn open_question_note(question: &ObjectiveQuestion) -> String {
     let since = limits::Timestamp::from_millis(since)
         .map_or_else(|| since.to_string(), |at| at.to_string());
     format!(
-        "Your question still waits for an answer (asked {since}): {text}\nIt stays open until it is answered, whatever else this Session hears. Asking again replaces it; in an Objective, report_objective closes it."
+        "Your question still waits for an answer (asked {since}): {text}\nIt stays open until it is answered, whatever else this Session hears. Asking again replaces it; in a Project, report_project closes it."
     )
 }
 
@@ -1313,7 +1306,7 @@ impl inbox_server::Inbox for ControlPlane {
     async fn get_question(
         &self,
         request: Request<GetQuestionRequest>,
-    ) -> std::result::Result<Response<ObjectiveQuestion>, Status> {
+    ) -> std::result::Result<Response<ProjectQuestion>, Status> {
         let principal = self.actor(&request)?;
         Ok(Response::new(
             self.store

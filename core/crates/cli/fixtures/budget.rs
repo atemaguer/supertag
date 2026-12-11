@@ -97,7 +97,7 @@ pub async fn exercise(
         if allowed {
             ensure!(response?.into_inner().parent_session_id == task.session_id);
         } else {
-            let error = response.expect_err("remaining Objective budget is below the floor");
+            let error = response.expect_err("remaining Project budget is below the floor");
             ensure!(error.code() == Code::FailedPrecondition, "{error}");
         }
     }

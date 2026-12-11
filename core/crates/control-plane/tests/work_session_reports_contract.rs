@@ -329,7 +329,7 @@ async fn question_report_contract(
             .finish_task(
                 other,
                 &FinishTaskRequest {
-                    objective_signal: ObjectiveSignal::Completed.into(),
+                    project_signal: ProjectSignal::Completed.into(),
                     ..outcome.clone()
                 }
             )
@@ -557,12 +557,12 @@ async fn question_report_contract(
         .await
         .unwrap();
 
-    let objective = store
-        .create_objective(
+    let project = store
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
-                operation_id: "child-wait-objective".into(),
-                objective_id: "child-wait".into(),
+            &CreateProjectRequest {
+                operation_id: "child-wait-project".into(),
+                project_id: "child-wait".into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Review after the operator answers".into(),
                 ..Default::default()
@@ -570,8 +570,8 @@ async fn question_report_contract(
         )
         .await
         .unwrap();
-    let owner = start(store, host, &objective.starting_task_id).await;
-    let work = child(store, host, &owner, "objective-question-child").await;
+    let owner = start(store, host, &project.starting_task_id).await;
+    let work = child(store, host, &owner, "project-question-child").await;
     store.finish_task(host, &finish(&owner)).await.unwrap();
     let attempt = start(store, other, &work.latest_task_id).await;
     store
@@ -594,11 +594,11 @@ async fn question_report_contract(
     );
     assert_eq!(
         store
-            .get_objective("operator:local", &objective.objective_id)
+            .get_project("operator:local", &project.project_id)
             .await
             .unwrap()
             .status(),
-        ObjectiveStatus::Working
+        ProjectStatus::Working
     );
 }
 
@@ -621,7 +621,7 @@ async fn contract(url: String) {
         .unwrap();
 
     let store = report_lifecycle(&url, &clock, store, &pool, &host, &other).await;
-    report_objectives(&store, &pool, &host, &other).await;
+    report_projects(&store, &pool, &host, &other).await;
     question_report_contract(&store, &pool, &host, &other).await;
     pool.close().await;
     store.close().await;
@@ -788,24 +788,24 @@ async fn report_lifecycle(
     store
 }
 
-async fn report_objectives(
+async fn report_projects(
     store: &Store,
     pool: &sqlx::AnyPool,
     host: &HostAuthority,
     other: &HostAuthority,
 ) {
-    // A finite Objective must wait for the child and its owner report before
+    // A finite Project must wait for the child and its owner report before
     // deciding that Progress with no remaining work is an idle turn.
     store
-        .put_tag("owner", "Objective owner", vec![])
+        .put_tag("owner", "Project owner", vec![])
         .await
         .unwrap();
-    let objective = store
-        .create_objective(
+    let project = store
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
-                operation_id: "objective".into(),
-                objective_id: "objective".into(),
+            &CreateProjectRequest {
+                operation_id: "project".into(),
+                project_id: "project".into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Review the result".into(),
                 ..Default::default()
@@ -813,14 +813,14 @@ async fn report_objectives(
         )
         .await
         .unwrap();
-    let parent_attempt = start(store, host, &objective.starting_task_id).await;
-    let work = child(store, host, &parent_attempt, "objective-child").await;
+    let parent_attempt = start(store, host, &project.starting_task_id).await;
+    let work = child(store, host, &parent_attempt, "project-child").await;
     store
         .finish_task(host, &finish(&parent_attempt))
         .await
         .unwrap();
     let idle: i64 = sqlx::query_scalar(
-        "SELECT idle_wake_count FROM supertag_v2_objectives WHERE objective_id='objective'",
+        "SELECT idle_wake_count FROM supertag_v2_projects WHERE project_id='project'",
     )
     .fetch_one(pool)
     .await
@@ -828,7 +828,7 @@ async fn report_objectives(
     assert_eq!(idle, 0);
     let attempt = start(store, other, &work.latest_task_id).await;
     let mut unauthorized = finish(&attempt);
-    unauthorized.objective_signal = ObjectiveSignal::Completed as i32;
+    unauthorized.project_signal = ProjectSignal::Completed as i32;
     assert!(matches!(
         store.finish_task(other, &unauthorized).await,
         Err(StoreError::InvalidArgument(_))
@@ -836,14 +836,14 @@ async fn report_objectives(
     store.finish_task(other, &finish(&attempt)).await.unwrap();
     assert_eq!(
         store
-            .get_objective("operator:local", "objective")
+            .get_project("operator:local", "project")
             .await
             .unwrap()
             .status,
-        ObjectiveStatus::Working as i32
+        ProjectStatus::Working as i32
     );
     let idle: i64 = sqlx::query_scalar(
-        "SELECT idle_wake_count FROM supertag_v2_objectives WHERE objective_id='objective'",
+        "SELECT idle_wake_count FROM supertag_v2_projects WHERE project_id='project'",
     )
     .fetch_one(pool)
     .await
@@ -853,7 +853,7 @@ async fn report_objectives(
     let reported = start(store, host, &report_id).await;
     store.finish_task(host, &finish(&reported)).await.unwrap();
     let idle: i64 = sqlx::query_scalar(
-        "SELECT idle_wake_count FROM supertag_v2_objectives WHERE objective_id='objective'",
+        "SELECT idle_wake_count FROM supertag_v2_projects WHERE project_id='project'",
     )
     .fetch_one(pool)
     .await
@@ -880,13 +880,13 @@ async fn report_objectives(
         .finish_task(host, &finish(&idle_attempt))
         .await
         .unwrap();
-    // A second idle turn leaves it working and idle: only report_objective changes its status.
-    let objective = store
-        .get_objective("operator:local", "objective")
+    // A second idle turn leaves it working and idle: only report_project changes its status.
+    let project = store
+        .get_project("operator:local", "project")
         .await
         .unwrap();
-    assert_eq!(objective.status, ObjectiveStatus::Working as i32);
-    assert!(objective.idle_since_ms.is_some());
+    assert_eq!(project.status, ProjectStatus::Working as i32);
+    assert!(project.idle_since_ms.is_some());
     routed_report(store, pool, host).await;
     let parent = conversation(store).await;
     let parent_attempt = start(store, host, &parent.task_id).await;
@@ -921,12 +921,12 @@ async fn report_objectives(
         .unwrap();
     // Pause admits no native child start; closure leaves exactly one cancelled
     // audit report instead of introducing fresh execution or outbound delivery.
-    let objective = store
-        .create_objective(
+    let project = store
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: "closing".into(),
-                objective_id: "closing".into(),
+                project_id: "closing".into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Review before closure".into(),
                 ..Default::default()
@@ -934,12 +934,12 @@ async fn report_objectives(
         )
         .await
         .unwrap();
-    let parent = start(store, host, &objective.starting_task_id).await;
+    let parent = start(store, host, &project.starting_task_id).await;
     store
-        .pause_objective(
+        .pause_project(
             OPERATOR,
-            &ObjectiveActionRequest {
-                objective_id: "closing".into(),
+            &ProjectActionRequest {
+                project_id: "closing".into(),
                 operation_id: "pause".into(),
                 reason: String::new(),
             },
@@ -955,10 +955,10 @@ async fn report_objectives(
             .is_none()
     );
     store
-        .cancel_objective(
+        .cancel_project(
             OPERATOR,
-            &ObjectiveActionRequest {
-                objective_id: "closing".into(),
+            &ProjectActionRequest {
+                project_id: "closing".into(),
                 operation_id: "cancel".into(),
                 reason: "Stop all work".into(),
             },

@@ -17,10 +17,10 @@ import {
   Inbox,
   type InboxItemKind,
   NetworkLogs,
-  ObjectiveStatus,
-  Objectives,
   Operator,
   OperatorEvents,
+  ProjectStatus,
+  Projects,
   type TaskEvent,
   TaskEventKind,
   TaskState,
@@ -49,11 +49,11 @@ export interface FakeTag {
   workspaceId?: string;
 }
 
-export interface FakeObjective {
-  objectiveId: string;
+export interface FakeProject {
+  projectId: string;
   ownerTagId: string;
   outcome: string;
-  status?: ObjectiveStatus;
+  status?: ProjectStatus;
   budgetLimitMinor?: bigint;
   budgetCurrency?: string;
   reportedSpendMinor?: bigint;
@@ -65,7 +65,7 @@ export interface FakeInboxItem {
   key: string;
   kind: InboxItemKind;
   taskId: string;
-  objectiveId?: string;
+  projectId?: string;
   reason?: string;
   question?: string;
   approval?: {
@@ -154,11 +154,11 @@ export class FakeGateway {
   refuseSends: string | undefined;
   /** When true, a sent message gets an automatic reply. */
   autoReply = true;
-  objectives: FakeObjective[] = [];
-  /** Objectives created through the Gateway, in order, with each request. */
-  readonly createdObjectives: Record<string, unknown>[] = [];
-  /** When set, `CreateObjective` answers with no started turn this many times. */
-  unstartedObjectives = 0;
+  projects: FakeProject[] = [];
+  /** Projects created through the Gateway, in order, with each request. */
+  readonly createdProjects: Record<string, unknown>[] = [];
+  /** When set, `CreateProject` answers with no started turn this many times. */
+  unstartedProjects = 0;
   inbox: FakeInboxItem[] = [];
   readonly answers: { taskId: string; text: string }[] = [];
   readonly decisions: { approvalId: string; approve: boolean; reason: string }[] = [];
@@ -172,7 +172,7 @@ export class FakeGateway {
   }[] = [];
   /** What the execution report of an uncertain Task says of cleanup. */
   uncertainCleanup = AttemptCleanup.CONFIRMED;
-  readonly reviews: { objectiveId: string; approved: boolean; feedback: string }[] = [];
+  readonly reviews: { projectId: string; approved: boolean; feedback: string }[] = [];
   teams: { teamId: string; name: string; memberTagIds: string[] }[] = [];
   posts: { postId: string; teamId: string; authorTagId: string; body: string; sequence: number }[] =
     [];
@@ -193,7 +193,7 @@ export class FakeGateway {
   ];
   /** Tags created through the Gateway, with each `PutTag` request. */
   readonly putTags: Record<string, unknown>[] = [];
-  /** Follow-ups submitted to Objectives' owners, answered at once. */
+  /** Follow-ups submitted to Projects' owners, answered at once. */
   readonly submitted: { tagId: string; sessionId: string; prompt: string; taskId: string }[] = [];
 
   constructor(
@@ -305,12 +305,12 @@ export class FakeGateway {
       for (const watch of this.watches) watch.fail(new ConnectError("gone", Code.Unavailable));
   }
 
-  /** Tells every Watch that `kind` changed, as an Objective, Team or Work Session change does. */
+  /** Tells every Watch that `kind` changed, as a Project, Team or Work Session change does. */
   notify(change: {
     kind: WatchKind;
     tagId?: string;
     sessionId?: string;
-    objectiveId?: string;
+    projectId?: string;
     teamId?: string;
   }) {
     for (const watch of this.watches) {
@@ -321,23 +321,23 @@ export class FakeGateway {
     }
   }
 
-  private objectiveMessage(objective: FakeObjective) {
+  private projectMessage(project: FakeProject) {
     return {
-      objectiveId: objective.objectiveId,
-      ownerTagId: objective.ownerTagId,
-      sessionId: `objective/${objective.objectiveId}`,
-      outcome: objective.outcome,
-      status: objective.status ?? ObjectiveStatus.WORKING,
+      projectId: project.projectId,
+      ownerTagId: project.ownerTagId,
+      sessionId: `project/${project.projectId}`,
+      outcome: project.outcome,
+      status: project.status ?? ProjectStatus.WORKING,
       revision: 1n,
       ongoing: false,
-      startingTaskId: objective.startingTaskId ?? "",
-      ...(objective.budgetLimitMinor !== undefined
-        ? { budgetLimitMinor: objective.budgetLimitMinor, budgetCurrency: objective.budgetCurrency }
+      startingTaskId: project.startingTaskId ?? "",
+      ...(project.budgetLimitMinor !== undefined
+        ? { budgetLimitMinor: project.budgetLimitMinor, budgetCurrency: project.budgetCurrency }
         : {}),
-      ...(objective.reportedSpendMinor !== undefined
-        ? { reportedSpendMinor: objective.reportedSpendMinor }
+      ...(project.reportedSpendMinor !== undefined
+        ? { reportedSpendMinor: project.reportedSpendMinor }
         : {}),
-      ...(objective.completionSummary ? { completionSummary: objective.completionSummary } : {}),
+      ...(project.completionSummary ? { completionSummary: project.completionSummary } : {}),
       createdBy: "operator:local",
     };
   }
@@ -454,7 +454,7 @@ export class FakeGateway {
         getTag: (request: { tagId: string }) => ({
           tagId: request.tagId,
           attention: { windowDays: 7, posted: 4, read: 3, answered: 1, quiet: 2 },
-          idleObjectives: [],
+          idleProjects: [],
         }),
         resolveAttempt: (request: {
           taskId: string;
@@ -520,33 +520,29 @@ export class FakeGateway {
           };
         },
       } as never);
-      router.service(Objectives, {
-        listObjectives: (request: { afterId: string }) => ({
-          objectives: fake.objectives
-            .filter((objective) => !request.afterId || objective.objectiveId > request.afterId)
-            .map((objective) => fake.objectiveMessage(objective)),
+      router.service(Projects, {
+        listProjects: (request: { afterId: string }) => ({
+          projects: fake.projects
+            .filter((project) => !request.afterId || project.projectId > request.afterId)
+            .map((project) => fake.projectMessage(project)),
         }),
-        getObjective: (request: { objectiveId: string }) => {
-          const found = fake.objectives.find(
-            (objective) => objective.objectiveId === request.objectiveId,
-          );
-          if (!found) throw new ConnectError("no Objective", Code.NotFound);
-          return fake.objectiveMessage(found);
+        getProject: (request: { projectId: string }) => {
+          const found = fake.projects.find((project) => project.projectId === request.projectId);
+          if (!found) throw new ConnectError("no Project", Code.NotFound);
+          return fake.projectMessage(found);
         },
-        createObjective: (
+        createProject: (
           request: Record<string, unknown> & {
-            objectiveId: string;
+            projectId: string;
             ownerTagId: string;
             outcome: string;
           },
         ) => {
-          fake.createdObjectives.push(request);
-          let found = fake.objectives.find(
-            (objective) => objective.objectiveId === request.objectiveId,
-          );
+          fake.createdProjects.push(request);
+          let found = fake.projects.find((project) => project.projectId === request.projectId);
           if (!found) {
             found = {
-              objectiveId: request.objectiveId,
+              projectId: request.projectId,
               ownerTagId: request.ownerTagId,
               outcome: request.outcome,
               ...(request["budgetLimitMinor"] !== undefined
@@ -556,28 +552,22 @@ export class FakeGateway {
                   }
                 : {}),
             };
-            fake.objectives.push(found);
+            fake.projects.push(found);
           }
-          if (fake.unstartedObjectives > 0) fake.unstartedObjectives--;
+          if (fake.unstartedProjects > 0) fake.unstartedProjects--;
           else found.startingTaskId ||= `task-${++fake.nextTask}`;
-          return fake.objectiveMessage(found);
+          return fake.projectMessage(found);
         },
-        reviewObjective: (request: {
-          objectiveId: string;
-          approved: boolean;
-          feedback: string;
-        }) => {
+        reviewProject: (request: { projectId: string; approved: boolean; feedback: string }) => {
           fake.reviews.push({
-            objectiveId: request.objectiveId,
+            projectId: request.projectId,
             approved: request.approved,
             feedback: request.feedback,
           });
-          const found = fake.objectives.find(
-            (objective) => objective.objectiveId === request.objectiveId,
-          );
-          if (!found) throw new ConnectError("no Objective", Code.NotFound);
-          found.status = request.approved ? ObjectiveStatus.COMPLETED : ObjectiveStatus.WORKING;
-          return fake.objectiveMessage(found);
+          const found = fake.projects.find((project) => project.projectId === request.projectId);
+          if (!found) throw new ConnectError("no Project", Code.NotFound);
+          found.status = request.approved ? ProjectStatus.COMPLETED : ProjectStatus.WORKING;
+          return fake.projectMessage(found);
         },
       } as never);
       router.service(Inbox, {
@@ -587,7 +577,7 @@ export class FakeGateway {
             key: item.key,
             occurrence: "1",
             kind: item.kind,
-            objectiveId: item.objectiveId ?? "",
+            projectId: item.projectId ?? "",
             taskId: item.taskId,
             operatorEligible: true,
             actionableSinceMs: BigInt(Date.now()),
@@ -851,7 +841,7 @@ export class FakeGateway {
       conversations: createClient(Conversations, transport),
       events: createClient(OperatorEvents, transport),
       enrollments: createClient(Enrollments, transport),
-      objectives: createClient(Objectives, transport),
+      projects: createClient(Projects, transport),
       inbox: createClient(Inbox, transport),
       teams: createClient(Teams, transport),
       workSessions: createClient(WorkSessions, transport),

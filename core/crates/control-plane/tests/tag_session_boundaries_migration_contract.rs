@@ -1,6 +1,6 @@
-//! Upgrading to Tag Session boundaries drops the Objective's Team and the Team's concurrency
-//! limit. A Work Session an Objective delegated to another Tag before the upgrade keeps running:
-//! its Task still runs and settles, and its report still returns to the Objective's Session.
+//! Upgrading to Tag Session boundaries drops the Project's Team and the Team's concurrency
+//! limit. A Work Session a Project delegated to another Tag before the upgrade keeps running:
+//! its Task still runs and settles, and its report still returns to the Project's Session.
 use std::future::Future;
 
 use sqlx::{AnyPool, Connection, Executor};
@@ -42,7 +42,7 @@ async fn seed_prior_version(url: &str) {
             .await
             .unwrap();
     }
-    // `lead` owns Objective `goal`, which names Team `crew` (at most two turns at once). Its first
+    // `lead` owns Project `goal`, which names Team `crew` (at most two turns at once). Its first
     // turn delegated a Work Session to `builder`, whose Task is still running.
     sqlx::raw_sql(&format!(
         "INSERT INTO supertag_v2_tags (tag_id,instructions,allowed_actions,revision)
@@ -51,17 +51,17 @@ async fn seed_prior_version(url: &str) {
          VALUES ('crew','crew',2,1,1,1);
          INSERT INTO supertag_v2_team_members (team_id,tag_id) VALUES ('crew','lead'),('crew','builder');
          INSERT INTO supertag_v2_objectives (objective_id,owner_tag_id,session_id,outcome,ongoing,status,revision,limit_state,created_at_ms,updated_at_ms,team_id)
-         VALUES ('goal','lead','objective/goal','Ship',0,1,1,'{{}}',1,1,'crew');
+         VALUES ('goal','lead','project/goal','Ship',0,1,1,'{{}}',1,1,'crew');
          INSERT INTO supertag_v2_objective_sessions (tag_id,session_id,objective_id)
-         VALUES ('lead','objective/goal','goal');
+         VALUES ('lead','project/goal','goal');
          INSERT INTO supertag_v2_tasks (task_id,tag_id,session_id,prompt,instructions,allowed_actions,tag_revision,state,accepted_order,accepted_at_ms,attempt_id)
-         VALUES ('parent','lead','objective/goal','Start','x','[]',1,3,10,100,'a1'),
+         VALUES ('parent','lead','project/goal','Start','x','[]',1,3,10,100,'a1'),
                 ('child','builder','{WORK}','Build it','x','[]',1,2,11,110,'a2');
          UPDATE supertag_v2_objectives SET starting_task_id='parent' WHERE objective_id='goal';
          INSERT INTO supertag_v2_objective_tasks (task_id,objective_id,kind)
          VALUES ('parent','goal','work'),('child','goal','work');
          INSERT INTO supertag_v2_work_sessions (work_session_id,title,parent_tag_id,parent_session_id,starter_task_id,tag_id,latest_task_id,objective_id,created_order)
-         VALUES ('{WORK}','Build','lead','objective/goal','parent','builder','child','goal',11);
+         VALUES ('{WORK}','Build','lead','project/goal','parent','builder','child','goal',11);
          INSERT INTO supertag_v2_work_session_tasks (task_id,work_session_id,kind,starter_task_id)
          VALUES ('child','{WORK}',1,'parent');
          UPDATE supertag_v2_write_order SET revision=20 WHERE singleton=1;"
@@ -81,9 +81,9 @@ async fn contract(url: String) {
         Some((i64::from(PRIOR), supertag_control_plane::SCHEMA_VERSION))
     );
     let pool = AnyPool::connect(&url).await.unwrap();
-    // The Objective names no Team, and a Team has no concurrency limit.
+    // The Project names no Team, and a Team has no concurrency limit.
     assert!(
-        sqlx::query("SELECT team_id FROM supertag_v2_objectives")
+        sqlx::query("SELECT team_id FROM supertag_v2_projects")
             .fetch_all(&pool)
             .await
             .is_err()
@@ -94,17 +94,17 @@ async fn contract(url: String) {
             .await
             .is_err()
     );
-    let objective = store.get_objective(OPERATOR, "goal").await.unwrap();
-    assert_eq!(objective.owner_tag_id, "lead");
+    let project = store.get_project(OPERATOR, "goal").await.unwrap();
+    assert_eq!(project.owner_tag_id, "lead");
     let team = store.get_team(OPERATOR, "crew").await.unwrap();
     assert_eq!(team.member_tag_ids, ["builder", "lead"]);
-    // A change to the Objective still reaches its watch.
+    // A change to the Project still reaches its watch.
     store
-        .pause_objective(
+        .pause_project(
             OPERATOR,
-            &supertag_protocol::v2::ObjectiveActionRequest {
+            &supertag_protocol::v2::ProjectActionRequest {
                 operation_id: "pause".into(),
-                objective_id: "goal".into(),
+                project_id: "goal".into(),
                 ..Default::default()
             },
         )
@@ -123,7 +123,7 @@ async fn contract(url: String) {
         store.get_task("child").await.unwrap().state(),
         TaskState::Running
     );
-    // When it settles, its report still returns to the Objective's Session.
+    // When it settles, its report still returns to the Project's Session.
     sqlx::query("UPDATE supertag_v2_tasks SET state=$1,result='Built' WHERE task_id='child'")
         .bind(TaskState::Succeeded as i64)
         .execute(&pool)
@@ -138,7 +138,7 @@ async fn contract(url: String) {
     .await
     .unwrap();
     assert_eq!(report.0, "lead");
-    assert_eq!(report.1, "objective/goal");
+    assert_eq!(report.1, "project/goal");
     assert!(report.2.contains("Built"), "{}", report.2);
     pool.close().await;
     store.close().await;

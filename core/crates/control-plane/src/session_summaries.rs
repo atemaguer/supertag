@@ -1,7 +1,7 @@
 //! One summary per Session: what it is for, what is done, decisions, open issues, and next steps.
 //!
 //! A turn writes it: a Work Session's own turn with `set_session_summary` for its report, a root
-//! turn with the same tool, and an Objective's turn when `report_objective` records a status.
+//! turn with the same tool, and a Project's turn when `report_project` records a status.
 //! Each write replaces the last. Without a written summary, readers get one SuperTag builds from
 //! the Session's record on read, never stored. A summary has its Session's audience: every rule
 //! that hides the Session hides it.
@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use sqlx::{Any, Row, Transaction};
 use supertag_protocol::v2::{
-    ObjectiveStatus, SessionSummary, SessionSummaryReason, SetTagSessionSummaryRequest,
+    ProjectStatus, SessionSummary, SessionSummaryReason, SetTagSessionSummaryRequest,
     SetTagSessionSummaryResponse, Task, TaskState, WorkspaceDeliveryReference,
 };
 
@@ -194,7 +194,7 @@ pub(crate) async fn for_reader_in(
 #[derive(Default)]
 struct Record {
     title: Option<String>,
-    objective: Option<String>,
+    project: Option<String>,
     finished: i64,
     open: bool,
     question: Option<String>,
@@ -251,18 +251,18 @@ pub(crate) async fn for_readers_in(
             }
         }
         let sql = format!(
-            "SELECT session_id,objective_id,status,outcome FROM supertag_v2_objectives WHERE owner_tag_id=$1 AND session_id IN ({ids})"
+            "SELECT session_id,project_id,status,outcome FROM supertag_v2_projects WHERE owner_tag_id=$1 AND session_id IN ({ids})"
         );
         for row in bind_all(sqlx::query(&sql).bind(tag), chunk)
             .fetch_all(&mut **tx)
             .await?
         {
             if let Some(record) = records.get_mut(&row.try_get::<String, _>("session_id")?) {
-                let status = ObjectiveStatus::try_from(row.try_get::<i64, _>("status")? as i32)
+                let status = ProjectStatus::try_from(row.try_get::<i64, _>("status")? as i32)
                     .unwrap_or_default();
-                record.objective = Some(format!(
-                    "Objective {} [{}]: {}",
-                    row.try_get::<String, _>("objective_id")?,
+                record.project = Some(format!(
+                    "Project {} [{}]: {}",
+                    row.try_get::<String, _>("project_id")?,
                     crate::tag_sessions::status_name(status),
                     cut(&row.try_get::<String, _>("outcome")?, OUTCOME_CHARS)
                 ));
@@ -357,7 +357,7 @@ pub(crate) async fn for_readers_in(
 /// A summary from the Session's record: what kind of Session it is, whether it waits, how many
 /// turns finished, the latest request and result, and its latest delivery.
 fn built(record: Record) -> String {
-    let mut lines: Vec<String> = record.title.into_iter().chain(record.objective).collect();
+    let mut lines: Vec<String> = record.title.into_iter().chain(record.project).collect();
     lines.push(format!(
         "{} finished turn{}{}.",
         record.finished,

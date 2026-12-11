@@ -9,7 +9,7 @@ use sqlx::{Connection, Executor};
 use supertag_control_plane::{HostAuthority, Store, StoreError};
 use supertag_protocol::v2::{
     AppliedExecutionLimits, Assignment, AttemptDecision, ExecutionLimitEnforcement,
-    ExecutionLimits, FinishTaskRequest, InspectAttemptRequest, ObjectiveSignal,
+    ExecutionLimits, FinishTaskRequest, InspectAttemptRequest, ProjectSignal,
     ReclaimAttemptRequest, ReportAppliedLimitsRequest, ResolveAttemptRequest, StartTaskRequest,
     SubmitTaskRequest, TaskState,
 };
@@ -263,7 +263,7 @@ async fn reclaim_contract(url: &str) {
                 lease_token: finished.lease_token.clone(),
                 result: "Done".into(),
                 succeeded: true,
-                objective_signal: ObjectiveSignal::Progress.into(),
+                project_signal: ProjectSignal::Progress.into(),
                 ..Default::default()
             },
         )

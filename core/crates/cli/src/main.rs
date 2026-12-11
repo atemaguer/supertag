@@ -28,9 +28,6 @@ mod memories;
 mod network;
 mod node_bridges;
 mod notifications;
-mod objective_overview;
-mod objective_watch;
-mod objectives;
 mod observe;
 mod operator_access;
 mod organization;
@@ -40,6 +37,9 @@ mod policy;
 mod portable;
 mod power;
 mod profiles;
+mod project_overview;
+mod project_watch;
+mod projects;
 mod remote_workspaces;
 mod removed_hosts;
 mod replies;
@@ -104,8 +104,8 @@ use supertag_protocol::{
         artifact_volume_directory_server::ArtifactVolumeDirectoryServer,
         attempt_inputs_server::AttemptInputsServer, connector_server::ConnectorServer,
         conversations_server::ConversationsServer, live_inputs_server::LiveInputsServer,
-        objectives_server::ObjectivesServer, operator_client::OperatorClient,
-        operator_server::OperatorServer, worker_host_server::WorkerHostServer,
+        operator_client::OperatorClient, operator_server::OperatorServer,
+        projects_server::ProjectsServer, worker_host_server::WorkerHostServer,
         workspace_directory_server::WorkspaceDirectoryServer,
     },
 };
@@ -223,7 +223,7 @@ enum Command {
     /// here appears there, and a message sent there continues here. The command waits for the
     /// reply, printing the Tag's messages as they arrive, and fails when the turn fails.
     Message(conversation_message::MessageArgs),
-    /// Show Worker Hosts, Tags, unfinished Objectives, and the operator inbox.
+    /// Show Worker Hosts, Tags, unfinished Projects, and the operator inbox.
     Status(status::StatusArgs),
     /// List this machine's SuperTag services and the Workers each Worklet runs.
     Ps(lifecycle::PsArgs),
@@ -336,7 +336,7 @@ enum Command {
         #[command(subcommand)]
         command: placement::PlacementCommand,
     },
-    /// Answer questions Objective Tasks ask the operator.
+    /// Answer questions Project Tasks ask the operator.
     Question {
         #[command(flatten)]
         connection: Connection,
@@ -678,7 +678,7 @@ enum Command {
         #[command(subcommand)]
         command: notifications::TestCommand,
     },
-    /// Report recorded spend by Objective, Tag, day, or Team.
+    /// Report recorded spend by Project, Tag, day, or Team.
     Spend {
         #[command(flatten)]
         connection: Connection,
@@ -721,12 +721,12 @@ enum Command {
         #[command(flatten)]
         args: observe::WatchArgs,
     },
-    /// Manage an Objective and inspect its owner's work.
-    Objective {
+    /// Manage a Project and inspect its owner's work.
+    Project {
         #[command(flatten)]
         connection: Connection,
         #[command(subcommand)]
-        command: objectives::ObjectiveCommand,
+        command: projects::ProjectCommand,
     },
 }
 
@@ -1202,10 +1202,10 @@ async fn run(command: Command) -> Result<()> {
             connection,
             command,
         } => work_sessions::run(connection, command).await?,
-        Command::Objective {
+        Command::Project {
             connection,
             command,
-        } => objectives::run(connection, command).await?,
+        } => projects::run(connection, command).await?,
     }
     Ok(())
 }
@@ -1659,10 +1659,10 @@ async fn state_owner(
         .add_service(plane.attempt_effects_service())
         .add_service(plane.spend_service())
         .add_service(plane.metrics_service())
-        .add_service(plane.objective_overview_service())
+        .add_service(plane.project_overview_service())
         .add_service(plane.operator_events_service(shutdown.clone()))
         .add_service(
-            ObjectivesServer::new(plane)
+            ProjectsServer::new(plane)
                 .max_decoding_message_size(MAX_MESSAGE_BYTES)
                 .max_encoding_message_size(MAX_MESSAGE_BYTES),
         )
@@ -3183,7 +3183,7 @@ mod tests {
     #[test]
     fn a_usage_error_never_falls_back_to_the_typed_text() {
         let typed = "5\nerror: fake line";
-        let error = Cli::try_parse_from(args(&["supertag", "get", "objectives", "--limit", typed]))
+        let error = Cli::try_parse_from(args(&["supertag", "get", "projects", "--limit", typed]))
             .err()
             .expect("an invalid limit is a usage error");
         assert!(error.render().to_string().contains("\nerror: fake line"));
@@ -3200,7 +3200,7 @@ mod tests {
             args(&[
                 "supertag",
                 "get",
-                "objectives",
+                "projects",
                 "--limit",
                 &crate::terminal::text(typed),
             ]),
@@ -3687,7 +3687,7 @@ mod tests {
             &["supertag", "get", "role-assignments", "--active"],
             &["supertag", "get", "mailbox-grants", "--tag", "builder"],
             &["supertag", "get", "messages", "--mailbox", "builder"],
-            &["supertag", "get", "inbox-items", "--objective", "o"],
+            &["supertag", "get", "inbox-items", "--project", "o"],
             &["supertag", "get", "approvals", "--pending"],
             &["supertag", "describe", "approval", "a1"],
             &["supertag", "get", "question", "task-1"],
@@ -3731,7 +3731,7 @@ mod tests {
             &["supertag", "get", "tag", "builder", "--gateway", "local"],
             &["supertag", "describe", "hosts", "laptop"],
             &["supertag", "delete", "teams", "release", "--gateway", "g"],
-            &["supertag", "watch", "tasks", "objective"],
+            &["supertag", "watch", "tasks", "project"],
             &["supertag", "task", "cancel", "task-1", "--gateway", "g"],
             &["supertag", "host", "drain", "laptop", "--gateway", "g"],
         ] {

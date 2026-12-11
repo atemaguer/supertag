@@ -105,31 +105,31 @@ impl attempt_tag_sessions_server::AttemptTagSessions for ApiTransfers {
             .await
     }
 
-    async fn list_objectives(
+    async fn list_projects(
         &self,
-        request: Request<ListTagObjectivesRequest>,
-    ) -> Result<Response<ListTagObjectivesResponse>, Status> {
+        request: Request<ListTagProjectsRequest>,
+    ) -> Result<Response<ListTagProjectsResponse>, Status> {
         self.api()
             .forward_attempt(request, |channel, request| async {
                 attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
                     .max_decoding_message_size(MAX_MESSAGE_BYTES)
                     .max_encoding_message_size(MAX_MESSAGE_BYTES)
-                    .list_objectives(request)
+                    .list_projects(request)
                     .await
             })
             .await
     }
 
-    async fn read_objective(
+    async fn read_project(
         &self,
-        request: Request<ReadTagObjectiveRequest>,
-    ) -> Result<Response<TagObjectiveView>, Status> {
+        request: Request<ReadTagProjectRequest>,
+    ) -> Result<Response<TagProjectView>, Status> {
         self.api()
             .forward_attempt(request, |channel, request| async {
                 attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
                     .max_decoding_message_size(MAX_MESSAGE_BYTES)
                     .max_encoding_message_size(MAX_MESSAGE_BYTES)
-                    .read_objective(request)
+                    .read_project(request)
                     .await
             })
             .await

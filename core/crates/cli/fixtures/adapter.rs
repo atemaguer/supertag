@@ -20,7 +20,7 @@ use supertag_protocol::{
         HarnessContinueWorkSessionRequest, HarnessPostWorkstreamRequest, HarnessPublishRequest,
         HarnessPublishTextRequest, HarnessSendTagMessageRequest, HarnessSettleLiveInputRequest,
         HarnessStartWorkSessionRequest, HarnessTakeLiveInputRequest, LiveInput, LiveInputReceipt,
-        LiveInputState, ObjectiveSignal, TagMessageOrigin, TaskEventKind,
+        LiveInputState, ProjectSignal, TagMessageOrigin, TaskEventKind,
         harness_client::HarnessClient, harness_mailbox_client::HarnessMailboxClient,
         harness_questions_client::HarnessQuestionsClient,
         harness_schedules_client::HarnessSchedulesClient,
@@ -164,7 +164,7 @@ async fn main() -> Result<()> {
     }
     let direct_mailbox = std::env::args().any(|arg| arg == "--direct-mailbox");
     let direct_input = HarnessSendTagMessageRequest {
-        recipient_objective_id: String::new(),
+        recipient_project_id: String::new(),
         reply_to: String::new(),
         kind: 0,
         operation_id: "fixture-direct-message".into(),
@@ -495,7 +495,7 @@ async fn main() -> Result<()> {
         let denied = mailbox
             .send_message(authenticated_request(
                 HarnessSendTagMessageRequest {
-                    recipient_objective_id: String::new(),
+                    recipient_project_id: String::new(),
                     reply_to: String::new(),
                     kind: 0,
                     operation_id: "fixture-ungranted-message".into(),
@@ -518,7 +518,7 @@ async fn main() -> Result<()> {
             "the refusal names the recipient: {denied:?}"
         );
     }
-    if std::env::args().any(|arg| arg == "--objective-question")
+    if std::env::args().any(|arg| arg == "--project-question")
         && task.prompt.contains("Ask which branch to release")
     {
         let mut questions = HarnessQuestionsClient::connect(bootstrap.endpoint.clone()).await?;
@@ -949,10 +949,10 @@ async fn main() -> Result<()> {
     if let Some(failure) = failure {
         result = failure;
     }
-    // `--report-objective=<status>` reports that status, as a built-in harness's
-    // `report_objective` tool does, on a turn that owns an open Objective.
-    let objective_signal = match std::env::args()
-        .find_map(|arg| arg.strip_prefix("--report-objective=").map(str::to_owned))
+    // `--report-project=<status>` reports that status, as a built-in harness's
+    // `report_project` tool does, on a turn that owns an open Project.
+    let project_signal = match std::env::args()
+        .find_map(|arg| arg.strip_prefix("--report-project=").map(str::to_owned))
     {
         Some(status)
             if succeeded
@@ -960,14 +960,14 @@ async fn main() -> Result<()> {
                 && run
                     .coordination
                     .as_ref()
-                    .map_or(run.may_ask_objective_question, |scope| {
-                        scope.may_ask_objective_question
+                    .map_or(run.may_ask_project_question, |scope| {
+                        scope.may_ask_project_question
                     }) =>
         {
-            ObjectiveSignal::from_str_name(&format!("OBJECTIVE_SIGNAL_{}", status.to_uppercase()))
-                .context("fixture Objective status")?
+            ProjectSignal::from_str_name(&format!("PROJECT_SIGNAL_{}", status.to_uppercase()))
+                .context("fixture Project status")?
         }
-        _ => ObjectiveSignal::Progress,
+        _ => ProjectSignal::Progress,
     };
     // `--stay-quiet` finishes quietly, as a built-in harness's `stay_quiet` tool does, on a turn
     // no person is waiting on.
@@ -986,7 +986,7 @@ async fn main() -> Result<()> {
                 result,
                 succeeded,
                 quiet,
-                objective_signal: objective_signal as i32,
+                project_signal: project_signal as i32,
                 checkpoint: (succeeded && checkpoints::enabled())
                     .then(|| checkpoints::checkpoint(&task)),
                 waiting_approval_ids,

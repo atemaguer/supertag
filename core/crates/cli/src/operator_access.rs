@@ -48,7 +48,7 @@ pub enum AuditOutput {
 }
 
 /// Lists recorded operator changes, newest first: Operator Token and Auth Key changes, Tag and
-/// policy changes, approvals, Objective actions, cancellations, and other administrative writes.
+/// policy changes, approvals, Project actions, cancellations, and other administrative writes.
 /// Each entry names the actor, action, target, time, and outcome, never a secret.
 #[derive(Args)]
 pub struct AuditArgs {

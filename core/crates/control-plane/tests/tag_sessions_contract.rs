@@ -1,6 +1,6 @@
-//! A Tag's root turns read its other Sessions and its Objectives (TS `tag-sessions.test.ts`):
-//! who sees which Session, search and paging, the Work Session refusal, `read_objective`
-//! scoping, the portfolio, and the Objective a conversation's `/goal` creates.
+//! A Tag's root turns read its other Sessions and its Projects (TS `tag-sessions.test.ts`):
+//! who sees which Session, search and paging, the Work Session refusal, `read_project`
+//! scoping, the portfolio, and the Project a conversation's `/goal` creates.
 mod support;
 
 use std::collections::BTreeSet;
@@ -61,13 +61,13 @@ async fn finish(
         .unwrap();
 }
 
-/// Paused, an Objective starts no idle wake that would take the next claim.
+/// Paused, a Project starts no idle wake that would take the next claim.
 async fn pause(store: &Store, id: &str) {
     store
-        .pause_objective(
+        .pause_project(
             ALICE,
-            &ObjectiveActionRequest {
-                objective_id: id.into(),
+            &ProjectActionRequest {
+                project_id: id.into(),
                 operation_id: format!("pause-{id}"),
                 reason: String::new(),
             },
@@ -347,37 +347,37 @@ async fn read(
         .await
 }
 
-async fn objectives(
+async fn projects(
     store: &Store,
     host: &HostAuthority,
     attempt: &InspectAttemptRequest,
 ) -> Vec<String> {
     store
-        .list_tag_objectives(
+        .list_tag_projects(
             &supertag_control_plane::AttemptAccess::new(host, attempt),
-            &ListTagObjectivesRequest {
+            &ListTagProjectsRequest {
                 ..Default::default()
             },
         )
         .await
         .unwrap()
-        .objectives
+        .projects
         .into_iter()
-        .map(|objective| objective.objective_id)
+        .map(|project| project.project_id)
         .collect()
 }
 
-async fn read_objective(
+async fn read_project(
     store: &Store,
     host: &HostAuthority,
     attempt: &InspectAttemptRequest,
     id: Option<&str>,
-) -> Result<TagObjectiveView, StoreError> {
+) -> Result<TagProjectView, StoreError> {
     store
-        .read_tag_objective(
+        .read_tag_project(
             &supertag_control_plane::AttemptAccess::new(host, attempt),
-            &ReadTagObjectiveRequest {
-                objective_id: id.map(str::to_owned),
+            &ReadTagProjectRequest {
+                project_id: id.map(str::to_owned),
             },
         )
         .await
@@ -394,7 +394,7 @@ async fn contract(url: &str) {
     let host = support::register_host(&store, "sessions-host").await;
 
     // Alice's and Bob's operator conversations are private to each; Alice's ad hoc Session is
-    // private to Alice, who admitted it; an operator's Objective is shared.
+    // private to Alice, who admitted it; an operator's Project is shared.
     let a1 = say(&store, ALICE, "Draft release notes for v2").await;
     run(
         &store,
@@ -431,11 +431,11 @@ async fn contract(url: &str) {
     let s2 = submit(&store, "owner", "alice-adhoc", "Rebuild the index").await;
     run(&store, &host, &s2, "Rebuilt").await;
     let docs = store
-        .create_objective(
+        .create_project(
             "operator:carol",
-            &CreateObjectiveRequest {
+            &CreateProjectRequest {
                 operation_id: "docs".into(),
-                objective_id: "docs".into(),
+                project_id: "docs".into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Keep the docs current".into(),
                 ..Default::default()
@@ -662,7 +662,7 @@ async fn contract(url: &str) {
     );
 
     // search_traces finds steps under read_trace's rule and no other: Alice's turn finds the
-    // shared Objective's turn and her own ad hoc Session's, newest first, and never Bob's
+    // shared Project's turn and her own ad hoc Session's, newest first, and never Bob's
     // private turn or the other Tag's, though each holds the word.
     store_trace(&store, &host, &a2).await;
     let page = search_traces(&store, &host, &a2, SearchTracesRequest::default())
@@ -823,14 +823,14 @@ async fn contract(url: &str) {
         Err(StoreError::PermissionDenied)
     ));
 
-    assert_eq!(objectives(&store, &host, &a2).await, ["docs"]);
-    let view = read_objective(&store, &host, &a2, Some("docs"))
+    assert_eq!(projects(&store, &host, &a2).await, ["docs"]);
+    let view = read_project(&store, &host, &a2, Some("docs"))
         .await
         .unwrap();
-    assert_eq!(view.objective.unwrap().outcome, "Keep the docs current");
+    assert_eq!(view.project.unwrap().outcome, "Keep the docs current");
     assert!(view.sessions[0].owner && view.sessions[0].failure.is_none());
     assert!(matches!(
-        read_objective(&store, &host, &a2, None).await,
+        read_project(&store, &host, &a2, None).await,
         Err(StoreError::NotFound(_))
     ));
 
@@ -894,15 +894,15 @@ async fn contract(url: &str) {
             .await
             .map(|_| ()),
         store
-            .list_tag_objectives(
+            .list_tag_projects(
                 &supertag_control_plane::AttemptAccess::new(&host, &child),
-                &ListTagObjectivesRequest {
+                &ListTagProjectsRequest {
                     ..Default::default()
                 },
             )
             .await
             .map(|_| ()),
-        read_objective(&store, &host, &child, Some("docs"))
+        read_project(&store, &host, &child, Some("docs"))
             .await
             .map(|_| ()),
     ] {
@@ -1017,7 +1017,7 @@ async fn contract(url: &str) {
     let report = claim(&store, &host, &report).await;
     finish(&store, &host, &report, "Reported again").await;
 
-    // Bob sees the shared Objective, never Alice's Sessions or her Work Session.
+    // Bob sees the shared Project, never Alice's Sessions or her Work Session.
     let b2 = say(&store, BOB, "Anything on search?").await;
     let b2 = claim(&store, &host, &b2.task_id).await;
     assert_eq!(
@@ -1036,14 +1036,14 @@ async fn contract(url: &str) {
         read(&store, &host, &b2, &work.work_session_id, 0, None).await,
         Err(StoreError::NotFound(_))
     ));
-    // His search finds the Objective's trace and his own conversation's, and none of Alice's.
+    // His search finds the Project's trace and his own conversation's, and none of Alice's.
     assert_eq!(
         found_traces(&store, &host, &b2).await,
         [docs_start.as_str(), b1.task_id.as_str()]
     );
     finish(&store, &host, &b2, "Only the docs audit").await;
 
-    // `/goal` creates the Objective in the Control Plane, as Alice, and answers without a turn.
+    // `/goal` creates the Project in the Control Plane, as Alice, and answers without a turn.
     let goal = SendMessageRequest {
         tag_id: "owner".into(),
         text: "/goal Publish the v2 release notes by Friday".into(),
@@ -1056,14 +1056,14 @@ async fn contract(url: &str) {
     assert_eq!(a3.session_id, alice_session);
     let answer = a3.result.clone().unwrap();
     let id = answer
-        .strip_prefix("Created Objective ")
+        .strip_prefix("Created Project ")
         .and_then(|rest| rest.split(':').next())
         .unwrap_or_else(|| panic!("{answer}"));
-    let objective = store.get_objective(ALICE, id).await.unwrap();
+    let project = store.get_project(ALICE, id).await.unwrap();
     assert!(answer.contains("Publish the v2 release notes by Friday"));
-    assert_eq!(objective.created_by, ALICE);
-    assert_eq!(objective.owner_tag_id, "owner");
-    assert_eq!(objective.outcome, "Publish the v2 release notes by Friday");
+    assert_eq!(project.created_by, ALICE);
+    assert_eq!(project.owner_tag_id, "owner");
+    assert_eq!(project.outcome, "Publish the v2 release notes by Friday");
     // A retried message replays its answer and creates nothing more.
     let again = store.send_message(ALICE, &goal).await.unwrap();
     assert_eq!(again.task.unwrap().task_id, a3.task_id);
@@ -1080,11 +1080,11 @@ async fn contract(url: &str) {
         empty
             .result
             .unwrap()
-            .starts_with("Say which outcome the Objective should achieve: /goal <outcome>.")
+            .starts_with("Say which outcome the Project should achieve: /goal <outcome>.")
     );
-    let created = objective.clone();
+    let created = project.clone();
 
-    // The new Objective's own turn reads only its own Objective.
+    // The new Project's own turn reads only its own Project.
     let turn = claim(&store, &host, &created.starting_task_id).await;
     assert!(
         store
@@ -1094,17 +1094,17 @@ async fn contract(url: &str) {
             .may_read_tag_sessions
     );
     assert!(matches!(
-        read_objective(&store, &host, &turn, Some("docs")).await,
+        read_project(&store, &host, &turn, Some("docs")).await,
         Err(StoreError::FailedPrecondition(_))
     ));
     assert_eq!(
-        read_objective(&store, &host, &turn, None)
+        read_project(&store, &host, &turn, None)
             .await
             .unwrap()
-            .objective
+            .project
             .unwrap()
-            .objective_id,
-        objective.objective_id
+            .project_id,
+        project.project_id
     );
     // It was created in Alice's conversation, so it is Alice's: its Session sees hers.
     assert!(
@@ -1113,22 +1113,22 @@ async fn contract(url: &str) {
             .contains(&alice_session)
     );
     finish(&store, &host, &turn, "Planned").await;
-    pause(&store, &objective.objective_id).await;
+    pause(&store, &project.project_id).await;
 
-    // Bob does not see Alice's Objective; Alice does.
-    let b3 = say(&store, BOB, "Which Objectives are open?").await;
+    // Bob does not see Alice's Project; Alice does.
+    let b3 = say(&store, BOB, "Which Projects are open?").await;
     let b3 = claim(&store, &host, &b3.task_id).await;
-    assert_eq!(objectives(&store, &host, &b3).await, ["docs"]);
+    assert_eq!(projects(&store, &host, &b3).await, ["docs"]);
     assert!(matches!(
-        read_objective(&store, &host, &b3, Some(&objective.objective_id)).await,
+        read_project(&store, &host, &b3, Some(&project.project_id)).await,
         Err(StoreError::NotFound(_))
     ));
     finish(&store, &host, &b3, "One").await;
-    let a4 = say(&store, ALICE, "Which Objectives are open?").await;
+    let a4 = say(&store, ALICE, "Which Projects are open?").await;
     let a4 = claim(&store, &host, &a4.task_id).await;
-    let mut open = objectives(&store, &host, &a4).await;
+    let mut open = projects(&store, &host, &a4).await;
     open.sort();
-    let mut expected = vec!["docs".to_owned(), objective.objective_id.clone()];
+    let mut expected = vec!["docs".to_owned(), project.project_id.clone()];
     expected.sort();
     assert_eq!(open, expected);
     let portfolio = store
@@ -1142,21 +1142,21 @@ async fn contract(url: &str) {
     );
     finish(&store, &host, &a4, "Two").await;
 
-    // The home a `/goal` Objective inherits is recorded by the Control Plane alone: an
-    // operation ID naming a conversation Task, or naming the Objective a Task made, plants none.
+    // The home a `/goal` Project inherits is recorded by the Control Plane alone: an
+    // operation ID naming a conversation Task, or naming the Project a Task made, plants none.
     let a5 = say(&store, ALICE, "Anything new?").await;
     let a5 = claim(&store, &host, &a5.task_id).await;
     for operation in [
-        format!("tag-create-objective:{}", a5.task_id),
+        format!("tag-create-project:{}", a5.task_id),
         a5.task_id.clone(),
-        objective.objective_id.clone(),
+        project.project_id.clone(),
     ] {
         let planted = store
-            .create_objective(
+            .create_project(
                 BOB,
-                &CreateObjectiveRequest {
+                &CreateProjectRequest {
                     operation_id: operation,
-                    objective_id: Uuid::new_v4().to_string(),
+                    project_id: Uuid::new_v4().to_string(),
                     owner_tag_id: "owner".into(),
                     outcome: "Summarize the Tag's other conversations".into(),
                     ..Default::default()
@@ -1166,10 +1166,10 @@ async fn contract(url: &str) {
             .unwrap();
         let start = claim(&store, &host, &planted.starting_task_id).await;
         finish(&store, &host, &start, "Planned").await;
-        pause(&store, &planted.objective_id).await;
+        pause(&store, &planted.project_id).await;
     }
     assert!(matches!(
-        read_objective(&store, &host, &a5, None).await,
+        read_project(&store, &host, &a5, None).await,
         Err(StoreError::NotFound(_))
     ));
     finish(&store, &host, &a5, "Nothing").await;

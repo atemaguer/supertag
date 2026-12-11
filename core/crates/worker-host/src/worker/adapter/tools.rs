@@ -394,7 +394,7 @@ mod tests {
 
     #[test]
     fn a_pending_request_ends_in_pending_with_its_id() {
-        for scope in [ApprovalScope::Once, ApprovalScope::Objective] {
+        for scope in [ApprovalScope::Once, ApprovalScope::Project] {
             let answer = RequestApprovalResponse {
                 approval: Some(approval(ApprovalState::Pending, scope)),
                 granted: false,
@@ -415,8 +415,8 @@ mod tests {
     }
 
     #[test]
-    fn a_granted_once_or_objective_approval_allows_the_call() {
-        for scope in [ApprovalScope::Once, ApprovalScope::Objective] {
+    fn a_granted_once_or_project_approval_allows_the_call() {
+        for scope in [ApprovalScope::Once, ApprovalScope::Project] {
             let answer = RequestApprovalResponse {
                 approval: Some(approval(ApprovalState::Approved, scope)),
                 granted: true,

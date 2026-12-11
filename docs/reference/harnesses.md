@@ -42,7 +42,7 @@ A gap's `effect` is `refused` (the Tag's Tasks, or the actions the setting grant
 | Class | A missing capability | Checked |
 | --- | --- | --- |
 | `security` | Refuses the Tag's Tasks: no lane runs them with weaker policy | At placement, and when a Tag write adds the setting |
-| `limit` | Refuses a Task that asks for the limit. An Objective budget runs without a per-turn cap | At submission |
+| `limit` | Refuses a Task that asks for the limit. A Project budget runs without a per-turn cap | At submission |
 | `function` | Leaves only a Task that needs it waiting | At placement |
 | `convenience` | Runs the Task without it | Never refused |
 

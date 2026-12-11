@@ -100,7 +100,7 @@ async fn report(store: &Store, session: &str) -> String {
 
 async fn contract(url: String) {
     terminal_and_role_boundaries(&url).await;
-    objective_report_continuation(&url).await;
+    project_report_continuation(&url).await;
     let store = Store::open(&url)
         .await
         .unwrap()
@@ -343,15 +343,15 @@ async fn contract(url: String) {
     store.close().await;
 }
 
-async fn objective_report_continuation(url: &str) {
+async fn project_report_continuation(url: &str) {
     let store = Store::open(url).await.unwrap().with_execution_clock(|| NOW);
-    let host = support::register_host(&store, "objective-host").await;
-    let objective = store
-        .create_objective(
+    let host = support::register_host(&store, "project-host").await;
+    let project = store
+        .create_project(
             OP,
-            &CreateObjectiveRequest {
-                objective_id: "continue-objective".into(),
-                operation_id: "create-continue-objective".into(),
+            &CreateProjectRequest {
+                project_id: "continue-project".into(),
+                operation_id: "create-continue-project".into(),
                 owner_tag_id: "lead".into(),
                 outcome: "Inspect fixture evidence".into(),
                 ongoing: true,
@@ -360,7 +360,7 @@ async fn objective_report_continuation(url: &str) {
         )
         .await
         .unwrap();
-    let owner = run(&store, &host, &objective.starting_task_id).await;
+    let owner = run(&store, &host, &project.starting_task_id).await;
     let first = store
         .start_work_session(
             &supertag_control_plane::AttemptAccess::new(&host, &owner),
@@ -400,10 +400,10 @@ async fn objective_report_continuation(url: &str) {
         .unwrap();
     assert_eq!(continued.starter_task_id, first_report.task_id);
     assert_eq!(
-        continued.objective_id.as_deref(),
-        Some(objective.objective_id.as_str())
+        continued.project_id.as_deref(),
+        Some(project.project_id.as_str())
     );
-    // A direct owner Objective report can start additional work under the
+    // A direct owner Project report can start additional work under the
     // current pool and capacity. Derived approval-report turns stay scoped.
     let capabilities = store
         .attempt_capabilities(&supertag_control_plane::AttemptAccess::new(
@@ -620,7 +620,7 @@ async fn terminal_and_role_boundaries(url: &str) {
 }
 
 /// Runs `test` on its own thread with an 8 MiB stack. Debug builds of this contract nest the
-/// store's largest futures (claims, admission, Objective sweeps) deeper than a test thread's
+/// store's largest futures (claims, admission, Project sweeps) deeper than a test thread's
 /// default 2 MiB allows.
 fn on_large_stack<F: std::future::Future<Output = ()>>(test: impl FnOnce() -> F + Send + 'static) {
     std::thread::Builder::new()

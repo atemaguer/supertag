@@ -75,7 +75,7 @@ pub(crate) fn from_row(row: &AnyRow) -> Result<Vec<AcceptedTaskArtifactInput>> {
 }
 
 fn unavailable() -> StoreError {
-    StoreError::NotFound("submitted artifact input was not found in this Objective".into())
+    StoreError::NotFound("submitted artifact input was not found in this Project".into())
 }
 
 pub(crate) async fn accept_in(
@@ -99,14 +99,14 @@ pub(crate) async fn accept_in(
                 .into(),
         ));
     }
-    let objective: String = sqlx::query_scalar(
-        "SELECT objective_id FROM supertag_v2_task_audience WHERE task_id=$1 AND objective_id<>''",
+    let project: String = sqlx::query_scalar(
+        "SELECT project_id FROM supertag_v2_task_audience WHERE task_id=$1 AND project_id<>''",
     )
     .bind(&task.task_id)
     .fetch_optional(&mut **tx)
     .await?
     .ok_or_else(|| {
-        StoreError::FailedPrecondition("explicit Task artifact inputs require an Objective".into())
+        StoreError::FailedPrecondition("explicit Task artifact inputs require a Project".into())
     })?;
 
     let mut total = 0_u64;
@@ -119,7 +119,7 @@ pub(crate) async fn accept_in(
                 .as_ref()
                 .and_then(|s| s.producer.as_ref())
                 .ok_or_else(unavailable)?;
-            if producer.objective_id.as_deref() != Some(objective.as_str())
+            if producer.project_id.as_deref() != Some(project.as_str())
                 || !task_access_in(tx, principal, &producer.task_id).await?
             {
                 return Err(unavailable());
@@ -224,7 +224,7 @@ pub(crate) fn reserved_acquisition(
     Ok(())
 }
 
-/// What an operator's review of an Objective accepted or refused: the artifacts its owner's
+/// What an operator's review of a Project accepted or refused: the artifacts its owner's
 /// last successful turn submitted.
 #[derive(Message)]
 struct ReviewedSelections {
@@ -233,17 +233,17 @@ struct ReviewedSelections {
 }
 pub(crate) async fn review_in(
     tx: &mut Transaction<'_, Any>,
-    objective: &Objective,
+    project: &Project,
     principal: &str,
     approved: bool,
     now: i64,
 ) -> Result<()> {
-    let row=sqlx::query("SELECT t.* FROM supertag_v2_tasks t JOIN supertag_v2_objective_tasks o ON o.task_id=t.task_id WHERE o.objective_id=$1 AND t.tag_id=$2 AND t.session_id=$3 AND o.kind<>'notice' ORDER BY t.accepted_order DESC LIMIT 1").bind(&objective.objective_id).bind(&objective.owner_tag_id).bind(&objective.session_id).fetch_optional(&mut **tx).await?;
+    let row=sqlx::query("SELECT t.* FROM supertag_v2_tasks t JOIN supertag_v2_project_tasks o ON o.task_id=t.task_id WHERE o.project_id=$1 AND t.tag_id=$2 AND t.session_id=$3 AND o.kind<>'notice' ORDER BY t.accepted_order DESC LIMIT 1").bind(&project.project_id).bind(&project.owner_tag_id).bind(&project.session_id).fetch_optional(&mut **tx).await?;
     if let Some(row) = row {
         let task = crate::store::task_row(&row)?;
         if task.state == TaskState::Succeeded as i32 && !task.artifacts.is_empty() {
             let attempt = task.attempt_id.ok_or_else(unavailable)?;
-            sqlx::query("INSERT INTO supertag_v2_artifact_review_evidence(task_id,attempt_id,objective_id,objective_revision,approved,actor,recorded_at_ms,selections) VALUES($1,$2,$3,$4,$5,$6,$7,$8)").bind(&task.task_id).bind(attempt).bind(&objective.objective_id).bind(objective.revision as i64).bind(i64::from(approved)).bind(principal).bind(now).bind(ReviewedSelections{selections:task.artifacts}.encode_to_vec()).execute(&mut **tx).await?;
+            sqlx::query("INSERT INTO supertag_v2_artifact_review_evidence(task_id,attempt_id,project_id,project_revision,approved,actor,recorded_at_ms,selections) VALUES($1,$2,$3,$4,$5,$6,$7,$8)").bind(&task.task_id).bind(attempt).bind(&project.project_id).bind(project.revision as i64).bind(i64::from(approved)).bind(principal).bind(now).bind(ReviewedSelections{selections:task.artifacts}.encode_to_vec()).execute(&mut **tx).await?;
         }
     }
     Ok(())
@@ -253,7 +253,7 @@ pub(crate) async fn accepted_in(
     artifact: &str,
     paths: &[String],
 ) -> Result<bool> {
-    let rows=sqlx::query("SELECT e.approved,e.selections FROM supertag_v2_artifact_review_evidence e JOIN supertag_v2_artifact_captures c ON c.task_id=e.task_id AND c.attempt_id=e.attempt_id WHERE c.artifact_id=$1 ORDER BY e.objective_revision DESC LIMIT 1").bind(artifact).fetch_optional(&mut **tx).await?;
+    let rows=sqlx::query("SELECT e.approved,e.selections FROM supertag_v2_artifact_review_evidence e JOIN supertag_v2_artifact_captures c ON c.task_id=e.task_id AND c.attempt_id=e.attempt_id WHERE c.artifact_id=$1 ORDER BY e.project_revision DESC LIMIT 1").bind(artifact).fetch_optional(&mut **tx).await?;
     let Some(row) = rows else { return Ok(false) };
     let reviewed: ReviewedSelections = decode(&row.try_get::<Vec<u8>, _>("selections")?)?;
     Ok(row.try_get::<i64, _>("approved")? == 1

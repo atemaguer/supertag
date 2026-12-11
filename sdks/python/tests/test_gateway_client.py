@@ -55,7 +55,7 @@ class _OldGateway(negotiation_pb2_grpc.ProtocolNegotiationServicer):
     def Negotiate(self, request, context):  # noqa: N802
         self.calls.append(dict(context.invocation_metadata()).get("authorization", ""))
         assert request.role == negotiation_pb2.SERVICE_ROLE_CLIENT
-        assert list(request.protocol_versions) == [8]
+        assert list(request.protocol_versions) == [9]
         context.abort(
             grpc.StatusCode.FAILED_PRECONDITION,
             "incompatible SuperTag protocol: this Gateway (SuperTag 0.3.0) speaks protocol "
@@ -116,11 +116,11 @@ class _ReplacedGateway(
     def Negotiate(self, request, context):  # noqa: N802
         self.negotiations += 1
         self.minors.append(request.protocol_minor)
-        # As SuperTag 0.3.17 answers: protocol 8 and no protocol_minor field.
+        # A Gateway that answers the legacy fields alone: the legacy major and no protocol_minor.
         return negotiation_pb2.NegotiateProtocolResponse(
             role=negotiation_pb2.SERVICE_ROLE_GATEWAY,
-            protocol_version=8,
-            protocol_versions=[8],
+            protocol_version=9,
+            protocol_versions=[9],
             build_version="fixture",
         )
 
@@ -188,14 +188,14 @@ async def test_async_client_negotiates_again_after_a_protocol_refusal():
             assert handler.negotiations == 3
 
 
-def test_a_0_3_17_gateway_connects_at_minor_0_and_a_newer_call_names_the_fix():
+def test_a_gateway_without_a_minor_connects_at_minor_0_and_a_newer_call_names_the_fix():
     with replaced_gateway() as (url, handler), GatewayClientSync(url + "/", TOKEN) as client:
         agreed = client.negotiation()
         assert handler.minors == [8]
         assert agreed == Negotiation(
-            major=8, minor=0, gateway_minor=0, gateway_build="fixture", endpoint=url
+            major=9, minor=0, gateway_minor=0, gateway_build="fixture", endpoint=url
         )
-        assert agreed.version == "legacy 8.0"
+        assert agreed.version == "legacy 9.0"
         assert agreed.protocol is None
         assert agreed.status == "current"
         agreed.require_minor(0)
@@ -203,8 +203,8 @@ def test_a_0_3_17_gateway_connects_at_minor_0_and_a_newer_call_names_the_fix():
             agreed.require_minor(1, "this command")
         assert str(refused.value) == (
             f"This client (supertag-python) speaks SuperTag protocol {_PROTOCOL}, but the "
-            f"Gateway at {url} runs SuperTag fixture (legacy protocol 8.0), and this command "
-            "needs legacy protocol 8.1. Upgrade the Gateway."
+            f"Gateway at {url} runs SuperTag fixture (legacy protocol 9.0), and this command "
+            "needs legacy protocol 9.1. Upgrade the Gateway."
         )
         assert isinstance(refused.value, GatewayProtocolError)
 
@@ -212,7 +212,7 @@ def test_a_0_3_17_gateway_connects_at_minor_0_and_a_newer_call_names_the_fix():
 async def test_async_client_reports_the_negotiated_version():
     with replaced_gateway() as (url, _):
         async with GatewayClient(url, TOKEN) as client:
-            assert (await client.negotiation()).version == "legacy 8.0"
+            assert (await client.negotiation()).version == "legacy 9.0"
 
 
 @pytest.mark.parametrize(
@@ -224,7 +224,7 @@ async def test_async_client_reports_the_negotiated_version():
 )
 def test_a_call_that_needs_a_newer_minor_names_which_side_to_upgrade(gateway_minor, required, fix):
     agreed = Negotiation(
-        major=8,
+        major=9,
         minor=min(8, gateway_minor),
         gateway_minor=gateway_minor,
         gateway_build="0.4.0",
@@ -234,8 +234,8 @@ def test_a_call_that_needs_a_newer_minor_names_which_side_to_upgrade(gateway_min
         agreed.require_minor(required)
     assert str(refused.value) == (
         f"This client (supertag-python) speaks SuperTag protocol {_PROTOCOL}, but the Gateway "
-        f"at https://gateway.test runs SuperTag 0.4.0 (legacy protocol 8.{gateway_minor}), and "
-        f"this call needs legacy protocol 8.{required}. {fix}"
+        f"at https://gateway.test runs SuperTag 0.4.0 (legacy protocol 9.{gateway_minor}), and "
+        f"this call needs legacy protocol 9.{required}. {fix}"
     )
 
 
@@ -243,8 +243,8 @@ def _answer(**fields) -> negotiation_pb2.NegotiateProtocolResponse:
     return negotiation_pb2.NegotiateProtocolResponse(
         **{
             "role": negotiation_pb2.SERVICE_ROLE_GATEWAY,
-            "protocol_version": 8,
-            "protocol_versions": [8],
+            "protocol_version": 9,
+            "protocol_versions": [9],
             "protocol_minor": 8,
             "build_version": "0.5.0",
             **fields,
@@ -269,7 +269,7 @@ def test_a_gateway_that_deprecates_this_version_says_when_and_what_to_install():
         "https://gateway.test/",
     )
     assert agreed == Negotiation(
-        major=8,
+        major=9,
         minor=8,
         gateway_minor=8,
         gateway_build="0.5.0",

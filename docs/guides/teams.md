@@ -1,7 +1,7 @@
 # Organize Tags into Teams
 
 A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Team** is
-a group of member Tags and people, which may have a lead and sit under another Team. An **Objective**
+a group of member Tags and people, which may have a lead and sit under another Team. A **Project**
 is an outcome owned by a Tag, worked on in **Sessions**: threads of **Tasks**, one Task per turn.
 The **Control Plane** is the SuperTag service that stores and runs this work. See the
 [glossary](../reference/glossary.md) for other terms.
@@ -14,11 +14,11 @@ A Team answers four questions:
 - Who answers for its Tags: a person who leads the Team is the **Sponsor** of its Tags, the
   person who decides their approval requests and receives their questions.
 
-A Tag reaches its teammates from its inbox and from its conversations with people. An
-Objective's turns ask their own Tag instead.
+A Tag reaches its teammates from its inbox and from its conversations with people. A
+Project's turns ask their own Tag instead.
 
 Together, your Teams of Tags make up an **autonomous organization**: Teams may pursue different
-Objectives but share one Control Plane, its rules, and its record of the work. A **Role**
+Projects but share one Control Plane, its rules, and its record of the work. A **Role**
 describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do; membership of a Team is separate and grants
 no permissions. Local subagents that an agent system creates inside one execution are not members.
 
@@ -48,7 +48,7 @@ supertag get team service-identity
 Users, lead, parent, revision, and `halted_at_ms` when it is halted. `get team` alone lists
 every Team.
 
-A Team has no Objective of its own. Declare a Team in a manifest to keep it in version control;
+A Team has no Project of its own. Declare a Team in a manifest to keep it in version control;
 see [Declarative resources](../operations/resources.md).
 
 ## 2. Change the membership
@@ -108,21 +108,21 @@ needs no home Team named.
 `supertag spend --by team` reports recorded spend down the same tree. Each Tag's spend counts
 toward its home Team, and a Team's line also totals the Teams under it.
 
-## 4. Give an Objective to a member
+## 4. Give a Project to a member
 
-An Objective names no Team. Its owner Tag works on it in its own work Sessions, and asks its own
+A Project names no Team. Its owner Tag works on it in its own work Sessions, and asks its own
 Tag's inbox when it needs another member:
 
 ```sh
-supertag objective create service-identity-migration \
+supertag project create service-identity-migration \
   "Move 12 production services to short-lived credentials issued to each service. Keep requests working through each rollout wave. Done when service checks pass and the old keys are retired. Ask me to approve each production cutover and retirement of the shared keys." \
   --owner lead
 ```
 
-`lead` owns the Objective. When a wave needs `migration` or `rollout`, the Objective's turn calls
+`lead` owns the Project. When a wave needs `migration` or `rollout`, the Project's turn calls
 `ask_tag`. The inbox turn of `lead` messages those Tags, and they each take the work in their own
-turns, under their own Roles. When they answer, `lead`'s inbox answers the Objective, and the
-answer becomes the Objective's next turn. The operator approves production cutovers and
+turns, under their own Roles. When they answer, `lead`'s inbox answers the Project, and the
+answer becomes the Project's next turn. The operator approves production cutovers and
 retirement of the shared keys.
 
 Each Tag weighs a request against its other work and may push back; no Tag runs another Tag's
@@ -146,7 +146,7 @@ halted:
   `supertag placement explain TASK_ID` names the halted Team.
 - Each running Task Attempt of those Tags is cancelled, and its Worker Host stops it. Once the
   host confirms it stopped, the Task is queued again, so it runs after you resume.
-- Those Tags' open Objectives are paused.
+- Those Tags' open Projects are paused.
 
 `supertag get team engineering` shows `halted_at_ms` while the Team is halted. A Team under it
 is not halted itself: `supertag get org` marks the halted Team and shows which Team stops each
@@ -166,16 +166,16 @@ away when you resume the Team:
 supertag get inbox-item --kind team-halt
 ```
 
-Resuming unpauses only the Objectives the halt paused: one you paused yourself stays paused. Both
+Resuming unpauses only the Projects the halt paused: one you paused yourself stays paused. Both
 commands are idempotent. A Tag starts no work while any Team it is in, or any Team above one of
 those, is halted. You may halt a Team under a halted Team and resume the two in either order:
-its Tags and their Objectives wait until both are resumed.
+its Tags and their Projects wait until both are resumed.
 
 The rule follows the tree as it is now. A Tag you add to a Team under a halted Team, or a Team
 you move under one, starts no Task Attempt from then on; a Task Attempt already running finishes,
-and its Objectives stay open. A Tag that leaves, or a Team that moves out, starts work again at
-once. An Objective the halt paused stays paused until you resume the halted Team, or resume the
-Objective yourself with `supertag objective resume OBJECTIVE_ID`.
+and its Projects stay open. A Tag that leaves, or a Team that moves out, starts work again at
+once. A Project the halt paused stays paused until you resume the halted Team, or resume the
+Project yourself with `supertag project resume PROJECT_ID`.
 
 ## 6. Delete the Team
 
@@ -186,14 +186,14 @@ supertag delete team service-identity
 Verify the deletion with `supertag get team`. Its Workstream posts stay in the Mailboxes of the
 Tags they addressed.
 
-Deleting a halted Team resumes it first, so the Objectives its halt paused are unpaused. A halted
+Deleting a halted Team resumes it first, so the Projects its halt paused are unpaused. A halted
 Team with Teams under it cannot be deleted until they move or go, as any Team with Teams under it.
 
 ## Change how often Tags wake each other
 
 Wake limits stop the Team's Tags from waking each other in a loop. The defaults are 3 wakes
 between two Tags for one originating Task, 20 wakes of one Tag by other Tags per hour, and 60
-wakes by one Objective's Tags per hour. Over a limit nothing is dropped: messages are delivered
+wakes by one Project's Tags per hour. Over a limit nothing is dropped: messages are delivered
 late, and you get one Inbox item. See
 [Wake limits](tag-messaging.md#wake-limits).
 
@@ -251,7 +251,7 @@ addressed to Tags reaches their inboxes. See [Share a Team's Workstream](workstr
 
 ## Next
 
-- [Define and complete an Objective](objectives.md)
+- [Define and complete a Project](projects.md)
 - [Share a Team's Workstream](workstreams.md)
 - [Send messages between Tags](tag-messaging.md)
 - [Team rules](../reference/coordination.md#teams)

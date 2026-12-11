@@ -543,9 +543,7 @@ it("shows a Tag's activity, network log and Schedules as the window reads them",
       attention: { posted: 4, read: 2, answered: 1, quiet: 7, windowDays: 30 },
       startRate: { starts: 10, perMs: 3_600_000n },
       startsInWindow: 3,
-      idleObjectives: [
-        { objectiveId: "ship", outcome: "Ship SSO", idleSinceMs: 1_900_000_000_000n },
-      ],
+      idleProjects: [{ projectId: "ship", outcome: "Ship SSO", idleSinceMs: 1_900_000_000_000n }],
     }),
   );
   expect(shown).toEqual({
@@ -555,11 +553,11 @@ it("shows a Tag's activity, network log and Schedules as the window reads them",
     answered: 1,
     quiet: 7,
     startRate: { starts: 10, perMs: 3_600_000, inWindow: 3 },
-    idleObjectives: [{ objectiveId: "ship", outcome: "Ship SSO", idleSinceMs: 1_900_000_000_000 }],
+    idleProjects: [{ projectId: "ship", outcome: "Ship SSO", idleSinceMs: 1_900_000_000_000 }],
   });
   const without = activity(create(TagSchema, {}));
   expect(without).not.toHaveProperty("startRate");
-  expect(without).not.toHaveProperty("idleObjectives");
+  expect(without).not.toHaveProperty("idleProjects");
 
   const log = networkLog(
     create(TaskNetworkLogSchema, {
@@ -627,14 +625,14 @@ it("tells the window which views a Watch change invalidates", () => {
       reason: WatchReason.CHANGED,
     }),
   ).toEqual({ kind: "conversation", tagId: "engineer" });
-  // A Task outside a conversation (a Work Session's, an Objective's, a surface thread's) is work.
+  // A Task outside a conversation (a Work Session's, a Project's, a surface thread's) is work.
   expect(change({ kind: WatchKind.TASK, tagId: "engineer", sessionId: "slack:T1/C1/1.0" })).toEqual(
     { kind: "work", tagId: "engineer", sessionId: "slack:T1/C1/1.0" },
   );
   expect(change({ kind: WatchKind.TASK, tagId: "engineer", sessionId: "" })).toBeUndefined();
-  expect(change({ kind: WatchKind.OBJECTIVE, id: "ship", objectiveId: "ship" })).toEqual({
-    kind: "objective",
-    objectiveId: "ship",
+  expect(change({ kind: WatchKind.PROJECT, id: "ship", projectId: "ship" })).toEqual({
+    kind: "project",
+    projectId: "ship",
   });
   expect(change({ kind: WatchKind.WORKSTREAM_POST, id: "p", teamId: "release" })).toEqual({
     kind: "team",

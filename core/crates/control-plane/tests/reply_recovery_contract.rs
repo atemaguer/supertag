@@ -69,7 +69,7 @@ async fn reply_with_result(store: &Store, id: &str, result: &str) -> String {
                 lease_token: assignment.lease_token,
                 result: result.into(),
                 succeeded: true,
-                objective_signal: 0,
+                project_signal: 0,
                 checkpoint_sha256: None,
                 workspace_delivery: None,
                 waiting_approval_ids: vec![],

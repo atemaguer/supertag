@@ -53,10 +53,10 @@ use std::{future::Future, sync::Arc, time::Duration};
 use anyhow::{Context, ensure};
 use supertag_protocol::negotiation::ProtocolChannel;
 use supertag_protocol::v2::{
-    objectives_client::ObjectivesClient,
-    objectives_server::{Objectives, ObjectivesServer},
     operator_client::OperatorClient,
     operator_server::{Operator, OperatorServer},
+    projects_client::ProjectsClient,
+    projects_server::{Projects, ProjectsServer},
     worker_host_client::WorkerHostClient,
     worker_host_server::{WorkerHost, WorkerHostServer},
     *,
@@ -212,7 +212,7 @@ impl Api {
             transfers.attempt_artifacts_service(),
             transfers.artifact_sources_service(),
             transfers.clone().service(),
-            self.objectives_service(),
+            self.projects_service(),
             self.live_inputs_service(),
             self.attempt_inputs_service(),
             self.teams_service(),
@@ -243,7 +243,7 @@ impl Api {
             self.attempt_effects_service(),
             self.spend_service(),
             self.metrics_service(),
-            self.objective_overview_service(),
+            self.project_overview_service(),
             self.operator_events_service(shutdown),
             Passthrough::<connector_server::ConnectorServer<()>>::new(
                 state_owner.clone(),
@@ -269,8 +269,8 @@ impl Api {
         routes.routes()
     }
 
-    pub fn objectives_service(&self) -> ObjectivesServer<Self> {
-        ObjectivesServer::new(self.clone())
+    pub fn projects_service(&self) -> ProjectsServer<Self> {
+        ProjectsServer::new(self.clone())
             .max_decoding_message_size(MAX_MESSAGE_BYTES)
             .max_encoding_message_size(MAX_MESSAGE_BYTES)
     }
@@ -492,124 +492,120 @@ fn worker_host_client(channel: ProtocolChannel) -> WorkerHostClient<ProtocolChan
         .max_encoding_message_size(MAX_MESSAGE_BYTES)
 }
 
-fn objectives_client(channel: ProtocolChannel) -> ObjectivesClient<ProtocolChannel> {
-    ObjectivesClient::new(channel)
+fn projects_client(channel: ProtocolChannel) -> ProjectsClient<ProtocolChannel> {
+    ProjectsClient::new(channel)
         .max_decoding_message_size(MAX_MESSAGE_BYTES)
         .max_encoding_message_size(MAX_MESSAGE_BYTES)
 }
 
 #[tonic::async_trait]
-impl Objectives for Api {
-    async fn create_objective(
+impl Projects for Api {
+    async fn create_project(
         &self,
-        request: Request<CreateObjectiveRequest>,
-    ) -> Result<Response<Objective>, Status> {
+        request: Request<CreateProjectRequest>,
+    ) -> Result<Response<Project>, Status> {
         self.forward(request, |channel, request| async {
-            objectives_client(channel).create_objective(request).await
+            projects_client(channel).create_project(request).await
         })
         .await
     }
 
-    async fn get_objective(
+    async fn get_project(
         &self,
-        request: Request<GetObjectiveRequest>,
-    ) -> Result<Response<Objective>, Status> {
+        request: Request<GetProjectRequest>,
+    ) -> Result<Response<Project>, Status> {
         self.forward(request, |channel, request| async {
-            objectives_client(channel).get_objective(request).await
+            projects_client(channel).get_project(request).await
         })
         .await
     }
 
-    async fn list_objectives(
+    async fn list_projects(
         &self,
-        request: Request<ListObjectivesRequest>,
-    ) -> Result<Response<ListObjectivesResponse>, Status> {
+        request: Request<ListProjectsRequest>,
+    ) -> Result<Response<ListProjectsResponse>, Status> {
         self.forward(request, |channel, request| async {
-            objectives_client(channel).list_objectives(request).await
+            projects_client(channel).list_projects(request).await
         })
         .await
     }
 
     async fn list_commit_reviews(
         &self,
-        request: Request<ListObjectiveCommitReviewsRequest>,
-    ) -> Result<Response<ListObjectiveCommitReviewsResponse>, Status> {
+        request: Request<ListProjectCommitReviewsRequest>,
+    ) -> Result<Response<ListProjectCommitReviewsResponse>, Status> {
         self.forward(request, |channel, request| async {
-            objectives_client(channel)
-                .list_commit_reviews(request)
-                .await
+            projects_client(channel).list_commit_reviews(request).await
         })
         .await
     }
 
     async fn set_limits(
         &self,
-        request: Request<SetObjectiveLimitsRequest>,
-    ) -> Result<Response<Objective>, Status> {
+        request: Request<SetProjectLimitsRequest>,
+    ) -> Result<Response<Project>, Status> {
         self.forward(request, |channel, request| async {
-            objectives_client(channel).set_limits(request).await
+            projects_client(channel).set_limits(request).await
         })
         .await
     }
 
     async fn set_runtime_actions(
         &self,
-        request: Request<SetObjectiveRuntimeActionsRequest>,
-    ) -> Result<Response<Objective>, Status> {
+        request: Request<SetProjectRuntimeActionsRequest>,
+    ) -> Result<Response<Project>, Status> {
         self.forward(request, |channel, request| async {
-            objectives_client(channel)
-                .set_runtime_actions(request)
-                .await
+            projects_client(channel).set_runtime_actions(request).await
         })
         .await
     }
 
-    async fn pause_objective(
+    async fn pause_project(
         &self,
-        request: Request<ObjectiveActionRequest>,
-    ) -> Result<Response<Objective>, Status> {
+        request: Request<ProjectActionRequest>,
+    ) -> Result<Response<Project>, Status> {
         self.forward(request, |channel, request| async {
-            objectives_client(channel).pause_objective(request).await
+            projects_client(channel).pause_project(request).await
         })
         .await
     }
 
-    async fn resume_objective(
+    async fn resume_project(
         &self,
-        request: Request<ObjectiveActionRequest>,
-    ) -> Result<Response<Objective>, Status> {
+        request: Request<ProjectActionRequest>,
+    ) -> Result<Response<Project>, Status> {
         self.forward(request, |channel, request| async {
-            objectives_client(channel).resume_objective(request).await
+            projects_client(channel).resume_project(request).await
         })
         .await
     }
 
-    async fn cancel_objective(
+    async fn cancel_project(
         &self,
-        request: Request<ObjectiveActionRequest>,
-    ) -> Result<Response<Objective>, Status> {
+        request: Request<ProjectActionRequest>,
+    ) -> Result<Response<Project>, Status> {
         self.forward(request, |channel, request| async {
-            objectives_client(channel).cancel_objective(request).await
+            projects_client(channel).cancel_project(request).await
         })
         .await
     }
 
-    async fn review_objective(
+    async fn review_project(
         &self,
-        request: Request<ReviewObjectiveRequest>,
-    ) -> Result<Response<Objective>, Status> {
+        request: Request<ReviewProjectRequest>,
+    ) -> Result<Response<Project>, Status> {
         self.forward(request, |channel, request| async {
-            objectives_client(channel).review_objective(request).await
+            projects_client(channel).review_project(request).await
         })
         .await
     }
 
-    async fn complete_objective(
+    async fn complete_project(
         &self,
-        request: Request<CompleteObjectiveRequest>,
-    ) -> Result<Response<Objective>, Status> {
+        request: Request<CompleteProjectRequest>,
+    ) -> Result<Response<Project>, Status> {
         self.forward(request, |channel, request| async {
-            objectives_client(channel).complete_objective(request).await
+            projects_client(channel).complete_project(request).await
         })
         .await
     }
@@ -893,7 +889,7 @@ impl WorkerHost for Api {
     async fn ask_question(
         &self,
         request: Request<AskQuestionRequest>,
-    ) -> Result<Response<ObjectiveQuestion>, Status> {
+    ) -> Result<Response<ProjectQuestion>, Status> {
         self.forward_attempt(request, |channel, request| async {
             worker_host_client(channel).ask_question(request).await
         })

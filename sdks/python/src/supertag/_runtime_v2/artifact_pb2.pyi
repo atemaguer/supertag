@@ -98,22 +98,22 @@ class GitOutputSnapshot(_message.Message):
     def __init__(self, start_commit: _Optional[str] = ..., head_commit: _Optional[str] = ..., remote: _Optional[str] = ..., tracked_paths: _Optional[_Iterable[str]] = ..., deleted_paths: _Optional[_Iterable[str]] = ..., referenced_paths: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class ArtifactProducer(_message.Message):
-    __slots__ = ("task_id", "attempt_id", "tag_id", "session_id", "objective_id", "harness_kind", "native_session_id")
+    __slots__ = ("task_id", "attempt_id", "tag_id", "session_id", "project_id", "harness_kind", "native_session_id")
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
-    OBJECTIVE_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     HARNESS_KIND_FIELD_NUMBER: _ClassVar[int]
     NATIVE_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     task_id: str
     attempt_id: str
     tag_id: str
     session_id: str
-    objective_id: str
+    project_id: str
     harness_kind: _runtime_pb2.HarnessKind
     native_session_id: str
-    def __init__(self, task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., objective_id: _Optional[str] = ..., harness_kind: _Optional[_Union[_runtime_pb2.HarnessKind, str]] = ..., native_session_id: _Optional[str] = ...) -> None: ...
+    def __init__(self, task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., project_id: _Optional[str] = ..., harness_kind: _Optional[_Union[_runtime_pb2.HarnessKind, str]] = ..., native_session_id: _Optional[str] = ...) -> None: ...
 
 class ArtifactSummary(_message.Message):
     __slots__ = ("artifact_id", "description", "producer", "file_count", "byte_length", "captured_at_ms", "declared_task_output")

@@ -67,7 +67,7 @@ fn runtime_grants(task: &Task) -> RuntimeGrants {
         normalize(&mut approval.permission_set_ids);
         normalize(&mut approval.approvers);
     }
-    // Objective revisions and the initiating Task identify provenance, not grants. Path and
+    // Project revisions and the initiating Task identify provenance, not grants. Path and
     // network scopes are grants.
     let files = runtime
         .files
@@ -90,7 +90,7 @@ pub(super) fn same_grants(approved: &Task, current: &Task) -> bool {
     grants(approved) == grants(current)
 }
 
-/// Every turn of an open Objective's owner Session, and every ordinary root turn, can continue
+/// Every turn of an open Project's owner Session, and every ordinary root turn, can continue
 /// work. A conversation's report can do so only to answer the question its child asked, while it
 /// is the latest report for that child Session.
 pub(crate) async fn may_continue_in(
@@ -101,7 +101,7 @@ pub(crate) async fn may_continue_in(
     if reserved_session(&parent.session_id) || crate::mailbox::private_session(&parent.session_id) {
         return Ok(false);
     }
-    if crate::objectives::owner_session_objective_in(tx, parent)
+    if crate::projects::owner_session_project_in(tx, parent)
         .await?
         .is_some()
     {
@@ -119,7 +119,7 @@ pub(crate) async fn may_continue_in(
                  JOIN supertag_v2_work_session_questions q ON q.task_id=t.task_id
                    AND q.attempt_id=t.attempt_id AND q.published_at_ms IS NOT NULL
                    AND q.answer_task_id IS NULL
-                 WHERE r.report_task_id=$1 AND w.objective_id IS NULL
+                 WHERE r.report_task_id=$1 AND w.project_id IS NULL
                    AND w.parent_tag_id=$2 AND w.parent_session_id=$3",
             )
             .bind(&scope.task_id)
@@ -206,10 +206,9 @@ impl Store {
             ));
         }
         let scope = task_scope_in(&mut tx, &parent.task_id).await?;
-        // A conversation's report turn reaches only the Work Session it reports. Every turn of an
-        // Objective's owner Session, a report too, continues any of the Objective's Work Sessions.
-        let confined = match crate::objectives::owner_session_objective_in(&mut tx, &parent).await?
-        {
+        // A conversation's report turn reaches only the Work Session it reports. Every turn of a
+        // Project's owner Session, a report too, continues any of the Project's Work Sessions.
+        let confined = match crate::projects::owner_session_project_in(&mut tx, &parent).await? {
             Some(_) => None,
             None => scope.as_ref(),
         };
@@ -225,7 +224,7 @@ impl Store {
         // Only the Tag's inbox Session reaches a Work Session another of the Tag's Sessions
         // started: it relays what other Tags said into running work. Another root turn, such as
         // a second person's conversation with a shared Tag, never reaches someone else's work,
-        // and a Work Session report stays confined to its Objective by may_continue_in above.
+        // and a Work Session report stays confined to its Project by may_continue_in above.
         if owner_session != parent.session_id
             && (scope.is_some() || !crate::mailbox::private_session(&parent.session_id))
         {
@@ -277,18 +276,18 @@ impl Store {
                 "the Work Session report has not settled".into(),
             ));
         }
-        let objective_id = session.try_get::<Option<String>, _>("objective_id")?;
+        let project_id = session.try_get::<Option<String>, _>("project_id")?;
         if owner_session == parent.session_id
-            && work_session_admission_in(&mut tx, &parent, now).await? != objective_id
+            && work_session_admission_in(&mut tx, &parent, now).await? != project_id
         {
             return Err(StoreError::PermissionDenied);
         }
-        if owner_session != parent.session_id && objective_id.is_some() {
-            crate::objectives::objective_admission_in(&mut tx, &parent.tag_id, &owner_session, now)
+        if owner_session != parent.session_id && project_id.is_some() {
+            crate::projects::project_admission_in(&mut tx, &parent.tag_id, &owner_session, now)
                 .await?;
         }
-        let objective_report = !running_child
-            && objective_id.is_some()
+        let project_report = !running_child
+            && project_id.is_some()
             && scope.as_ref().is_some_and(|scope| {
                 scope.kind == REPORT
                     && report.as_ref().is_some_and(|report| {
@@ -296,7 +295,7 @@ impl Store {
                             == Some(&scope.task_id)
                     })
             });
-        if confined.is_some() && !objective_report {
+        if confined.is_some() && !project_report {
             return Err(StoreError::PermissionDenied);
         }
         let report_state = match &report {
@@ -306,7 +305,7 @@ impl Store {
             None => TaskState::Unspecified,
         };
         if !running_child
-            && !objective_report
+            && !project_report
             && (!matches!(
                 report_state,
                 TaskState::Succeeded | TaskState::Failed | TaskState::Cancelled
@@ -361,15 +360,15 @@ impl Store {
         let allocation = crate::budget_pool::child_in(
             &mut tx,
             &parent,
-            objective_id.as_deref(),
+            project_id.as_deref(),
             parent.execution_limits.as_ref(),
         )
         .await?;
         crate::budget_pool::set_in(&mut tx, &mut next, allocation).await?;
         sqlx::query("INSERT INTO supertag_v2_work_session_tasks (task_id,work_session_id,kind,starter_task_id) VALUES ($1,$2,$3,$4)")
             .bind(&next.task_id).bind(&input.work_session_id).bind(CHILD).bind(&parent.task_id).execute(&mut *tx).await?;
-        if let Some(id) = objective_id {
-            sqlx::query("INSERT INTO supertag_v2_objective_tasks (task_id,objective_id,kind) VALUES ($1,$2,'work')").bind(&next.task_id).bind(id).execute(&mut *tx).await?;
+        if let Some(id) = project_id {
+            sqlx::query("INSERT INTO supertag_v2_project_tasks (task_id,project_id,kind) VALUES ($1,$2,'work')").bind(&next.task_id).bind(id).execute(&mut *tx).await?;
         }
         if !running_child {
             super::questions::continued_in(&mut tx, &previous_id, &next.task_id).await?;
@@ -439,8 +438,8 @@ mod tests {
         later.policy_snapshot = Some(TaskPolicySnapshot {
             runtime_authority: Some(TaskRuntimeAuthority {
                 actions: vec!["files:read".into()],
-                objective_id: Some("goal".into()),
-                objective_revision: Some(2),
+                project_id: Some("goal".into()),
+                project_revision: Some(2),
                 ..Default::default()
             }),
             ..Default::default()
@@ -454,7 +453,7 @@ mod tests {
             .runtime_authority
             .as_mut()
             .unwrap();
-        runtime.objective_revision = Some(1);
+        runtime.project_revision = Some(1);
         assert!(same_grants(&previous, &later));
         previous
             .policy_snapshot

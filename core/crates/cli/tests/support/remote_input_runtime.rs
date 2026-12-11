@@ -1,6 +1,6 @@
 use super::*;
 use supertag_protocol::v2::{
-    CreateObjectiveRequest, TaskArtifactInputSelection, objectives_client::ObjectivesClient,
+    CreateProjectRequest, TaskArtifactInputSelection, projects_client::ProjectsClient,
 };
 
 async fn finish_worker(worker: Child) -> Result<()> {
@@ -47,12 +47,11 @@ async fn contract(provider: RemoteWorkspace, database: &str) -> Result<()> {
             &["files:read", "files:write"],
         )
         .await?;
-    let mut objectives =
-        ObjectivesClient::new(crate::protocol::dial(runtime.endpoint.clone()).await?);
-    let objective = objectives
-        .create_objective(credentials.request(CreateObjectiveRequest {
-            operation_id: "artifact-objective".into(),
-            objective_id: "artifact-objective".into(),
+    let mut projects = ProjectsClient::new(crate::protocol::dial(runtime.endpoint.clone()).await?);
+    let project = projects
+        .create_project(credentials.request(CreateProjectRequest {
+            operation_id: "artifact-project".into(),
+            project_id: "artifact-project".into(),
             owner_tag_id: TAG.into(),
             outcome: "fixture:remote-input-producer".into(),
             ongoing: true,
@@ -65,7 +64,7 @@ async fn contract(provider: RemoteWorkspace, database: &str) -> Result<()> {
     };
     finish_worker(worker(&runtime, "input-producer")?).await?;
     let produced = runtime
-        .assert_success(&objective.starting_task_id, "remote-input-producer")
+        .assert_success(&project.starting_task_id, "remote-input-producer")
         .await
         .with_context(|| {
             format!(
@@ -82,7 +81,7 @@ async fn contract(provider: RemoteWorkspace, database: &str) -> Result<()> {
     }];
     let task = submit(
         &mut runtime,
-        &objective.session_id,
+        &project.session_id,
         "remote-input-consumer",
         selection.clone(),
     )
@@ -127,7 +126,7 @@ async fn contract(provider: RemoteWorkspace, database: &str) -> Result<()> {
     std::fs::write(fixture.root.join("return-private-input"), b"fixture")?;
     let leak = submit(
         &mut runtime,
-        &objective.session_id,
+        &project.session_id,
         "remote-input-consumer",
         selection.clone(),
     )
@@ -141,7 +140,7 @@ async fn contract(provider: RemoteWorkspace, database: &str) -> Result<()> {
 
     let interruption = submit(
         &mut runtime,
-        &objective.session_id,
+        &project.session_id,
         "remote-input-consumer",
         selection,
     )

@@ -541,7 +541,7 @@ spec: {permissions: [{target: runtime, action: 'files:read'}]}
     )?;
     let mut config = serde_json::json!({"services":{
         "control-plane":{"type":"control-plane","ports":["127.0.0.1:0"],"provision":[
-            {"apiVersion":"supertag/v1","kind":"Objective","metadata":{"name":"fixture-objective"},"spec":{"ownerTagId":"engineer","ongoing":true,"outcome":"Read provisioned fixture evidence."}},
+            {"apiVersion":"supertag/v1","kind":"Project","metadata":{"name":"fixture-project"},"spec":{"ownerTagId":"engineer","ongoing":true,"outcome":"Read provisioned fixture evidence."}},
             "resources",
             {"apiVersion":"supertag/v1","kind":"Tag","metadata":{"name":"engineer"},"spec":{"instructions":"Initially provisioned","roles":["engineer-role"]}}
         ]},
@@ -555,12 +555,12 @@ spec: {permissions: [{target: runtime, action: 'files:read'}]}
     let channel =
         protocol::negotiated(Channel::from_shared(endpoint.clone())?.connect().await?).await?;
     let mut operator = operator_client::OperatorClient::new(channel.clone());
-    let mut objectives = objectives_client::ObjectivesClient::new(channel.clone());
+    let mut projects = projects_client::ProjectsClient::new(channel.clone());
     let mut policy = policy_catalog_client::PolicyCatalogClient::new(channel);
-    let objective = objectives
-        .get_objective(authenticated_request(
-            GetObjectiveRequest {
-                objective_id: "fixture-objective".into(),
+    let project = projects
+        .get_project(authenticated_request(
+            GetProjectRequest {
+                project_id: "fixture-project".into(),
             },
             &credential,
             None,
@@ -570,7 +570,7 @@ spec: {permissions: [{target: runtime, action: 'files:read'}]}
     let task = operator
         .get_task(authenticated_request(
             GetTaskRequest {
-                task_id: objective.starting_task_id.clone(),
+                task_id: project.starting_task_id.clone(),
             },
             &credential,
             None,
@@ -695,17 +695,17 @@ spec: {permissions: [{target: runtime, action: 'files:read'}]}
             .instructions,
         "Added later"
     );
-    let objective_again = objectives_client::ObjectivesClient::new(channel.clone())
-        .get_objective(authenticated_request(
-            GetObjectiveRequest {
-                objective_id: "fixture-objective".into(),
+    let project_again = projects_client::ProjectsClient::new(channel.clone())
+        .get_project(authenticated_request(
+            GetProjectRequest {
+                project_id: "fixture-project".into(),
             },
             &credential,
             None,
         )?)
         .await?
         .into_inner();
-    assert_eq!(objective_again.starting_task_id, objective.starting_task_id);
+    assert_eq!(project_again.starting_task_id, project.starting_task_id);
     let assignments = policy_catalog_client::PolicyCatalogClient::new(channel)
         .list_role_assignments(authenticated_request(
             ListRoleAssignmentsRequest {
@@ -2889,7 +2889,7 @@ async fn configured_notify_destinations_tell_the_operator_about_a_question(
         &serde_json::json!({"version":1,"services":{
             "control-plane":{"type":"control-plane","ports":["127.0.0.1:0"],
                 "notify":[format!("webhook:{url}#hook-token")]},
-            "builder":{"type":"host","adapter":ADAPTER,"adapter-args":["--objective-question"],"concurrency":1}
+            "builder":{"type":"host","adapter":ADAPTER,"adapter-args":["--project-question"],"concurrency":1}
         },"secrets":{"hook-token":{"environment":"FIXTURE_HOOK_SECRET"}}}),
     )?;
     // An invalid destination stops startup without echoing the webhook URL.
@@ -2959,14 +2959,14 @@ async fn configured_notify_destinations_tell_the_operator_about_a_question(
         "Release engineering",
     ])?;
     cli(&[
-        "objective",
+        "project",
         "create",
         "release",
         "--owner",
         "engineer",
         "Ask which branch to release",
     ])?;
-    let message = "Objective release needs you: Objective release waits on your answer\n`supertag describe objective release`";
+    let message = "Project release needs you: Project release waits on your answer\n`supertag describe project release`";
     timeout(WAIT, async {
         loop {
             if hooks.lock().await.len() == 2 {
@@ -2994,7 +2994,7 @@ async fn configured_notify_destinations_tell_the_operator_about_a_question(
     let mut inbox = Value::Null;
     let settled = timeout(WAIT, async {
         loop {
-            inbox = serde_json::from_str(&cli(&["get", "inbox-items", "--objective", "release"])?)?;
+            inbox = serde_json::from_str(&cli(&["get", "inbox-items", "--project", "release"])?)?;
             let notification = &inbox["items"][0]["notification"];
             if notification["status"] == "delivered" && notification["reason"] == "via webhook" {
                 return Ok::<_, anyhow::Error>(());
@@ -3354,7 +3354,7 @@ async fn init_role_renamed_to_follow_the_resource_id_rule(database: String) -> R
     let provision = |role: &str| {
         serde_json::json!([
             permission,
-            {"apiVersion":"supertag/v1","kind":"Role","metadata":{"name":role},"spec":{"purpose":"Own Objectives for this repository.","permissionSets":["local-tools"]}},
+            {"apiVersion":"supertag/v1","kind":"Role","metadata":{"name":role},"spec":{"purpose":"Own Projects for this repository.","permissionSets":["local-tools"]}},
             {"apiVersion":"supertag/v1","kind":"Tag","metadata":{"name":"lead"},"spec":{"lead":true,"roles":[role]}}
         ])
     };
@@ -3375,7 +3375,7 @@ async fn init_role_renamed_to_follow_the_resource_id_rule(database: String) -> R
                 operation_id: Uuid::new_v4().to_string(),
                 role: Some(Role {
                     name: "Lead".into(),
-                    purpose: "Own Objectives for this repository.".into(),
+                    purpose: "Own Projects for this repository.".into(),
                     permission_set_ids: vec!["local-tools".into()],
                     ..Default::default()
                 }),
@@ -3536,7 +3536,7 @@ async fn provisioning_adds_listed_sets_to_an_existing_role(database: String) -> 
     let permission = serde_json::json!({"apiVersion":"supertag/v1","kind":"PermissionSet","metadata":{"name":"local-tools"},"spec":{"permissions":[{"target":"runtime","action":"files:read"}]}});
     let skills = serde_json::json!({"apiVersion":"supertag/v1","kind":"ContextSet","metadata":{"name":"skills"},"spec":{"items":[{"itemKey":"skills","type":"supertag/skill","version":1,"required":false,"config":{"reference":"*"}}]}});
     let config = |with_skills: bool| {
-        let mut role = serde_json::json!({"apiVersion":"supertag/v1","kind":"Role","metadata":{"name":"lead"},"spec":{"purpose":"Own Objectives for this repository.","permissionSets":["local-tools"]}});
+        let mut role = serde_json::json!({"apiVersion":"supertag/v1","kind":"Role","metadata":{"name":"lead"},"spec":{"purpose":"Own Projects for this repository.","permissionSets":["local-tools"]}});
         let mut provision = vec![permission.clone()];
         if with_skills {
             role["spec"]["contextSets"] = serde_json::json!(["skills"]);

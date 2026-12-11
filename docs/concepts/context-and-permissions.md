@@ -9,7 +9,7 @@ This is a basic security and governance rule:
 
 Before a Task runs, SuperTag decides which reusable knowledge may be added and which actions are
 allowed. Other terms on this page (see the [glossary](../reference/glossary.md)): a **Session**
-groups Tasks from the same thread of work; an **Objective** is an outcome a Tag owns; a **Team**
+groups Tasks from the same thread of work; a **Project** is an outcome a Tag owns; a **Team**
 is a group of member Tags and people; a **Skill** is a reusable package of instructions and supporting files; a
 **Worker Host** is the machine where a Task runs, and a **harness** is the agent system the Task
 runs on; the **Control Plane** stores the **autonomous organization**, all your Teams of Tags with
@@ -74,7 +74,7 @@ A Skill adds instructions, never authority. A Skill may ask for tools or a model
 settings; a Task ignores that, and its Permission Sets still decide what it may do.
 
 Artifact selectors use exact collaboration-surface sources and same-Tag work. They are not
-available on an Objective's own Tasks through Roles; those Tasks use the catalog's Objective
+available on a Project's own Tasks through Roles; those Tasks use the catalog's Project
 visibility rules instead.
 
 A **Context Item** is one entry in a Context Set. Two types exist: `supertag/skill`, Skills that the
@@ -189,7 +189,7 @@ pending" with a request ID, and the AI actor's turn ends waiting for the decisio
 its work. Claude Code checks each shell command, file read or write, and web call this way.
 Codex, OpenCode, and Cursor don't check each call yet, so a Task whose runtime action requires
 approval waits for a Claude Code host. The decider approves once, or for every matching action in
-the Objective, so repeated work does not ask again. See
+the Project, so repeated work does not ask again. See
 [IAM approval](../reference/iam.md#approval) for precedence and scope.
 
 A set reaches a Tag's work in one of three ways, and each serves a different need:

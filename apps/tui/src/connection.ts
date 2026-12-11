@@ -25,9 +25,9 @@ import {
   type Message,
   type MessagePage,
   type NetworkLog,
-  type NewObjective,
+  type NewProject,
   type NewTag,
-  type Objective,
+  type Project,
   type ReadMessages,
   type Schedule,
   type ScheduleAction,
@@ -591,22 +591,22 @@ export class TuiGateway implements Gateway {
     return this.state.tagActivity(await this.ready(), tagId);
   }
 
-  // Objectives, the inbox, Teams, Work Sessions
+  // Projects, the inbox, Teams, Work Sessions
 
-  async objectives(): Promise<Objective[]> {
-    return this.state.objectives(await this.ready());
+  async projects(): Promise<Project[]> {
+    return this.state.projects(await this.ready());
   }
-  async objective(objectiveId: string): Promise<Objective> {
-    return this.state.objective(await this.ready(), objectiveId);
+  async project(projectId: string): Promise<Project> {
+    return this.state.project(await this.ready(), projectId);
   }
-  async createObjective(created: NewObjective): Promise<Objective> {
-    return this.state.createObjective(await this.ready(), created);
+  async createProject(created: NewProject): Promise<Project> {
+    return this.state.createProject(await this.ready(), created);
   }
-  async messageObjective(objectiveId: string, text: string) {
-    return this.state.messageObjective(await this.ready(), objectiveId, text);
+  async messageProject(projectId: string, text: string) {
+    return this.state.messageProject(await this.ready(), projectId, text);
   }
-  async reviewObjective(objectiveId: string, approved: boolean, feedback: string) {
-    return this.state.reviewObjective(await this.ready(), objectiveId, approved, feedback);
+  async reviewProject(projectId: string, approved: boolean, feedback: string) {
+    return this.state.reviewProject(await this.ready(), projectId, approved, feedback);
   }
   async taskResult(taskId: string) {
     return this.state.taskResult(await this.ready(), taskId);

@@ -10,12 +10,12 @@ DESCRIPTOR: _descriptor.FileDescriptor
 class SpendGrouping(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
     SPEND_GROUPING_UNSPECIFIED: _ClassVar[SpendGrouping]
-    SPEND_GROUPING_OBJECTIVE: _ClassVar[SpendGrouping]
+    SPEND_GROUPING_PROJECT: _ClassVar[SpendGrouping]
     SPEND_GROUPING_TAG: _ClassVar[SpendGrouping]
     SPEND_GROUPING_DAY: _ClassVar[SpendGrouping]
     SPEND_GROUPING_TEAM: _ClassVar[SpendGrouping]
 SPEND_GROUPING_UNSPECIFIED: SpendGrouping
-SPEND_GROUPING_OBJECTIVE: SpendGrouping
+SPEND_GROUPING_PROJECT: SpendGrouping
 SPEND_GROUPING_TAG: SpendGrouping
 SPEND_GROUPING_DAY: SpendGrouping
 SPEND_GROUPING_TEAM: SpendGrouping

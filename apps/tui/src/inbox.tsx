@@ -129,7 +129,7 @@ export function InboxView({
             : uncertain
               ? "An interrupted turn"
               : "Waiting on you"}
-        {item.objectiveId ? ` · Objective ${safe(item.objectiveId)}` : ""}
+        {item.projectId ? ` · Project ${safe(item.projectId)}` : ""}
       </text>
       {asked ? (
         <box flexDirection="column" marginTop={1}>

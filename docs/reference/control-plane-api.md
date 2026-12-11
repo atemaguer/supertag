@@ -137,8 +137,8 @@ name in `supertag audit`.
 | `Operator` | Tags, Tasks, Worker Hosts, Auth Keys, Task events and usage, reply deliveries, recovery decisions, the organization directory, and server information |
 | `Conversations` | Your conversation with each Tag: its messages, sending one, following it as it changes, and how far you have read |
 | `OperatorEvents` | `Watch`: change notices with a resume token |
-| `Objectives` | Create an Objective, read and list them, change limits, pause, resume, cancel, review, and complete |
-| `ObjectiveOverviews` | The readable progress overview that `describe objective` prints |
+| `Projects` | Create a Project, read and list them, change limits, pause, resume, cancel, review, and complete |
+| `ProjectOverviews` | The readable progress overview that `describe project` prints |
 | `Inbox` | Inbox items, questions and their answers, and approval decisions |
 | `WorkSessions` | Work Sessions started from a parent Session, how many their Tag has open, and closing one |
 | `Schedules` | [Schedules](coordination.md#schedules) that wake a Tag in your conversation: create, read, list, pause, resume, and delete |
@@ -174,7 +174,7 @@ rather than guessing from a deployment's address or release. `supertag get serve
 | `host-tag-bindings` | `Operator.BindHostTags` and `UnbindHostTags`, and each Worker Host's bindings in `GetHost` and `ListHosts` |
 | `organization-directory` | `Operator.GetOrganization` |
 | `report-turn-close` | A report turn closing the Work Session it reports |
-| `role-responsibilities` | A Role's `responsibilities` and `success`, and an Objective per standing responsibility for each Tag that holds the Role |
+| `role-responsibilities` | A Role's `responsibilities` and `success`, and a Project per standing responsibility for each Tag that holds the Role |
 | `tag-policy-sets` | Permission Sets and Context Sets a Tag holds itself: `PutTagRequest.permission_sets` and `context_sets`, and `Tag.permission_set_ids` and `context_set_ids` |
 | `tag-sponsors` | A Sponsor on shared Tags |
 | `trace-search` | A full-text index of turn traces: `ArtifactVolumes.SearchTraces` and a Tag's `search_traces` tool |
@@ -191,10 +191,10 @@ Generated bindings for TypeScript and Python are checked in;
 exposes messages and gRPC stubs.
 
 ```text
-1. Negotiate(role: SERVICE_ROLE_CLIENT, protocol: "0.1.0", protocol_versions: [8], protocol_minor: 8)
-     → protocol: <the Control Plane's version>, protocol_version: 8, status: PROTOCOL_STATUS_CURRENT
+1. Negotiate(role: SERVICE_ROLE_CLIENT, protocol: "0.2.0", protocol_versions: [9], protocol_minor: 8)
+     → protocol: <the Control Plane's version>, protocol_version: 9, status: PROTOCOL_STATUS_CURRENT
 2. Operator.SubmitTask(tag_id: "lead", session_id: "triage", operation_id: "...", prompt: "...")
-     metadata: authorization: Bearer stop_..., x-supertag-protocol: 8
+     metadata: authorization: Bearer stop_..., x-supertag-protocol: 9
 3. OperatorEvents.Watch(...)  → change notices until the Task finishes
 ```
 
@@ -277,7 +277,7 @@ returns every event of a turn, including the activity a conversation page leaves
 ## Watch for changes
 
 `OperatorEvents.Watch` streams change notices for Tags, Tasks, conversation messages and read
-marks, Objectives, Teams, Workstream posts, Schedules, and Mailbox messages. Each notice carries a resume token; reconnect with the last one to
+marks, Projects, Teams, Workstream posts, Schedules, and Mailbox messages. Each notice carries a resume token; reconnect with the last one to
 continue without a gap. A notice says what changed, not its new contents: read the resource.
 A Watch request may name the kinds it follows. A kind the Control Plane does not know, such as one a
 newer client asks for, is ignored rather than refused.

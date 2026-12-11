@@ -72,7 +72,7 @@ export class Notifications {
 
 /** The folder pickers' titles. */
 export const FOLDER_TITLES = {
-  project: "Choose your project folder",
+  setup: "Choose the folder your Tags work in",
   workspace: "Choose a git repository to add as a Workspace",
 } as const;
 
@@ -80,7 +80,7 @@ export const FOLDER_TITLES = {
 export async function chooseFolder(
   dialog: Pick<Dialog, "showOpenDialog">,
   window: BrowserWindow | undefined,
-  title: string = FOLDER_TITLES.project,
+  title: string = FOLDER_TITLES.setup,
 ): Promise<string | null> {
   const options = {
     title,

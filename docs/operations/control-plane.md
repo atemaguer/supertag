@@ -83,7 +83,7 @@ enrolled host's Tags with `supertag host bind HOST --tag TAG` and `supertag host
 key; see [Keep a Tag's Tasks on the right hosts](../guides/workers.md#keep-a-tags-tasks-on-the-right-hosts).
 On a host key, `--label` gives every host that joins a placement label that a Tag's `runsOn` can select. `--work-sessions-of TAG` lets a host run only that Tag's
 [Work Sessions](../reference/coordination.md#work-sessions), the parallel helpers a Tag's turn starts, and nothing else
-of the Tag: not its conversations, inbox, Objectives, or reports. Use it for a machine that helps
+of the Tag: not its conversations, inbox, Projects, or reports. Use it for a machine that helps
 a lead Tag without running the lead itself, such as a contributor's computer. Such hosts receive
 only short-lived GitHub App tokens to read and push a remote Workspace, never a stored token or SSH
 key, so use a GitHub App Workspace Credential for any remote Workspace they run:
@@ -137,7 +137,7 @@ define, or the invitation's `--role`.
 
 When someone leaves, `supertag user remove bob --transfer-to casey --gateway team` revokes all of
 Bob's devices, Worker Hosts, and invite keys at once, and gives his personal Tag and unfinished
-Objectives to Casey. See [Users](../reference/resource-model.md#users).
+Projects to Casey. See [Users](../reference/resource-model.md#users).
 
 ## Manage a remote Control Plane
 
@@ -193,8 +193,8 @@ The operator inbox lists what needs a person:
 
 | Kind | Waiting on |
 | --- | --- |
-| `question` | An Objective asked you a question |
-| `budget` | An Objective's budget is used up |
+| `question` | A Project asked you a question |
+| `budget` | A Project's budget is used up |
 | `limit` | A budget reached 80% or its limit, or a deadline is near or passed |
 | `task-attention` | A Task Attempt of any Task, a conversation turn included, is uncertain and needs `supertag task resolve-attempt`, or a Task needs you for another reason |
 | `approval` | An action that requires approval |
@@ -208,7 +208,7 @@ supertag watch inbox-item --gateway team
 ```
 
 `watch inbox-item` prints every item already waiting, then each new item once as it appears,
-until you stop it. It takes `--objective ID`, `--kind KIND`, `--limit N`, and `--output json`.
+until you stop it. It takes `--project ID`, `--kind KIND`, `--limit N`, and `--output json`.
 
 The Gateway tells you when the inbox gains an item. Choose destinations with the
 `control-plane` service's `notify` in `supertag.yaml`, or the Gateway's `--notify` flag:

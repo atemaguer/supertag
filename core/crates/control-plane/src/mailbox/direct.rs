@@ -232,12 +232,12 @@ impl Store {
         authority: &AttemptAccess,
         input: &SendAttemptTagMessageRequest,
     ) -> Result<SendTagMessageResponse> {
-        let mut response = if input.recipient_objective_id.is_empty() {
+        let mut response = if input.recipient_project_id.is_empty() {
             self.send_direct(authority, input).await?
         } else if input.recipient_tag_id.is_empty() {
-            self.answer_attempt_objective(authority, input).await?
+            self.answer_attempt_project(authority, input).await?
         } else {
-            return Err(invalid("name a recipient Tag or an Objective, not both"));
+            return Err(invalid("name a recipient Tag or a Project, not both"));
         };
         // Messages have no kind. A Worker Host from before that checks that its receipt names the
         // kind it sent, so the receipt repeats it; nothing stores or reads it.
@@ -321,11 +321,11 @@ impl Store {
         let sender: String = task.try_get("tag_id")?;
         let session: String = task.try_get("session_id")?;
         // Only the inbox Session and person conversations reach other Tags: a Work Session's
-        // Tasks and an Objective's Session do not.
+        // Tasks and a Project's Session do not.
         if crate::work_sessions::task_kind_in(&mut tx, &attempt.task_id)
             .await?
             .is_some()
-            || super::objective_asks::objective_session_in(&mut tx, &sender, &session)
+            || super::project_asks::project_session_in(&mut tx, &sender, &session)
                 .await?
                 .is_some()
         {
@@ -503,12 +503,12 @@ impl Store {
                 review: Some(recorded),
             });
         }
-        // A review request is for the Objective whose Work Session delivered the commit.
-        let objective: Option<String> = match &validated_request {
-            Some(request) => Some(request.objective_id().to_owned()),
+        // A review request is for the Project whose Work Session delivered the commit.
+        let project: Option<String> = match &validated_request {
+            Some(request) => Some(request.project_id().to_owned()),
             None => {
                 sqlx::query_scalar(
-                    "SELECT objective_id FROM supertag_v2_objective_tasks WHERE task_id=$1",
+                    "SELECT project_id FROM supertag_v2_project_tasks WHERE task_id=$1",
                 )
                 .bind(&attempt.task_id)
                 .fetch_optional(&mut *tx)
@@ -531,7 +531,7 @@ impl Store {
                 hops,
                 source_task_id: Some(&attempt.task_id),
                 origin_task_id: Some(&origin),
-                objective_id: objective.as_deref(),
+                project_id: project.as_deref(),
                 task_id: None,
                 effect_digest: None,
                 addressees: std::slice::from_ref(&input.recipient_tag_id),
@@ -553,7 +553,7 @@ impl Store {
             seq: stored.seq,
             hops,
             origin_task_id: Some(&origin),
-            objective_id: objective.as_deref(),
+            project_id: project.as_deref(),
             team_id: team.as_deref(),
             now,
         };

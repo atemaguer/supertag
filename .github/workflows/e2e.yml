@@ -68,7 +68,7 @@ jobs:
   # The terminal UI end to end (apps/tui/scripts/tmux-e2e.sh): the compiled supertag-tui started
   # through `supertag tui`, in tmux, against a throwaway local SuperTag whose Worker Hosts run the
   # fixture adapter. It sends, pastes, switches Tags, notifies, follows the Gateway stopping and
-  # starting again, answers and approves from the inbox, creates an Objective and a Tag, opens
+  # starting again, answers and approves from the inbox, creates a Project and a Tag, opens
   # Work Sessions, Notes, Schedules, Activity and a Team, and saves and forgets a Gateway.
   tui-e2e:
     runs-on: ubuntu-latest

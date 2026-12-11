@@ -140,19 +140,19 @@ async fn contract(url: &str) {
             "credential_expiry:auth_key:edge".to_owned(),
         ]
     );
-    // No Objective owns a credential, and a User sees none.
-    let for_objective = store
+    // No Project owns a credential, and a User sees none.
+    let for_project = store
         .list_inbox_items(
             ADMIN,
             &ListInboxItemsRequest {
-                objective_id: "anything".into(),
+                project_id: "anything".into(),
                 kind: InboxItemKind::CredentialExpiry as i32,
                 ..Default::default()
             },
         )
         .await
         .unwrap();
-    assert!(for_objective.items.is_empty());
+    assert!(for_project.items.is_empty());
     let all = store
         .list_inbox_items(ADMIN, &ListInboxItemsRequest::default())
         .await

@@ -43,7 +43,7 @@ use supertag_protocol::{
         HarnessCompleteResponse, HarnessKind, HarnessPublishRequest, HarnessPublishTextRequest,
         HarnessPublishTextResponse, HarnessRun, HarnessSettleLiveInputRequest,
         HarnessTakeLiveInputRequest, HarnessUsageRequest, InspectAttemptRequest, LiveInput,
-        ObjectiveSignal, ReportAppliedLimitsRequest, ReportAttemptUsageRequest,
+        ProjectSignal, ReportAppliedLimitsRequest, ReportAttemptUsageRequest,
         ReportAttemptUsageResponse, ReportedCostLimit, ResolvedSkill, SessionCheckpoint,
         TakeInputResponse, Task, TaskEvent, TaskEventKind, TaskState,
         harness_server::{Harness, HarnessServer},
@@ -241,7 +241,7 @@ impl Harness for Bridge {
             task: self.assignment.task.clone(),
             attempt_id: self.assignment.attempt_id.clone(),
             checkpoint: self.checkpoint.clone(),
-            may_ask_objective_question: capabilities.may_ask_objective_question,
+            may_ask_project_question: capabilities.may_ask_project_question,
             coordination: Some(capabilities),
             resolved_skills: self.resolved_skills.clone(),
             history: history.entries,
@@ -434,12 +434,12 @@ impl Harness for Bridge {
         outcome.checkpoint = crate::worklet::checkpoints::kept(outcome.checkpoint.take());
         if outcome.result.len() > MAX_RESULT_BYTES
             || outcome.result.contains('\0')
-            || ObjectiveSignal::try_from(outcome.objective_signal).is_err()
-            || (!outcome.succeeded && outcome.objective_signal != ObjectiveSignal::Progress as i32)
+            || ProjectSignal::try_from(outcome.project_signal).is_err()
+            || (!outcome.succeeded && outcome.project_signal != ProjectSignal::Progress as i32)
             || (!outcome.succeeded && outcome.quiet)
             || (!outcome.waiting_approval_ids.is_empty()
                 && (!outcome.succeeded
-                    || outcome.objective_signal != ObjectiveSignal::Progress as i32
+                    || outcome.project_signal != ProjectSignal::Progress as i32
                     || outcome.waiting_approval_ids.len() > 32
                     || outcome
                         .waiting_approval_ids
@@ -1642,7 +1642,7 @@ pub(crate) fn failed(message: &str) -> HarnessCompleteRequest {
     HarnessCompleteRequest {
         result: message.into(),
         succeeded: false,
-        objective_signal: 0,
+        project_signal: 0,
         checkpoint: None,
         waiting_approval_ids: vec![],
         quiet: false,

@@ -96,12 +96,12 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    let objective = store
-        .create_objective(
+    let project = store
+        .create_project(
             OP,
-            &CreateObjectiveRequest {
-                operation_id: "objective".into(),
-                objective_id: "build".into(),
+            &CreateProjectRequest {
+                operation_id: "project".into(),
+                project_id: "build".into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Build the fixture".into(),
                 ongoing: true,
@@ -110,7 +110,7 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    let task = store.get_task(&objective.starting_task_id).await.unwrap();
+    let task = store.get_task(&project.starting_task_id).await.unwrap();
     assert!(task.allowed_actions.contains(&"commands:execute".into()));
 
     // Only a harness that checks each call may run a gated native action.
@@ -197,11 +197,11 @@ async fn contract(url: String) {
     assert_eq!(second.state(), ApprovalState::Pending);
     assert_ne!(second.approval_id, first.approval_id);
 
-    // Objective: allows the tool's later calls of this action in the Objective.
+    // Project: allows the tool's later calls of this action in the Project.
     store
         .decide_approval(
             OP,
-            &decision(&second.approval_id, "objective", ApprovalScope::Objective),
+            &decision(&second.approval_id, "project", ApprovalScope::Project),
         )
         .await
         .unwrap();

@@ -156,7 +156,7 @@ impl Store {
             let id: Option<String> = sqlx::query_scalar(&format!("SELECT reply_id FROM supertag_v2_replies WHERE account_id=$1 AND state=$2 AND {} ORDER BY ready_order LIMIT 1", crate::reply_progress::FINAL_READY)).bind(account).bind(ReplyState::Pending as i64).bind(now).fetch_optional(&mut *tx).await?;
             match id {
                 Some(id)
-                    if crate::surface_objectives::withdraw_stale_notice_in(&mut tx, &id, now)
+                    if crate::surface_projects::withdraw_stale_notice_in(&mut tx, &id, now)
                         .await? => {}
                 id => break id,
             }

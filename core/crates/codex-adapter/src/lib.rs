@@ -31,7 +31,7 @@ use supertag_protocol::{
     MAX_CHECKPOINT_BYTES, MAX_MESSAGE_BYTES, authenticated_request,
     v2::{
         AdapterBootstrap, AppliedExecutionLimits, ExecutionLimitEnforcement, ExecutionLimits,
-        HarnessAttachRequest, HarnessCompleteRequest, HarnessPublishRequest, ObjectiveSignal,
+        HarnessAttachRequest, HarnessCompleteRequest, HarnessPublishRequest, ProjectSignal,
         SessionCheckpoint, Task, TaskEventKind, harness_client::HarnessClient,
     },
 };
@@ -110,7 +110,7 @@ pub async fn run(options: CodexOptions, bootstrap: AdapterBootstrap) -> Result<(
         attached
             .coordination
             .unwrap_or_else(|| supertag_protocol::v2::AttemptCapabilities {
-                may_ask_objective_question: attached.may_ask_objective_question,
+                may_ask_project_question: attached.may_ask_project_question,
                 ..Default::default()
             });
     // A fresh thread's tools for this turn. A checkpointed thread that registered others is
@@ -127,12 +127,12 @@ pub async fn run(options: CodexOptions, bootstrap: AdapterBootstrap) -> Result<(
         || capabilities.may_request_commit_review
     {
         coordination::Inventory::DirectReview
-    } else if capabilities.may_ask_objective_question {
+    } else if capabilities.may_ask_project_question {
         coordination::Inventory::Ask
     } else {
         coordination::Inventory::None
     };
-    // Only the inbox Session and person conversations reach other Tags; an Objective's Session
+    // Only the inbox Session and person conversations reach other Tags; a Project's Session
     // asks its own Tag.
     let reach = if capabilities.may_ask_tag {
         coordination::Reach::OwnTag
@@ -156,7 +156,7 @@ pub async fn run(options: CodexOptions, bootstrap: AdapterBootstrap) -> Result<(
         schedule: capabilities.may_schedule,
         close_sessions: capabilities.may_start_work_session || capabilities.may_close_work_session,
         quiet: capabilities.may_stay_quiet,
-        report_objective: questions::Reporting::new(&capabilities),
+        report_project: questions::Reporting::new(&capabilities),
     };
     let reread = tools.tag_sessions.offered();
     let mut questions = questions::Bridge::new(
@@ -186,11 +186,11 @@ pub async fn run(options: CodexOptions, bootstrap: AdapterBootstrap) -> Result<(
         Ok((result, checkpoint)) => (result, true, checkpoint),
         Err(error) => (error.to_string(), false, None),
     };
-    // A reported Objective status applies only to a turn that succeeded without
+    // A reported Project status applies only to a turn that succeeded without
     // asking a question or waiting for approvals; its summary is the result.
-    let (result, objective_signal) = match questions.objective_report() {
+    let (result, project_signal) = match questions.project_report() {
         Some(report) if succeeded => (report.summary, report.signal as i32),
-        _ => (result, ObjectiveSignal::Progress as i32),
+        _ => (result, ProjectSignal::Progress as i32),
     };
     // A quiet turn's note is its result: nothing is posted, and the note says why better than
     // whatever text Codex wrote first.
@@ -201,7 +201,7 @@ pub async fn run(options: CodexOptions, bootstrap: AdapterBootstrap) -> Result<(
             HarnessCompleteRequest {
                 result,
                 succeeded,
-                objective_signal,
+                project_signal,
                 quiet: quiet.is_some(),
                 checkpoint,
                 waiting_approval_ids: if succeeded {

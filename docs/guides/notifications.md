@@ -35,14 +35,14 @@ the record of one connected Slack workspace whose credentials stay in a vault. U
 Run `supertag up` after changing the file so the **Control Plane**, the SuperTag service that
 stores and schedules work, and the Gateway pick it up. Send a sample through every
 configured destination with `supertag test notification`. A Gateway you run yourself takes the
-same destinations as repeated `--notify` options; pass `--gateway URL` to test it. Add `--objective ID` to include a
-specific **Objective**, an outcome owned by a [Tag](../reference/glossary.md#tag), in its link
+same destinations as repeated `--notify` options; pass `--gateway URL` to test it. Add `--project ID` to include a
+specific **Project**, an outcome owned by a [Tag](../reference/glossary.md#tag), in its link
 back. The command reports `delivered`, `not configured`, or `failed` for each destination. It sends immediately without creating an
 inbox item. Use `supertag get inbox-item` to inspect a notification's delivery status. A notification points to
-`supertag describe objective ID` for one item or `supertag get inbox-item --objective ID` for a
+`supertag describe project ID` for one item or `supertag get inbox-item --project ID` for a
 digest.
 
-SuperTag sends one alert per operator inbox item: approval requests, an Objective's questions,
+SuperTag sends one alert per operator inbox item: approval requests, a Project's questions,
 budget warnings, deadline and budget limits, uncertain **Task Attempts** (single executions of a
 Task), MCP logins a Task waits on, wake limits that held back Tags' messages, and halted Teams.
 A halted-Team alert names the Team and `supertag team resume TEAM_ID`. A wake-limit alert names
@@ -52,8 +52,8 @@ not once per held message, and points to `supertag get inbox-item --kind wake-li
 out immediately. There are no quiet hours. Progress reports and ordinary reviews do not send an
 alert. Failed deliveries retry in the background, up to five attempts.
 
-The webhook JSON body includes `objectiveId`, `kinds`, `count`, `title`, `text`, `command`, and
-`itemKeys`. The `command` points back to the relevant Objective or inbox view. Notification text
+The webhook JSON body includes `projectId`, `kinds`, `count`, `title`, `text`, `command`, and
+`itemKeys`. The `command` points back to the relevant Project or inbox view. Notification text
 redacts configured secrets and URLs before delivery.
 
 See the [`notify` reference](../reference/supertag-yaml.md#control-plane-service) for exact forms.

@@ -509,7 +509,7 @@ database_tests! {
     #[tokio::test]
     operator_teams_and_attempt_workstreams_run_through_the_control_plane;
     #[tokio::test]
-    objective_questions_survive_control_plane_restart_and_answer_once;
+    project_questions_survive_control_plane_restart_and_answer_once;
 }
 
 async fn cli_policy_catalog_freezes_accepted_roles_and_sets_through_the_control_plane(
@@ -720,7 +720,7 @@ async fn workstream_approval_reaches_the_same_session_and_is_consumed_by_the_wri
         &operator_token,
     )
     .await?;
-    // A person conversation's turn posts to the Workstream; an Objective's Session has none.
+    // A person conversation's turn posts to the Workstream; a Project's Session has none.
     let rollout = cli(
         &[
             "task",
@@ -1013,7 +1013,7 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
     assert_eq!(team["team_id"], "release");
     assert!(team.get("max_concurrency").is_none());
     // Only the inbox Session and person conversations reach other Tags: the engineer's turn is a
-    // conversation's, not an Objective's.
+    // conversation's, not a Project's.
     let rollout = cli(
         &[
             "task",
@@ -1209,7 +1209,7 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
         message.workstream_post_id,
         Some(addressed.post.context("addressed post")?.post_id)
     );
-    assert_eq!(message.objective_id, None);
+    assert_eq!(message.project_id, None);
     // The post wakes nobody. A direct message wakes the reviewer after a short debounce, and
     // its inbox turn opens with the Team's digest, which shows the addressed post.
     let direct = attempt_mailbox
@@ -1219,7 +1219,7 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
                 recipient_tag_id: "reviewer".into(),
                 text: "Can you verify the rollback today?".into(),
                 review: None,
-                recipient_objective_id: String::new(),
+                recipient_project_id: String::new(),
                 ..Default::default()
             },
             &attempt_credential,
@@ -1424,7 +1424,7 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
     Ok(())
 }
 
-async fn objective_questions_survive_control_plane_restart_and_answer_once(
+async fn project_questions_survive_control_plane_restart_and_answer_once(
     database: String,
 ) -> Result<()> {
     let service_token = supertag_protocol::new_secret(supertag_protocol::CREDENTIAL_SECRET_PREFIX);
@@ -1453,9 +1453,9 @@ async fn objective_questions_survive_control_plane_restart_and_answer_once(
         &operator_token,
     )
     .await?;
-    let objective = cli(
+    let project = cli(
         &[
-            "objective",
+            "project",
             "--gateway",
             &public,
             "create",
@@ -1498,9 +1498,9 @@ async fn objective_questions_survive_control_plane_restart_and_answer_once(
         .await?
         .into_inner()
         .assignment
-        .context("Objective starting Task")?;
+        .context("Project starting Task")?;
     let task = assignment.task.context("Task")?;
-    assert_eq!(task.task_id, objective["starting_task_id"]);
+    assert_eq!(task.task_id, project["starting_task_id"]);
     let attempt = InspectAttemptRequest {
         task_id: task.task_id,
         attempt_id: assignment.attempt_id,
@@ -1547,7 +1547,7 @@ async fn objective_questions_survive_control_plane_restart_and_answer_once(
         "--gateway",
         &public,
         "inbox-item",
-        "--objective",
+        "--project",
         "question-flow",
         "--limit",
         "1",
@@ -1704,7 +1704,7 @@ async fn objective_questions_survive_control_plane_restart_and_answer_once(
         .context("one answer continuation")?;
     let next_task = next.task.context("answer Task")?;
     assert_eq!(next_task.task_id, answer["task_id"]);
-    assert_eq!(next_task.session_id, objective["session_id"]);
+    assert_eq!(next_task.session_id, project["session_id"]);
     assert_eq!(next_task.prompt, "Use the staged route");
     assert!(
         worker

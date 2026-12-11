@@ -34,15 +34,15 @@ mod messages;
 mod metrics;
 mod native_memory;
 mod network_logs;
-pub mod objective_limits;
-mod objective_overview;
-mod objectives;
 mod operator_access;
 pub mod operator_notifications;
 mod organization;
 mod placement;
 mod policy;
 pub mod portable;
+pub mod project_limits;
+mod project_overview;
+mod projects;
 mod remote_workspaces;
 mod replies;
 pub mod reply_progress;
@@ -51,11 +51,11 @@ mod schedules;
 mod session_inputs;
 mod session_summaries;
 mod spend;
-mod standing_objectives;
+mod standing_projects;
 mod start_rates;
 mod store;
-mod surface_objectives;
 mod surface_policy;
+mod surface_projects;
 mod tag_sessions;
 mod tags;
 mod task_artifact_inputs;
@@ -77,12 +77,12 @@ mod workspaces;
 
 pub use audit::{AuditChange, AuditChanges, AuditLayer, AuditService};
 pub use audit_sink::AuditSink;
-pub use objectives::validate_manifest_objective;
 pub use operator_access::{AuditRecord, OPERATOR_TOKEN_LIFETIME_MS, OperatorAuthentication};
 pub use policy::{
     compose_execution, normalize_manifest_context, normalize_manifest_permission,
     normalize_manifest_role, normalize_tag_execution,
 };
+pub use projects::validate_manifest_project;
 pub use remote_workspaces::validate_manifest_workspace;
 pub use store::{
     AttemptAccess, AttemptCall, CAPABILITIES, HostAuthority, MIGRATING, Role, SCHEMA_VERSION,
@@ -247,7 +247,7 @@ impl ControlPlane {
     }
 
     pub async fn sweep(&self) -> anyhow::Result<()> {
-        self.store.sweep_objectives().await?;
+        self.store.sweep_projects().await?;
         self.store.sweep_expired_attempts().await?;
         self.store.sweep_inputs().await?;
         self.store.sweep_artifact_transfer_grants().await?;
@@ -495,7 +495,7 @@ impl operator_server::Operator for ControlPlane {
         self.store.ensure_client_tag(&principal, &tag_id).await?;
         let mut tag = self.store.get_tag(&tag_id).await?;
         tag.native_memory = self.store.native_memory_stores(&principal, &tag_id).await?;
-        tag.idle_objectives = self.store.idle_objectives(&principal, &tag_id).await?;
+        tag.idle_projects = self.store.idle_projects(&principal, &tag_id).await?;
         tag.harness_support = self.store.harness_support(&tag).await?;
         Ok(Response::new(tag))
     }
@@ -685,7 +685,7 @@ impl worker_host_server::WorkerHost for ControlPlane {
     async fn ask_question(
         &self,
         request: Request<AskQuestionRequest>,
-    ) -> Result<Response<ObjectiveQuestion>, Status> {
+    ) -> Result<Response<ProjectQuestion>, Status> {
         let authority = self.attempt(&request).await?;
         Ok(Response::new(
             self.store

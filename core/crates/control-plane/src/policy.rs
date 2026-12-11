@@ -547,7 +547,7 @@ impl Resource for Role {
     }
 }
 /// A Role's responsibilities, trimmed, in order. A standing one without an ID gets the first 12
-/// hex digits of its text's SHA-256, which is how its Objectives find it again.
+/// hex digits of its text's SHA-256, which is how its Projects find it again.
 fn responsibilities(input: Vec<RoleResponsibility>) -> Result<Vec<RoleResponsibility>> {
     if input.len() > 64 {
         return Err(invalid("a Role may have at most 64 responsibilities"));
@@ -589,7 +589,7 @@ pub(crate) fn role_instructions(role: &Role) -> String {
         for item in &role.responsibilities {
             text.push_str(&format!("\n- {}", item.text));
             if item.standing {
-                text.push_str(" (standing: an ongoing Objective you own tracks it)");
+                text.push_str(" (standing: an ongoing Project you own tracks it)");
             }
         }
     }
@@ -1275,7 +1275,7 @@ impl Store {
             }
         }
         check_role_holders_in(&mut tx, &value.role_id).await?;
-        crate::standing_objectives::reconcile_role_in(
+        crate::standing_projects::reconcile_role_in(
             &mut tx,
             principal,
             &value.role_id,
@@ -1595,7 +1595,7 @@ pub(crate) async fn assign_new_tag_role_in(
     Ok(true)
 }
 
-/// Saves a Role assignment and opens or closes the Tag's standing Objectives to match, creating
+/// Saves a Role assignment and opens or closes the Tag's standing Projects to match, creating
 /// any new one as `principal`.
 pub(crate) async fn save_assignment(
     tx: &mut Transaction<'_, Any>,
@@ -1604,7 +1604,7 @@ pub(crate) async fn save_assignment(
     now_ms: i64,
 ) -> Result<()> {
     sqlx::query("INSERT INTO supertag_v2_role_assignments (assignment_id,role_id,tag_id,status,revision) VALUES ($1,$2,$3,$4,$5) ON CONFLICT(assignment_id) DO UPDATE SET status=excluded.status,revision=excluded.revision").bind(&a.assignment_id).bind(&a.role_id).bind(&a.tag_id).bind(a.status as i64).bind(a.revision as i64).execute(&mut **tx).await?;
-    crate::standing_objectives::reconcile_tag_in(tx, principal, &a.tag_id, now_ms).await
+    crate::standing_projects::reconcile_tag_in(tx, principal, &a.tag_id, now_ms).await
 }
 
 pub(crate) struct AdmissionBase<'a> {
@@ -2064,7 +2064,7 @@ fn project_runtime(
         })
         .cloned()
         .collect();
-    // Keep configured effect gates even if the Objective removed their grant.
+    // Keep configured effect gates even if the Project removed their grant.
     // The effect boundary checks allowed_actions before offering approval.
     policy.approval_rules = authority
         .approvals
@@ -2129,9 +2129,9 @@ pub(crate) fn runtime_authority(task: &Task) -> TaskRuntimeAuthority {
     }
 }
 
-pub(crate) fn apply_objective_runtime(
+pub(crate) fn apply_project_runtime(
     policy: &mut AdmissionPolicy,
-    objective_id: &str,
+    project_id: &str,
     revision: u64,
     actions: Vec<String>,
 ) -> Result<()> {
@@ -2151,8 +2151,8 @@ pub(crate) fn apply_objective_runtime(
     }
     authority.actions = actions;
     authority.approvals = requirements.into_values().collect();
-    authority.objective_id = Some(objective_id.to_owned());
-    authority.objective_revision = Some(revision);
+    authority.project_id = Some(project_id.to_owned());
+    authority.project_revision = Some(revision);
     project_runtime(policy, authority)
 }
 

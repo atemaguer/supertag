@@ -1,6 +1,6 @@
 //! A Tag's open Work Sessions: at its `max_work_sessions`, `start_session` is refused with the
 //! open Work Sessions listed; closing one, by the Tag, an operator, a pulled delivery, its
-//! Objective closing, or 14 days without activity, makes room. An explicit close is final;
+//! Project closing, or 14 days without activity, makes room. An explicit close is final;
 //! continuing an idle-closed one reopens it when there is room.
 mod support;
 
@@ -316,16 +316,16 @@ async fn contract(url: String) {
         Err(StoreError::NotFound(_))
     ));
 
-    // Closing an Objective closes its Work Sessions. Closing a Work Session leaves its queued
-    // turn; cancel them so the Objective's turn is claimed next.
+    // Closing a Project closes its Work Sessions. Closing a Work Session leaves its queued
+    // turn; cancel them so the Project's turn is claimed next.
     for work in [&one, &two, &three] {
         store.cancel_task(&work.latest_task_id).await.unwrap();
     }
-    let objective = store
-        .create_objective(
+    let project = store
+        .create_project(
             OP,
-            &CreateObjectiveRequest {
-                objective_id: "ship".into(),
+            &CreateProjectRequest {
+                project_id: "ship".into(),
                 operation_id: "create-ship".into(),
                 owner_tag_id: "other".into(),
                 outcome: "Ship it".into(),
@@ -334,20 +334,20 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    let owner = run(&store, &host, &objective.starting_task_id).await;
+    let owner = run(&store, &host, &project.starting_task_id).await;
     let delegated = store
         .start_work_session(
             &supertag_control_plane::AttemptAccess::new(&host, &owner),
-            &start("objective", "Objective part"),
+            &start("project", "Project part"),
         )
         .await
         .unwrap();
-    assert_eq!(delegated.objective_id.as_deref(), Some("ship"));
+    assert_eq!(delegated.project_id.as_deref(), Some("ship"));
     store
-        .cancel_objective(
+        .cancel_project(
             OP,
-            &ObjectiveActionRequest {
-                objective_id: "ship".into(),
+            &ProjectActionRequest {
+                project_id: "ship".into(),
                 operation_id: "cancel-ship".into(),
                 reason: String::new(),
             },
@@ -358,10 +358,7 @@ async fn contract(url: String) {
         .get_work_session(OP, &delegated.work_session_id)
         .await
         .unwrap();
-    assert_eq!(
-        after.close_reason(),
-        WorkSessionCloseReason::ObjectiveClosed
-    );
+    assert_eq!(after.close_reason(), WorkSessionCloseReason::ProjectClosed);
     store.close().await;
 }
 

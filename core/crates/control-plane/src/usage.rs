@@ -158,14 +158,13 @@ impl Store {
                     .bind(amount as i64).bind(&attempt.attempt_id).execute(&mut *tx).await?;
             }
         }
-        let objective_id: Option<String> = sqlx::query_scalar(
-            "SELECT objective_id FROM supertag_v2_objective_tasks WHERE task_id=$1",
-        )
-        .bind(&attempt.task_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if let Some(id) = objective_id {
-            Box::pin(crate::objectives::reconcile_in(&mut tx, &id, now_ms)).await?;
+        let project_id: Option<String> =
+            sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_tasks WHERE task_id=$1")
+                .bind(&attempt.task_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if let Some(id) = project_id {
+            Box::pin(crate::projects::reconcile_in(&mut tx, &id, now_ms)).await?;
         }
         tx.commit().await?;
         Ok(())
@@ -306,7 +305,7 @@ fn validate_cost(input: &ReportAttemptUsageRequest) -> Result<()> {
     Ok(())
 }
 fn cost_digest(input: &ReportAttemptUsageRequest) -> String {
-    // Preserve existing Objective cost-only receipt fingerprints.
+    // Preserve existing Project cost-only receipt fingerprints.
     let mut hash = Sha256::new();
     hash.update("usage");
     hash.update([0]);
@@ -414,7 +413,7 @@ mod tests {
         );
     }
     #[tokio::test]
-    async fn objective_sum_overflow_does_not_reject_new_usage_or_restore_budget() {
+    async fn project_sum_overflow_does_not_reject_new_usage_or_restore_budget() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(&format!(
             "sqlite://{}?mode=rwc",
@@ -429,11 +428,11 @@ mod tests {
             .unwrap();
         let registered = store.register_host("overflow", "one").await.unwrap();
         let host = HostAuthority::new("host:overflow", registered.generation).unwrap();
-        let objective = store
-            .create_objective(
+        let project = store
+            .create_project(
                 "operator:test",
-                &CreateObjectiveRequest {
-                    objective_id: "overflow".into(),
+                &CreateProjectRequest {
+                    project_id: "overflow".into(),
                     operation_id: "create-overflow".into(),
                     owner_tag_id: "overflow".into(),
                     outcome: "Keep cumulative accounting safe".into(),
@@ -450,9 +449,9 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(assigned.task.unwrap().task_id, objective.starting_task_id);
+        assert_eq!(assigned.task.unwrap().task_id, project.starting_task_id);
         let attempt = InspectAttemptRequest {
-            task_id: objective.starting_task_id,
+            task_id: project.starting_task_id,
             attempt_id: assigned.attempt_id,
             lease_token: assigned.lease_token,
         };
@@ -495,7 +494,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             store
-                .get_objective("operator:local", "overflow")
+                .get_project("operator:local", "overflow")
                 .await
                 .unwrap()
                 .reported_spend_minor,

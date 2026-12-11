@@ -14,7 +14,7 @@
 //! failure while settling is reported on standard error and never fails the call.
 //!
 //! An enrollment is recorded as the Auth Key that admitted it, `auth-key:NAME`, and a person
-//! directing an Objective from a surface thread as `<provider>:<user ID>`.
+//! directing a Project from a surface thread as `<provider>:<user ID>`.
 
 use std::{
     pin::Pin,
@@ -242,53 +242,48 @@ fn rule(path: &str) -> Option<Rule> {
             ResolveReplyRequest,
             |value| named("Reply", &value.reply_id)
         ),
-        ("Objectives", "CreateObjective") => rule!(
-            "objective.create",
-            "Objective",
-            CreateObjectiveRequest,
-            |value| named("Objective", &value.objective_id)
+        ("Projects", "CreateProject") => {
+            rule!("project.create", "Project", CreateProjectRequest, |value| {
+                named("Project", &value.project_id)
+            })
+        }
+        ("Projects", "SetLimits") => rule!(
+            "project.limits",
+            "Project",
+            SetProjectLimitsRequest,
+            |value| named("Project", &value.project_id)
         ),
-        ("Objectives", "SetLimits") => rule!(
-            "objective.limits",
-            "Objective",
-            SetObjectiveLimitsRequest,
-            |value| named("Objective", &value.objective_id)
+        ("Projects", "SetRuntimeActions") => rule!(
+            "project.runtime-actions",
+            "Project",
+            SetProjectRuntimeActionsRequest,
+            |value| named("Project", &value.project_id)
         ),
-        ("Objectives", "SetRuntimeActions") => rule!(
-            "objective.runtime-actions",
-            "Objective",
-            SetObjectiveRuntimeActionsRequest,
-            |value| named("Objective", &value.objective_id)
-        ),
-        ("Objectives", "PauseObjective") => rule!(
-            "objective.pause",
-            "Objective",
-            ObjectiveActionRequest,
-            |value| named("Objective", &value.objective_id)
-        ),
-        ("Objectives", "ResumeObjective") => rule!(
-            "objective.resume",
-            "Objective",
-            ObjectiveActionRequest,
-            |value| named("Objective", &value.objective_id)
-        ),
-        ("Objectives", "CancelObjective") => rule!(
-            "objective.cancel",
-            "Objective",
-            ObjectiveActionRequest,
-            |value| named("Objective", &value.objective_id)
-        ),
-        ("Objectives", "ReviewObjective") => rule!(
-            "objective.review",
-            "Objective",
-            ReviewObjectiveRequest,
-            |value| named("Objective", &value.objective_id)
-        ),
-        ("Objectives", "CompleteObjective") => rule!(
-            "objective.complete",
-            "Objective",
-            CompleteObjectiveRequest,
-            |value| named("Objective", &value.objective_id)
+        ("Projects", "PauseProject") => {
+            rule!("project.pause", "Project", ProjectActionRequest, |value| {
+                named("Project", &value.project_id)
+            })
+        }
+        ("Projects", "ResumeProject") => {
+            rule!("project.resume", "Project", ProjectActionRequest, |value| {
+                named("Project", &value.project_id)
+            })
+        }
+        ("Projects", "CancelProject") => {
+            rule!("project.cancel", "Project", ProjectActionRequest, |value| {
+                named("Project", &value.project_id)
+            })
+        }
+        ("Projects", "ReviewProject") => {
+            rule!("project.review", "Project", ReviewProjectRequest, |value| {
+                named("Project", &value.project_id)
+            })
+        }
+        ("Projects", "CompleteProject") => rule!(
+            "project.complete",
+            "Project",
+            CompleteProjectRequest,
+            |value| named("Project", &value.project_id)
         ),
         ("Inbox", "AnswerQuestion") => {
             rule!("question.answer", "Task", AnswerQuestionRequest, |value| {

@@ -307,7 +307,7 @@ names them.
 | Reported cost | `--max-reported-cost-minor` with `--reported-cost-currency` | Claude Code: the provider's own budget, in USD only |
 | Native agents and work Sessions | `--max-native-agents` | Codex, for a limit of 0 only |
 
-An Objective with a budget caps each of its turns at what its budget has left when the turn's
+A Project with a budget caps each of its turns at what its budget has left when the turn's
 harness enforces that limit; otherwise the turn runs without it, and the budget stops only new
 turns. Reported tokens are not a billing cap. See [Budgets and allocation](coordination.md#budgets-and-allocation).
 

@@ -1130,7 +1130,7 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                 attempt,
                 result,
                 succeeded,
-                objective_signal,
+                project_signal,
                 waiting_approval_ids,
                 quiet,
                 checkpoint,
@@ -1157,7 +1157,7 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                         attempt,
                         result,
                         succeeded,
-                        objective_signal,
+                        project_signal,
                         waiting_approval_ids,
                         quiet,
                         checkpoint,
@@ -1299,7 +1299,7 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                             _ => result,
                         },
                         succeeded,
-                        objective_signal,
+                        project_signal,
                         waiting_approval_ids,
                         quiet,
                         checkpoint,
@@ -1335,7 +1335,7 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                 attempt,
                 result,
                 succeeded,
-                objective_signal,
+                project_signal,
                 waiting_approval_ids,
                 quiet,
                 checkpoint,
@@ -1405,7 +1405,7 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                                 attempt,
                                 result,
                                 succeeded,
-                                objective_signal,
+                                project_signal,
                                 waiting_approval_ids,
                                 quiet,
                                 checkpoint,
@@ -1462,7 +1462,7 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                                 attempt,
                                 result,
                                 succeeded,
-                                objective_signal,
+                                project_signal,
                                 waiting_approval_ids,
                                 quiet,
                                 checkpoint: Some(pending),
@@ -1529,7 +1529,7 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                             lease_token: attempt.lease_token.clone(),
                             result,
                             succeeded,
-                            objective_signal,
+                            project_signal,
                             waiting_approval_ids: waiting_approval_ids.clone(),
                             quiet,
                             artifacts: outputs
@@ -1594,16 +1594,15 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                     }
                     Err(error)
                         if error.code() == Code::InvalidArgument
-                            && (objective_signal != 0 || !waiting_approval_ids.is_empty()) =>
+                            && (project_signal != 0 || !waiting_approval_ids.is_empty()) =>
                     {
                         // An invalid owner signal is rejected before the Finish transaction
                         // commits. Settle the cleaned-up Attempt as a controlled failure.
                         journal.save(&Entry::Finish {
                             attempt,
-                            result: "Harness proposed an invalid Objective or approval update"
-                                .into(),
+                            result: "Harness proposed an invalid Project or approval update".into(),
                             succeeded: false,
-                            objective_signal: 0,
+                            project_signal: 0,
                             waiting_approval_ids: vec![],
                             quiet: false,
                             checkpoint: None,
@@ -2009,7 +2008,7 @@ impl Serve for Serving<'_> {
                     attempt: self.attempt.clone(),
                     result: completion.result,
                     succeeded: completion.succeeded,
-                    objective_signal: completion.objective_signal,
+                    project_signal: completion.project_signal,
                     waiting_approval_ids: completion.waiting_approval_ids,
                     quiet: completion.quiet,
                     checkpoint,
@@ -2067,7 +2066,7 @@ impl Serve for Serving<'_> {
                     attempt: self.attempt.clone(),
                     result: completion.result.clone(),
                     succeeded: completion.succeeded,
-                    objective_signal: completion.objective_signal,
+                    project_signal: completion.project_signal,
                     waiting_approval_ids: completion.waiting_approval_ids.clone(),
                     quiet: completion.quiet,
                     checkpoint: checkpoint.clone(),

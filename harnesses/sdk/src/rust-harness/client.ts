@@ -64,7 +64,7 @@ export function harnessClient(endpoint: string, token: string) {
   const workstreams = createClient(HarnessWorkstreams, transport);
   const mailbox = createClient(HarnessMailbox, transport);
   const workSessions = createClient(HarnessWorkSessions, transport);
-  // The Tag's other Sessions and its Objectives, for a root turn.
+  // The Tag's other Sessions and its Projects, for a root turn.
   const tagSessions = createClient(HarnessTagSessions, transport);
   // A root turn's follow-ups: later turns of its Tag in its Session.
   const schedules = createClient(HarnessSchedules, transport);

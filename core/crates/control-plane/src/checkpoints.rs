@@ -59,7 +59,7 @@ impl Store {
     }
 
     /// Drops the checkpoints nothing will resume: those of Sessions idle for [`IDLE_MS`] or of
-    /// Objectives ended for [`ENDED_OBJECTIVE_MS`], and rows no Session points at. Their holders
+    /// Projects ended for [`ENDED_PROJECT_MS`], and rows no Session points at. Their holders
     /// delete the files once [`Store::list_held_checkpoints`] no longer names them.
     pub async fn sweep_checkpoints(&self) -> Result<()> {
         let now = self.execution_now_ms();
@@ -283,9 +283,9 @@ pub(crate) async fn finish_in(
 
 /// A Session resumes a checkpoint for at most this long after its last finished turn.
 pub const IDLE_MS: i64 = 14 * 24 * 60 * 60 * 1000;
-/// An ended Objective's Sessions keep their checkpoints this long: work that likely never
+/// An ended Project's Sessions keep their checkpoints this long: work that likely never
 /// resumes goes well before the idle limit.
-pub const ENDED_OBJECTIVE_MS: i64 = 3 * 24 * 60 * 60 * 1000;
+pub const ENDED_PROJECT_MS: i64 = 3 * 24 * 60 * 60 * 1000;
 const SWEEP_BATCH: i64 = 200;
 /// The most digests one `ListHeldCheckpoints` page returns.
 const HELD_PAGE: u32 = 1000;
@@ -305,8 +305,8 @@ pub(crate) async fn current_in(
         .fetch_optional(&mut **tx).await?)
 }
 
-/// Sessions whose checkpoint is due to go: idle for [`IDLE_MS`], or of an Objective ended for
-/// [`ENDED_OBJECTIVE_MS`], with no turn about to resume it.
+/// Sessions whose checkpoint is due to go: idle for [`IDLE_MS`], or of a Project ended for
+/// [`ENDED_PROJECT_MS`], with no turn about to resume it.
 async fn expired_in(tx: &mut Transaction<'_, Any>, now: i64) -> Result<Vec<AnyRow>> {
     Ok(sqlx::query(&format!(
         "SELECT s.tag_id,s.session_id FROM supertag_v2_session_checkpoints s
@@ -315,19 +315,19 @@ async fn expired_in(tx: &mut Transaction<'_, Any>, now: i64) -> Result<Vec<AnyRo
          WHERE (t.completed_at_ms IS NULL OR t.completed_at_ms<$1) AND {IDLE_SESSION}
          UNION
          SELECT s.tag_id,s.session_id FROM supertag_v2_session_checkpoints s
-         JOIN supertag_v2_objectives o ON (o.owner_tag_id=s.tag_id AND o.session_id=s.session_id)
-            OR EXISTS (SELECT 1 FROM supertag_v2_objective_sessions os
-                       WHERE os.objective_id=o.objective_id AND os.tag_id=s.tag_id AND os.session_id=s.session_id)
+         JOIN supertag_v2_projects o ON (o.owner_tag_id=s.tag_id AND o.session_id=s.session_id)
+            OR EXISTS (SELECT 1 FROM supertag_v2_project_sessions os
+                       WHERE os.project_id=o.project_id AND os.tag_id=s.tag_id AND os.session_id=s.session_id)
          WHERE o.status IN ($2,$3) AND o.updated_at_ms<$7 AND {IDLE_SESSION}
          LIMIT $4"
     ))
     .bind(now - IDLE_MS)
-    .bind(ObjectiveStatus::Completed as i64)
-    .bind(ObjectiveStatus::Cancelled as i64)
+    .bind(ProjectStatus::Completed as i64)
+    .bind(ProjectStatus::Cancelled as i64)
     .bind(SWEEP_BATCH)
     .bind(TaskState::Claimed as i64)
     .bind(TaskState::Running as i64)
-    .bind(now - ENDED_OBJECTIVE_MS)
+    .bind(now - ENDED_PROJECT_MS)
     .fetch_all(&mut **tx)
     .await?)
 }

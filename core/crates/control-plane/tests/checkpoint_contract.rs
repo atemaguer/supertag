@@ -143,7 +143,7 @@ fn finish(
         lease_token: attempt.lease_token.clone(),
         result: "Native result".into(),
         succeeded: true,
-        objective_signal: ObjectiveSignal::Progress.into(),
+        project_signal: ProjectSignal::Progress.into(),
         checkpoint_sha256: checkpoint.map(|value| value.sha256.clone()),
         quiet: false,
     }
@@ -380,7 +380,7 @@ async fn promoted(
 }
 
 /// A Session keeps only its newest checkpoint, and drops it when it is too big, idle, or its
-/// Objective ended long ago. Files go only when no row names them.
+/// Project ended long ago. Files go only when no row names them.
 async fn hygiene_contract(url: &str) {
     let clock = Arc::new(AtomicI64::new(BASE));
     let source = clock.clone();
@@ -485,13 +485,13 @@ async fn hygiene_contract(url: &str) {
     let still = held(&store, &host).await;
     assert!(!still.contains(&idle.sha256) && !still.contains(&swept.sha256));
 
-    // An Objective's Sessions lose their checkpoints 3 days after it ends, long before an
+    // A Project's Sessions lose their checkpoints 3 days after it ends, long before an
     // ordinary Session finished at the same time goes idle.
-    let objective = store
-        .create_objective(
+    let project = store
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
-                objective_id: "ended".into(),
+            &CreateProjectRequest {
+                project_id: "ended".into(),
                 operation_id: "ended-create".into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Finish and let go of the transcript".into(),
@@ -500,16 +500,16 @@ async fn hygiene_contract(url: &str) {
         )
         .await
         .unwrap();
-    let attempt = claim(&store, &host, &objective.starting_task_id).await;
-    let ended = reference("objective transcript");
+    let attempt = claim(&store, &host, &project.starting_task_id).await;
+    let ended = reference("project transcript");
     stage(&store, &host, &attempt, &ended).await;
     let mut completion = finish(&attempt, Some(&ended));
-    completion.objective_signal = ObjectiveSignal::Completed.into();
+    completion.project_signal = ProjectSignal::Completed.into();
     store.finish_task(&host, &completion).await.unwrap();
     store.sweep_checkpoints().await.unwrap();
     assert!(
         held(&store, &host).await.contains(&ended.sha256),
-        "a just-ended Objective keeps its checkpoint"
+        "a just-ended Project keeps its checkpoint"
     );
     let ordinary = reference("ordinary transcript");
     promoted(&store, &host, "ordinary", &ordinary).await;
@@ -517,7 +517,7 @@ async fn hygiene_contract(url: &str) {
     store.sweep_checkpoints().await.unwrap();
     assert!(
         held(&store, &host).await.contains(&ended.sha256),
-        "two days after it ended, the Objective keeps its checkpoint"
+        "two days after it ended, the Project keeps its checkpoint"
     );
     clock.store(BASE + 19 * DAY, Ordering::SeqCst);
     store.sweep_checkpoints().await.unwrap();
@@ -545,11 +545,11 @@ fn native(sequence: u64, input: u64) -> ReportAttemptUsageRequest {
 }
 
 async fn native_usage_contract(store: &Store, host: &HostAuthority, intruder: &HostAuthority) {
-    let objective = store
-        .create_objective(
+    let project = store
+        .create_project(
             OPERATOR,
-            &CreateObjectiveRequest {
-                objective_id: "usage".into(),
+            &CreateProjectRequest {
+                project_id: "usage".into(),
                 operation_id: "usage-create".into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Verify measured usage independently of costs".into(),
@@ -561,7 +561,7 @@ async fn native_usage_contract(store: &Store, host: &HostAuthority, intruder: &H
         )
         .await
         .unwrap();
-    let attempt = claim(store, host, &objective.starting_task_id).await;
+    let attempt = claim(store, host, &project.starting_task_id).await;
     let first = native(1, 10);
     store
         .report_attempt_usage(
@@ -635,11 +635,8 @@ async fn native_usage_contract(store: &Store, host: &HostAuthority, intruder: &H
     ));
     // Cost sequence one is separate from native sequence one. Measured tokens
     // alone never invent monetary spend or an observed provider model.
-    let objective = store
-        .get_objective("operator:local", "usage")
-        .await
-        .unwrap();
-    assert_eq!(objective.reported_spend_minor, Some(0));
+    let project = store.get_project("operator:local", "usage").await.unwrap();
+    assert_eq!(project.reported_spend_minor, Some(0));
     let cost = ReportAttemptUsageRequest {
         sequence: 1,
         amount_minor: Some(50),
@@ -667,7 +664,7 @@ async fn native_usage_contract(store: &Store, host: &HostAuthority, intruder: &H
         .unwrap();
     assert_eq!(
         store
-            .get_objective("operator:local", "usage")
+            .get_project("operator:local", "usage")
             .await
             .unwrap()
             .reported_spend_minor,
@@ -707,7 +704,7 @@ async fn native_usage_contract(store: &Store, host: &HostAuthority, intruder: &H
             .is_empty()
     );
     let mut completion = finish(&attempt, None);
-    completion.objective_signal = ObjectiveSignal::Completed.into();
+    completion.project_signal = ProjectSignal::Completed.into();
     store.finish_task(host, &completion).await.unwrap();
     store
         .report_attempt_usage(
@@ -733,7 +730,7 @@ async fn native_usage_contract(store: &Store, host: &HostAuthority, intruder: &H
         Err(StoreError::FailedPrecondition(_))
     ));
     // Usage survives terminal settlement and can also be recorded for an ordinary
-    // Task without inventing an Objective or a cost report.
+    // Task without inventing a Project or a cost report.
     let ordinary = turn(store, host, "owner", "ordinary-usage").await;
     store
         .report_attempt_usage(

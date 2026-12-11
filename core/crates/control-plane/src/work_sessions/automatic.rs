@@ -12,10 +12,15 @@ pub(crate) async fn continue_in(
     let Some(row)=sqlx::query("SELECT w.*,k.starter_task_id AS source_starter FROM supertag_v2_work_sessions w JOIN supertag_v2_work_session_tasks k ON k.task_id=w.latest_task_id AND k.kind=1 JOIN supertag_v2_tasks t ON t.task_id=k.task_id WHERE k.task_id=$1 AND w.closed_at_ms IS NULL AND t.state=3 AND t.cleanup_pending=0 AND EXISTS (SELECT 1 FROM supertag_v2_work_session_reports r WHERE r.child_task_id=k.task_id)")
   .bind(&source.task_id).fetch_optional(&mut **tx).await? else {return Ok(())};
     let session: String = row.try_get("work_session_id")?;
-    let objective: Option<String> = row.try_get("objective_id")?;
+    let project: Option<String> = row.try_get("project_id")?;
     let starter = task_in(tx, &row.try_get::<String, _>("source_starter")?).await?;
-    if let Some(id) = &objective {
-        let state=sqlx::query("SELECT status,paused_at_ms,deadline_ms FROM supertag_v2_objectives WHERE objective_id=$1").bind(id).fetch_one(&mut **tx).await?;
+    if let Some(id) = &project {
+        let state = sqlx::query(
+            "SELECT status,paused_at_ms,deadline_ms FROM supertag_v2_projects WHERE project_id=$1",
+        )
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await?;
         if matches!(state.try_get::<i64, _>("status")?, 5 | 6)
             || state.try_get::<Option<i64>, _>("paused_at_ms")?.is_some()
             || state
@@ -34,7 +39,7 @@ pub(crate) async fn continue_in(
         tx,
         source,
         &starter,
-        objective.as_deref(),
+        project.as_deref(),
     ))
     .await;
     match current {
@@ -51,7 +56,7 @@ pub(crate) async fn continue_in(
                 source,
                 &starter,
                 &session,
-                objective.as_deref(),
+                project.as_deref(),
                 "permissions",
                 now,
             )
@@ -62,7 +67,7 @@ pub(crate) async fn continue_in(
     let limits = match crate::budget_pool::child_in(
         tx,
         &starter,
-        objective.as_deref(),
+        project.as_deref(),
         source.execution_limits.as_ref(),
     )
     .await
@@ -74,7 +79,7 @@ pub(crate) async fn continue_in(
                 source,
                 &starter,
                 &session,
-                objective.as_deref(),
+                project.as_deref(),
                 "budget",
                 now,
             )
@@ -86,8 +91,14 @@ pub(crate) async fn continue_in(
     let mut next = insert_task_from_snapshot(tx, order, source, &session, prompt).await?;
     crate::budget_pool::set_in(tx, &mut next, limits).await?;
     sqlx::query("INSERT INTO supertag_v2_work_session_tasks (task_id,work_session_id,kind,starter_task_id) VALUES ($1,$2,1,$3)").bind(&next.task_id).bind(&session).bind(&starter.task_id).execute(&mut **tx).await?;
-    if let Some(id) = objective {
-        sqlx::query("INSERT INTO supertag_v2_objective_tasks (task_id,objective_id,kind) VALUES ($1,$2,'work')").bind(&next.task_id).bind(id).execute(&mut **tx).await?;
+    if let Some(id) = project {
+        sqlx::query(
+            "INSERT INTO supertag_v2_project_tasks (task_id,project_id,kind) VALUES ($1,$2,'work')",
+        )
+        .bind(&next.task_id)
+        .bind(id)
+        .execute(&mut **tx)
+        .await?;
     }
     sqlx::query("UPDATE supertag_v2_work_sessions SET latest_task_id=$1 WHERE work_session_id=$2")
         .bind(&next.task_id)
@@ -103,7 +114,7 @@ async fn stop_in(
     source: &Task,
     starter: &Task,
     session: &str,
-    objective: Option<&str>,
+    project: Option<&str>,
     reason: &str,
     now: i64,
 ) -> Result<()> {
@@ -114,15 +125,15 @@ async fn stop_in(
     let mut notice =
         insert_task_from_snapshot(tx, order, starter, &starter.session_id, &prompt).await?;
     let limits =
-        crate::budget_pool::owed_in(tx, starter, objective, starter.execution_limits.as_ref())
+        crate::budget_pool::owed_in(tx, starter, project, starter.execution_limits.as_ref())
             .await?;
     crate::budget_pool::set_in(tx, &mut notice, limits).await?;
     sqlx::query("UPDATE supertag_v2_tasks SET allowed_actions='[]' WHERE task_id=$1")
         .bind(&notice.task_id)
         .execute(&mut **tx)
         .await?;
-    if let Some(id) = objective {
-        sqlx::query("INSERT INTO supertag_v2_objective_tasks (task_id,objective_id,kind) VALUES ($1,$2,'notice')").bind(&notice.task_id).bind(id).execute(&mut **tx).await?;
+    if let Some(id) = project {
+        sqlx::query("INSERT INTO supertag_v2_project_tasks (task_id,project_id,kind) VALUES ($1,$2,'notice')").bind(&notice.task_id).bind(id).execute(&mut **tx).await?;
     }
     sqlx::query("INSERT INTO supertag_v2_work_session_tasks (task_id,work_session_id,kind) VALUES ($1,$2,2)").bind(&notice.task_id).bind(session).execute(&mut **tx).await?;
     // In a person's conversation, the Tag sends the notice beside its reports.

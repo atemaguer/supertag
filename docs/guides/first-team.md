@@ -1,14 +1,14 @@
 # Run your first Team
 
 A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Team** is
-a flat list of member Tags. An **Objective** is an outcome owned by one Tag; it works in
+a flat list of member Tags. A **Project** is an outcome owned by one Tag; it works in
 **Sessions**, threads of **Tasks** with one Task per turn. Use a Team when one Tag should own an
 outcome and another should do part of the work.
 
 This walkthrough adds a `builder` to the `lead` from the [quickstart](../../README.md#get-started).
-The lead's Objective asks the lead's own inbox for help, the lead messages the builder, the
+The lead's Project asks the lead's own inbox for help, the lead messages the builder, the
 builder writes a file in a turn of its own, and the lead posts the result to the Team's
-**Workstream** (its shared record of posts). An Objective's turns never message other Tags
+**Workstream** (its shared record of posts). A Project's turns never message other Tags
 themselves: only a Tag's inbox does.
 
 ## Before you start
@@ -33,7 +33,7 @@ can use this one host. They are separate actors even when they use the same harn
 
 ## 1. Add the builder
 
-Keep this walkthrough's input files outside the repository, so the Objective can change only
+Keep this walkthrough's input files outside the repository, so the Project can change only
 `TEAM-HELLO.md` there. Create a separate directory and work from it:
 
 ```sh
@@ -90,21 +90,21 @@ supertag get team first-team
 The Team is a flat list: both Tags are members, and neither leads. Members may message each other
 and share one Workstream.
 
-## 3. Create the Objective
+## 3. Create the Project
 
-Create the Objective with the CLI, which names its ID:
+Create the Project with the CLI, which names its ID:
 
 ```sh
-supertag objective create team-greeting \
+supertag project create team-greeting \
   'Create TEAM-HELLO.md containing exactly: Hello from the team. Ask builder, through your own inbox, to write the file; review what it reports. Done when you have checked the delivered file and a one-line summary is posted to the Workstream. Change no other files; do not push.' \
   --owner lead
 ```
 
-It prints the Objective as JSON. Creating the Objective starts it. The lead takes its first turn
-in the Objective's own conversation and asks its own Tag with `ask_tag`. The lead's inbox turn
+It prints the Project as JSON. Creating the Project starts it. The lead takes its first turn
+in the Project's own conversation and asks its own Tag with `ask_tag`. The lead's inbox turn
 messages `builder`. The builder takes the message in its inbox turn, writes the file, and answers
-the lead. The lead's next inbox turn answers the Objective, posts the summary to the Workstream,
-and the answer arrives as the Objective's next turn. Use new Objective and Team IDs if these
+the lead. The lead's next inbox turn answers the Project, posts the summary to the Workstream,
+and the answer arrives as the Project's next turn. Use new Project and Team IDs if these
 already exist.
 
 ## 4. Follow the work
@@ -112,15 +112,15 @@ already exist.
 Follow its Sessions and see what needs your attention from a shell:
 
 ```sh
-supertag watch objective team-greeting
-supertag describe objective team-greeting
+supertag watch project team-greeting
+supertag describe project team-greeting
 ```
 
-`describe` lists the Objective's conversation under **Work**:
+`describe` lists the Project's conversation under **Work**:
 
 ```text
 Work: 1 Session
-  succeeded  lead     Objective conversation  (3 Tasks, latest Task 6c2b48d0-9e13-4a77-b5f2-80ad1e6c4932)
+  succeeded  lead     Project conversation  (3 Tasks, latest Task 6c2b48d0-9e13-4a77-b5f2-80ad1e6c4932)
 ```
 
 The builder's turns run in its own inbox Session, `inbox:builder`. Read them with
@@ -152,7 +152,7 @@ Once the file and the post check out, record the result:
 
 ```sh
 printf '%s\n' "builder wrote TEAM-HELLO.md; lead posted the summary." | \
-  supertag objective complete team-greeting --summary-file -
+  supertag project complete team-greeting --summary-file -
 ```
 
 `supertag get inbox-item` lists the lead's questions; answer one with
@@ -166,8 +166,8 @@ supertag down
 ```
 
 This stops your local services. `supertag up` starts them again. To stop unfinished work as well,
-run `supertag objective cancel team-greeting` before shutting down.
+run `supertag project cancel team-greeting` before shutting down.
 
 Next, [connect Slack or another collaboration surface](../surfaces/README.md), or read
 [Organize Tags into Teams](teams.md) and
-[Define and complete an Objective](objectives.md).
+[Define and complete a Project](projects.md).

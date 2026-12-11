@@ -6,8 +6,8 @@
 import type {
   ApprovalDetails,
   InboxItem,
-  NewObjective,
-  Objective,
+  NewProject,
+  Project,
   Team,
   WorkBranch,
   WorkSession,
@@ -161,15 +161,15 @@ export interface Gateway {
   schedules?(tagId: string): Promise<Schedule[]>;
   /** Pauses, resumes, or deletes a Schedule. A deleted Schedule never fires again. */
   changeSchedule?(scheduleId: string, action: ScheduleAction): Promise<Schedule>;
-  /** Every Objective the caller can see, open and closed. */
-  objectives?(): Promise<Objective[]>;
-  objective?(objectiveId: string): Promise<Objective>;
-  /** Creates an Objective, which starts its owner's first turn; the same ID again retries it. */
-  createObjective?(created: NewObjective): Promise<Objective>;
-  /** Sends a follow-up to an Objective's owner in its Session. */
-  messageObjective?(objectiveId: string, text: string): Promise<{ taskId: string; tagId: string }>;
-  /** Approves an Objective ready for review, or asks for changes. */
-  reviewObjective?(objectiveId: string, approved: boolean, feedback: string): Promise<Objective>;
+  /** Every Project the caller can see, open and closed. */
+  projects?(): Promise<Project[]>;
+  project?(projectId: string): Promise<Project>;
+  /** Creates a Project, which starts its owner's first turn; the same ID again retries it. */
+  createProject?(created: NewProject): Promise<Project>;
+  /** Sends a follow-up to a Project's owner in its Session. */
+  messageProject?(projectId: string, text: string): Promise<{ taskId: string; tagId: string }>;
+  /** Approves a Project ready for review, or asks for changes. */
+  reviewProject?(projectId: string, approved: boolean, feedback: string): Promise<Project>;
   /** A Task's state and, once finished, its result. */
   taskResult?(taskId: string): Promise<{ state: string; result: string }>;
   /** The inbox items an operator decides. */
@@ -244,11 +244,11 @@ export type WatchUpdate =
   | { kind: "conversation"; tagId: string }
   /** One of the Tag's Schedules was created, changed, or fired. */
   | { kind: "schedule"; tagId: string }
-  /** An Objective was created or changed: its status, limits, or spend. */
-  | { kind: "objective"; objectiveId: string }
+  /** A Project was created or changed: its status, limits, or spend. */
+  | { kind: "project"; projectId: string }
   /** A Team changed, or its Workstream has a new post. */
   | { kind: "team"; teamId: string }
-  /** A Task outside a conversation changed: a Work Session's or an Objective's turn. */
+  /** A Task outside a conversation changed: a Work Session's or a Project's turn. */
   | { kind: "work"; tagId: string; sessionId: string };
 
 /**
@@ -314,7 +314,7 @@ export interface NetworkRequest {
 }
 
 /**
- * How a Tag's unprompted messages (Schedule fires, Objective notices) landed over the last
+ * How a Tag's unprompted messages (Schedule fires, Project notices) landed over the last
  * `windowDays`, and its start rate when it has one. `describe tag` shows the same.
  */
 export interface TagActivity {
@@ -327,8 +327,8 @@ export interface TagActivity {
   /** Checks that found nothing and posted nothing. */
   quiet: number;
   startRate?: { starts: number; perMs: number; inWindow: number };
-  /** Its working Objectives that sit idle: the owner's last turn left nothing running or asked. */
-  idleObjectives?: { objectiveId: string; outcome: string; idleSinceMs: number }[];
+  /** Its working Projects that sit idle: the owner's last turn left nothing running or asked. */
+  idleProjects?: { projectId: string; outcome: string; idleSinceMs: number }[];
 }
 
 /** Where a Task's files are: on this machine (listed and read here) or why they can't be read. */

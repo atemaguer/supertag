@@ -29,26 +29,26 @@ impl spend_server::Spend for Api {
 }
 
 impl Api {
-    pub fn objective_overview_service(
+    pub fn project_overview_service(
         &self,
-    ) -> objective_overviews_server::ObjectiveOverviewsServer<Self> {
-        objective_overviews_server::ObjectiveOverviewsServer::new(self.clone())
+    ) -> project_overviews_server::ProjectOverviewsServer<Self> {
+        project_overviews_server::ProjectOverviewsServer::new(self.clone())
             .max_decoding_message_size(MAX_MESSAGE_BYTES)
             .max_encoding_message_size(MAX_MESSAGE_BYTES)
     }
 }
 
 #[tonic::async_trait]
-impl objective_overviews_server::ObjectiveOverviews for Api {
-    async fn get_objective_overview(
+impl project_overviews_server::ProjectOverviews for Api {
+    async fn get_project_overview(
         &self,
-        request: Request<GetObjectiveOverviewRequest>,
-    ) -> Result<Response<ObjectiveOverview>, Status> {
+        request: Request<GetProjectOverviewRequest>,
+    ) -> Result<Response<ProjectOverview>, Status> {
         self.forward(request, |channel, request| async {
-            objective_overviews_client::ObjectiveOverviewsClient::new(channel)
+            project_overviews_client::ProjectOverviewsClient::new(channel)
                 .max_decoding_message_size(MAX_MESSAGE_BYTES)
                 .max_encoding_message_size(MAX_MESSAGE_BYTES)
-                .get_objective_overview(request)
+                .get_project_overview(request)
                 .await
         })
         .await

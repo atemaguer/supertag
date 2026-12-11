@@ -90,7 +90,7 @@ message ArtifactProducer {
   string attempt_id = 2;
   string tag_id = 3;
   string session_id = 4;
-  optional string objective_id = 5;
+  optional string project_id = 5;
   HarnessKind harness_kind = 6;
   optional string native_session_id = 7;
 }

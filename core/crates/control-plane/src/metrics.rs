@@ -75,7 +75,7 @@ impl Store {
         // The spend report already counts each claimed Attempt once; its groups partition them.
         let spend = self
             .spend_report(&GetSpendRequest {
-                by: SpendGrouping::Objective as i32,
+                by: SpendGrouping::Project as i32,
                 since_ms: None,
             })
             .await?;
