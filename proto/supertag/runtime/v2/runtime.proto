@@ -285,6 +285,7 @@ service Projects {
   rpc ListCommitReviews(ListProjectCommitReviewsRequest) returns (ListProjectCommitReviewsResponse);
   rpc SetLimits(SetProjectLimitsRequest) returns (Project);
   rpc SetRuntimeActions(SetProjectRuntimeActionsRequest) returns (Project);
+  rpc SetInstructions(SetProjectInstructionsRequest) returns (Project);
   rpc PauseProject(ProjectActionRequest) returns (Project);
   rpc ResumeProject(ProjectActionRequest) returns (Project);
   rpc CancelProject(ProjectActionRequest) returns (Project);
@@ -3807,6 +3808,10 @@ message CreateProjectRequest {
   // A surface Task whose thread gets the Project's limit notices and completion
   // report, in place of the thread it was started in or the deployment default.
   optional string notification_task_id = 5300;
+  // Standing instructions for the Project's work; see Project.instructions.
+  string instructions = 8200;
+  // The Project's own Workspace; see Project.workspace. Only an operator sets it.
+  WorkspaceSpec workspace = 8201;
 }
 
 message RuntimeActions {
@@ -3849,6 +3854,15 @@ message Project {
   // it is open.
   int64 updated_at_ms = 7301;
   optional int64 closed_at_ms = 7302;
+  // Standing instructions for the Project's work, up to 16,000 characters; empty when it has
+  // none. Its owner reads them at the start of every turn of the Project's conversation, and
+  // each Work Session started beneath it reads them in its first turn. Unlike the outcome, an
+  // operator may change them (SetInstructions).
+  string instructions = 8200;
+  // The Workspace the Project's turns and its Work Sessions work in, with the Workspaces they
+  // read: `workspace_id`, `base_commit` or `base_ref`, and `references`, as on a Tag. Absent
+  // uses the owner Tag's Workspace. Set when the Project is created and fixed from then on.
+  WorkspaceSpec workspace = 8201;
 }
 
 // How often Tags may wake each other through messages; an unset value keeps the default. People's
@@ -4060,6 +4074,15 @@ message SetProjectRuntimeActionsRequest {
   string operation_id = 2;
   uint64 expected_revision = 3;
   RuntimeActions runtime_actions = 4;
+}
+
+// Replaces a Project's instructions; empty removes them. The change reaches the next turn of the
+// Project's conversation and Work Sessions started after it.
+message SetProjectInstructionsRequest {
+  string project_id = 1;
+  string operation_id = 2;
+  optional uint64 expected_revision = 3;
+  string instructions = 4;
 }
 
 message ProjectActionRequest {

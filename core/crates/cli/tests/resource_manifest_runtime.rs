@@ -512,7 +512,117 @@ spec: {purpose: Observe releases.}
     field_managers(root, &gateway).await?;
     role_composition(root, &gateway).await?;
     resume_apply_set(root, &gateway).await?;
+    project_settings(root, &gateway).await?;
     plane.kill().await?;
+    Ok(())
+}
+
+/// A manifest sets a Project's instructions and changes them; the CLI does too. Its Workspace is
+/// named when it is created, and only one a Worker Host bound to its owner serves.
+async fn project_settings(root: &Path, gateway: &str) -> Result<()> {
+    let path = root.join("styled.yaml");
+    let file = path.to_str().context("manifest path")?;
+    let manifest = |extra: &str| {
+        format!(
+            "apiVersion: supertag/v1\nkind: Project\nmetadata: {{name: styled}}\n\
+             spec: {{ownerTagId: builder, outcome: \"Write the guide.\"{extra}}}\n"
+        )
+    };
+    let read = || async {
+        anyhow::Ok(serde_json::from_str::<Value>(
+            &command(gateway, &["get", "project", "styled"], true).await?,
+        )?)
+    };
+    std::fs::write(&path, manifest(", instructions: \"Use British spelling.\""))?;
+    command(gateway, &["apply", "-f", file], true).await?;
+    let created = read().await?;
+    assert_eq!(created["instructions"], "Use British spelling.");
+    assert_eq!(created["workspace"], Value::Null);
+
+    // A changed manifest replaces them; one that omits them keeps them.
+    std::fs::write(
+        &path,
+        manifest(", instructions: \"Use American spelling.\""),
+    )?;
+    assert_eq!(
+        command(gateway, &["diff", "-f", file], true).await?.trim(),
+        "update Project/styled"
+    );
+    command(gateway, &["apply", "-f", file], true).await?;
+    assert_eq!(read().await?["instructions"], "Use American spelling.");
+    std::fs::write(&path, manifest(""))?;
+    assert_eq!(
+        command(gateway, &["diff", "-f", file], true).await?.trim(),
+        "No changes."
+    );
+
+    let set = command(
+        gateway,
+        &[
+            "project",
+            "set-instructions",
+            "styled",
+            "--instructions",
+            "Cite sources.",
+        ],
+        true,
+    )
+    .await?;
+    let set: Value = serde_json::from_str(&set)?;
+    assert_eq!(set["instructions"], "Cite sources.");
+    let notes = root.join("instructions.md");
+    std::fs::write(&notes, "Cite sources.\nKeep pages short.\n")?;
+    command(
+        gateway,
+        &[
+            "project",
+            "set-instructions",
+            "styled",
+            "--instructions-file",
+            notes.to_str().context("instructions path")?,
+        ],
+        true,
+    )
+    .await?;
+    assert_eq!(
+        read().await?["instructions"],
+        "Cite sources.\nKeep pages short."
+    );
+    command(
+        gateway,
+        &["project", "set-instructions", "styled", "--clear"],
+        true,
+    )
+    .await?;
+    assert_eq!(read().await?["instructions"], "");
+    command(gateway, &["project", "set-instructions", "styled"], false).await?;
+
+    // An existing Project keeps the Workspace it was created with: here, its owner Tag's.
+    std::fs::write(&path, manifest(", workspace: {id: docs, ref: main}"))?;
+    let refused = command(gateway, &["diff", "-f", file], false).await?;
+    assert!(refused.contains("Workspace cannot change"), "{refused}");
+    // No Worker Host bound to the owner serves the Workspace a new Project names.
+    let refused = command(
+        gateway,
+        &[
+            "project",
+            "create",
+            "unserved",
+            "--owner",
+            "builder",
+            "--workspace",
+            "docs",
+            "--workspace-ref",
+            "main",
+            "Write the guide.",
+        ],
+        false,
+    )
+    .await?;
+    assert!(
+        refused.contains("no Worker Host bound to Tag builder serves Workspace docs"),
+        "{refused}"
+    );
     Ok(())
 }
 

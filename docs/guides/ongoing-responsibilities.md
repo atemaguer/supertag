@@ -170,8 +170,9 @@ changes neither budgets nor permissions. See [Respond to a Project](project-deci
 ## 5. Change or end the responsibility
 
 The owner treats the Project's definition as the work, so `ownerTagId`, `outcome`, `ongoing`,
-and `runtimeActions` are fixed. Applying the manifest again with a new `deadline` or
-`budgetLimitMinor` changes those limits, with the same rules as `supertag project set-limits`.
+`runtimeActions`, and `workspace` are fixed. Applying the manifest again with a new `deadline` or
+`budgetLimitMinor` changes those limits, with the same rules as `supertag project set-limits`,
+and new `instructions` replace the old ones, as `supertag project set-instructions` does.
 Change runtime actions with a command, and give a declaration a new name to create a new
 Project:
 
@@ -218,8 +219,8 @@ reason.
 - **The Project waits on its Tag.** It asked with `ask_tag` and the inbox has not answered.
   Read the inbox Session with `supertag get session inbox:support-manager`.
 - **A turn needs attention.** Run `supertag get inbox-item --kind task-attention`.
-- **Apply refuses a change.** `ownerTagId`, `outcome`, `ongoing`, and `runtimeActions`
-  are fixed once the Project exists. Create a new Project for a different definition.
+- **Apply refuses a change.** `ownerTagId`, `outcome`, `ongoing`, `runtimeActions`, and
+  `workspace` are fixed once the Project exists. Create a new Project for a different definition.
 
 ## Next
 

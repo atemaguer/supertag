@@ -90,7 +90,8 @@ scheduler then chooses a compatible harness and model on one of those hosts. Non
 - **Project** — an outcome a Tag owns, with a budget, a deadline, a status and an explicit
   completion assessment. It is a conversation with a goal: it talks in the thread it was created
   in, and the work happens in Sessions started beneath it. Set `ongoing: true` for a continuing
-  responsibility that only an operator can end. A Project names no Team: its conversation
+  responsibility that only an operator can end. It may carry instructions of its own and name
+  the Workspace its work happens in. A Project names no Team: its conversation
   reaches other Tags only by asking its own Tag's inbox. See
   [Project coordination](coordination.md#projects).
 - **Team** is a unit of the organization: member Tags, member Users, an optional lead, and an
@@ -764,8 +765,8 @@ Session works from that commit once it has delivered one of its own; until then 
 branch up again. See
 [Follow a branch instead of a commit](../guides/workspaces.md#follow-a-branch-instead-of-a-commit).
 A remote Workspace omits both. `mcp` selects servers from the `.mcp.json` at the base commit. The Tag's Tasks run only on
-hosts that serve the Workspace. A Project has no Workspace of its own: its turns work in the
-Workspaces of the Tags that run them.
+hosts that serve the Workspace. A Project works in its owner Tag's Workspace unless it names
+[a Workspace of its own](coordination.md#a-projects-workspace).
 
 `references` lists up to eight other Workspaces the Tag's Tasks read, each as
 `{workspace, path, ref}`. Each Task Attempt gets a read-only copy of each one, without `.git`,
@@ -773,7 +774,8 @@ outside its checkout, in a directory named after `path` or the Workspace ID; it 
 delivered. A local reference reads the commit its `ref` names on the Worker Host, or the branch
 its repository has checked out. A remote one omits `ref`: each Session pins its commit when it
 begins. A Task runs only on hosts that map every local reference and read remote Workspaces.
-Only an operator changes references, and a remote Workspace a Tag references cannot be deleted.
+Only an operator changes references, and a remote Workspace that a Tag or an open Project
+references cannot be deleted.
 See [Read other repositories](../guides/workspaces.md#read-other-repositories).
 
 A local Workspace's `land` lives in its host service's `workspaces` entry in `supertag.yaml`; see
@@ -1021,6 +1023,8 @@ spec:
   budgetCurrency: USD
   deadline: "2027-01-01T00:00:00Z"
   runtimeActions: [files:write]
+  instructions: Upgrade one dependency per pull request, and never skip the changelog.
+  workspace: { id: app, ref: main, references: [{ workspace: protos }] }
 ```
 
 | Field | Meaning |
@@ -1032,10 +1036,15 @@ spec:
 | `spec.budgetLimitMinor`, `spec.budgetCurrency` | The budget, in minor units of an uppercase currency. |
 | `spec.deadline` or `spec.deadlineMs` | An RFC 3339 time with a time zone, or milliseconds since the epoch. |
 | `spec.runtimeActions` | Runtime actions its turns may receive. Omitted: what the owner's Permission Sets allow when it is created. |
+| `spec.instructions` | How to work on the Project, up to 16,000 characters. Its conversation's turns and each new work Session receive them. See [Project instructions](coordination.md#project-instructions). |
+| `spec.workspace` | `id`, `baseCommit` or `ref`, and `references`, as in a Tag's `spec.workspace`: the Workspace the Project's work happens in. Omitted: the owner Tag's. See [A Project's Workspace](coordination.md#a-projects-workspace). |
 
 Applying a Project that does not exist creates it and queues its owner's first turn, as
-`supertag project create` does. Applying it again leaves it alone: change a running Project
-with `project set-limits`, `set-runtime-actions`, `pause`, `resume`, `cancel`, or `complete`.
+`supertag project create` does. Applying it again changes its deadline, raises its budget, and
+replaces its instructions when the manifest's differ; omitted `instructions` keep the current
+ones, and an empty string removes them. The outcome, the owner and the Workspace are fixed: a
+manifest that changes one is refused. Change a running Project's other settings with
+`project set-runtime-actions`, `pause`, `resume`, `cancel`, or `complete`.
 `supertag get project ID` returns the full Project record as JSON.
 
 ## Declared Schedules

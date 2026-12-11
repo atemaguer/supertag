@@ -8,8 +8,9 @@ use supertag_protocol::{
     v2::{
         CommitReview, CommitReviewDecision, CompleteProjectRequest, CreateProjectRequest,
         GetProjectRequest, ListProjectCommitReviewsRequest, ListProjectsRequest, Project,
-        ProjectActionRequest, ReviewProjectRequest, RuntimeActions, SetProjectLimitsRequest,
-        SetProjectRuntimeActionsRequest, projects_client::ProjectsClient,
+        ProjectActionRequest, ReviewProjectRequest, RuntimeActions, SetProjectInstructionsRequest,
+        SetProjectLimitsRequest, SetProjectRuntimeActionsRequest, WorkspaceReference,
+        WorkspaceSpec, projects_client::ProjectsClient,
     },
 };
 use uuid::Uuid;
@@ -19,38 +20,7 @@ use crate::{Connection, connect_operator, request};
 #[derive(Subcommand)]
 pub enum ProjectCommand {
     /// Record a Project and queue the owner's first Task.
-    Create {
-        project_id: String,
-        /// Tag that owns the Project until it is met.
-        #[arg(long)]
-        owner: String,
-        /// An ongoing responsibility with no finish, instead of an outcome that completes.
-        #[arg(long)]
-        ongoing: bool,
-        /// RFC 3339 time with a time zone by which the outcome is due.
-        #[arg(long, value_parser = deadline)]
-        deadline: Option<i64>,
-        /// Spending limit in minor currency units, such as cents. Requires --currency.
-        #[arg(long)]
-        budget_minor: Option<u64>,
-        /// Three-letter currency of the spending limit.
-        #[arg(long)]
-        currency: Option<String>,
-        /// Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key.
-        #[arg(long)]
-        operation_id: Option<String>,
-        /// Narrow runtime actions to this list; repeat for each allowed action.
-        #[arg(long = "runtime-action", conflicts_with = "no_runtime_actions")]
-        runtime_actions: Vec<String>,
-        /// Create the Project with no runtime actions.
-        #[arg(long)]
-        no_runtime_actions: bool,
-        /// Post the Project's limit notices and completion report in the thread of this
-        /// surface Task, in place of its start thread.
-        #[arg(long)]
-        notification_task: Option<String>,
-        outcome: String,
-    },
+    Create(Box<CreateArgs>),
     /// List commit review requests and recorded verdicts for a Project.
     CommitReviews {
         project_id: String,
@@ -79,6 +49,30 @@ pub enum ProjectCommand {
         /// Remove the spending limit.
         #[arg(long, conflicts_with_all = ["budget_minor", "currency"])]
         clear_budget: bool,
+        /// The revision you last read. If given, the change is refused when the resource has changed since.
+        #[arg(long)]
+        expected_revision: Option<u64>,
+        /// Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key.
+        #[arg(long)]
+        operation_id: Option<String>,
+    },
+    /// Replace the Project's instructions. The change reaches the next turn of its conversation
+    /// and Work Sessions started after it.
+    SetInstructions {
+        project_id: String,
+        /// The new instructions, up to 16,000 characters.
+        #[arg(
+            long,
+            conflicts_with_all = ["instructions_file", "clear"],
+            required_unless_present_any = ["instructions_file", "clear"]
+        )]
+        instructions: Option<String>,
+        /// File holding the new instructions; `-` reads standard input.
+        #[arg(long, value_name = "PATH", conflicts_with = "clear")]
+        instructions_file: Option<String>,
+        /// Remove the instructions.
+        #[arg(long)]
+        clear: bool,
         /// The revision you last read. If given, the change is refused when the resource has changed since.
         #[arg(long)]
         expected_revision: Option<u64>,
@@ -142,6 +136,65 @@ pub enum ProjectCommand {
 }
 
 #[derive(Args)]
+pub struct CreateArgs {
+    project_id: String,
+    /// Tag that owns the Project until it is met.
+    #[arg(long)]
+    owner: String,
+    /// An ongoing responsibility with no finish, instead of an outcome that completes.
+    #[arg(long)]
+    ongoing: bool,
+    /// RFC 3339 time with a time zone by which the outcome is due.
+    #[arg(long, value_parser = deadline)]
+    deadline: Option<i64>,
+    /// Spending limit in minor currency units, such as cents. Requires --currency.
+    #[arg(long)]
+    budget_minor: Option<u64>,
+    /// Three-letter currency of the spending limit.
+    #[arg(long)]
+    currency: Option<String>,
+    /// Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key.
+    #[arg(long)]
+    operation_id: Option<String>,
+    /// Narrow runtime actions to this list; repeat for each allowed action.
+    #[arg(long = "runtime-action", conflicts_with = "no_runtime_actions")]
+    runtime_actions: Vec<String>,
+    /// Create the Project with no runtime actions.
+    #[arg(long)]
+    no_runtime_actions: bool,
+    /// Post the Project's limit notices and completion report in the thread of this
+    /// surface Task, in place of its start thread.
+    #[arg(long)]
+    notification_task: Option<String>,
+    /// Standing instructions for the Project's work, up to 16,000 characters. Unlike the
+    /// outcome, they can change later with `project set-instructions`.
+    #[arg(long, conflicts_with = "instructions_file")]
+    instructions: Option<String>,
+    /// File holding the instructions; `-` reads standard input.
+    #[arg(long, value_name = "PATH")]
+    instructions_file: Option<String>,
+    /// The Workspace the Project's turns and Work Sessions work in, in place of its owner
+    /// Tag's. A Worker Host bound to the owner must serve it. Fixed once the Project exists.
+    #[arg(long, value_name = "WORKSPACE")]
+    workspace: Option<String>,
+    /// Full local Git base commit every Session starts from. Omit for a remote Workspace.
+    #[arg(long, requires = "workspace", conflicts_with = "workspace_ref")]
+    workspace_base: Option<String>,
+    /// Local Git branch whose current commit each new Session starts from, such as main.
+    #[arg(long, requires = "workspace")]
+    workspace_ref: Option<String>,
+    /// Another Workspace the Project's Tasks read, checked out read-only beside its own and
+    /// never delivered. May be repeated.
+    #[arg(
+        long = "workspace-reference",
+        value_name = "WORKSPACE",
+        requires = "workspace"
+    )]
+    workspace_references: Vec<String>,
+    outcome: String,
+}
+
+#[derive(Args)]
 pub struct Action {
     project_id: String,
     /// Why, recorded in the Project history.
@@ -162,6 +215,25 @@ pub(crate) fn deadline(input: &str) -> Result<i64> {
     Ok(Timestamp::parse(input)
         .context("use an RFC 3339 deadline with a time zone")?
         .as_millis())
+}
+
+/// A Project's instructions from `--instructions` or `--instructions-file`; `None` when neither
+/// is given.
+fn instructions(text: Option<String>, file: Option<String>) -> Result<Option<String>> {
+    let Some(file) = file else {
+        return Ok(text);
+    };
+    let read = if file == "-" {
+        std::io::read_to_string(std::io::stdin()).context("read the instructions from stdin")?
+    } else {
+        std::fs::read_to_string(&file)
+            .with_context(|| format!("read the instructions file {file}"))?
+    };
+    anyhow::ensure!(
+        !read.trim().is_empty(),
+        "the instructions file is empty; use --clear to remove a Project's instructions"
+    );
+    Ok(Some(read))
 }
 
 fn operation_id(value: Option<String>) -> String {
@@ -253,22 +325,42 @@ pub async fn run(connection: Connection, command: ProjectCommand) -> Result<()> 
             }))?;
             return Ok(());
         }
-        ProjectCommand::Create {
-            project_id,
-            owner,
-            outcome,
-            ongoing,
-            deadline,
-            budget_minor,
-            currency,
-            operation_id: id,
-            runtime_actions,
-            no_runtime_actions,
-            notification_task,
-        } => {
+        ProjectCommand::Create(args) => {
+            let CreateArgs {
+                project_id,
+                owner,
+                outcome,
+                ongoing,
+                deadline,
+                budget_minor,
+                currency,
+                operation_id: id,
+                runtime_actions,
+                no_runtime_actions,
+                notification_task,
+                instructions: text,
+                instructions_file,
+                workspace,
+                workspace_base,
+                workspace_ref,
+                workspace_references,
+            } = *args;
             if no_runtime_actions || !runtime_actions.is_empty() {
                 requested_actions = Some(runtime_actions);
             }
+            let workspace = workspace.map(|workspace_id| WorkspaceSpec {
+                workspace_id,
+                base_commit: workspace_base.unwrap_or_default(),
+                base_ref: workspace_ref.unwrap_or_default(),
+                references: workspace_references
+                    .into_iter()
+                    .map(|workspace_id| WorkspaceReference {
+                        workspace_id,
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            });
             client
                 .create_project(request(
                     CreateProjectRequest {
@@ -284,6 +376,28 @@ pub async fn run(connection: Connection, command: ProjectCommand) -> Result<()> 
                             .clone()
                             .map(|actions| RuntimeActions { actions }),
                         notification_task_id: notification_task,
+                        instructions: instructions(text, instructions_file)?.unwrap_or_default(),
+                        workspace,
+                    },
+                    &token,
+                )?)
+                .await?
+        }
+        ProjectCommand::SetInstructions {
+            project_id,
+            instructions: text,
+            instructions_file,
+            clear: _,
+            expected_revision,
+            operation_id: id,
+        } => {
+            client
+                .set_instructions(request(
+                    SetProjectInstructionsRequest {
+                        project_id,
+                        operation_id: operation_id(id),
+                        expected_revision,
+                        instructions: instructions(text, instructions_file)?.unwrap_or_default(),
                     },
                     &token,
                 )?)
@@ -467,6 +581,14 @@ pub(crate) fn output(project: Project) -> Value {
         "owner_tag_id": project.owner_tag_id,
         "session_id": project.session_id,
         "outcome": project.outcome,
+        "instructions": project.instructions,
+        // Absent while the Project works in its owner Tag's Workspace.
+        "workspace": project.workspace.as_ref().map(|spec| json!({
+            "workspace_id": spec.workspace_id,
+            "base_commit": (!spec.base_commit.is_empty()).then_some(&spec.base_commit),
+            "ref": (!spec.base_ref.is_empty()).then_some(&spec.base_ref),
+            "references": crate::describe_references(&spec.references),
+        })),
         "ongoing": project.ongoing,
         "starting_task_id": project.starting_task_id,
         "status": project.status().as_str_name(),

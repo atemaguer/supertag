@@ -259,6 +259,12 @@ fn rule(path: &str) -> Option<Rule> {
             SetProjectRuntimeActionsRequest,
             |value| named("Project", &value.project_id)
         ),
+        ("Projects", "SetInstructions") => rule!(
+            "project.instructions",
+            "Project",
+            SetProjectInstructionsRequest,
+            |value| named("Project", &value.project_id)
+        ),
         ("Projects", "PauseProject") => {
             rule!("project.pause", "Project", ProjectActionRequest, |value| {
                 named("Project", &value.project_id)

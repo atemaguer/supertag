@@ -25,6 +25,7 @@ fn create(id: &str) -> CreateProjectRequest {
         budget_currency: None,
         runtime_actions: None,
         notification_task_id: None,
+        ..Default::default()
     }
 }
 

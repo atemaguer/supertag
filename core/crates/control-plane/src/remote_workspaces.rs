@@ -63,6 +63,13 @@ pub(crate) async fn delete_in(
             referencing.join(", ")
         )));
     }
+    let projects = crate::projects::using_workspace_in(tx, id).await?;
+    if !projects.is_empty() {
+        return Err(StoreError::FailedPrecondition(format!(
+            "Workspace is still used by Project {}; close it first",
+            projects.join(", ")
+        )));
+    }
     sqlx::query("DELETE FROM supertag_v2_workspaces WHERE workspace_id=$1")
         .bind(id)
         .execute(&mut **tx)

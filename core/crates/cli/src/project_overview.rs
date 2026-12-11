@@ -149,12 +149,35 @@ pub(crate) fn text(view: &ProjectOverview) -> String {
         lines.push(format!("{label}: {}", block(summary, "  ")));
     }
     lines.push(format!("Owner: {}", project.owner_tag_id));
+    if let Some(spec) = &project.workspace {
+        let mut line = format!("Workspace: {}", spec.workspace_id);
+        if !spec.base_ref.is_empty() {
+            line.push_str(&format!(" (branch {})", spec.base_ref));
+        } else if !spec.base_commit.is_empty() {
+            line.push_str(&format!(" (commit {})", short_commit(&spec.base_commit)));
+        }
+        if !spec.references.is_empty() {
+            let read: Vec<&str> = spec
+                .references
+                .iter()
+                .map(|reference| reference.workspace_id.as_str())
+                .collect();
+            line.push_str(&format!("; reads {}", read.join(", ")));
+        }
+        lines.push(line);
+    }
     lines.push(budget_line(view));
     if let Some(deadline) = &view.deadline {
         lines.push(format!(
             "Deadline: {} ({})",
             time(deadline.at_ms),
             deadline.remaining
+        ));
+    }
+    if !project.instructions.is_empty() {
+        lines.push(format!(
+            "Instructions: {}",
+            block(&project.instructions, "  ")
         ));
     }
 
@@ -510,6 +533,33 @@ mod tests {
             total_sessions: 1,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn shows_the_projects_own_workspace_and_instructions() {
+        let mut settled = view(ProjectStatus::Working);
+        assert!(!text(&settled).contains("Workspace:"));
+        assert!(!text(&settled).contains("Instructions:"));
+        let project = settled.project.as_mut().unwrap();
+        project.instructions = "Cite the API.\nKeep pages short.".into();
+        project.workspace = Some(supertag_protocol::v2::WorkspaceSpec {
+            workspace_id: "docs".into(),
+            base_ref: "main".into(),
+            references: vec![supertag_protocol::v2::WorkspaceReference {
+                workspace_id: "api".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let text = text(&settled);
+        assert!(
+            text.contains("Owner: planner\nWorkspace: docs (branch main); reads api\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Instructions: Cite the API.\n  Keep pages short.\n"),
+            "{text}"
+        );
     }
 
     #[test]

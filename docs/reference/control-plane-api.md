@@ -137,7 +137,7 @@ name in `supertag audit`.
 | `Operator` | Tags, Tasks, Worker Hosts, Auth Keys, Task events and usage, reply deliveries, recovery decisions, the organization directory, and server information |
 | `Conversations` | Your conversation with each Tag: its messages, sending one, following it as it changes, and how far you have read |
 | `OperatorEvents` | `Watch`: change notices with a resume token |
-| `Projects` | Create a Project, read and list them, change limits, pause, resume, cancel, review, and complete |
+| `Projects` | Create a Project, read and list them, change limits, instructions and runtime actions, pause, resume, cancel, review, and complete |
 | `ProjectOverviews` | The readable progress overview that `describe project` prints |
 | `Inbox` | Inbox items, questions and their answers, and approval decisions |
 | `WorkSessions` | Work Sessions started from a parent Session, how many their Tag has open, and closing one |

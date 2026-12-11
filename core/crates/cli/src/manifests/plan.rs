@@ -87,7 +87,11 @@ enum Write {
     UpdateTeam(UpdateTeamRequest),
     Location(PutSurfaceLocationRequest),
     Project(CreateProjectRequest),
-    ProjectLimits(SetProjectLimitsRequest),
+    /// What an existing Project lets a manifest change: its limits, then its instructions.
+    ProjectSettings {
+        limits: Option<SetProjectLimitsRequest>,
+        instructions: Option<SetProjectInstructionsRequest>,
+    },
     Relationships(ReconcileTagRelationshipsRequest),
     RunsOn(SetTagRunsOnRequest),
     Schedule(PutScheduleRequest),
@@ -313,7 +317,10 @@ impl<'a> Catalog<'a> {
         }
         // Assignments affect the policy frozen on a Project's first Task.
         let projects = changes.partition_point(|change| {
-            !matches!(change.write, Write::Project(_) | Write::ProjectLimits(_))
+            !matches!(
+                change.write,
+                Write::Project(_) | Write::ProjectSettings { .. }
+            )
         });
         changes.splice(projects..projects, followups);
         if let Some(roles) = changes
@@ -2017,6 +2024,23 @@ impl<'a> Catalog<'a> {
             budget_currency: spec.budget_currency,
             runtime_actions: actions,
             notification_task_id: None,
+            instructions: spec.instructions.clone().unwrap_or_default(),
+            workspace: spec.workspace.map(|workspace| WorkspaceSpec {
+                workspace_id: workspace.id,
+                base_commit: workspace.base_commit.unwrap_or_default(),
+                base_ref: workspace.base_ref.unwrap_or_default(),
+                references: workspace
+                    .references
+                    .into_iter()
+                    .map(|reference| WorkspaceReference {
+                        workspace_id: reference.workspace,
+                        path: reference.path.unwrap_or_default(),
+                        base_ref: reference.base_ref.unwrap_or_default(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            }),
         };
         validate_manifest_project(&value)?;
         if let Some(prior) = prior {
@@ -2030,6 +2054,25 @@ impl<'a> Catalog<'a> {
                         .is_none_or(|actions| prior.runtime_actions.as_ref() == Some(actions)),
                 "existing Project identity or actions differ"
             );
+            // A Workspace named without a commit or branch follows a branch the Control Plane
+            // chose when the Project was created.
+            ensure!(
+                value.workspace.as_ref().is_none_or(|declared| {
+                    prior.workspace.as_ref().is_some_and(|stored| {
+                        stored.workspace_id == declared.workspace_id
+                            && stored.references == declared.references
+                            && ((declared.base_commit.is_empty() && declared.base_ref.is_empty())
+                                || (stored.base_commit == declared.base_commit
+                                    && stored.base_ref == declared.base_ref))
+                    })
+                }),
+                "an existing Project's Workspace cannot change; create another Project for work in another Workspace"
+            );
+            let instructions = spec
+                .instructions
+                .as_deref()
+                .map(str::trim)
+                .filter(|declared| *declared != prior.instructions);
             let deadline_changed =
                 value.deadline_ms.is_some() && prior.deadline_ms != value.deadline_ms;
             let budget_changed = value.budget_limit_minor.is_some()
@@ -2038,7 +2081,8 @@ impl<'a> Catalog<'a> {
                         .budget_currency
                         .as_ref()
                         .is_some_and(|currency| prior.budget_currency.as_ref() != Some(currency)));
-            if !deadline_changed && !budget_changed {
+            let limits_changed = deadline_changed || budget_changed;
+            if !limits_changed && instructions.is_none() {
                 return Ok(None);
             }
             ensure!(
@@ -2046,9 +2090,9 @@ impl<'a> Catalog<'a> {
                     prior.status(),
                     ProjectStatus::Completed | ProjectStatus::Cancelled
                 ),
-                "cannot change limits on a closed Project"
+                "cannot change limits or instructions on a closed Project"
             );
-            let limits = SetProjectLimitsRequest {
+            let limits = limits_changed.then(|| SetProjectLimitsRequest {
                 operation_id: id(),
                 project_id: name.into(),
                 deadline_ms: value.deadline_ms.filter(|_| deadline_changed),
@@ -2056,8 +2100,21 @@ impl<'a> Catalog<'a> {
                 budget_currency: value.budget_currency.filter(|_| budget_changed),
                 expected_revision: Some(prior.revision),
                 ..Default::default()
-            };
-            return Ok(Some((true, Write::ProjectLimits(limits))));
+            });
+            // Changing the limits moves the revision, so only a lone change is fenced by it.
+            let instructions = instructions.map(|text| SetProjectInstructionsRequest {
+                operation_id: id(),
+                project_id: name.into(),
+                expected_revision: limits.is_none().then_some(prior.revision),
+                instructions: text.into(),
+            });
+            return Ok(Some((
+                true,
+                Write::ProjectSettings {
+                    limits,
+                    instructions,
+                },
+            )));
         }
         Ok(Some((false, Write::Project(value))))
     }
@@ -2131,11 +2188,27 @@ impl<'a> Catalog<'a> {
                 .create_project(request(input, token)?)
                 .await
                 .map(|_| None),
-            Write::ProjectLimits(input) => self
-                .projects
-                .set_limits(request(input, token)?)
-                .await
-                .map(|_| None),
+            Write::ProjectSettings {
+                limits,
+                instructions,
+            } => {
+                let mut result = Ok(None);
+                if let Some(input) = limits {
+                    result = self
+                        .projects
+                        .set_limits(request(input, token)?)
+                        .await
+                        .map(|_| None);
+                }
+                if let (Ok(_), Some(input)) = (&result, instructions) {
+                    result = self
+                        .projects
+                        .set_instructions(request(input, token)?)
+                        .await
+                        .map(|_| None);
+                }
+                result
+            }
             Write::Relationships(input) => self
                 .relationships
                 .reconcile_tag(request(input, token)?)

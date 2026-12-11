@@ -2877,7 +2877,7 @@ fn tag_json(tag: &Tag) -> serde_json::Value {
 
 /// A Workspace's references: each one's Workspace, the directory the Task sees it under, the
 /// branch a local one reads, and the commit a remote one's Session pinned.
-fn describe_references(references: &[WorkspaceReference]) -> Vec<serde_json::Value> {
+pub(crate) fn describe_references(references: &[WorkspaceReference]) -> Vec<serde_json::Value> {
     references
         .iter()
         .map(|reference| {

@@ -101,9 +101,9 @@ supertag get project | jq '.projects[] | select(.owner_tag_id == "lead")'
 A list page holds up to `--limit` Projects (at most 100), each with its completion summary and
 its created, updated, and closed times. A page holds fewer when more would not fit in one
 response. When more remain, the page's `next_cursor` is set: pass it as `--cursor` for the next
-page. The other `supertag project` commands each print the updated Project as JSON. The outcome and
-owner are fixed once created; an operator can later move the deadline, raise the budget, or
-change runtime actions.
+page. The other `supertag project` commands each print the updated Project as JSON. The outcome,
+owner and Workspace are fixed once created; an operator can later move the deadline, raise the
+budget, or change the instructions or runtime actions.
 
 Standing work belongs in configuration instead. A `Project` manifest declares the same fields,
 and `supertag apply` creates and starts it. See
@@ -138,9 +138,56 @@ supertag project set-runtime-actions docs-review --runtime-action files:write \
 The update applies to turns that start afterwards. An action marked `approvalRequired: true` still
 waits for approval, whoever runs it. See [Approval](../reference/iam.md#approval).
 
+### Instructions
+
+The outcome says what must be true at the end, and it is fixed. **Instructions** say how to work
+on the Project, and you can change them while it runs: conventions, people to consult, places to
+look. They hold up to 16,000 characters.
+
+```sh
+supertag project create docs-review \
+  "Fix the broken links in the docs. Done when the link checker passes." \
+  --owner lead --instructions "Fix a link at its source page. Never delete a page."
+```
+
+The owner reads them at the start of every turn of the Project's conversation, and each work
+Session it starts reads them in its first turn. Replace them from text or a file, or remove
+them:
+
+```sh
+supertag project set-instructions docs-review --instructions-file review-rules.md
+supertag project set-instructions docs-review --clear
+```
+
+A change reaches the conversation's next turn and work Sessions started afterwards. A work Session
+already under way keeps the instructions it started with.
+
+### A Workspace of its own
+
+A **Workspace** is a named repository that Tasks work in. A Project works in its owner Tag's
+Workspace. To do the work in another repository without moving the Tag, name a Workspace when you
+create the Project:
+
+```sh
+supertag project create docs-review \
+  "Fix the broken links in the docs. Done when the link checker passes." \
+  --owner lead --workspace docs --workspace-ref main --workspace-reference app
+```
+
+The Project's conversation and its work Sessions then check out, deliver and land in `docs`, and
+read `app` beside it. The Tag's other conversations stay in the Tag's Workspace, and the Project's
+turns keep the Tag's permissions. A local Workspace needs `--workspace-ref` or `--workspace-base`;
+a remote one takes neither.
+
+Only an operator names a Workspace, and it cannot change afterwards. A Worker Host bound to the
+owner Tag must already serve the Workspace and everything it reads; otherwise creation is refused
+and names what is missing. See
+[A Project's Workspace](../reference/coordination.md#a-projects-workspace).
+
 ### When the first turn waits
 
-Creation refuses an unknown owner Tag and an ID that already exists. It does not check whether a Worker Host can run the owner's turns: the first turn is
+Creation refuses an unknown owner Tag and an ID that already exists. Unless the Project names a
+Workspace, it does not check whether a Worker Host can run the owner's turns: the first turn is
 accepted and waits until one can. If nothing starts, find the waiting Task under **Work** in
 `supertag describe project ID`, then run `supertag describe task TASK_ID` or
 `supertag placement explain TASK_ID` to see why each bound Worker Host cannot take it. See the

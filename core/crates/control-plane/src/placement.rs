@@ -609,6 +609,33 @@ pub(crate) async fn bound_host_runs_in(
     Ok(false)
 }
 
+/// Whether one Worker Host that runs the Tag's conversations has reported that it serves every
+/// one of `workspace_ids`, whatever its state now: it maps each local Workspace and reads each
+/// remote one. A Project that names a Workspace no such host serves would never run.
+pub(crate) async fn bound_host_serves_in(
+    transaction: &mut Transaction<'_, Any>,
+    tag_id: &str,
+    workspace_ids: &[&str],
+    now: i64,
+) -> Result<bool> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT host_id FROM supertag_v2_hosts h WHERE revoked_at_ms IS NULL AND ((all_tags=1 AND NOT EXISTS (SELECT 1 FROM supertag_v2_tags owned WHERE owned.tag_id=$1 AND owned.owner_user IS NOT NULL)) OR EXISTS (SELECT 1 FROM supertag_v2_host_tags scope WHERE scope.host_id=h.host_id AND scope.tag_id=$1 AND scope.work_sessions_only=0)) ORDER BY host_id",
+    )
+    .bind(tag_id)
+    .fetch_all(&mut **transaction)
+    .await?;
+    for id in ids {
+        let status = crate::store::host_status_in(transaction, &id, now).await?;
+        if workspace_ids
+            .iter()
+            .all(|needed| status.workspace_ids.iter().any(|served| served == needed))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 impl Store {
     pub async fn set_tag_runs_on(&self, input: &SetTagRunsOnRequest) -> Result<Tag> {
         name("Tag ID", &input.tag_id)?;

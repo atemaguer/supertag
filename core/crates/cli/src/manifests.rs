@@ -275,6 +275,24 @@ struct ProjectSpec {
     budget_limit_minor: Option<u64>,
     budget_currency: Option<String>,
     runtime_actions: Option<Vec<String>>,
+    /// Standing instructions for the Project's work. Omitted keeps the current ones; an empty
+    /// string removes them.
+    instructions: Option<String>,
+    /// The Workspace the Project's work happens in, in place of its owner Tag's. Fixed once
+    /// the Project exists.
+    workspace: Option<ProjectWorkspaceBinding>,
+}
+
+/// A Project's own Workspace: a Tag's binding without `mcp`, which stays the Tag's to grant.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ProjectWorkspaceBinding {
+    id: String,
+    base_commit: Option<String>,
+    #[serde(rename = "ref")]
+    base_ref: Option<String>,
+    #[serde(default)]
+    references: Vec<ReferenceBinding>,
 }
 
 enum Resource {
@@ -807,6 +825,11 @@ mod tests {
                        "enabled": true, "permissionSets": ["a"], "contextSets": []}),
             ),
             ("Project", json!({"ownerTagId": "t", "outcome": "o"})),
+            (
+                "Project",
+                json!({"ownerTagId": "t", "outcome": "o", "instructions": "i", "workspace":
+                       {"id": "docs", "ref": "main", "references": [{"workspace": "api"}]}}),
+            ),
             ("Tag", json!({"execution": {"models": ["m"]}})),
             (
                 "Tag",
@@ -858,6 +881,11 @@ mod tests {
                        "scope": {"provider": "slack", "channelId": "C"}, "enabled": true}),
             ),
             ("Project", json!({"ownerTag": "t", "outcome": "o"})),
+            // A Project's Workspace names no MCP servers: those stay the Tag's to grant.
+            (
+                "Project",
+                json!({"ownerTagId": "t", "outcome": "o", "workspace": {"id": "docs", "mcp": ["s"]}}),
+            ),
             (
                 "Tag",
                 json!({"workspace": {"id": "web", "references": [{"workspaceId": "api"}]}}),

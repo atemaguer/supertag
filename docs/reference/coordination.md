@@ -83,8 +83,10 @@ Project, in every Session, draws on the Project's one budget pool.
 - `--runtime-action` narrows the Project's [runtime actions](#project-runtime-actions);
   `--no-runtime-actions` grants none.
 - `--ongoing` makes the Project a continuing responsibility that only an operator ends.
-- The Project's work runs in the owner Tag's Workspace. See
-  [Workspaces](../guides/workspaces.md).
+- `--instructions TEXT` or `--instructions-file PATH` sets the
+  [Project's instructions](#project-instructions), which can change later.
+- The Project's work runs in the owner Tag's Workspace unless `--workspace` names
+  [a Workspace of its own](#a-projects-workspace).
 - Creating a Project starts it: the Control Plane queues the first turn of its conversation in
   the same step. Every refusal is an error, and nothing is stored. A turn that no Worker Host can
   take waits; `supertag placement explain TASK_ID` says why. See [Waiting turns](#waiting-turns).
@@ -130,6 +132,64 @@ commands. `runtimeActions` is the Project's ceiling for them.
   `supertag project set-runtime-actions ID --runtime-action ACTION ...`. The new list replaces the old one,
   stays within the owner's Permission Sets at that moment, and applies to turns admitted
   afterwards.
+
+### Project instructions
+
+A Project's instructions say how to work on it: conventions to follow, people to consult, places
+to look. They are optional and hold up to 16,000 characters. The outcome says what must be true
+at the end and stays fixed; the instructions may change while the Project is open.
+
+```sh
+supertag project create handbook --owner writer --instructions-file handbook-rules.md \
+  "Publish the handbook. Done when every chapter builds without warnings."
+supertag project set-instructions handbook --instructions "Use British spelling."
+supertag project set-instructions handbook --clear
+```
+
+- Every turn of the Project's conversation receives the current instructions with the owner
+  Tag's own, under a heading that names the Project.
+- Each work Session started beneath the Project receives them in its first turn, after its own
+  instruction.
+- A change reaches the conversation's next turn and work Sessions started afterwards. A work
+  Session that already started keeps what its first turn received.
+- `--instructions-file -` reads standard input. `--clear` removes the instructions.
+- Whoever creates the Project may set them. Afterwards only an operator changes them, and not
+  on a completed or cancelled Project. A Project created with `/goal` starts with none.
+- A change adds one to the Project's revision and is recorded in the audit log.
+
+### A Project's Workspace
+
+A [Workspace](resource-model.md#workspaces) is a named repository that Tasks work in. A Project
+works in its owner Tag's Workspace unless it names one of its own:
+
+```sh
+supertag project create handbook --owner writer --workspace docs --workspace-ref main \
+  --workspace-reference api "Publish the handbook."
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--workspace WORKSPACE` | The Workspace the Project's conversation and its work Sessions work in |
+| `--workspace-ref BRANCH` | For a local Workspace: the branch each new Session starts from |
+| `--workspace-base COMMIT` | For a local Workspace: the full commit every Session starts from, in place of a branch |
+| `--workspace-reference WORKSPACE` | Another Workspace the Project's Tasks read, checked out read-only; may be repeated |
+
+- The fields and their rules are the ones a Tag's `spec.workspace` has, without `mcp` and
+  Workspace Volume copies: those stay on the Tag.
+- Every turn of the conversation and every work Session beneath the Project is checked out,
+  delivered and landed in the Project's Workspace. Only a Worker Host that serves it, and maps or
+  reads every reference, takes those Tasks. The owner Tag's other Sessions keep the Tag's
+  Workspace.
+- Permissions do not change: the Project's turns run with the owner Tag's Permission Sets,
+  narrowed by the Project's [runtime actions](#project-runtime-actions).
+- Only an operator names a Workspace, because it widens what the Tag's Tasks can touch. A
+  Project created with `/goal` or by a client always uses the Tag's.
+- Creation is refused when no Worker Host bound to the owner Tag serves the Workspace and
+  everything it references. The refusal names the Workspace.
+- The Workspace is fixed once the Project exists, as a Session keeps its Workspace. Work in
+  another Workspace takes another Project. Later changes to the owner Tag's Workspace do not move
+  the Project.
+- A remote Workspace cannot be deleted while an open Project works in it or reads it.
 
 ### The home thread
 
@@ -358,8 +418,8 @@ Statuses are `working`, `blocked`, `limited`, `ready_for_review`, `completed` an
 - An operator completes with `supertag project complete ID`, and approves or sends back a
   `ready_for_review` assessment with `supertag project review ID`. Neither can set `cancelled`;
   see [Cancelling a Project](#cancelling-a-project).
-- The CLI commands `project set-limits`, `project set-runtime-actions`, `project complete`
-  and `team update` take `--expected-revision` as optional. Given, the change is refused when the
+- The CLI commands `project set-limits`, `project set-runtime-actions`,
+  `project set-instructions`, `project complete` and `team update` take `--expected-revision` as optional. Given, the change is refused when the
   resource changed since that revision. Without it, `team update` reads the current revision, and
   after a conflict caused by another writer it rereads and retries once, only when the other
   change left the fields it is changing untouched.

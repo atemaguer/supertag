@@ -560,6 +560,16 @@ impl Projects for Api {
         .await
     }
 
+    async fn set_instructions(
+        &self,
+        request: Request<SetProjectInstructionsRequest>,
+    ) -> Result<Response<Project>, Status> {
+        self.forward(request, |channel, request| async {
+            projects_client(channel).set_instructions(request).await
+        })
+        .await
+    }
+
     async fn pause_project(
         &self,
         request: Request<ProjectActionRequest>,

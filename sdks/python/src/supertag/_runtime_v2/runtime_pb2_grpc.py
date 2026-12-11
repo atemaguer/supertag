@@ -1691,6 +1691,11 @@ class ProjectsStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetProjectRuntimeActionsRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
                 _registered_method=True)
+        self.SetInstructions = channel.unary_unary(
+                '/supertag.runtime.v2.Projects/SetInstructions',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetProjectInstructionsRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
+                _registered_method=True)
         self.PauseProject = channel.unary_unary(
                 '/supertag.runtime.v2.Projects/PauseProject',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectActionRequest.SerializeToString,
@@ -1752,6 +1757,12 @@ class ProjectsServicer:
         raise NotImplementedError('Method not implemented!')
 
     def SetRuntimeActions(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SetInstructions(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -1819,6 +1830,11 @@ def add_ProjectsServicer_to_server(servicer, server):
             'SetRuntimeActions': grpc.unary_unary_rpc_method_handler(
                     servicer.SetRuntimeActions,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetProjectRuntimeActionsRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.SerializeToString,
+            ),
+            'SetInstructions': grpc.unary_unary_rpc_method_handler(
+                    servicer.SetInstructions,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetProjectInstructionsRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.SerializeToString,
             ),
             'PauseProject': grpc.unary_unary_rpc_method_handler(
@@ -2008,6 +2024,33 @@ class Projects:
             target,
             '/supertag.runtime.v2.Projects/SetRuntimeActions',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetProjectRuntimeActionsRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SetInstructions(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Projects/SetInstructions',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.SetProjectInstructionsRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
             options,
             channel_credentials,

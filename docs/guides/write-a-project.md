@@ -45,7 +45,12 @@ tried, and the decision needed.
 A **Permission Set** selects allowed actions. Prose constraints guide the team; they do not
 grant permissions or replace approval rules. See [identity and permissions](../reference/iam.md).
 A **Workspace** names a repository available to the Project's Tasks. The Project works in
-the owner Tag's Workspace, so bind the owner to one when the work needs repository access.
+the owner Tag's Workspace, so bind the owner to one when the work needs repository access, or
+give the Project [a Workspace of its own](projects.md#a-workspace-of-its-own).
+
+Keep the outcome for what must be true at the end. Put how to get there, such as conventions and
+who to consult, in the Project's [instructions](projects.md#instructions), which you can change
+while it runs.
 
 ## Choose a budget and deadline
 

@@ -275,6 +275,12 @@ fn record_row(row: &AnyRow) -> Result<Record> {
             created_at_ms,
             updated_at_ms: 0,
             closed_at_ms: None,
+            instructions: row.try_get("instructions")?,
+            workspace: row
+                .try_get::<Option<Vec<u8>>, _>("workspace")?
+                .as_deref()
+                .map(crate::policy::decode)
+                .transpose()?,
         },
         limits: limits::ProjectLimits {
             status: domain_status(status),
@@ -316,13 +322,14 @@ async fn get_in(tx: &mut Transaction<'_, Any>, id: &str) -> Result<Record> {
 }
 
 async fn save_in(tx: &mut Transaction<'_, Any>, record: &Record) -> Result<()> {
-    sqlx::query("UPDATE supertag_v2_projects SET status=$1, revision=$2, deadline_ms=$3, budget_limit_minor=$4, budget_currency=$5, paused_at_ms=$6, cancelled_at_ms=$7, cancellation_reason=$8, completion_summary=$9, limit_state=$10, updated_at_ms=$11, starting_task_id=$12, idle_wake_count=$14, runtime_actions=$15, idle_since_ms=$16 WHERE project_id=$13")
+    sqlx::query("UPDATE supertag_v2_projects SET status=$1, revision=$2, deadline_ms=$3, budget_limit_minor=$4, budget_currency=$5, paused_at_ms=$6, cancelled_at_ms=$7, cancellation_reason=$8, completion_summary=$9, limit_state=$10, updated_at_ms=$11, starting_task_id=$12, idle_wake_count=$14, runtime_actions=$15, idle_since_ms=$16, instructions=$17 WHERE project_id=$13")
         .bind(record.value.status as i64).bind(record.value.revision as i64).bind(record.value.deadline_ms)
         .bind(record.value.budget_limit_minor.map(|value| value as i64)).bind(&record.value.budget_currency)
         .bind(record.value.paused_at_ms).bind(record.cancelled_at_ms).bind(&record.cancellation_reason).bind(&record.completion_summary)
         .bind(serde_json::to_string(&record.limits.state)?).bind(record.updated_at_ms).bind(&record.value.starting_task_id).bind(&record.value.project_id).bind(record.idle_wake_count)
         .bind(serde_json::to_string(&record.value.runtime_actions.as_ref().map(|value| value.actions.as_slice()).unwrap_or_default())?)
         .bind(record.value.idle_since_ms)
+        .bind(&record.value.instructions)
         .execute(&mut **tx).await?;
     Ok(())
 }
@@ -532,7 +539,69 @@ pub fn validate_manifest_project(input: &CreateProjectRequest) -> Result<()> {
     if let Some(task) = &input.notification_task_id {
         name("notification Task ID", task)?;
     }
+    instructions(&input.instructions)?;
+    if let Some(spec) = &input.workspace {
+        crate::store::validate_workspace_binding(spec)?;
+        // A Project names where its work happens and what it reads. Volume copies and the
+        // Workspace's MCP servers stay the owner Tag's to grant.
+        if !spec.mounts.is_empty() || !spec.mcp_servers.is_empty() {
+            return Err(invalid(
+                "a Project's Workspace names a Workspace, a base commit or branch, and references",
+            ));
+        }
+    }
     Ok(())
+}
+
+/// The most characters a Project's instructions hold.
+const MAX_INSTRUCTIONS_CHARS: usize = 16_000;
+
+fn instructions(value: &str) -> Result<()> {
+    if value.encode_utf16().count() > MAX_INSTRUCTIONS_CHARS || value.contains('\0') {
+        return Err(invalid(
+            "Project instructions must contain at most 16,000 characters",
+        ));
+    }
+    Ok(())
+}
+
+/// The Workspace a new Project names, checked as an operator's binding on a Tag is. Naming one
+/// widens what the owner Tag's Tasks may touch, so only an operator does, and it is refused
+/// unless a Worker Host bound to the owner Tag serves it and everything it references: the
+/// Project's turns would otherwise wait forever.
+async fn named_workspace_in(
+    tx: &mut Transaction<'_, Any>,
+    principal: &str,
+    input: &CreateProjectRequest,
+    now_ms: i64,
+) -> Result<Option<WorkspaceSpec>> {
+    if input.workspace.is_none() {
+        return Ok(None);
+    }
+    if !principal.starts_with("operator:") {
+        return Err(StoreError::PermissionDenied);
+    }
+    let mut workspace = input.workspace.clone();
+    crate::remote_workspaces::follow_shared_branch_in(tx, "", &mut workspace).await?;
+    crate::remote_workspaces::validate_tag_in(tx, workspace.as_ref()).await?;
+    crate::workspace_references::validate_tag_in(tx, workspace.as_ref()).await?;
+    let spec = workspace.as_ref().expect("checked above");
+    let needed: Vec<&str> = std::iter::once(spec.workspace_id.as_str())
+        .chain(
+            spec.references
+                .iter()
+                .map(|reference| reference.workspace_id.as_str()),
+        )
+        .collect();
+    if !crate::placement::bound_host_serves_in(tx, &input.owner_tag_id, &needed, now_ms).await? {
+        return Err(StoreError::FailedPrecondition(format!(
+            "no Worker Host bound to Tag {} serves Workspace {}; start a Worker Host that serves {} and is bound to the Tag, or create the Project without a Workspace to use the Tag's",
+            input.owner_tag_id,
+            needed.join(" with "),
+            if needed.len() == 1 { "it" } else { "them all" },
+        )));
+    }
+    Ok(workspace)
 }
 
 impl Store {
@@ -625,6 +694,7 @@ pub(crate) async fn create_project_in(
             "notification Task must be a surface Task whose Tag is active and whose Surface Account is enabled",
         ));
     }
+    let workspace = named_workspace_in(tx, principal, &input, now_ms).await?;
     let session_id = Uuid::new_v4().to_string();
     let mut state = limits::LimitState::default();
     if let Some(deadline) = input.deadline_ms {
@@ -633,9 +703,10 @@ pub(crate) async fn create_project_in(
             at: timestamp(now_ms)?,
         });
     }
-    sqlx::query("INSERT INTO supertag_v2_projects (project_id,owner_tag_id,session_id,outcome,ongoing,status,revision,deadline_ms,budget_limit_minor,budget_currency,limit_state,created_at_ms,updated_at_ms,runtime_actions,created_by,notification_task_id,home_task_id) VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8,$9,$10,$11,$11,$12,$13,$14,$15)")
+    sqlx::query("INSERT INTO supertag_v2_projects (project_id,owner_tag_id,session_id,outcome,ongoing,status,revision,deadline_ms,budget_limit_minor,budget_currency,limit_state,created_at_ms,updated_at_ms,runtime_actions,created_by,notification_task_id,home_task_id,instructions,workspace) VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8,$9,$10,$11,$11,$12,$13,$14,$15,$16,$17)")
             .bind(&input.project_id).bind(&input.owner_tag_id).bind(&session_id).bind(&input.outcome).bind(i64::from(input.ongoing)).bind(ProjectStatus::Working as i64)
-            .bind(input.deadline_ms).bind(input.budget_limit_minor.map(|value| value as i64)).bind(&input.budget_currency).bind(serde_json::to_string(&state)?).bind(now_ms).bind(serde_json::to_string(&runtime_actions)?).bind(principal).bind(&input.notification_task_id).bind(home_task).execute(&mut **tx).await?;
+            .bind(input.deadline_ms).bind(input.budget_limit_minor.map(|value| value as i64)).bind(&input.budget_currency).bind(serde_json::to_string(&state)?).bind(now_ms).bind(serde_json::to_string(&runtime_actions)?).bind(principal).bind(&input.notification_task_id).bind(home_task)
+            .bind(input.instructions.trim()).bind(workspace.as_ref().map(Message::encode_to_vec)).execute(&mut **tx).await?;
     sqlx::query(
         "INSERT INTO supertag_v2_project_sessions (tag_id,session_id,project_id) VALUES ($1,$2,$3)",
     )
@@ -827,6 +898,60 @@ impl Store {
         };
         if record.value.runtime_actions.as_ref() != Some(&selected) {
             record.value.runtime_actions = Some(selected);
+            record.changed(self.execution_now_ms());
+            save_in(&mut tx, &record).await?;
+        }
+        receipt_in(
+            &mut tx,
+            principal,
+            &input.operation_id,
+            &fingerprint,
+            &record.value,
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(record.value)
+    }
+
+    /// An operator replaces an open Project's instructions; empty removes them.
+    pub async fn set_project_instructions(
+        &self,
+        principal: &str,
+        input: &SetProjectInstructionsRequest,
+    ) -> Result<Project> {
+        operator(principal)?;
+        name("operation ID", &input.operation_id)?;
+        name("Project ID", &input.project_id)?;
+        instructions(&input.instructions)?;
+        if input
+            .expected_revision
+            .is_some_and(|value| value == 0 || value > i64::MAX as u64)
+        {
+            return Err(invalid("a valid expected Project revision is required"));
+        }
+        let fingerprint = digest("instructions", input);
+        let (mut tx, _) = self.write().await?;
+        if let Some(prior) =
+            replay_in(&mut tx, principal, &input.operation_id, &fingerprint).await?
+        {
+            tx.commit().await?;
+            return Ok(prior);
+        }
+        let mut record = get_in(&mut tx, &input.project_id).await?;
+        if record.closed() {
+            return Err(refused("a closed Project's instructions cannot change"));
+        }
+        if input
+            .expected_revision
+            .is_some_and(|value| value != record.value.revision)
+        {
+            return Err(StoreError::Conflict(
+                "Project revision changed; reload before updating".into(),
+            ));
+        }
+        let requested = input.instructions.trim();
+        if record.value.instructions != requested {
+            record.value.instructions = requested.into();
             record.changed(self.execution_now_ms());
             save_in(&mut tx, &record).await?;
         }
@@ -1450,6 +1575,105 @@ pub(crate) async fn owner_session_project_in(
         .await?)
 }
 
+/// The Workspace of the Project whose conversation `session_id` is, when the Project names one.
+/// Its turns work there, and so do the Work Sessions they start, which keep their parent's.
+pub(crate) async fn session_workspace_in(
+    tx: &mut Transaction<'_, Any>,
+    tag_id: &str,
+    session_id: &str,
+) -> Result<Option<WorkspaceSpec>> {
+    let stored: Option<Option<Vec<u8>>> = sqlx::query_scalar("SELECT o.workspace FROM supertag_v2_project_sessions s JOIN supertag_v2_projects o ON o.project_id=s.project_id WHERE s.tag_id=$1 AND s.session_id=$2")
+        .bind(tag_id)
+        .bind(session_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    stored
+        .flatten()
+        .as_deref()
+        .map(crate::policy::decode)
+        .transpose()
+}
+
+/// The open Projects whose Workspace is `workspace_id` or references it, in ID order.
+pub(crate) async fn using_workspace_in(
+    tx: &mut Transaction<'_, Any>,
+    workspace_id: &str,
+) -> Result<Vec<String>> {
+    let rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
+        "SELECT project_id, workspace FROM supertag_v2_projects
+         WHERE workspace IS NOT NULL AND status NOT IN ($1,$2) ORDER BY project_id",
+    )
+    .bind(ProjectStatus::Completed as i64)
+    .bind(ProjectStatus::Cancelled as i64)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut projects = Vec::new();
+    for (project_id, bytes) in rows {
+        let spec: WorkspaceSpec = crate::policy::decode(&bytes)?;
+        if spec.workspace_id == workspace_id
+            || spec
+                .references
+                .iter()
+                .any(|reference| reference.workspace_id == workspace_id)
+        {
+            projects.push(project_id);
+        }
+    }
+    Ok(projects)
+}
+
+/// Adds a Project's instructions to a Task as it is handed to a Worker Host, so a turn reads
+/// them as they are when it starts. Every turn of the Project's conversation carries them in its
+/// instructions. A Work Session started beneath the Project carries them in the prompt of its
+/// first Task alone: they stay in its history, and a later change is not sent to it again.
+pub(crate) async fn with_instructions_in(
+    tx: &mut Transaction<'_, Any>,
+    task: &mut Task,
+) -> Result<()> {
+    let conversation: Option<(String, String)> = sqlx::query_as("SELECT o.project_id,o.instructions FROM supertag_v2_project_sessions s JOIN supertag_v2_projects o ON o.project_id=s.project_id WHERE s.tag_id=$1 AND s.session_id=$2")
+        .bind(&task.tag_id)
+        .bind(&task.session_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    let (project, in_prompt) = match conversation {
+        Some(project) => (project, false),
+        None if crate::work_sessions::reserved_session(&task.session_id) => {
+            let started: Option<(String, String)> = sqlx::query_as("SELECT o.project_id,o.instructions FROM supertag_v2_work_session_starts s JOIN supertag_v2_work_sessions w ON w.work_session_id=s.work_session_id JOIN supertag_v2_projects o ON o.project_id=w.project_id WHERE s.child_task_id=$1")
+                .bind(&task.task_id)
+                .fetch_optional(&mut **tx)
+                .await?;
+            match started {
+                Some(project) => (project, true),
+                None => return Ok(()),
+            }
+        }
+        None => return Ok(()),
+    };
+    let (project_id, instructions) = project;
+    if instructions.is_empty() {
+        return Ok(());
+    }
+    let role = if in_prompt {
+        "Work Session belongs to"
+    } else {
+        "Session coordinates"
+    };
+    let section = format!(
+        "\n\nProject instructions for Project {project_id}, which this {role}. They say how to work on the Project and are separate from its outcome:\n{instructions}"
+    );
+    // A Task already at the transport bound is handed out as accepted. The margin covers the
+    // longer length prefixes of the grown field and Task.
+    if task.encoded_len() + section.len() + 16 > crate::store::MAX_TASK_MESSAGE_BYTES {
+        return Ok(());
+    }
+    if in_prompt {
+        task.prompt.push_str(&section);
+    } else {
+        task.instructions.push_str(&section);
+    }
+    Ok(())
+}
+
 pub(crate) async fn project_link_task_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<()> {
     sqlx::query("INSERT INTO supertag_v2_project_tasks (task_id,project_id,kind) SELECT $1, project_id, 'work' FROM supertag_v2_project_sessions WHERE tag_id=$2 AND session_id=$3 ON CONFLICT(task_id) DO NOTHING")
         .bind(&task.task_id).bind(&task.tag_id).bind(&task.session_id).execute(&mut **tx).await?;
@@ -2070,6 +2294,17 @@ impl projects_server::Projects for ControlPlane {
         Ok(Response::new(
             self.store
                 .set_project_runtime_actions(&principal, &request.into_inner())
+                .await?,
+        ))
+    }
+    async fn set_instructions(
+        &self,
+        request: Request<SetProjectInstructionsRequest>,
+    ) -> std::result::Result<Response<Project>, Status> {
+        let principal = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .set_project_instructions(&principal, &request.into_inner())
                 .await?,
         ))
     }

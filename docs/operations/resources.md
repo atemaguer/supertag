@@ -180,11 +180,14 @@ spec:
 ```
 
 Applying a Project that does not exist creates it and queues its owner's first turn, as
-`supertag project create` does. Applying it again updates a changed `deadline` or budget on a
-Project that is not completed or cancelled, and refuses a changed `ownerTagId`, `outcome`,
-`ongoing`, or `runtimeActions`. Change a running Project's state with `project pause`,
-`resume`, `cancel`, or `complete`. `deadline` takes an
+`supertag project create` does. Applying it again updates a changed `deadline`, budget, or
+`instructions` on a Project that is not completed or cancelled, and refuses a changed
+`ownerTagId`, `outcome`, `ongoing`, `runtimeActions`, or `workspace`. Change a running Project's
+state with `project pause`, `resume`, `cancel`, or `complete`. `deadline` takes an
 RFC 3339 time with a time zone, and `runtimeActions` narrows what its turns may do.
+`instructions` say how to work on the Project, and `workspace` names the Workspace, a named
+repository, its work happens in when that is not its owner Tag's; see
+[Declared Projects](../reference/resource-model.md#declared-projects).
 
 ### Declare Surface Accounts
 

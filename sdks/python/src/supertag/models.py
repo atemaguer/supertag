@@ -223,7 +223,7 @@ class RuntimeInput:
 @dataclass(frozen=True, kw_only=True)
 class InstructionInput(RuntimeInput):
     content: str
-    scope: Literal["task", "workspace", "project"] = "task"
+    scope: Literal["task", "workspace"] = "task"
     priority: int = 0
     kind: Literal["instruction"] = field(default="instruction", init=False)
 

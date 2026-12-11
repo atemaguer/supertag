@@ -5188,6 +5188,7 @@ Commands:
   create               Record a Project and queue the owner's first Task
   commit-reviews       List commit review requests and recorded verdicts for a Project
   set-limits           Change the deadline or monetary limit
+  set-instructions     Replace the Project's instructions. The change reaches the next turn of its conversation and Work Sessions started after it
   set-runtime-actions  Replace the runtime-action ceiling for future Project turns
   pause                Pause the Project. Resuming it later queues an owner turn that reports what happened
   resume               Resume a paused Project
@@ -5239,6 +5240,18 @@ Options:
           Create the Project with no runtime actions
       --notification-task <NOTIFICATION_TASK>
           Post the Project's limit notices and completion report in the thread of this surface Task, in place of its start thread
+      --instructions <INSTRUCTIONS>
+          Standing instructions for the Project's work, up to 16,000 characters. Unlike the outcome, they can change later with `project set-instructions`
+      --instructions-file <PATH>
+          File holding the instructions; `-` reads standard input
+      --workspace <WORKSPACE>
+          The Workspace the Project's turns and Work Sessions work in, in place of its owner Tag's. A Worker Host bound to the owner must serve it. Fixed once the Project exists
+      --workspace-base <WORKSPACE_BASE>
+          Full local Git base commit every Session starts from. Omit for a remote Workspace
+      --workspace-ref <WORKSPACE_REF>
+          Local Git branch whose current commit each new Session starts from, such as main
+      --workspace-reference <WORKSPACE>
+          Another Workspace the Project's Tasks read, checked out read-only beside its own and never delivered. May be repeated
   -h, --help
           Print help
 ```
@@ -5291,6 +5304,35 @@ Options:
           Three-letter currency of the spending limit
       --clear-budget
           Remove the spending limit
+      --expected-revision <EXPECTED_REVISION>
+          The revision you last read. If given, the change is refused when the resource has changed since
+      --operation-id <OPERATION_ID>
+          Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
+  -h, --help
+          Print help
+```
+
+## `supertag project set-instructions`
+
+```text
+Replace the Project's instructions. The change reaches the next turn of its conversation and Work Sessions started after it
+
+Usage: supertag project set-instructions [OPTIONS] <PROJECT_ID>
+
+Arguments:
+  <PROJECT_ID>  
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --instructions <INSTRUCTIONS>
+          The new instructions, up to 16,000 characters
+      --instructions-file <PATH>
+          File holding the new instructions; `-` reads standard input
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --clear
+          Remove the instructions
       --expected-revision <EXPECTED_REVISION>
           The revision you last read. If given, the change is refused when the resource has changed since
       --operation-id <OPERATION_ID>

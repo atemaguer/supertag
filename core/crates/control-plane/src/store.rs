@@ -145,7 +145,7 @@ pub const CAPABILITIES: &[&str] = &[
 /// The line the Control Plane writes to standard error as it starts migrating an existing database.
 pub const MIGRATING: &str = "Migrating the database schema from version";
 
-pub const SCHEMA_VERSION: i64 = 154;
+pub const SCHEMA_VERSION: i64 = 155;
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
@@ -427,6 +427,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0152_session_summaries.sql"),
                 include_str!("../migrations/sqlite/0153_message_asks.sql"),
                 include_str!("../migrations/sqlite/0154_projects.sql"),
+                include_str!("../migrations/sqlite/0155_project_settings.sql"),
             ]
         } else {
             [
@@ -586,6 +587,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0152_session_summaries.sql"),
                 include_str!("../migrations/postgresql/0153_message_asks.sql"),
                 include_str!("../migrations/postgresql/0154_projects.sql"),
+                include_str!("../migrations/postgresql/0155_project_settings.sql"),
             ]
         };
         if version < SCHEMA_VERSION {
@@ -799,29 +801,7 @@ impl Store {
             crate::tags::validate_display_name(display_name)?;
         }
         if let Some(spec) = &workspace {
-            resource_id("Workspace ID", &spec.workspace_id)?;
-        }
-        if let Some(spec) = &workspace
-            && ((!spec.base_commit.is_empty() && !valid_git_commit(&spec.base_commit))
-                || (!spec.base_ref.is_empty()
-                    && !supertag_protocol::valid_git_branch(&spec.base_ref))
-                || spec.remote.is_some()
-                || !spec.merge_commit.is_empty()
-                || !spec.author_name.is_empty()
-                || !spec.author_email.is_empty()
-                || !spec.co_author.is_empty())
-        {
-            return Err(invalid(
-                "a Workspace binding needs a full Git base commit or branch name",
-            ));
-        }
-        if let Some(spec) = &workspace
-            && !spec.base_commit.is_empty()
-            && !spec.base_ref.is_empty()
-        {
-            return Err(invalid(
-                "a Workspace pins a base commit or follows a branch, not both",
-            ));
+            validate_workspace_binding(spec)?;
         }
         text("instructions", instructions, 65_536)?;
         if allowed_actions.len() > 256 {
@@ -1496,6 +1476,7 @@ impl Store {
                 Some(id) => {
                     let mut task = task_in(&mut transaction, &id).await?;
                     crate::workspace_landings::with_author_in(&mut transaction, &mut task).await?;
+                    crate::projects::with_instructions_in(&mut transaction, &mut task).await?;
                     let attempt_id: String = prior.try_get("attempt_id")?;
                     if task.attempt_id.as_deref() == Some(attempt_id.as_str())
                         && matches!(task.state(), TaskState::Claimed | TaskState::Running)
@@ -1576,6 +1557,7 @@ impl Store {
             retarget_harness_in(&mut transaction, &mut task, harness).await?;
         }
         crate::workspace_landings::with_author_in(&mut transaction, &mut task).await?;
+        crate::projects::with_instructions_in(&mut transaction, &mut task).await?;
         // The claimed Task binds the input it was admitted for.
         crate::session_inputs::bind_own_in(&mut transaction, &id, now).await?;
         let mut joined =
@@ -1615,6 +1597,7 @@ impl Store {
         let row = owned(&mut transaction, host, task_id, attempt_id, lease_token).await?;
         let mut task = task_row(&row)?;
         crate::workspace_landings::with_author_in(&mut transaction, &mut task).await?;
+        crate::projects::with_instructions_in(&mut transaction, &mut task).await?;
         transaction.commit().await?;
         Ok(task)
     }
@@ -1694,6 +1677,7 @@ impl Store {
             supertag_protocol::crash_point("control-plane.start", "before-commit");
         }
         crate::workspace_landings::with_author_in(&mut transaction, &mut task).await?;
+        crate::projects::with_instructions_in(&mut transaction, &mut task).await?;
         let attempt_credential = attempt_credentials::mint_in(
             &mut transaction,
             host,
@@ -2353,6 +2337,30 @@ pub(crate) async fn insert_owed_task(
     .await
 }
 
+/// Checks a Workspace binding as an operator writes it on a Tag or a Project: a Workspace ID
+/// with at most one of a full base commit and a branch, and nothing admission sets.
+pub(crate) fn validate_workspace_binding(spec: &WorkspaceSpec) -> Result<()> {
+    resource_id("Workspace ID", &spec.workspace_id)?;
+    if (!spec.base_commit.is_empty() && !valid_git_commit(&spec.base_commit))
+        || (!spec.base_ref.is_empty() && !supertag_protocol::valid_git_branch(&spec.base_ref))
+        || spec.remote.is_some()
+        || !spec.merge_commit.is_empty()
+        || !spec.author_name.is_empty()
+        || !spec.author_email.is_empty()
+        || !spec.co_author.is_empty()
+    {
+        return Err(invalid(
+            "a Workspace binding needs a full Git base commit or branch name",
+        ));
+    }
+    if !spec.base_commit.is_empty() && !spec.base_ref.is_empty() {
+        return Err(invalid(
+            "a Workspace pins a base commit or follows a branch, not both",
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct TaskAdmission<'a> {
     surface: Option<&'a crate::surface_policy::AdmissionSurface>,
@@ -2376,7 +2384,7 @@ async fn insert_task_options(
             "Work Session IDs are reserved for internal admission",
         ));
     }
-    let project = sqlx::query("SELECT o.project_id,o.revision,o.runtime_actions FROM supertag_v2_project_sessions s JOIN supertag_v2_projects o ON o.project_id=s.project_id WHERE s.tag_id=$1 AND s.session_id=$2")
+    let project = sqlx::query("SELECT o.project_id,o.revision,o.runtime_actions,o.workspace FROM supertag_v2_project_sessions s JOIN supertag_v2_projects o ON o.project_id=s.project_id WHERE s.tag_id=$1 AND s.session_id=$2")
         .bind(tag_id)
         .bind(session_id)
         .fetch_optional(&mut **transaction)
@@ -2388,8 +2396,22 @@ async fn insert_task_options(
             context_set_ids: Vec::new(),
         }
     });
-    let mut accepted =
-        tag_policy_in(transaction, tag_id, project_surface.as_ref().or(surface)).await?;
+    // A Project that names a Workspace works there; any other Task works in its Tag's.
+    let project_workspace = project
+        .as_ref()
+        .map(|row| row.try_get::<Option<Vec<u8>>, _>("workspace"))
+        .transpose()?
+        .flatten()
+        .as_deref()
+        .map(crate::policy::decode)
+        .transpose()?;
+    let mut accepted = tag_policy_in(
+        transaction,
+        tag_id,
+        project_surface.as_ref().or(surface),
+        project_workspace,
+    )
+    .await?;
     if let Some(project) = project {
         let project_id: String = project.try_get("project_id")?;
         crate::policy::apply_project_runtime(
@@ -2500,10 +2522,14 @@ struct AcceptedTag {
     policy: crate::policy::AdmissionPolicy,
 }
 
+/// The policy and Workspace a Tag's new Task is accepted with. `project_workspace` is the
+/// Workspace of the Project the Task belongs to, which replaces the Tag's when it names one;
+/// permissions come from the Tag either way.
 async fn tag_policy_in(
     transaction: &mut Transaction<'_, Any>,
     tag_id: &str,
     surface: Option<&crate::surface_policy::AdmissionSurface>,
+    project_workspace: Option<WorkspaceSpec>,
 ) -> Result<AcceptedTag> {
     let tag = sqlx::query("SELECT * FROM supertag_v2_tags WHERE tag_id = $1")
         .bind(tag_id)
@@ -2511,7 +2537,10 @@ async fn tag_policy_in(
         .await?
         .ok_or_else(|| StoreError::NotFound("Tag was not found".into()))?;
     crate::tags::ensure_active(&tag, tag_id)?;
-    let mut workspace = crate::workspaces::workspace_from_row(&tag)?;
+    let mut workspace = match project_workspace {
+        Some(workspace) => Some(workspace),
+        None => crate::workspaces::workspace_from_row(&tag)?,
+    };
     let instructions: String = tag.try_get("instructions")?;
     let allowed_actions: Vec<String> =
         serde_json::from_str(&tag.try_get::<String, _>("allowed_actions")?)?;
@@ -2560,7 +2589,7 @@ pub(crate) async fn surface_runtime_actions_in(
     tag_id: &str,
     surface: Option<&crate::surface_policy::AdmissionSurface>,
 ) -> Result<Vec<String>> {
-    let tag = tag_policy_in(transaction, tag_id, surface).await?;
+    let tag = tag_policy_in(transaction, tag_id, surface, None).await?;
     Ok(tag
         .policy
         .snapshot
@@ -2573,7 +2602,7 @@ pub(crate) async fn owner_runtime_actions_in(
     transaction: &mut Transaction<'_, Any>,
     tag_id: &str,
 ) -> Result<Vec<String>> {
-    let tag = tag_policy_in(transaction, tag_id, None).await?;
+    let tag = tag_policy_in(transaction, tag_id, None, None).await?;
     Ok(tag
         .policy
         .snapshot
@@ -2637,7 +2666,15 @@ pub(crate) async fn current_work_policy_in(
     if source.tag_id != starter.tag_id {
         return Err(StoreError::PermissionDenied);
     }
-    let mut accepted = tag_policy_in(tx, &source.tag_id, surface.as_ref()).await?;
+    // A Work Session beneath a Project that names a Workspace works there, as its parent does.
+    let project_workspace = match project {
+        Some(_) => {
+            crate::projects::session_workspace_in(tx, &starter.tag_id, &starter.session_id).await?
+        }
+        None => None,
+    };
+    let mut accepted =
+        tag_policy_in(tx, &source.tag_id, surface.as_ref(), project_workspace).await?;
     crate::artifact_context::inherit(source, &mut accepted.policy)?;
     if let Some(id) = project {
         let row = sqlx::query(
