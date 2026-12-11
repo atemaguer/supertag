@@ -80,6 +80,13 @@ pub enum ProjectCommand {
         #[arg(long)]
         operation_id: Option<String>,
     },
+    /// List the files of the Project's context, or print one. Reads them from the Worker Host
+    /// on this machine that keeps them; they never pass through the Control Plane.
+    Context {
+        project_id: String,
+        /// A file to print, as the listing names it, such as CONTEXT.md.
+        file: Option<String>,
+    },
     /// Replace the runtime-action ceiling for future Project turns.
     SetRuntimeActions {
         project_id: String,
@@ -299,6 +306,7 @@ pub(crate) async fn list(connection: Connection, args: ListArgs) -> Result<Value
 }
 
 pub async fn run(connection: Connection, command: ProjectCommand) -> Result<()> {
+    let state = crate::local_state_of(&connection)?;
     let (channel, token) = connect_operator(connection).await?;
     let mut client = client(channel);
     let mut requested_actions = None;
@@ -323,6 +331,16 @@ pub async fn run(connection: Connection, command: ProjectCommand) -> Result<()> 
                 "reviews": page.reviews.into_iter().map(commit_review_output).collect::<Vec<_>>(),
                 "next_before_order": page.next_before_order,
             }))?;
+            return Ok(());
+        }
+        ProjectCommand::Context { project_id, file } => {
+            let project = client
+                .get_project(request(GetProjectRequest { project_id }, &token)?)
+                .await?
+                .into_inner();
+            let context =
+                crate::memories::project_context(state.as_deref(), &project, file).await?;
+            crate::terminal::print_json(&context)?;
             return Ok(());
         }
         ProjectCommand::Create(args) => {
@@ -582,6 +600,8 @@ pub(crate) fn output(project: Project) -> Value {
         "session_id": project.session_id,
         "outcome": project.outcome,
         "instructions": project.instructions,
+        // The Worker Host that holds the Project's context; absent until a turn starts it.
+        "context_host_id": (!project.context_host_id.is_empty()).then_some(&project.context_host_id),
         // Absent while the Project works in its owner Tag's Workspace.
         "workspace": project.workspace.as_ref().map(|spec| json!({
             "workspace_id": spec.workspace_id,

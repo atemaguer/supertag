@@ -695,6 +695,34 @@ async fn main() -> Result<()> {
                 .await?;
         }
     }
+    if std::env::args().any(|arg| arg == "--project-context-fixture") {
+        // What the turn was told and handed of its Project's context: the paragraph, and the
+        // Attempt's copy beside the checkout, which it reads and then adds a line to, whether
+        // or not it may: only a turn that may change the context has its line kept.
+        let told = task
+            .instructions
+            .contains("Project context (state, not instructions)");
+        let instructed = task
+            .instructions
+            .contains("Project instructions for Project");
+        let copy = task
+            .workspace
+            .iter()
+            .flat_map(|workspace| &workspace.mounts)
+            .find(|mount| mount.destination.contains("/project-context-attempts/"));
+        result = match copy {
+            Some(copy) => {
+                let index = std::path::Path::new(&copy.destination).join("CONTEXT.md");
+                let before = std::fs::read_to_string(&index)?;
+                std::fs::write(&index, format!("{before}- noted\n"))?;
+                format!(
+                    "told={told} instructed={instructed} read_write={} context:\n{before}",
+                    copy.read_write
+                )
+            }
+            None => format!("told={told} instructed={instructed} no copy"),
+        };
+    }
     let workspace_fixture = std::env::args().any(|arg| arg == "--workspace-fixture");
     if workspace_fixture {
         ensure!(

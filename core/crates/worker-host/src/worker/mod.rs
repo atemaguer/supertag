@@ -18,6 +18,7 @@ pub(crate) mod native_memory;
 pub(crate) mod native_memory_volume;
 pub(crate) mod prepared;
 pub(crate) mod process;
+pub(crate) mod project_context;
 pub(crate) mod provider_proxy;
 pub(crate) mod remote;
 pub(crate) mod remote_provider;

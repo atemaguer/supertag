@@ -18,7 +18,7 @@ use supertag_protocol::negotiation::ProtocolChannel;
 use supertag_protocol::{
     MAX_MESSAGE_BYTES,
     v2::{
-        GetTagRequest, NativeMemoryStore, ResetNativeMemoryRequest, Tag,
+        GetTagRequest, NativeMemoryStore, Project, ResetNativeMemoryRequest, Tag,
         memories_client::MemoriesClient, operator_client::OperatorClient,
     },
 };
@@ -297,6 +297,71 @@ pub(crate) async fn list(connection: Connection, args: ListArgs) -> Result<Value
         None => None,
     };
     let out = list_native((&channel, &token), state.as_deref(), tag.as_ref()).await?;
+    Ok(Value::Object(out))
+}
+
+/// `project context ID [FILE]`: the files of a Project's context on this machine's Worker
+/// Hosts, and the text of one. The files never pass through the Control Plane, which says only
+/// which host holds them (`kept_on`).
+pub(crate) async fn project_context(
+    state: Option<&Path>,
+    project: &Project,
+    file: Option<String>,
+) -> Result<Value> {
+    let hosts = local_hosts(state)?;
+    let mut out = serde_json::Map::new();
+    out.insert("project_id".into(), project.project_id.clone().into());
+    let request = Request::ProjectContext {
+        project_id: project.project_id.clone(),
+        file: file.clone(),
+    };
+    for host in &hosts {
+        let Reply::ProjectContext { files, text } = native::call(&host.socket, &request).await?
+        else {
+            bail!("the memory endpoint answered with something else");
+        };
+        let Some(files) = files else {
+            continue;
+        };
+        if let Some(file) = &file {
+            let Some(text) = text else {
+                bail!(
+                    "Project {} has no context file {file}; supertag project context {} lists them",
+                    project.project_id,
+                    project.project_id
+                );
+            };
+            out.insert("file".into(), file.clone().into());
+            out.insert("text".into(), text.into());
+        }
+        out.insert("host_id".into(), json!(host.host_id));
+        out.insert("files".into(), json!(files));
+        return Ok(Value::Object(out));
+    }
+    out.insert("files".into(), json!([]));
+    let here = |holder: &str| {
+        hosts
+            .iter()
+            .any(|host| host.host_id.as_deref() == Some(holder))
+    };
+    let holder = project.context_host_id.as_str();
+    let why = if holder.is_empty() {
+        "No turn of the Project's conversation has started its context yet.".to_owned()
+    } else if here(holder) {
+        format!("Worker Host {holder} holds no context files for the Project yet.")
+    } else {
+        out.insert("kept_on".into(), holder.into());
+        match hosts.is_empty() {
+            true => format!(
+                "The Project's context is kept on Worker Host {holder} and is read only on that machine. {}",
+                no_local_hosts(state).replace("memory", "context")
+            ),
+            false => format!(
+                "The Project's context is kept on Worker Host {holder}, which does not run on this machine; it is read only there."
+            ),
+        }
+    };
+    out.insert("unavailable".into(), why.into());
     Ok(Value::Object(out))
 }
 

@@ -138,6 +138,8 @@ impl Store {
         let mut task = task_in(&mut transaction, &input.task_id).await?;
         // The Worker Host commits the Task's work as the Tag, with the requester as co-author.
         crate::workspace_landings::with_author_in(&mut transaction, &mut task).await?;
+        // This is the Task a Worklet hands its Worker: it carries what its Project gives it.
+        crate::projects::hand_over_in(&mut transaction, &mut task, host.id()).await?;
         if task.state() == TaskState::Running {
             // A Permission Set change mid-Task: the Worker refuses the actions it removed.
             task.revoked_actions =

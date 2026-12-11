@@ -26,7 +26,7 @@ whole system rather than another first-class resource.
   responsibilities. A Tag can hold several Roles. See [Roles](../concepts/roles.md).
 - <a id="project"></a>**Project** — an outcome a Tag owns, with a budget, a deadline and a
   status. It talks in the thread it was created in, and the work happens in Sessions started
-  beneath it. It can carry instructions of its own and name the Workspace its work happens in. Ongoing responsibilities can be declared in a [manifest](#manifest). See
+  beneath it. It can carry instructions of its own and name the Workspace its work happens in. Its Sessions share a [context](coordination.md#project-context), a folder of plain files that outlasts a change of harness. Ongoing responsibilities can be declared in a [manifest](#manifest). See
   [the coordination reference](coordination.md#projects).
 - <a id="task"></a>**Task** — one request or assignment accepted for a Tag under a recorded policy. See
   [the task concepts](../concepts/tasks.md).

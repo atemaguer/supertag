@@ -184,6 +184,28 @@ owner Tag must already serve the Workspace and everything it reads; otherwise cr
 and names what is missing. See
 [A Project's Workspace](../reference/coordination.md#a-projects-workspace).
 
+### Context the Project keeps
+
+Instructions are what you tell the Project. Its **context** is what it learns: a folder of plain
+files, with an index named `CONTEXT.md`, where the Project's conversation keeps notes, plans,
+decisions, and handoffs. Every Session of the Project reads it, on any harness, so a work
+Session on Codex reads what a conversation on Claude Code wrote, and the notes stay when the
+owner Tag changes harness. A harness's own memory does neither.
+
+You don't set it up. The first turn of the conversation starts the folder, and each later turn
+is told where it is. Tell the conversation what to record ("note in the context that we ship in
+May"), and read it on the machine whose Worker Host runs the Project:
+
+```sh
+supertag project context docs-review
+supertag project context docs-review CONTEXT.md
+```
+
+Only the conversation changes it. A work Session reads it and reports back, and the
+conversation records what matters. The folder lives on one Worker Host, holds up to 200 files
+and 2 MiB, and is not copied between hosts: a turn that runs elsewhere is told the context is
+not on its machine. See [Project context](../reference/coordination.md#project-context).
+
 ### When the first turn waits
 
 Creation refuses an unknown owner Tag and an ID that already exists. Unless the Project names a

@@ -276,6 +276,9 @@ fn record_row(row: &AnyRow) -> Result<Record> {
             updated_at_ms: 0,
             closed_at_ms: None,
             instructions: row.try_get("instructions")?,
+            context_host_id: row
+                .try_get::<Option<String>, _>("context_host_id")?
+                .unwrap_or_default(),
             workspace: row
                 .try_get::<Option<Vec<u8>>, _>("workspace")?
                 .as_deref()
@@ -583,8 +586,8 @@ async fn named_workspace_in(
     }
     let mut workspace = input.workspace.clone();
     crate::remote_workspaces::follow_shared_branch_in(tx, "", &mut workspace).await?;
-    crate::remote_workspaces::validate_tag_in(tx, workspace.as_ref()).await?;
-    crate::workspace_references::validate_tag_in(tx, workspace.as_ref()).await?;
+    crate::remote_workspaces::validate_binding_in(tx, workspace.as_ref(), "Project").await?;
+    crate::workspace_references::validate_binding_in(tx, workspace.as_ref(), "Project").await?;
     let spec = workspace.as_ref().expect("checked above");
     let needed: Vec<&str> = std::iter::once(spec.workspace_id.as_str())
         .chain(
@@ -1622,54 +1625,140 @@ pub(crate) async fn using_workspace_in(
     Ok(projects)
 }
 
-/// Adds a Project's instructions to a Task as it is handed to a Worker Host, so a turn reads
-/// them as they are when it starts. Every turn of the Project's conversation carries them in its
-/// instructions. A Work Session started beneath the Project carries them in the prompt of its
-/// first Task alone: they stay in its history, and a later change is not sent to it again.
-pub(crate) async fn with_instructions_in(
-    tx: &mut Transaction<'_, Any>,
-    task: &mut Task,
-) -> Result<()> {
-    let conversation: Option<(String, String)> = sqlx::query_as("SELECT o.project_id,o.instructions FROM supertag_v2_project_sessions s JOIN supertag_v2_projects o ON o.project_id=s.project_id WHERE s.tag_id=$1 AND s.session_id=$2")
+/// The Project a Task belongs to, as it is handed to a Worker Host.
+struct Membership {
+    project_id: String,
+    instructions: String,
+    context_host_id: Option<String>,
+    /// A turn of the Project's conversation, rather than of a Work Session beneath it.
+    conversation: bool,
+    /// A Work Session's first Task, which alone carries the Project's instructions.
+    first: bool,
+}
+
+async fn membership_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<Option<Membership>> {
+    type Row = (String, String, Option<String>);
+    let conversation: Option<Row> = sqlx::query_as("SELECT o.project_id,o.instructions,o.context_host_id FROM supertag_v2_project_sessions s JOIN supertag_v2_projects o ON o.project_id=s.project_id WHERE s.tag_id=$1 AND s.session_id=$2")
         .bind(&task.tag_id)
         .bind(&task.session_id)
         .fetch_optional(&mut **tx)
         .await?;
-    let (project, in_prompt) = match conversation {
-        Some(project) => (project, false),
-        None if crate::work_sessions::reserved_session(&task.session_id) => {
-            let started: Option<(String, String)> = sqlx::query_as("SELECT o.project_id,o.instructions FROM supertag_v2_work_session_starts s JOIN supertag_v2_work_sessions w ON w.work_session_id=s.work_session_id JOIN supertag_v2_projects o ON o.project_id=w.project_id WHERE s.child_task_id=$1")
-                .bind(&task.task_id)
-                .fetch_optional(&mut **tx)
-                .await?;
-            match started {
-                Some(project) => (project, true),
-                None => return Ok(()),
-            }
-        }
-        None => return Ok(()),
-    };
-    let (project_id, instructions) = project;
-    if instructions.is_empty() {
-        return Ok(());
+    if let Some((project_id, instructions, context_host_id)) = conversation {
+        return Ok(Some(Membership {
+            project_id,
+            instructions,
+            context_host_id,
+            conversation: true,
+            first: false,
+        }));
     }
-    let role = if in_prompt {
-        "Work Session belongs to"
-    } else {
+    if !crate::work_sessions::reserved_session(&task.session_id) {
+        return Ok(None);
+    }
+    let Some(scope) = crate::work_sessions::task_scope_in(tx, &task.task_id).await? else {
+        return Ok(None);
+    };
+    let beneath: Option<Row> = sqlx::query_as("SELECT o.project_id,o.instructions,o.context_host_id FROM supertag_v2_work_sessions w JOIN supertag_v2_projects o ON o.project_id=w.project_id WHERE w.work_session_id=$1")
+        .bind(&scope.work_session_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    let Some((project_id, instructions, context_host_id)) = beneath else {
+        return Ok(None);
+    };
+    let first: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM supertag_v2_work_session_starts WHERE child_task_id=$1 AND work_session_id=$2",
+    )
+    .bind(&task.task_id)
+    .bind(&scope.work_session_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(Some(Membership {
+        project_id,
+        instructions,
+        context_host_id,
+        conversation: false,
+        first: first.is_some(),
+    }))
+}
+
+/// Whether what a turn changes in its Project's context is kept: a turn of the Project's
+/// conversation that no outside event started. A Work Session's own turn reads the context and
+/// reports to the conversation, which records what matters; an outside event, such as a GitHub
+/// or Linear webhook, may carry text someone outside wrote.
+fn context_writable(conversation: bool, task: &Task) -> bool {
+    conversation && !crate::memories::external_origin(task)
+}
+
+/// What a Task that carries its Project's instructions adds for them. A Task already at the
+/// transport bound cannot carry them, and says so rather than run as if the Project had none.
+fn instructions_section(task: &Task, project: &Membership) -> String {
+    let project_id = &project.project_id;
+    let role = if project.conversation {
         "Session coordinates"
+    } else {
+        "Work Session belongs to"
     };
     let section = format!(
-        "\n\nProject instructions for Project {project_id}, which this {role}. They say how to work on the Project and are separate from its outcome:\n{instructions}"
+        "\n\nProject instructions for Project {project_id}, which this {role}. They say how to work on the Project and are separate from its outcome:\n{}",
+        project.instructions
     );
-    // A Task already at the transport bound is handed out as accepted. The margin covers the
-    // longer length prefixes of the grown field and Task.
+    // The margin covers the longer length prefixes of the grown field and Task. The note that
+    // replaces the instructions fits the framing space the bound reserves.
     if task.encoded_len() + section.len() + 16 > crate::store::MAX_TASK_MESSAGE_BYTES {
+        return format!(
+            "\n\nProject {project_id}, which this {role}, has instructions that were left out of this turn: with them the turn would pass SuperTag's size limit. Say so in your reply, so the Project's operator can shorten this request or the instructions."
+        );
+    }
+    section
+}
+
+/// Adds what a Task's Project gives it as it is handed to Worker Host `host`, so a turn reads
+/// it as it is when the turn starts.
+///
+/// - The Project's instructions. Every turn of the Project's conversation carries them in its
+///   instructions. A Work Session started beneath the Project carries them in the prompt of its
+///   first Task alone: they stay in its history, and a later change is not sent to it again.
+/// - The grant of the Project's context ([`ProjectContextGrant`]), for every turn of the
+///   conversation and of the Work Sessions beneath it. The first host handed a turn that may
+///   change the context holds it from then on; a turn handed to another host is told so.
+pub(crate) async fn hand_over_in(
+    tx: &mut Transaction<'_, Any>,
+    task: &mut Task,
+    host: &str,
+) -> Result<()> {
+    let Some(project) = membership_in(tx, task).await? else {
+        return Ok(());
+    };
+    let writable = context_writable(project.conversation, task);
+    let holder = match project.context_host_id.clone() {
+        Some(holder) => holder,
+        None if writable => {
+            sqlx::query("UPDATE supertag_v2_projects SET context_host_id=$1 WHERE project_id=$2 AND context_host_id IS NULL")
+                .bind(host)
+                .bind(&project.project_id)
+                .execute(&mut **tx)
+                .await?;
+            host.to_owned()
+        }
+        None => String::new(),
+    };
+    task.project_context = Some(ProjectContextGrant {
+        project_id: project.project_id.clone(),
+        writable,
+        held_on_host_id: if holder == host {
+            String::new()
+        } else {
+            holder
+        },
+    });
+    if project.instructions.is_empty() || !(project.conversation || project.first) {
         return Ok(());
     }
-    if in_prompt {
-        task.prompt.push_str(&section);
-    } else {
+    let section = instructions_section(task, &project);
+    if project.conversation {
         task.instructions.push_str(&section);
+    } else {
+        task.prompt.push_str(&section);
     }
     Ok(())
 }
@@ -2362,5 +2451,76 @@ impl projects_server::Projects for ControlPlane {
                 .complete_project(&principal, &request.into_inner())
                 .await?,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn membership(conversation: bool) -> Membership {
+        Membership {
+            project_id: "handbook".into(),
+            instructions: "Use British spelling.".into(),
+            context_host_id: None,
+            conversation,
+            first: !conversation,
+        }
+    }
+
+    #[test]
+    fn only_the_conversations_own_turns_change_the_context() {
+        use surface_location_scope::Provider;
+        let from = |provider: Option<Provider>| Task {
+            policy_snapshot: Some(TaskPolicySnapshot {
+                origin: Some(SurfacePolicyOrigin {
+                    scope: Some(SurfaceLocationScope { provider }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(context_writable(true, &Task::default()));
+        assert!(context_writable(
+            true,
+            &from(Some(Provider::Slack(SlackSurfaceChannel::default())))
+        ));
+        // A Work Session's own turn reads it.
+        assert!(!context_writable(false, &Task::default()));
+        // So does a turn an outside event started, in the conversation too.
+        for outside in [
+            Provider::Github(GithubSurfaceRepository::default()),
+            Provider::Linear(LinearSurfaceTeam::default()),
+        ] {
+            assert!(!context_writable(true, &from(Some(outside))));
+        }
+    }
+
+    #[test]
+    fn a_task_too_large_for_its_projects_instructions_says_they_were_left_out() {
+        let small = Task::default();
+        for conversation in [true, false] {
+            let section = instructions_section(&small, &membership(conversation));
+            assert!(
+                section.starts_with("\n\nProject instructions for Project handbook")
+                    && section.ends_with("Use British spelling."),
+                "{section}"
+            );
+        }
+        let full = Task {
+            prompt: "x".repeat(crate::store::MAX_TASK_MESSAGE_BYTES - 40),
+            ..Default::default()
+        };
+        assert!(full.encoded_len() <= crate::store::MAX_TASK_MESSAGE_BYTES);
+        let note = instructions_section(&full, &membership(true));
+        assert!(
+            note.contains("Project handbook")
+                && note.contains("left out of this turn")
+                && !note.contains("British"),
+            "{note}"
+        );
+        // The note fits the framing space the transport bound reserves.
+        assert!(full.encoded_len() + note.len() + 512 < supertag_protocol::MAX_MESSAGE_BYTES);
     }
 }

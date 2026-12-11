@@ -655,6 +655,13 @@ async fn run(
         }
         _ => vec![],
     };
+    let project_context = attach_project_context(
+        options,
+        &mut assignment,
+        storage.artifact_source.as_ref().map(|source| source.root()),
+        remote_workspace.is_some(),
+    )
+    .await;
     let memory_watch = match &native_memory {
         Some(NativeMemory::Host(prepared)) => Some(Arc::new(crate::memory_stats::Watch::new(
             prepared.folder_names(),
@@ -778,6 +785,15 @@ async fn run(
     if let Some(prepared) = native_memory {
         finish_native_memory(&bridge, prepared, &shown_proposals).await;
     }
+    if let Some(prepared) = project_context {
+        match tokio::task::spawn_blocking(move || prepared.finish()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                crate::failures::note("Project context changes were not kept", &error)
+            }
+            Err(error) => crate::failures::note("Project context changes were not kept", &error),
+        }
+    }
     stop_server.cancel();
     if time::timeout(Duration::from_secs(2), &mut server)
         .await
@@ -801,6 +817,52 @@ async fn run(
         return Ok(failed(crate::worker::codex_exec::SANDBOX_LOST));
     }
     result
+}
+
+/// Gives a Task of a Project the Attempt's copy of the Project's context, and tells the turn
+/// where it is or why it cannot reach it ([`crate::worker::project_context`]).
+async fn attach_project_context(
+    options: &Settings<'_>,
+    assignment: &mut Assignment,
+    storage: Option<&Path>,
+    remote: bool,
+) -> Option<crate::worker::project_context::Prepared> {
+    let mut task = assignment
+        .task
+        .take_if(|task| task.project_context.is_some())?;
+    let (storage, state) = (storage.map(Path::to_owned), options.state_directory.clone());
+    let attempt = assignment.attempt_id.clone();
+    let reads_copies = supertag_protocol::harness::lane_has(
+        options.harness,
+        supertag_protocol::harness::WORKSPACE_MOUNTS,
+        &options.execution_profile,
+    );
+    let unchanged = task.clone();
+    let attached = tokio::task::spawn_blocking(move || {
+        let prepared = crate::worker::project_context::attach(
+            &mut task,
+            &crate::worker::project_context::Turn {
+                storage: storage.as_deref(),
+                state: &state,
+                attempt: &attempt,
+                remote,
+                reads_copies,
+            },
+        );
+        (task, prepared)
+    })
+    .await;
+    match attached {
+        Ok((task, prepared)) => {
+            assignment.task = Some(task);
+            prepared
+        }
+        Err(error) => {
+            crate::failures::note("Project context could not be prepared", &error);
+            assignment.task = Some(unchanged);
+            None
+        }
+    }
 }
 
 /// An Attempt's copy of its Tag's native memory: from this host's store, or from the store on

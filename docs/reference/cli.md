@@ -5189,6 +5189,7 @@ Commands:
   commit-reviews       List commit review requests and recorded verdicts for a Project
   set-limits           Change the deadline or monetary limit
   set-instructions     Replace the Project's instructions. The change reaches the next turn of its conversation and Work Sessions started after it
+  context              List the files of the Project's context, or print one. Reads them from the Worker Host on this machine that keeps them; they never pass through the Control Plane
   set-runtime-actions  Replace the runtime-action ceiling for future Project turns
   pause                Pause the Project. Resuming it later queues an owner turn that reports what happened
   resume               Resume a paused Project
@@ -5337,6 +5338,26 @@ Options:
           The revision you last read. If given, the change is refused when the resource has changed since
       --operation-id <OPERATION_ID>
           Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
+  -h, --help
+          Print help
+```
+
+## `supertag project context`
+
+```text
+List the files of the Project's context, or print one. Reads them from the Worker Host on this machine that keeps them; they never pass through the Control Plane
+
+Usage: supertag project context [OPTIONS] <PROJECT_ID> [FILE]
+
+Arguments:
+  <PROJECT_ID>  
+  [FILE]        A file to print, as the listing names it, such as CONTEXT.md
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
   -h, --help
           Print help
 ```

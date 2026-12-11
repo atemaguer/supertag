@@ -2469,6 +2469,21 @@ message Task {
   optional int64 finished_at_ms = 5703;
   // Each Attempt, oldest first: when it ran and what it reported it cost. Set only by GetTask.
   repeated TaskAttempt attempts = 5704;
+  // The Project context this turn reads. Set only on the Task a Worker Host is handed, for a
+  // turn of a Project's conversation or of a Work Session beneath it; absent outside a Project.
+  ProjectContextGrant project_context = 8300;
+}
+
+// A Project's context: a folder of plain files its Worker Host keeps for every Session of the
+// Project, on any harness. The Control Plane never holds the files, only which host holds them.
+message ProjectContextGrant {
+  string project_id = 1;
+  // Whether what this turn changes there is kept: a turn of the Project's conversation that no
+  // outside event started. Any other turn of the Project reads it.
+  bool writable = 2;
+  // The Worker Host that holds the context, when it is not the one handed this Task: the turn
+  // is told the context is not on its machine. Empty when this host holds it or no host does yet.
+  string held_on_host_id = 3;
 }
 
 // One Task Attempt: when it was claimed, started and ended, and the cost its harness reported.
@@ -3863,6 +3878,9 @@ message Project {
   // read: `workspace_id`, `base_commit` or `base_ref`, and `references`, as on a Tag. Absent
   // uses the owner Tag's Workspace. Set when the Project is created and fixed from then on.
   WorkspaceSpec workspace = 8201;
+  // The Worker Host that holds the Project's context: the first host that ran a turn of the
+  // Project's conversation that may change it. Empty until then.
+  string context_host_id = 8300;
 }
 
 // How often Tags may wake each other through messages; an unset value keeps the default. People's

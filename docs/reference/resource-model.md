@@ -91,7 +91,9 @@ scheduler then chooses a compatible harness and model on one of those hosts. Non
   completion assessment. It is a conversation with a goal: it talks in the thread it was created
   in, and the work happens in Sessions started beneath it. Set `ongoing: true` for a continuing
   responsibility that only an operator can end. It may carry instructions of its own and name
-  the Workspace its work happens in. A Project names no Team: its conversation
+  the Workspace its work happens in. Its context, a folder of plain files on its Worker Host,
+  is what its Sessions share on any harness; see
+  [Project context](coordination.md#project-context). A Project names no Team: its conversation
   reaches other Tags only by asking its own Tag's inbox. See
   [Project coordination](coordination.md#projects).
 - **Team** is a unit of the organization: member Tags, member Users, an optional lead, and an

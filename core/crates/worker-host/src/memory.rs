@@ -24,6 +24,7 @@
 //! listener serves it and the Control Plane never sees memory text: `supertag get memories` and
 //! the desktop and terminal apps call it here. Deleting a memory removes it from the files as a
 //! new revision of the store, so a turn that started before keeps it only if it changed it.
+//! The same endpoint lists and reads a Project's context files for `supertag project context`.
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -42,7 +43,14 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::worker::native_memory::{self, Files, Lock, Meta};
+pub use crate::worker::project_context::{
+    ContextFile, INDEX as PROJECT_CONTEXT_INDEX, MAX_BYTES as PROJECT_CONTEXT_MAX_BYTES,
+    MAX_FILES as PROJECT_CONTEXT_MAX_FILES,
+};
+use crate::worker::{
+    native_memory::{self, Files, Lock, Meta},
+    project_context,
+};
 
 /// The memory endpoint's socket in a Worklet's state directory, when its path fits a socket
 /// address; otherwise [`socket_path`] names a short one.
@@ -1308,16 +1316,41 @@ pub enum Request {
         #[serde(default)]
         viewer: Option<String>,
     },
+    /// The files of a Project's context on this host ([`crate::worker::project_context`]), and
+    /// the text of `file` when it names one. An operator's view: the files are the Project's,
+    /// not one person's.
+    ProjectContext {
+        project_id: String,
+        #[serde(default)]
+        file: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "reply", rename_all = "snake_case")]
 pub enum Reply {
-    Memories { memories: Vec<Record> },
-    Memory { memory: Box<Record> },
-    Reset { stores: u32 },
-    Stats { stores: Vec<StoreStats> },
-    Error { message: String },
+    /// `files` is unset when this host holds no context for the Project; `text` is the file
+    /// asked for, unset when the context has no such file.
+    ProjectContext {
+        files: Option<Vec<ContextFile>>,
+        #[serde(default)]
+        text: Option<String>,
+    },
+    Memories {
+        memories: Vec<Record>,
+    },
+    Memory {
+        memory: Box<Record>,
+    },
+    Reset {
+        stores: u32,
+    },
+    Stats {
+        stores: Vec<StoreStats>,
+    },
+    Error {
+        message: String,
+    },
 }
 
 fn answer(storage: &Path, request: Request) -> Reply {
@@ -1352,6 +1385,15 @@ fn answer(storage: &Path, request: Request) -> Reply {
         }
         Request::Stats { tag_id, viewer } => stats(storage, tag_id.as_deref(), viewer.as_deref())
             .map(|stores| Reply::Stats { stores }),
+        Request::ProjectContext { project_id, file } => (|| {
+            Ok(Reply::ProjectContext {
+                files: project_context::list(storage, &project_id)?,
+                text: match &file {
+                    Some(file) => project_context::read(storage, &project_id, file)?,
+                    None => None,
+                },
+            })
+        })(),
     };
     result.unwrap_or_else(|error| Reply::Error {
         message: format!("{error:#}"),
@@ -1508,6 +1550,69 @@ mod tests {
             seeds: vec![],
             trusted: true,
         }
+    }
+
+    #[test]
+    fn the_endpoint_lists_and_reads_a_projects_context() {
+        let storage = tempfile::tempdir().unwrap();
+        let ask = |project: &str, file: Option<&str>| {
+            answer(
+                storage.path(),
+                Request::ProjectContext {
+                    project_id: project.into(),
+                    file: file.map(str::to_owned),
+                },
+            )
+        };
+        // A host that holds none says so, rather than listing an empty folder.
+        assert!(matches!(
+            ask("handbook", None),
+            Reply::ProjectContext {
+                files: None,
+                text: None
+            }
+        ));
+        let current = storage.path().join("projects/handbook/context/current");
+        native_memory::write_tree(
+            &current,
+            &files(&[
+                ("notes/style.md", "British spelling.\n"),
+                (PROJECT_CONTEXT_INDEX, "- [Style](notes/style.md)\n"),
+            ]),
+        )
+        .unwrap();
+        let Reply::ProjectContext {
+            files: Some(listed),
+            text,
+        } = ask("handbook", Some("notes/style.md"))
+        else {
+            panic!("the context was not listed");
+        };
+        assert_eq!(
+            listed,
+            [
+                ContextFile {
+                    path: PROJECT_CONTEXT_INDEX.into(),
+                    bytes: 26
+                },
+                ContextFile {
+                    path: "notes/style.md".into(),
+                    bytes: 18
+                },
+            ]
+        );
+        assert_eq!(text.as_deref(), Some("British spelling.\n"));
+        // A file the context lacks, and a path outside it, read as nothing.
+        for missing in ["plan.md", "../../../../etc/hosts", "/etc/hosts"] {
+            assert!(matches!(
+                ask("handbook", Some(missing)),
+                Reply::ProjectContext {
+                    files: Some(_),
+                    text: None
+                }
+            ));
+        }
+        assert!(matches!(ask("../handbook", None), Reply::Error { .. }));
     }
 
     #[test]

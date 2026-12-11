@@ -46,10 +46,12 @@ pub(crate) fn decode(bytes: Option<Vec<u8>>) -> Result<Vec<WorkspaceReference>> 
     }
 }
 
-/// Checks the references a Tag's Workspace names, as an operator writes them.
-pub(crate) async fn validate_tag_in(
+/// Checks the references the Workspace of a Tag or a Project names, as an operator writes
+/// them. `holder` is which, for the refusal.
+pub(crate) async fn validate_binding_in(
     tx: &mut Transaction<'_, Any>,
     workspace: Option<&WorkspaceSpec>,
+    holder: &str,
 ) -> Result<()> {
     let Some(spec) = workspace else {
         return Ok(());
@@ -66,9 +68,9 @@ pub(crate) async fn validate_tag_in(
             return Err(invalid("a Workspace reference names a Workspace ID"));
         }
         if reference.workspace_id == spec.workspace_id {
-            return Err(invalid(
-                "a Workspace reference names another Workspace than the Tag's own",
-            ));
+            return Err(invalid(&format!(
+                "a Workspace reference names another Workspace than the {holder}'s own"
+            )));
         }
         if !ids.insert(reference.workspace_id.as_str()) {
             return Err(invalid(&format!(

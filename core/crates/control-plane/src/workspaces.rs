@@ -63,6 +63,7 @@ impl Store {
         let mut task = crate::store::task_in(&mut tx, &attempt.task_id).await?;
         // The host commits from this copy, so it carries the Tag's authorship like every other.
         crate::workspace_landings::with_author_in(&mut tx, &mut task).await?;
+        crate::projects::hand_over_in(&mut tx, &mut task, host.id()).await?;
         tx.commit().await?;
         Ok(task)
     }

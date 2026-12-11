@@ -145,7 +145,7 @@ pub const CAPABILITIES: &[&str] = &[
 /// The line the Control Plane writes to standard error as it starts migrating an existing database.
 pub const MIGRATING: &str = "Migrating the database schema from version";
 
-pub const SCHEMA_VERSION: i64 = 155;
+pub const SCHEMA_VERSION: i64 = 156;
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
@@ -428,6 +428,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0153_message_asks.sql"),
                 include_str!("../migrations/sqlite/0154_projects.sql"),
                 include_str!("../migrations/sqlite/0155_project_settings.sql"),
+                include_str!("../migrations/sqlite/0156_project_context.sql"),
             ]
         } else {
             [
@@ -588,6 +589,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0153_message_asks.sql"),
                 include_str!("../migrations/postgresql/0154_projects.sql"),
                 include_str!("../migrations/postgresql/0155_project_settings.sql"),
+                include_str!("../migrations/postgresql/0156_project_context.sql"),
             ]
         };
         if version < SCHEMA_VERSION {
@@ -852,8 +854,10 @@ impl Store {
         }
         crate::remote_workspaces::follow_shared_branch_in(transaction, tag_id, &mut workspace)
             .await?;
-        crate::remote_workspaces::validate_tag_in(transaction, workspace.as_ref()).await?;
-        crate::workspace_references::validate_tag_in(transaction, workspace.as_ref()).await?;
+        crate::remote_workspaces::validate_binding_in(transaction, workspace.as_ref(), "Tag")
+            .await?;
+        crate::workspace_references::validate_binding_in(transaction, workspace.as_ref(), "Tag")
+            .await?;
         crate::workspace_mounts::configure_in(transaction, &mut workspace).await?;
         if let Some(spec) = workspace.as_mut()
             && !supertag_protocol::mcp::normalize_workspace_servers(&mut spec.mcp_servers)
@@ -1476,7 +1480,7 @@ impl Store {
                 Some(id) => {
                     let mut task = task_in(&mut transaction, &id).await?;
                     crate::workspace_landings::with_author_in(&mut transaction, &mut task).await?;
-                    crate::projects::with_instructions_in(&mut transaction, &mut task).await?;
+                    crate::projects::hand_over_in(&mut transaction, &mut task, host.id()).await?;
                     let attempt_id: String = prior.try_get("attempt_id")?;
                     if task.attempt_id.as_deref() == Some(attempt_id.as_str())
                         && matches!(task.state(), TaskState::Claimed | TaskState::Running)
@@ -1557,7 +1561,7 @@ impl Store {
             retarget_harness_in(&mut transaction, &mut task, harness).await?;
         }
         crate::workspace_landings::with_author_in(&mut transaction, &mut task).await?;
-        crate::projects::with_instructions_in(&mut transaction, &mut task).await?;
+        crate::projects::hand_over_in(&mut transaction, &mut task, host.id()).await?;
         // The claimed Task binds the input it was admitted for.
         crate::session_inputs::bind_own_in(&mut transaction, &id, now).await?;
         let mut joined =
@@ -1597,7 +1601,7 @@ impl Store {
         let row = owned(&mut transaction, host, task_id, attempt_id, lease_token).await?;
         let mut task = task_row(&row)?;
         crate::workspace_landings::with_author_in(&mut transaction, &mut task).await?;
-        crate::projects::with_instructions_in(&mut transaction, &mut task).await?;
+        crate::projects::hand_over_in(&mut transaction, &mut task, host.id()).await?;
         transaction.commit().await?;
         Ok(task)
     }
@@ -1677,7 +1681,7 @@ impl Store {
             supertag_protocol::crash_point("control-plane.start", "before-commit");
         }
         crate::workspace_landings::with_author_in(&mut transaction, &mut task).await?;
-        crate::projects::with_instructions_in(&mut transaction, &mut task).await?;
+        crate::projects::hand_over_in(&mut transaction, &mut task, host.id()).await?;
         let attempt_credential = attempt_credentials::mint_in(
             &mut transaction,
             host,
@@ -3063,6 +3067,7 @@ pub(crate) fn task_row(row: &AnyRow) -> Result<Task> {
         started_at_ms: None,
         finished_at_ms: None,
         attempts: vec![],
+        project_context: None,
     })
 }
 

@@ -220,18 +220,20 @@ pub(crate) async fn follow_shared_branch_in(
     Ok(())
 }
 
-pub(crate) async fn validate_tag_in(
+/// Checks the Workspace a Tag or a Project names. `holder` is which, for the refusal.
+pub(crate) async fn validate_binding_in(
     tx: &mut Transaction<'_, Any>,
     workspace: Option<&WorkspaceSpec>,
+    holder: &str,
 ) -> Result<()> {
     let Some(spec) = workspace else {
         return Ok(());
     };
     let configured = catalog_in(tx, &spec.workspace_id).await?.is_some();
     if configured && (!spec.base_ref.is_empty() || !spec.base_commit.is_empty()) {
-        return Err(invalid(
-            "a remote Workspace selects its branch on the Workspace, not on the Tag",
-        ));
+        return Err(invalid(&format!(
+            "a remote Workspace selects its branch on the Workspace, not on the {holder}"
+        )));
     }
     if !configured && spec.base_commit.is_empty() && spec.base_ref.is_empty() {
         return Err(invalid(

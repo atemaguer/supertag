@@ -3272,7 +3272,193 @@ async fn local_hosts_serve_harness_memory_to_the_cli(database: String) -> Result
     Ok(())
 }
 
+/// A Project's instructions and context from the Control Plane to the harness and the CLI: a
+/// turn of the Project's conversation reads the Project's instructions, is told about the
+/// context and handed a read-write copy beside its checkout, what it
+/// leaves there is kept on the Worker Host, the next turn reads it, and
+/// `supertag project context` lists and prints it from that host. A turn outside the Project
+/// gets none.
+async fn a_projects_conversation_keeps_context_its_next_turn_reads(database: String) -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let state = temp.path().join("state");
+    let file = temp.path().join("supertag.yaml");
+    let (section, secrets) = if database.starts_with("postgres") {
+        database_password::config(&database, temp.path())?
+    } else {
+        (Value::Null, serde_json::json!({}))
+    };
+    let source = temp.path().join("source");
+    fs::create_dir(&source)?;
+    git(&source, &["init", "--quiet", "--initial-branch=main"])?;
+    fs::write(source.join("README.md"), "base\n")?;
+    git(&source, &["add", "README.md"])?;
+    git(&source, &["commit", "--quiet", "-m", "base"])?;
+    let base = git(&source, &["rev-parse", "HEAD"])?;
+    // A protocol adapter reads Workspace copies only when its host says so.
+    yaml(
+        &file,
+        &serde_json::json!({"version":1,"secrets":secrets,"services":{
+            "control-plane":{"type":"control-plane","ports":["127.0.0.1:0"],"database":section},
+            "shared":{"type":"host","adapter":ADAPTER,"adapter-args":["--project-context-fixture"],
+                "adapter-capabilities":["workspace-mounts"],"concurrency":1,
+                "workspaces":{"repo":"./source"}}
+        }}),
+    )?;
+    let mut supervisor = Process::spawn(&state, Some(&file), &[])?;
+    let endpoint = supervisor.ready()?;
+    uses_database(&state, &database)?;
+    let credential = token(&state)?;
+    let mut operator = client(&endpoint).await?;
+    host_until(&mut operator, &credential, |status| {
+        status.phase() == HostPhase::Ready && status.workspace_ids == ["repo"]
+    })
+    .await?;
+    operator
+        .put_tag(authenticated_request(
+            PutTagRequest {
+                tag_id: "lead".into(),
+                instructions: "Lead the handbook".into(),
+                allowed_actions: vec!["files:read".into(), "files:write".into()],
+                workspace: Some(WorkspaceSpec {
+                    workspace_id: "repo".into(),
+                    base_commit: base,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            &credential,
+            None,
+        )?)
+        .await?;
+    let cli = |args: &[&str]| -> Result<Value> {
+        let output = reaped(Command::new(BIN))
+            .args(args)
+            .arg("--state-directory")
+            .arg(&state)
+            .env_clear()
+            .output()?;
+        ensure!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(serde_json::from_slice(&output.stdout)?)
+    };
+
+    // No turn has run: nothing holds the Project's context yet.
+    let project = cli(&[
+        "project",
+        "create",
+        "handbook",
+        "--owner",
+        "lead",
+        "--instructions",
+        "Use British spelling.",
+        "Publish the handbook.",
+    ])?;
+    let none = cli(&["project", "context", "handbook"])?;
+    assert_eq!(none["files"], serde_json::json!([]), "{none}");
+
+    // The first turn of the conversation is told about the context and starts it, empty.
+    let starting = project["starting_task_id"].as_str().context("first turn")?;
+    let first = settled(&mut operator, &credential, starting, TaskState::Succeeded).await?;
+    assert_eq!(
+        first.result.as_deref(),
+        Some("told=true instructed=true read_write=true context:\n")
+    );
+    // A turn the Project's idle rule adds may run between these, and notes its own line.
+    let noted = |text: &str| text.lines().filter(|line| *line == "- noted").count();
+    let listed = cli(&["project", "context", "handbook"])?;
+    assert_eq!(listed["host_id"], "shared", "{listed}");
+    assert_eq!(listed["files"][0]["path"], "CONTEXT.md", "{listed}");
+    assert_eq!(
+        listed["files"].as_array().map(Vec::len),
+        Some(1),
+        "{listed}"
+    );
+    assert_eq!(
+        cli(&["get", "project", "handbook"])?["context_host_id"],
+        "shared"
+    );
+    let kept = fs::read_to_string(
+        state.join("hosts/shared/artifacts/projects/handbook/context/current/CONTEXT.md"),
+    )?;
+    assert!(
+        noted(&kept) >= 1 && noted(&kept) == kept.lines().count(),
+        "{kept}"
+    );
+
+    // The next turn of the conversation reads what the first left, and adds to it.
+    let session = project["session_id"].as_str().context("conversation")?;
+    let next = operator
+        .submit_task(authenticated_request(
+            SubmitTaskRequest {
+                tag_id: "lead".into(),
+                session_id: session.into(),
+                operation_id: Uuid::new_v4().to_string(),
+                prompt: "Record that we ship in May".into(),
+                ..Default::default()
+            },
+            &credential,
+            None,
+        )?)
+        .await?
+        .into_inner()
+        .task_id;
+    let second = settled(&mut operator, &credential, &next, TaskState::Succeeded).await?;
+    let read = second
+        .result
+        .as_deref()
+        .and_then(|result| {
+            result.strip_prefix("told=true instructed=true read_write=true context:\n")
+        })
+        .with_context(|| format!("{:?}", second.result))?;
+    assert!(noted(read) >= 1, "{read}");
+    let printed = cli(&["project", "context", "handbook", "CONTEXT.md"])?;
+    let text = printed["text"].as_str().context("printed file")?;
+    assert!(
+        text.starts_with(read) && noted(text) > noted(read),
+        "{printed}"
+    );
+
+    // A turn of the Tag outside the Project is told nothing and handed no copy.
+    let chat = submit(&mut operator, &credential, "lead", "Task-chat").await?;
+    let outside = settled(&mut operator, &credential, &chat, TaskState::Succeeded).await?;
+    assert_eq!(
+        outside.result.as_deref(),
+        Some("told=false instructed=false no copy")
+    );
+    // No Attempt's copy outlives its turn.
+    let copies = state.join("hosts/shared/project-context-attempts");
+    assert!(
+        !copies.exists() || fs::read_dir(&copies)?.next().is_none(),
+        "{}",
+        copies.display()
+    );
+    supervisor.stop().await?;
+    Ok(())
+}
+
 // Each `supertag up` case runs with the local Control Plane on SQLite and on PostgreSQL.
+
+#[tokio::test]
+async fn sqlite_a_projects_conversation_keeps_context_its_next_turn_reads() -> Result<()> {
+    with_database(
+        false,
+        a_projects_conversation_keeps_context_its_next_turn_reads,
+    )
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL server via SUPERTAG_RUST_TEST_POSTGRES_URL_FILE"]
+async fn postgres_a_projects_conversation_keeps_context_its_next_turn_reads() -> Result<()> {
+    with_database(
+        true,
+        a_projects_conversation_keeps_context_its_next_turn_reads,
+    )
+    .await
+}
 
 #[tokio::test]
 async fn sqlite_local_hosts_serve_harness_memory_to_the_cli() -> Result<()> {

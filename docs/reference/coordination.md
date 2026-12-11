@@ -156,6 +156,11 @@ supertag project set-instructions handbook --clear
 - Whoever creates the Project may set them. Afterwards only an operator changes them, and not
   on a completed or cancelled Project. A Project created with `/goal` starts with none.
 - A change adds one to the Project's revision and is recorded in the audit log.
+- A Task that is already at SuperTag's size limit for one turn cannot carry them. That turn is
+  told the Project's instructions were left out, and to say so in its reply.
+
+Instructions are what an operator tells the Project. What the Project learns as it works goes in
+its [context](#project-context), a folder of files its Sessions read.
 
 ### A Project's Workspace
 
@@ -1009,7 +1014,9 @@ hears that it keeps none.
 - **Which harnesses.** Claude Code and Codex keep their own memory under SuperTag, and OpenCode
   and Cursor keep the folder the Worker Host keeps for them; OpenAI Agents and custom adapters keep
   none yet. Only the Tag's turns on the same harness share it: a Work Session on another harness
-  doesn't see it yet.
+  doesn't see it, and a Tag that changes harness starts with that harness's memory, not the
+  old one's. What a Project's Sessions share on any harness is its
+  [context](#project-context).
 
 ### The daily review
 
@@ -1185,6 +1192,79 @@ on this machine (`memory` in `--output json`), and `supertag describe tag TAG` a
 | `seeds_delivered` | Notes the Tag kept before its harness's memory, written into the store. |
 | `deleted_by_people`, `resets`, `conflicts` | Memories deleted with `supertag delete memory`, resets of the store, and conflict files merge-backs kept. |
 | `oldest_updated_at` | When the least recently changed memory last changed. |
+
+### Project context
+
+A Project's context is a folder of plain files that every Session of the
+[Project](#projects) reads: notes, plans, decisions, and handoffs. It belongs to the Project, not
+to a harness. [Memory](#memory) is each harness's own, so it stays behind when a Tag changes
+harness, and a work Session on another harness never sees it. The context is there for both.
+
+It is not a memory system. Nothing reviews, summarizes, or indexes it: it holds what the
+Project's conversation writes there, in Markdown or any plain text, with one index,
+`CONTEXT.md`, that says what the other files are.
+
+Every turn of a Project, on every harness, starts with one short paragraph about the context:
+where this turn's copy is, that it belongs to the Project and survives a change of harness,
+whether this turn may change it, and to read `CONTEXT.md` first. The paragraph states facts and
+grants nothing. Only the folder's path reaches the turn; it reads the files it needs with its
+file tools, so the context never fills a prompt.
+
+| Turn | The Project's context |
+| --- | --- |
+| A turn of the Project's conversation, a work Session's report there too | Reads it, and what it changes is kept |
+| A work Session's own turn | Reads it. It reports to the conversation, which records what matters |
+| A turn a GitHub or Linear event started | Reads it: an issue or pull request may hold text someone outside wrote |
+| A turn outside any Project | Gets no context and no paragraph |
+
+- **Where it lives.** On one [Worker Host](glossary.md#worker-host), in its artifact storage
+  (`--artifact-directory`, by default `artifacts` in its state directory), at
+  `projects/PROJECT/context/current`. The Control Plane never holds or relays the files. It
+  records only which Worker Host holds them: `context_host_id` in `supertag get project ID`.
+- **How a turn reads it.** Each turn gets its own copy, and its Task names that copy as one more
+  [Workspace copy](resource-model.md#workspace-volume-copies) beside the checkout: read-write
+  for a turn that may change the context, read-only for any other. So Codex, Claude Code,
+  OpenCode, and Cursor each read it with their own file tools, under the rules they already
+  apply to Workspace copies, and no harness's memory is involved. Reading needs `files:read`,
+  and changing it needs `files:write`.
+- **How read-only holds.** When the harness stops, the Worker Host keeps what a conversation
+  turn left in its copy and deletes every other turn's copy. A harness's file tools refuse to
+  write a read-only copy. A command that writes there anyway changes only a copy that is about
+  to be deleted, on every harness, sandboxed or not.
+- **Limits.** A context holds at most 200 files and 2 MiB, and a file at most 256 KiB. A turn
+  whose changes would pass a limit, or that add a link or special file, keeps none of them: the
+  context stays as it was before the turn. The paragraph tells each turn that may change it.
+- **Two turns at once.** A conversation runs one turn at a time. If two copies are ever kept at
+  once, they merge file by file as [memory does](#where-memory-lives): a file both changed keeps
+  the later one, with the earlier beside it as `NAME.conflict-ATTEMPT.md`.
+- **One host.** The first Worker Host that runs a turn of the Project's conversation holds the
+  context from then on. SuperTag does not copy it between hosts. A turn of the Project on
+  another Worker Host is told that the context is kept on that host and is not on its machine,
+  so it never mistakes a missing folder for an empty one. Bind the owner Tag to one Worker Host
+  to keep a Project's turns with its context.
+- **When a turn cannot reach it.** The paragraph says why, and that the context is not empty
+  for that: the turn's tools run in a remote Workspace sandbox, which never reaches the host's
+  files; the turn has no Workspace, so no file tools; its harness reads only its Workspace
+  (OpenAI Agents, or a custom adapter that does not declare `workspace-mounts`); or its Tag
+  lacks `files:read`. A work Session that starts before the conversation has written anything
+  is told that the host holds no context yet.
+- **Closing the Project.** A completed or cancelled Project keeps its context on its host, for
+  whoever reads the work afterwards.
+
+Read a Project's context on the machine whose Worker Host holds it:
+
+```sh
+supertag project context handbook
+supertag project context handbook notes/style.md
+```
+
+The first lists the files, `CONTEXT.md` first, with their sizes and the Worker Host
+(`host_id`). The second adds one file's `text`. The files are read from the Worker Hosts that
+`supertag up` runs here, over the same private socket as
+[memory](#reading-and-deleting-memory), and never pass through the Control Plane. When the
+context is on a Worker Host elsewhere, or no Worker Host runs here, nothing is listed:
+`unavailable` says why, and `kept_on` names the host that holds it. People do not edit the
+files directly: they tell the Project's conversation what to record.
 
 ### Quiet results
 
