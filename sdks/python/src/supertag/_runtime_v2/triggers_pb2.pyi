@@ -14,14 +14,16 @@ class TriggerDeliveryOutcome(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     TRIGGER_DELIVERY_OUTCOME_FILTERED: _ClassVar[TriggerDeliveryOutcome]
     TRIGGER_DELIVERY_OUTCOME_DUPLICATE: _ClassVar[TriggerDeliveryOutcome]
     TRIGGER_DELIVERY_OUTCOME_BAD_SIGNATURE: _ClassVar[TriggerDeliveryOutcome]
+    TRIGGER_DELIVERY_OUTCOME_REFUSED: _ClassVar[TriggerDeliveryOutcome]
 TRIGGER_DELIVERY_OUTCOME_UNSPECIFIED: TriggerDeliveryOutcome
 TRIGGER_DELIVERY_OUTCOME_ACCEPTED: TriggerDeliveryOutcome
 TRIGGER_DELIVERY_OUTCOME_FILTERED: TriggerDeliveryOutcome
 TRIGGER_DELIVERY_OUTCOME_DUPLICATE: TriggerDeliveryOutcome
 TRIGGER_DELIVERY_OUTCOME_BAD_SIGNATURE: TriggerDeliveryOutcome
+TRIGGER_DELIVERY_OUTCOME_REFUSED: TriggerDeliveryOutcome
 
 class Trigger(_message.Message):
-    __slots__ = ("trigger_id", "tag_id", "session_id", "secret", "dedupe", "prompt", "filter", "enabled", "revision", "created_at_ms", "updated_at_ms")
+    __slots__ = ("trigger_id", "tag_id", "session_id", "secret", "dedupe", "prompt", "filter", "enabled", "revision", "created_at_ms", "updated_at_ms", "project_id", "project_closed")
     TRIGGER_ID_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
@@ -33,6 +35,8 @@ class Trigger(_message.Message):
     REVISION_FIELD_NUMBER: _ClassVar[int]
     CREATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     UPDATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_CLOSED_FIELD_NUMBER: _ClassVar[int]
     trigger_id: str
     tag_id: str
     session_id: str
@@ -44,10 +48,12 @@ class Trigger(_message.Message):
     revision: int
     created_at_ms: int
     updated_at_ms: int
-    def __init__(self, trigger_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., secret: _Optional[str] = ..., dedupe: _Optional[str] = ..., prompt: _Optional[str] = ..., filter: _Optional[str] = ..., enabled: _Optional[bool] = ..., revision: _Optional[int] = ..., created_at_ms: _Optional[int] = ..., updated_at_ms: _Optional[int] = ...) -> None: ...
+    project_id: str
+    project_closed: bool
+    def __init__(self, trigger_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., secret: _Optional[str] = ..., dedupe: _Optional[str] = ..., prompt: _Optional[str] = ..., filter: _Optional[str] = ..., enabled: _Optional[bool] = ..., revision: _Optional[int] = ..., created_at_ms: _Optional[int] = ..., updated_at_ms: _Optional[int] = ..., project_id: _Optional[str] = ..., project_closed: _Optional[bool] = ...) -> None: ...
 
 class PutTriggerRequest(_message.Message):
-    __slots__ = ("trigger_id", "tag_id", "session_id", "secret", "dedupe", "prompt", "filter", "enabled")
+    __slots__ = ("trigger_id", "tag_id", "session_id", "secret", "dedupe", "prompt", "filter", "enabled", "project_id")
     TRIGGER_ID_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
@@ -56,6 +62,7 @@ class PutTriggerRequest(_message.Message):
     PROMPT_FIELD_NUMBER: _ClassVar[int]
     FILTER_FIELD_NUMBER: _ClassVar[int]
     ENABLED_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     trigger_id: str
     tag_id: str
     session_id: str
@@ -64,7 +71,8 @@ class PutTriggerRequest(_message.Message):
     prompt: str
     filter: str
     enabled: bool
-    def __init__(self, trigger_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., secret: _Optional[str] = ..., dedupe: _Optional[str] = ..., prompt: _Optional[str] = ..., filter: _Optional[str] = ..., enabled: _Optional[bool] = ...) -> None: ...
+    project_id: str
+    def __init__(self, trigger_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., secret: _Optional[str] = ..., dedupe: _Optional[str] = ..., prompt: _Optional[str] = ..., filter: _Optional[str] = ..., enabled: _Optional[bool] = ..., project_id: _Optional[str] = ...) -> None: ...
 
 class GetTriggerRequest(_message.Message):
     __slots__ = ("trigger_id",)
@@ -73,10 +81,12 @@ class GetTriggerRequest(_message.Message):
     def __init__(self, trigger_id: _Optional[str] = ...) -> None: ...
 
 class ListTriggersRequest(_message.Message):
-    __slots__ = ("tag_id",)
+    __slots__ = ("tag_id", "project_id")
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     tag_id: str
-    def __init__(self, tag_id: _Optional[str] = ...) -> None: ...
+    project_id: str
+    def __init__(self, tag_id: _Optional[str] = ..., project_id: _Optional[str] = ...) -> None: ...
 
 class ListTriggersResponse(_message.Message):
     __slots__ = ("triggers",)
@@ -97,7 +107,7 @@ class ListTriggerDeliveriesResponse(_message.Message):
     def __init__(self, deliveries: _Optional[_Iterable[_Union[TriggerDelivery, _Mapping]]] = ...) -> None: ...
 
 class TriggerDelivery(_message.Message):
-    __slots__ = ("delivery_id", "trigger_id", "outcome", "received_at_ms", "dedupe_id", "task_id", "body_bytes")
+    __slots__ = ("delivery_id", "trigger_id", "outcome", "received_at_ms", "dedupe_id", "task_id", "body_bytes", "reason")
     DELIVERY_ID_FIELD_NUMBER: _ClassVar[int]
     TRIGGER_ID_FIELD_NUMBER: _ClassVar[int]
     OUTCOME_FIELD_NUMBER: _ClassVar[int]
@@ -105,6 +115,7 @@ class TriggerDelivery(_message.Message):
     DEDUPE_ID_FIELD_NUMBER: _ClassVar[int]
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     BODY_BYTES_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
     delivery_id: str
     trigger_id: str
     outcome: TriggerDeliveryOutcome
@@ -112,7 +123,8 @@ class TriggerDelivery(_message.Message):
     dedupe_id: str
     task_id: str
     body_bytes: int
-    def __init__(self, delivery_id: _Optional[str] = ..., trigger_id: _Optional[str] = ..., outcome: _Optional[_Union[TriggerDeliveryOutcome, str]] = ..., received_at_ms: _Optional[int] = ..., dedupe_id: _Optional[str] = ..., task_id: _Optional[str] = ..., body_bytes: _Optional[int] = ...) -> None: ...
+    reason: str
+    def __init__(self, delivery_id: _Optional[str] = ..., trigger_id: _Optional[str] = ..., outcome: _Optional[_Union[TriggerDeliveryOutcome, str]] = ..., received_at_ms: _Optional[int] = ..., dedupe_id: _Optional[str] = ..., task_id: _Optional[str] = ..., body_bytes: _Optional[int] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class DeliverTriggerEventRequest(_message.Message):
     __slots__ = ("trigger_id", "body", "signature_valid")

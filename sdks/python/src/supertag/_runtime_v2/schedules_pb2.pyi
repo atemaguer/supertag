@@ -69,20 +69,22 @@ class Schedule(_message.Message):
     def __init__(self, schedule_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., note: _Optional[str] = ..., at_ms: _Optional[int] = ..., every: _Optional[_Union[ScheduleRecurrence, _Mapping]] = ..., state: _Optional[_Union[ScheduleState, str]] = ..., next_due_at_ms: _Optional[int] = ..., created_by: _Optional[str] = ..., created_at_ms: _Optional[int] = ..., project_id: _Optional[str] = ..., fire_count: _Optional[int] = ..., missed_count: _Optional[int] = ..., last_task_id: _Optional[str] = ..., last_fired_at_ms: _Optional[int] = ..., audience: _Optional[str] = ..., revision: _Optional[int] = ...) -> None: ...
 
 class CreateScheduleRequest(_message.Message):
-    __slots__ = ("operation_id", "tag_id", "note", "at", "every", "time_zone")
+    __slots__ = ("operation_id", "tag_id", "note", "at", "every", "time_zone", "project_id")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     NOTE_FIELD_NUMBER: _ClassVar[int]
     AT_FIELD_NUMBER: _ClassVar[int]
     EVERY_FIELD_NUMBER: _ClassVar[int]
     TIME_ZONE_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     tag_id: str
     note: str
     at: str
     every: str
     time_zone: str
-    def __init__(self, operation_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., note: _Optional[str] = ..., at: _Optional[str] = ..., every: _Optional[str] = ..., time_zone: _Optional[str] = ...) -> None: ...
+    project_id: str
+    def __init__(self, operation_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., note: _Optional[str] = ..., at: _Optional[str] = ..., every: _Optional[str] = ..., time_zone: _Optional[str] = ..., project_id: _Optional[str] = ...) -> None: ...
 
 class GetScheduleRequest(_message.Message):
     __slots__ = ("schedule_id",)
@@ -91,18 +93,20 @@ class GetScheduleRequest(_message.Message):
     def __init__(self, schedule_id: _Optional[str] = ...) -> None: ...
 
 class PutScheduleRequest(_message.Message):
-    __slots__ = ("schedule_id", "tag_id", "note", "every", "time_zone")
+    __slots__ = ("schedule_id", "tag_id", "note", "every", "time_zone", "project_id")
     SCHEDULE_ID_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     NOTE_FIELD_NUMBER: _ClassVar[int]
     EVERY_FIELD_NUMBER: _ClassVar[int]
     TIME_ZONE_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     schedule_id: str
     tag_id: str
     note: str
     every: str
     time_zone: str
-    def __init__(self, schedule_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., note: _Optional[str] = ..., every: _Optional[str] = ..., time_zone: _Optional[str] = ...) -> None: ...
+    project_id: str
+    def __init__(self, schedule_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., note: _Optional[str] = ..., every: _Optional[str] = ..., time_zone: _Optional[str] = ..., project_id: _Optional[str] = ...) -> None: ...
 
 class BackfillScheduleRequest(_message.Message):
     __slots__ = ("schedule_id", "from_ms")

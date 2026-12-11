@@ -1520,6 +1520,39 @@ pub(crate) async fn project_admission_in(
     Ok(())
 }
 
+/// Whether a Project's conversation takes a turn another system's event starts, as a Trigger
+/// delivers one: `Ok(Some(reason))` when it does not. A paused Project takes the turn, which
+/// waits until the Project resumes, as a Schedule's does. A completed, cancelled, or limited
+/// one refuses it. An admitted event is a fresh opportunity to make progress, as a person's
+/// message is.
+pub(crate) async fn event_admission_in(
+    tx: &mut Transaction<'_, Any>,
+    id: &str,
+    now_ms: i64,
+) -> Result<Option<String>> {
+    reconcile_in(tx, id, now_ms).await?;
+    let mut record = get_in(tx, id).await?;
+    let refusal = match limits::admission_blocker(&record.limits, timestamp(now_ms)?) {
+        None => None,
+        Some(limits::AdmissionBlocker::Paused) => return Ok(None),
+        Some(limits::AdmissionBlocker::Completed) => Some("is completed"),
+        Some(limits::AdmissionBlocker::Cancelled) => Some("is cancelled"),
+        Some(limits::AdmissionBlocker::Limited) => Some("reached its budget or deadline limit"),
+        Some(limits::AdmissionBlocker::DeadlinePassed) => Some("is past its deadline"),
+        Some(limits::AdmissionBlocker::BudgetExhausted) => Some("used its budget"),
+    };
+    if let Some(why) = refusal {
+        return Ok(Some(format!("Project {id} {why}")));
+    }
+    record.idle_wake_count = 0;
+    record.value.idle_since_ms = None;
+    if record.value.status == ProjectStatus::Blocked as i32 {
+        record.change_status(ProjectStatus::Working, now_ms);
+    }
+    save_in(tx, &record).await?;
+    Ok(None)
+}
+
 /// What a person is told when their thread's Project refused their message, or `None` when no
 /// Project blocks the Session's new work.
 pub(crate) async fn admission_refusal_in(
@@ -1681,14 +1714,6 @@ async fn membership_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<Opt
     }))
 }
 
-/// Whether what a turn changes in its Project's context is kept: a turn of the Project's
-/// conversation that no outside event started. A Work Session's own turn reads the context and
-/// reports to the conversation, which records what matters; an outside event, such as a GitHub
-/// or Linear webhook, may carry text someone outside wrote.
-fn context_writable(conversation: bool, task: &Task) -> bool {
-    conversation && !crate::memories::external_origin(task)
-}
-
 /// What a Task that carries its Project's instructions adds for them. A Task already at the
 /// transport bound cannot carry them, and says so rather than run as if the Project had none.
 fn instructions_section(task: &Task, project: &Membership) -> String {
@@ -1729,7 +1754,14 @@ pub(crate) async fn hand_over_in(
     let Some(project) = membership_in(tx, task).await? else {
         return Ok(());
     };
-    let writable = context_writable(project.conversation, task);
+    // What a turn changes in the context is kept for a turn of the Project's conversation that
+    // no outside event started. A Work Session's own turn reads the context and reports to the
+    // conversation, which records what matters; an outside event, a GitHub or Linear webhook
+    // or an event posted to a Trigger, may carry text someone outside wrote. Memory follows
+    // the narrower `memories::external_origin`: a Trigger's turn keeps it.
+    let writable = project.conversation
+        && !crate::memories::external_origin(task)
+        && !crate::triggers::started_in(tx, task).await?;
     let holder = match project.context_host_id.clone() {
         Some(holder) => holder,
         None if writable => {
@@ -2465,35 +2497,6 @@ mod tests {
             context_host_id: None,
             conversation,
             first: !conversation,
-        }
-    }
-
-    #[test]
-    fn only_the_conversations_own_turns_change_the_context() {
-        use surface_location_scope::Provider;
-        let from = |provider: Option<Provider>| Task {
-            policy_snapshot: Some(TaskPolicySnapshot {
-                origin: Some(SurfacePolicyOrigin {
-                    scope: Some(SurfaceLocationScope { provider }),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        assert!(context_writable(true, &Task::default()));
-        assert!(context_writable(
-            true,
-            &from(Some(Provider::Slack(SlackSurfaceChannel::default())))
-        ));
-        // A Work Session's own turn reads it.
-        assert!(!context_writable(false, &Task::default()));
-        // So does a turn an outside event started, in the conversation too.
-        for outside in [
-            Provider::Github(GithubSurfaceRepository::default()),
-            Provider::Linear(LinearSurfaceTeam::default()),
-        ] {
-            assert!(!context_writable(true, &from(Some(outside))));
         }
     }
 

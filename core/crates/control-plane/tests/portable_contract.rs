@@ -47,6 +47,7 @@ async fn populate(url: &str) {
                 at: String::new(),
                 every: "@daily".into(),
                 time_zone: Some("UTC".into()),
+                project_id: None,
             },
         )
         .await

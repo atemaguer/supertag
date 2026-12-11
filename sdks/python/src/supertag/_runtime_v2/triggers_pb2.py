@@ -24,33 +24,33 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\"supertag/runtime/v2/triggers.proto\x12\x13supertag.runtime.v2\"\x86\x02\n\x07Trigger\x12\x12\n\ntrigger_id\x18\x01 \x01(\t\x12\x0e\n\x06tag_id\x18\x02 \x01(\t\x12\x17\n\nsession_id\x18\x03 \x01(\tH\x00\x88\x01\x01\x12\x0e\n\x06secret\x18\x04 \x01(\t\x12\x13\n\x06\x64\x65\x64upe\x18\x05 \x01(\tH\x01\x88\x01\x01\x12\x0e\n\x06prompt\x18\x06 \x01(\t\x12\x13\n\x06\x66ilter\x18\x07 \x01(\tH\x02\x88\x01\x01\x12\x0f\n\x07\x65nabled\x18\x08 \x01(\x08\x12\x10\n\x08revision\x18\t \x01(\x04\x12\x15\n\rcreated_at_ms\x18\n \x01(\x03\x12\x15\n\rupdated_at_ms\x18\x0b \x01(\x03\x42\r\n\x0b_session_idB\t\n\x07_dedupeB\t\n\x07_filter\"\xd0\x01\n\x11PutTriggerRequest\x12\x12\n\ntrigger_id\x18\x01 \x01(\t\x12\x0e\n\x06tag_id\x18\x02 \x01(\t\x12\x17\n\nsession_id\x18\x03 \x01(\tH\x00\x88\x01\x01\x12\x0e\n\x06secret\x18\x04 \x01(\t\x12\x13\n\x06\x64\x65\x64upe\x18\x05 \x01(\tH\x01\x88\x01\x01\x12\x0e\n\x06prompt\x18\x06 \x01(\t\x12\x13\n\x06\x66ilter\x18\x07 \x01(\tH\x02\x88\x01\x01\x12\x0f\n\x07\x65nabled\x18\x08 \x01(\x08\x42\r\n\x0b_session_idB\t\n\x07_dedupeB\t\n\x07_filter\"\'\n\x11GetTriggerRequest\x12\x12\n\ntrigger_id\x18\x01 \x01(\t\"5\n\x13ListTriggersRequest\x12\x13\n\x06tag_id\x18\x01 \x01(\tH\x00\x88\x01\x01\x42\t\n\x07_tag_id\"F\n\x14ListTriggersResponse\x12.\n\x08triggers\x18\x01 \x03(\x0b\x32\x1c.supertag.runtime.v2.Trigger\"2\n\x1cListTriggerDeliveriesRequest\x12\x12\n\ntrigger_id\x18\x01 \x01(\t\"Y\n\x1dListTriggerDeliveriesResponse\x12\x38\n\ndeliveries\x18\x01 \x03(\x0b\x32$.supertag.runtime.v2.TriggerDelivery\"\xec\x01\n\x0fTriggerDelivery\x12\x13\n\x0b\x64\x65livery_id\x18\x01 \x01(\t\x12\x12\n\ntrigger_id\x18\x02 \x01(\t\x12<\n\x07outcome\x18\x03 \x01(\x0e\x32+.supertag.runtime.v2.TriggerDeliveryOutcome\x12\x16\n\x0ereceived_at_ms\x18\x04 \x01(\x03\x12\x16\n\tdedupe_id\x18\x05 \x01(\tH\x00\x88\x01\x01\x12\x14\n\x07task_id\x18\x06 \x01(\tH\x01\x88\x01\x01\x12\x12\n\nbody_bytes\x18\x07 \x01(\rB\x0c\n\n_dedupe_idB\n\n\x08_task_id\"W\n\x1a\x44\x65liverTriggerEventRequest\x12\x12\n\ntrigger_id\x18\x01 \x01(\t\x12\x0c\n\x04\x62ody\x18\x02 \x01(\x0c\x12\x17\n\x0fsignature_valid\x18\x03 \x01(\x08*\xe4\x01\n\x16TriggerDeliveryOutcome\x12(\n$TRIGGER_DELIVERY_OUTCOME_UNSPECIFIED\x10\x00\x12%\n!TRIGGER_DELIVERY_OUTCOME_ACCEPTED\x10\x01\x12%\n!TRIGGER_DELIVERY_OUTCOME_FILTERED\x10\x02\x12&\n\"TRIGGER_DELIVERY_OUTCOME_DUPLICATE\x10\x03\x12*\n&TRIGGER_DELIVERY_OUTCOME_BAD_SIGNATURE\x10\x04\x32\xac\x04\n\x08Triggers\x12K\n\x03Put\x12&.supertag.runtime.v2.PutTriggerRequest\x1a\x1c.supertag.runtime.v2.Trigger\x12K\n\x03Get\x12&.supertag.runtime.v2.GetTriggerRequest\x1a\x1c.supertag.runtime.v2.Trigger\x12[\n\x04List\x12(.supertag.runtime.v2.ListTriggersRequest\x1a).supertag.runtime.v2.ListTriggersResponse\x12N\n\x06\x44\x65lete\x12&.supertag.runtime.v2.GetTriggerRequest\x1a\x1c.supertag.runtime.v2.Trigger\x12w\n\x0eListDeliveries\x12\x31.supertag.runtime.v2.ListTriggerDeliveriesRequest\x1a\x32.supertag.runtime.v2.ListTriggerDeliveriesResponse\x12`\n\x07\x44\x65liver\x12/.supertag.runtime.v2.DeliverTriggerEventRequest\x1a$.supertag.runtime.v2.TriggerDeliveryb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\"supertag/runtime/v2/triggers.proto\x12\x13supertag.runtime.v2\"\xc6\x02\n\x07Trigger\x12\x12\n\ntrigger_id\x18\x01 \x01(\t\x12\x0e\n\x06tag_id\x18\x02 \x01(\t\x12\x17\n\nsession_id\x18\x03 \x01(\tH\x00\x88\x01\x01\x12\x0e\n\x06secret\x18\x04 \x01(\t\x12\x13\n\x06\x64\x65\x64upe\x18\x05 \x01(\tH\x01\x88\x01\x01\x12\x0e\n\x06prompt\x18\x06 \x01(\t\x12\x13\n\x06\x66ilter\x18\x07 \x01(\tH\x02\x88\x01\x01\x12\x0f\n\x07\x65nabled\x18\x08 \x01(\x08\x12\x10\n\x08revision\x18\t \x01(\x04\x12\x15\n\rcreated_at_ms\x18\n \x01(\x03\x12\x15\n\rupdated_at_ms\x18\x0b \x01(\x03\x12\x17\n\nproject_id\x18\x0c \x01(\tH\x03\x88\x01\x01\x12\x16\n\x0eproject_closed\x18\r \x01(\x08\x42\r\n\x0b_session_idB\t\n\x07_dedupeB\t\n\x07_filterB\r\n\x0b_project_id\"\xf8\x01\n\x11PutTriggerRequest\x12\x12\n\ntrigger_id\x18\x01 \x01(\t\x12\x0e\n\x06tag_id\x18\x02 \x01(\t\x12\x17\n\nsession_id\x18\x03 \x01(\tH\x00\x88\x01\x01\x12\x0e\n\x06secret\x18\x04 \x01(\t\x12\x13\n\x06\x64\x65\x64upe\x18\x05 \x01(\tH\x01\x88\x01\x01\x12\x0e\n\x06prompt\x18\x06 \x01(\t\x12\x13\n\x06\x66ilter\x18\x07 \x01(\tH\x02\x88\x01\x01\x12\x0f\n\x07\x65nabled\x18\x08 \x01(\x08\x12\x17\n\nproject_id\x18\t \x01(\tH\x03\x88\x01\x01\x42\r\n\x0b_session_idB\t\n\x07_dedupeB\t\n\x07_filterB\r\n\x0b_project_id\"\'\n\x11GetTriggerRequest\x12\x12\n\ntrigger_id\x18\x01 \x01(\t\"]\n\x13ListTriggersRequest\x12\x13\n\x06tag_id\x18\x01 \x01(\tH\x00\x88\x01\x01\x12\x17\n\nproject_id\x18\x02 \x01(\tH\x01\x88\x01\x01\x42\t\n\x07_tag_idB\r\n\x0b_project_id\"F\n\x14ListTriggersResponse\x12.\n\x08triggers\x18\x01 \x03(\x0b\x32\x1c.supertag.runtime.v2.Trigger\"2\n\x1cListTriggerDeliveriesRequest\x12\x12\n\ntrigger_id\x18\x01 \x01(\t\"Y\n\x1dListTriggerDeliveriesResponse\x12\x38\n\ndeliveries\x18\x01 \x03(\x0b\x32$.supertag.runtime.v2.TriggerDelivery\"\xfc\x01\n\x0fTriggerDelivery\x12\x13\n\x0b\x64\x65livery_id\x18\x01 \x01(\t\x12\x12\n\ntrigger_id\x18\x02 \x01(\t\x12<\n\x07outcome\x18\x03 \x01(\x0e\x32+.supertag.runtime.v2.TriggerDeliveryOutcome\x12\x16\n\x0ereceived_at_ms\x18\x04 \x01(\x03\x12\x16\n\tdedupe_id\x18\x05 \x01(\tH\x00\x88\x01\x01\x12\x14\n\x07task_id\x18\x06 \x01(\tH\x01\x88\x01\x01\x12\x12\n\nbody_bytes\x18\x07 \x01(\r\x12\x0e\n\x06reason\x18\x08 \x01(\tB\x0c\n\n_dedupe_idB\n\n\x08_task_id\"W\n\x1a\x44\x65liverTriggerEventRequest\x12\x12\n\ntrigger_id\x18\x01 \x01(\t\x12\x0c\n\x04\x62ody\x18\x02 \x01(\x0c\x12\x17\n\x0fsignature_valid\x18\x03 \x01(\x08*\x8a\x02\n\x16TriggerDeliveryOutcome\x12(\n$TRIGGER_DELIVERY_OUTCOME_UNSPECIFIED\x10\x00\x12%\n!TRIGGER_DELIVERY_OUTCOME_ACCEPTED\x10\x01\x12%\n!TRIGGER_DELIVERY_OUTCOME_FILTERED\x10\x02\x12&\n\"TRIGGER_DELIVERY_OUTCOME_DUPLICATE\x10\x03\x12*\n&TRIGGER_DELIVERY_OUTCOME_BAD_SIGNATURE\x10\x04\x12$\n TRIGGER_DELIVERY_OUTCOME_REFUSED\x10\x05\x32\xac\x04\n\x08Triggers\x12K\n\x03Put\x12&.supertag.runtime.v2.PutTriggerRequest\x1a\x1c.supertag.runtime.v2.Trigger\x12K\n\x03Get\x12&.supertag.runtime.v2.GetTriggerRequest\x1a\x1c.supertag.runtime.v2.Trigger\x12[\n\x04List\x12(.supertag.runtime.v2.ListTriggersRequest\x1a).supertag.runtime.v2.ListTriggersResponse\x12N\n\x06\x44\x65lete\x12&.supertag.runtime.v2.GetTriggerRequest\x1a\x1c.supertag.runtime.v2.Trigger\x12w\n\x0eListDeliveries\x12\x31.supertag.runtime.v2.ListTriggerDeliveriesRequest\x1a\x32.supertag.runtime.v2.ListTriggerDeliveriesResponse\x12`\n\x07\x44\x65liver\x12/.supertag.runtime.v2.DeliverTriggerEventRequest\x1a$.supertag.runtime.v2.TriggerDeliveryb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'supertag._runtime_v2.triggers_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_TRIGGERDELIVERYOUTCOME']._serialized_start=1175
-  _globals['_TRIGGERDELIVERYOUTCOME']._serialized_end=1403
+  _globals['_TRIGGERDELIVERYOUTCOME']._serialized_start=1335
+  _globals['_TRIGGERDELIVERYOUTCOME']._serialized_end=1601
   _globals['_TRIGGER']._serialized_start=60
-  _globals['_TRIGGER']._serialized_end=322
-  _globals['_PUTTRIGGERREQUEST']._serialized_start=325
-  _globals['_PUTTRIGGERREQUEST']._serialized_end=533
-  _globals['_GETTRIGGERREQUEST']._serialized_start=535
-  _globals['_GETTRIGGERREQUEST']._serialized_end=574
-  _globals['_LISTTRIGGERSREQUEST']._serialized_start=576
-  _globals['_LISTTRIGGERSREQUEST']._serialized_end=629
-  _globals['_LISTTRIGGERSRESPONSE']._serialized_start=631
-  _globals['_LISTTRIGGERSRESPONSE']._serialized_end=701
-  _globals['_LISTTRIGGERDELIVERIESREQUEST']._serialized_start=703
-  _globals['_LISTTRIGGERDELIVERIESREQUEST']._serialized_end=753
-  _globals['_LISTTRIGGERDELIVERIESRESPONSE']._serialized_start=755
-  _globals['_LISTTRIGGERDELIVERIESRESPONSE']._serialized_end=844
-  _globals['_TRIGGERDELIVERY']._serialized_start=847
-  _globals['_TRIGGERDELIVERY']._serialized_end=1083
-  _globals['_DELIVERTRIGGEREVENTREQUEST']._serialized_start=1085
-  _globals['_DELIVERTRIGGEREVENTREQUEST']._serialized_end=1172
-  _globals['_TRIGGERS']._serialized_start=1406
-  _globals['_TRIGGERS']._serialized_end=1962
+  _globals['_TRIGGER']._serialized_end=386
+  _globals['_PUTTRIGGERREQUEST']._serialized_start=389
+  _globals['_PUTTRIGGERREQUEST']._serialized_end=637
+  _globals['_GETTRIGGERREQUEST']._serialized_start=639
+  _globals['_GETTRIGGERREQUEST']._serialized_end=678
+  _globals['_LISTTRIGGERSREQUEST']._serialized_start=680
+  _globals['_LISTTRIGGERSREQUEST']._serialized_end=773
+  _globals['_LISTTRIGGERSRESPONSE']._serialized_start=775
+  _globals['_LISTTRIGGERSRESPONSE']._serialized_end=845
+  _globals['_LISTTRIGGERDELIVERIESREQUEST']._serialized_start=847
+  _globals['_LISTTRIGGERDELIVERIESREQUEST']._serialized_end=897
+  _globals['_LISTTRIGGERDELIVERIESRESPONSE']._serialized_start=899
+  _globals['_LISTTRIGGERDELIVERIESRESPONSE']._serialized_end=988
+  _globals['_TRIGGERDELIVERY']._serialized_start=991
+  _globals['_TRIGGERDELIVERY']._serialized_end=1243
+  _globals['_DELIVERTRIGGEREVENTREQUEST']._serialized_start=1245
+  _globals['_DELIVERTRIGGEREVENTREQUEST']._serialized_end=1332
+  _globals['_TRIGGERS']._serialized_start=1604
+  _globals['_TRIGGERS']._serialized_end=2160
 # @@protoc_insertion_point(module_scope)

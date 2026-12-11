@@ -350,6 +350,21 @@ Without `--expected-revision`, the change applies to the Project as it is now. P
 **Check:** `supertag describe project usage-billing` no longer lists the budget or deadline
 limit under **Needs you**.
 
+## Wake a Project on a schedule or an event
+
+A **Schedule** wakes a Tag later, once or on a recurrence, and a **Trigger** lets another system
+wake it by posting a signed event. Both may name a Project, so the wake-up is the next turn of
+the Project's conversation, under its budget:
+
+```sh
+supertag schedule create --project usage-billing --every "0 9 * * MON" "Report progress and what is blocked"
+```
+
+A Project's own turn can also schedule its follow-ups with its `schedule` tool. To wake the
+Project when CI fails or an alert fires, declare a Trigger with `spec.project`; see
+[Wake a Project instead](triggers.md#wake-a-project-instead). A paused Project keeps these turns
+until it resumes, and closing it cancels its Schedules and makes its Triggers refuse events.
+
 ## Keep a responsibility open
 
 For a continuing responsibility, such as keeping dependencies patched as advisories arrive, create

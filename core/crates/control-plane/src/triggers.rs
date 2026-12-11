@@ -5,6 +5,11 @@
 //! The database holds only that reference, never the secret. Each delivery is recorded; an accepted one queues an ordinary Task in the Tag's
 //! Session through the Session input queue, as a surface event does, so the queue, the Project's
 //! limits, and the Tag's own Permission Sets all apply. A Trigger grants nothing.
+//!
+//! A Trigger may name a Project: its events are turns of the Project's conversation. A paused
+//! Project queues the turn until it resumes, as it does a Schedule's; a completed, cancelled, or
+//! limited one refuses the event, and the delivery records why. The Trigger stays when its
+//! Project closes, and says so.
 use serde_json::Value;
 use sqlx::{Any, Row, Transaction, any::AnyRow};
 use supertag_protocol::{MAX_MESSAGE_BYTES, v2::*};
@@ -27,6 +32,16 @@ const KEEP_UNQUEUED: i64 = 100;
 const EVENT: &str = "{{event}}";
 /// Where an event without a Trigger Session starts its own.
 const SESSION_PREFIX: &str = "trigger/";
+/// Who a Trigger's turn acts for: this and the Trigger's ID.
+const REQUESTER_PREFIX: &str = "trigger:";
+
+/// Whether an event posted to a Trigger started the turn.
+pub(crate) async fn started_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<bool> {
+    Ok(crate::session_inputs::own_in(tx, &task.task_id)
+        .await?
+        .is_some_and(|input| input.requester.starts_with(REQUESTER_PREFIX)))
+}
+const SELECT: &str = "SELECT t.*, p.status AS project_status FROM supertag_v2_triggers t LEFT JOIN supertag_v2_projects p ON p.project_id=t.project_id";
 
 /// One step of a JSON path: an object member or an array index.
 #[derive(Clone, Debug, PartialEq)]
@@ -165,8 +180,23 @@ fn optional(value: &Option<String>) -> Option<&str> {
 /// Checks a Put and returns it with its optional fields trimmed, and empty ones unset.
 fn validate(input: &PutTriggerRequest) -> Result<PutTriggerRequest> {
     resource_id("Trigger ID", &input.trigger_id)?;
-    resource_id("Tag ID", &input.tag_id)?;
+    let project_id = optional(&input.project_id).map(str::to_owned);
     let session_id = optional(&input.session_id).map(str::to_owned);
+    match &project_id {
+        // The Project's owner Tag is read when the Trigger is stored.
+        Some(project) => {
+            name("Project ID", project)?;
+            if session_id.is_some() {
+                return Err(invalid(
+                    "a Trigger names a Project or a Session, not both: its events continue the Project's conversation",
+                ));
+            }
+            if !input.tag_id.is_empty() {
+                resource_id("Tag ID", &input.tag_id)?;
+            }
+        }
+        None => resource_id("Tag ID", &input.tag_id)?,
+    }
     if let Some(session) = &session_id {
         name("Session ID", session)?;
         if crate::conversations::private_session(session)
@@ -215,6 +245,7 @@ fn validate(input: &PutTriggerRequest) -> Result<PutTriggerRequest> {
         prompt: prompt.to_owned(),
         filter: filter_text,
         enabled: input.enabled,
+        project_id,
     })
 }
 
@@ -231,6 +262,13 @@ fn trigger_row(row: &AnyRow) -> Result<Trigger> {
         revision: row.try_get::<i64, _>("revision")? as u64,
         created_at_ms: row.try_get("created_at_ms")?,
         updated_at_ms: row.try_get("updated_at_ms")?,
+        project_id: row.try_get("project_id")?,
+        project_closed: row
+            .try_get::<Option<i64>, _>("project_status")?
+            .is_some_and(|status| {
+                status == ProjectStatus::Completed as i64
+                    || status == ProjectStatus::Cancelled as i64
+            }),
     })
 }
 
@@ -243,11 +281,14 @@ fn delivery_row(row: &AnyRow) -> Result<TriggerDelivery> {
         dedupe_id: row.try_get("dedupe_id")?,
         task_id: row.try_get("task_id")?,
         body_bytes: row.try_get::<i64, _>("body_bytes")? as u32,
+        reason: row
+            .try_get::<Option<String>, _>("reason")?
+            .unwrap_or_default(),
     })
 }
 
 async fn trigger_in(tx: &mut Transaction<'_, Any>, id: &str) -> Result<Trigger> {
-    let row = sqlx::query("SELECT * FROM supertag_v2_triggers WHERE trigger_id=$1")
+    let row = sqlx::query(&format!("{SELECT} WHERE t.trigger_id=$1"))
         .bind(id)
         .fetch_optional(&mut **tx)
         .await?
@@ -311,20 +352,42 @@ impl Store {
     /// Creates or replaces a Trigger, as a `kind: Trigger` manifest declares it.
     pub async fn put_trigger(&self, principal: &str, input: &PutTriggerRequest) -> Result<Trigger> {
         crate::policy::operator(principal)?;
-        let input = validate(input)?;
+        let mut input = validate(input)?;
         let now = self.execution_now_ms();
         let (mut tx, _) = self.write().await?;
+        if let Some(id) = &input.project_id {
+            // An open Project, whose owner Tag the Trigger wakes: the Tag an operator could
+            // name anyway.
+            let (project, _) = crate::projects::project_limits_in(&mut tx, id).await?;
+            if matches!(
+                project.status(),
+                ProjectStatus::Completed | ProjectStatus::Cancelled
+            ) {
+                return Err(StoreError::FailedPrecondition(format!(
+                    "Project {id} is closed: a Trigger names an open Project"
+                )));
+            }
+            if !input.tag_id.is_empty() && input.tag_id != project.owner_tag_id {
+                return Err(invalid(&format!(
+                    "Project {id} is owned by Tag {}, not {}",
+                    project.owner_tag_id, input.tag_id
+                )));
+            }
+            input.tag_id = project.owner_tag_id;
+        }
         crate::tags::require_active(&mut tx, &input.tag_id).await?;
         let enabled = i64::from(input.enabled);
         if revision_in(&mut tx, &input.trigger_id).await?.is_some() {
-            sqlx::query("UPDATE supertag_v2_triggers SET tag_id=$1,session_id=$2,secret=$3,dedupe=$4,prompt=$5,filter=$6,enabled=$7,revision=revision+1,updated_at_ms=$8 WHERE trigger_id=$9")
+            sqlx::query("UPDATE supertag_v2_triggers SET tag_id=$1,session_id=$2,secret=$3,dedupe=$4,prompt=$5,filter=$6,enabled=$7,revision=revision+1,updated_at_ms=$8,project_id=$10 WHERE trigger_id=$9")
                 .bind(&input.tag_id).bind(&input.session_id).bind(&input.secret).bind(&input.dedupe)
                 .bind(&input.prompt).bind(&input.filter).bind(enabled).bind(now).bind(&input.trigger_id)
+                .bind(&input.project_id)
                 .execute(&mut *tx).await?;
         } else {
-            sqlx::query("INSERT INTO supertag_v2_triggers (trigger_id,tag_id,session_id,secret,dedupe,prompt,filter,enabled,revision,created_at_ms,updated_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,$9,$9)")
+            sqlx::query("INSERT INTO supertag_v2_triggers (trigger_id,tag_id,session_id,secret,dedupe,prompt,filter,enabled,revision,created_at_ms,updated_at_ms,project_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,$9,$9,$10)")
                 .bind(&input.trigger_id).bind(&input.tag_id).bind(&input.session_id).bind(&input.secret)
                 .bind(&input.dedupe).bind(&input.prompt).bind(&input.filter).bind(enabled).bind(now)
+                .bind(&input.project_id)
                 .execute(&mut *tx).await?;
         }
         let trigger = trigger_in(&mut tx, &input.trigger_id).await?;
@@ -347,21 +410,14 @@ impl Store {
         input: &ListTriggersRequest,
     ) -> Result<ListTriggersResponse> {
         crate::policy::operator(principal)?;
-        let rows = match &input.tag_id {
-            Some(tag) => {
-                sqlx::query(
-                    "SELECT * FROM supertag_v2_triggers WHERE tag_id=$1 ORDER BY trigger_id",
-                )
-                .bind(tag)
-                .fetch_all(&self.pool)
-                .await?
-            }
-            None => {
-                sqlx::query("SELECT * FROM supertag_v2_triggers ORDER BY trigger_id")
-                    .fetch_all(&self.pool)
-                    .await?
-            }
-        };
+        // An unset filter matches every Trigger.
+        let rows = sqlx::query(&format!(
+            "{SELECT} WHERE ($1='' OR t.tag_id=$1) AND ($2='' OR t.project_id=$2) ORDER BY t.trigger_id"
+        ))
+        .bind(input.tag_id.as_deref().unwrap_or_default())
+        .bind(input.project_id.as_deref().unwrap_or_default())
+        .fetch_all(&self.pool)
+        .await?;
         Ok(ListTriggersResponse {
             triggers: rows.iter().map(trigger_row).collect::<Result<_>>()?,
         })
@@ -441,6 +497,7 @@ impl Store {
             dedupe_id: None,
             task_id: None,
             body_bytes: input.body.len() as u32,
+            reason: String::new(),
         };
         if let Some(event) = &event {
             let steps = trigger.dedupe.as_deref().map(path).transpose()?;
@@ -460,16 +517,25 @@ impl Store {
             } else if duplicate {
                 TriggerDeliveryOutcome::Duplicate
             } else {
-                let task = self
+                match self
                     .queue_trigger_turn_in(&mut tx, &trigger, event, &delivery.delivery_id, now)
-                    .await?;
-                delivery.task_id = Some(task.task_id);
-                TriggerDeliveryOutcome::Accepted
+                    .await?
+                {
+                    Ok(task) => {
+                        delivery.task_id = Some(task.task_id);
+                        TriggerDeliveryOutcome::Accepted
+                    }
+                    Err(reason) => {
+                        delivery.reason = reason;
+                        TriggerDeliveryOutcome::Refused
+                    }
+                }
             } as i32;
         }
-        sqlx::query("INSERT INTO supertag_v2_trigger_deliveries (delivery_id,trigger_id,outcome,received_at_ms,dedupe_id,task_id,body_bytes) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+        sqlx::query("INSERT INTO supertag_v2_trigger_deliveries (delivery_id,trigger_id,outcome,received_at_ms,dedupe_id,task_id,body_bytes,reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)")
             .bind(&delivery.delivery_id).bind(&delivery.trigger_id).bind(i64::from(delivery.outcome))
             .bind(now).bind(&delivery.dedupe_id).bind(&delivery.task_id).bind(i64::from(delivery.body_bytes))
+            .bind((!delivery.reason.is_empty()).then_some(delivery.reason.as_str()))
             .execute(&mut *tx).await?;
         // A flood of refused or dropped events cannot grow the table without bound.
         sqlx::query("DELETE FROM supertag_v2_trigger_deliveries WHERE trigger_id=$1 AND outcome<>$2 AND delivery_id NOT IN (SELECT delivery_id FROM supertag_v2_trigger_deliveries WHERE trigger_id=$1 AND outcome<>$2 ORDER BY received_at_ms DESC, delivery_id DESC LIMIT $3)")
@@ -479,7 +545,8 @@ impl Store {
         Ok(delivery)
     }
 
-    /// Queues the Tag's turn for an accepted event, as a surface event queues one.
+    /// Queues the Tag's turn for an accepted event, as a surface event queues one. The inner
+    /// `Err` is why the Project the turn would belong to takes none.
     async fn queue_trigger_turn_in(
         &self,
         tx: &mut Transaction<'_, Any>,
@@ -487,17 +554,45 @@ impl Store {
         event: &Value,
         delivery_id: &str,
         now: i64,
-    ) -> Result<Task> {
+    ) -> Result<std::result::Result<Task, String>> {
         crate::tags::require_active(tx, &trigger.tag_id).await?;
-        let session = trigger.session_id.clone().unwrap_or_else(|| {
-            format!("{SESSION_PREFIX}{}/{}", trigger.trigger_id, Uuid::new_v4())
-        });
-        crate::projects::project_admission_in(tx, &trigger.tag_id, &session, now).await?;
+        // The Project's conversation, the Trigger's Session, or a new Session.
+        let (session, project) = match &trigger.project_id {
+            Some(id) => {
+                let (project, _) = crate::projects::project_limits_in(tx, id).await?;
+                if project.owner_tag_id != trigger.tag_id {
+                    return Ok(Err(format!(
+                        "Project {id} is no longer owned by Tag {}",
+                        trigger.tag_id
+                    )));
+                }
+                (project.session_id, Some(id.clone()))
+            }
+            None => {
+                let session = trigger.session_id.clone().unwrap_or_else(|| {
+                    format!("{SESSION_PREFIX}{}/{}", trigger.trigger_id, Uuid::new_v4())
+                });
+                // A Session that is a Project's conversation is held to the same rule.
+                let project = sqlx::query_scalar(
+                    "SELECT project_id FROM supertag_v2_project_sessions WHERE tag_id=$1 AND session_id=$2",
+                )
+                .bind(&trigger.tag_id)
+                .bind(&session)
+                .fetch_optional(&mut **tx)
+                .await?;
+                (session, project)
+            }
+        };
+        if let Some(project) = &project
+            && let Some(reason) = crate::projects::event_admission_in(tx, project, now).await?
+        {
+            return Ok(Err(reason));
+        }
         let prompt = prompt(trigger, event)?;
         let order = next_order(tx).await?;
         let task = Box::pin(insert_task(tx, order, &trigger.tag_id, &session, &prompt)).await?;
         crate::projects::project_link_task_in(tx, &task).await?;
-        let requester = format!("trigger:{}", trigger.trigger_id);
+        let requester = format!("{REQUESTER_PREFIX}{}", trigger.trigger_id);
         crate::session_inputs::admit_in(
             tx,
             &task,
@@ -514,7 +609,7 @@ impl Store {
             now,
         )
         .await?;
-        Ok(task)
+        Ok(Ok(task))
     }
 }
 
@@ -695,6 +790,7 @@ mod tests {
             prompt: " CI failed: {{event}} ".into(),
             filter: Some(r#"$.conclusion == "failure""#.into()),
             enabled: true,
+            project_id: None,
         };
         let checked = validate(&good).unwrap();
         assert_eq!(checked.session_id, None);
@@ -720,5 +816,16 @@ mod tests {
         refuse(|input| input.prompt = " ".into());
         refuse(|input| input.session_id = Some("inbox:x".into()));
         refuse(|input| input.session_id = Some("trigger/ci/1".into()));
+        refuse(|input| input.tag_id = String::new());
+        // A Project stands in for the Tag, which may be left out, and for the Session.
+        let mut project = good.clone();
+        project.project_id = Some(" launch ".into());
+        project.tag_id = String::new();
+        assert_eq!(
+            validate(&project).unwrap().project_id.as_deref(),
+            Some("launch")
+        );
+        project.session_id = Some("ci".into());
+        assert!(validate(&project).is_err());
     }
 }

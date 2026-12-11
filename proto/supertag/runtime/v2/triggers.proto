@@ -9,6 +9,11 @@ package supertag.runtime.v2;
 // in a file on the Gateway's machine or in its credential store; the Control Plane keeps only
 // where it is. The turn runs with the Tag's own Permission Sets: a Trigger grants nothing.
 //
+// A Trigger may name a Project instead of a Session: an accepted event is then the next turn
+// of the Project's conversation, under the Project's budget and limits. A paused Project
+// queues the turn until it resumes. A completed, cancelled, or limited Project refuses the
+// event, and the delivery records why.
+//
 // Operators only, except Get and Deliver, which Gateways call for each event.
 service Triggers {
   // Creates or replaces a Trigger by its ID, as a `kind: Trigger` manifest declares it.
@@ -21,7 +26,8 @@ service Triggers {
   // 100 that queued no turn.
   rpc ListDeliveries(ListTriggerDeliveriesRequest) returns (ListTriggerDeliveriesResponse);
   // Gateways only. Records one event the Gateway received, and queues the Tag's turn when its
-  // signature is valid, it passes the filter, and its dedupe ID is new.
+  // signature is valid, it passes the filter, its dedupe ID is new, and its Project, if it
+  // has one, takes new turns.
   rpc Deliver(DeliverTriggerEventRequest) returns (TriggerDelivery);
 }
 
@@ -29,7 +35,8 @@ message Trigger {
   string trigger_id = 1;
   // The Tag it wakes.
   string tag_id = 2;
-  // The Session every event continues. Unset: each event starts a new Session.
+  // The Session every event continues. Unset: each event starts a new Session, or continues
+  // the conversation of `project_id`.
   optional string session_id = 3;
   // Where the Gateway reads the shared secret: the absolute path of a file on its machine, or
   // `credential:NAME`, the `secret` field of the credential NAME in its credential store.
@@ -49,6 +56,10 @@ message Trigger {
   uint64 revision = 9;
   int64 created_at_ms = 10;
   int64 updated_at_ms = 11;
+  // The Project whose conversation every event continues. `tag_id` is its owner Tag.
+  optional string project_id = 12;
+  // The Project is completed or cancelled: the Trigger stays, and refuses every event.
+  bool project_closed = 13;
 }
 
 // `trigger_id` is 1 to 63 lowercase letters, digits, and hyphens. `secret` is an absolute
@@ -63,6 +74,9 @@ message PutTriggerRequest {
   string prompt = 6;
   optional string filter = 7;
   bool enabled = 8;
+  // An open Project. With it `session_id` is unset, and `tag_id` is empty or the Project's
+  // owner Tag.
+  optional string project_id = 9;
 }
 
 message GetTriggerRequest {
@@ -71,6 +85,8 @@ message GetTriggerRequest {
 
 message ListTriggersRequest {
   optional string tag_id = 1;
+  // Only the Triggers that name this Project.
+  optional string project_id = 2;
 }
 
 // In ID order.
@@ -96,6 +112,8 @@ enum TriggerDeliveryOutcome {
   TRIGGER_DELIVERY_OUTCOME_DUPLICATE = 3;
   // Its signature did not match the secret.
   TRIGGER_DELIVERY_OUTCOME_BAD_SIGNATURE = 4;
+  // Its Project takes no new turn: see `reason`.
+  TRIGGER_DELIVERY_OUTCOME_REFUSED = 5;
 }
 
 message TriggerDelivery {
@@ -108,6 +126,8 @@ message TriggerDelivery {
   // The turn it queued.
   optional string task_id = 6;
   uint32 body_bytes = 7;
+  // TRIGGER_DELIVERY_OUTCOME_REFUSED: why, such as `Project launch is completed`.
+  string reason = 8;
 }
 
 // `body` is the request body exactly as received, at most 64 KB, and a JSON value when the

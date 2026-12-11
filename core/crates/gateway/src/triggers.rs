@@ -4,7 +4,8 @@
 //! `X-SuperTag-Signature` (`sha256=` and hex) against the Trigger's secret, from a file on this
 //! machine or a credential in the Gateway's credential store, and delivers the event. The Control Plane records it, applies the filter and
 //! deduplication, and queues the Tag's turn; the Gateway answers `202 Accepted` as soon as it is
-//! recorded. The secret never leaves this machine.
+//! recorded, or `409 Conflict` with the reason when the Trigger's Project takes no new turn. The
+//! secret never leaves this machine.
 //!
 //! The endpoint shares the Gateway's listener with its gRPC services: [`TriggerIngress`] is a
 //! layer in front of them. It also refuses every other HTTP/1 request, so gRPC stays on HTTP/2.
@@ -238,6 +239,10 @@ impl TriggerIngress {
                     TriggerDeliveryOutcome::Accepted => reply(StatusCode::ACCEPTED, "accepted"),
                     TriggerDeliveryOutcome::Filtered => reply(StatusCode::ACCEPTED, "filtered"),
                     TriggerDeliveryOutcome::Duplicate => reply(StatusCode::ACCEPTED, "duplicate"),
+                    // Recorded, and no turn queued: the Trigger's Project takes none.
+                    TriggerDeliveryOutcome::Refused => {
+                        refusal(StatusCode::CONFLICT, "refused", &delivery.reason)
+                    }
                     TriggerDeliveryOutcome::Unspecified => {
                         reply(StatusCode::BAD_GATEWAY, "unavailable")
                     }
@@ -255,12 +260,21 @@ impl TriggerIngress {
 
 /// A small JSON answer: `{"delivery": OUTCOME}`, or `{"error": REASON}` for a refusal.
 fn reply(status: StatusCode, outcome: &str) -> http::Response<Body> {
+    refusal(status, outcome, "")
+}
+
+/// [`reply`], with why in `reason` when the Control Plane recorded it.
+fn refusal(status: StatusCode, outcome: &str, reason: &str) -> http::Response<Body> {
     let key = if status.is_success() {
         "delivery"
     } else {
         "error"
     };
-    let body = serde_json::json!({ key: outcome }).to_string();
+    let mut body = serde_json::json!({ key: outcome });
+    if !reason.is_empty() {
+        body["reason"] = reason.into();
+    }
+    let body = body.to_string();
     let mut response = http::Response::new(Body::new(
         http_body_util::Full::new(Bytes::from(body)).map_err(|never| match never {}),
     ));

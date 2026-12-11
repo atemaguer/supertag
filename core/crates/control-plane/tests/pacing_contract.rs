@@ -103,6 +103,7 @@ async fn schedule(store: &Store, minutes: i64) {
                 at: format!("{minutes}m"),
                 every: String::new(),
                 time_zone: None,
+                project_id: None,
             },
         )
         .await

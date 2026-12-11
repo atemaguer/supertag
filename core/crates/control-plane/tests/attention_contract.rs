@@ -190,6 +190,7 @@ async fn conversation_fires(store: &Store, host: &HostAuthority, clock: &Arc<Ato
                 at: String::new(),
                 every: "@hourly".into(),
                 time_zone: None,
+                project_id: None,
             },
         )
         .await

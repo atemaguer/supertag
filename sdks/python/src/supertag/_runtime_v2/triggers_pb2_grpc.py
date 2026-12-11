@@ -32,6 +32,11 @@ class TriggersStub:
     in a file on the Gateway's machine or in its credential store; the Control Plane keeps only
     where it is. The turn runs with the Tag's own Permission Sets: a Trigger grants nothing.
 
+    A Trigger may name a Project instead of a Session: an accepted event is then the next turn
+    of the Project's conversation, under the Project's budget and limits. A paused Project
+    queues the turn until it resumes. A completed, cancelled, or limited Project refuses the
+    event, and the delivery records why.
+
     Operators only, except Get and Deliver, which Gateways call for each event.
     """
 
@@ -80,6 +85,11 @@ class TriggersServicer:
     in a file on the Gateway's machine or in its credential store; the Control Plane keeps only
     where it is. The turn runs with the Tag's own Permission Sets: a Trigger grants nothing.
 
+    A Trigger may name a Project instead of a Session: an accepted event is then the next turn
+    of the Project's conversation, under the Project's budget and limits. A paused Project
+    queues the turn until it resumes. A completed, cancelled, or limited Project refuses the
+    event, and the delivery records why.
+
     Operators only, except Get and Deliver, which Gateways call for each event.
     """
 
@@ -119,7 +129,8 @@ class TriggersServicer:
 
     def Deliver(self, request, context):
         """Gateways only. Records one event the Gateway received, and queues the Tag's turn when its
-        signature is valid, it passes the filter, and its dedupe ID is new.
+        signature is valid, it passes the filter, its dedupe ID is new, and its Project, if it
+        has one, takes new turns.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -172,6 +183,11 @@ class Triggers:
     the Trigger's prompt. The Gateway checks the signature with the Trigger's secret, which stays
     in a file on the Gateway's machine or in its credential store; the Control Plane keeps only
     where it is. The turn runs with the Tag's own Permission Sets: a Trigger grants nothing.
+
+    A Trigger may name a Project instead of a Session: an accepted event is then the next turn
+    of the Project's conversation, under the Project's budget and limits. A paused Project
+    queues the turn until it resumes. A completed, cancelled, or limited Project refuses the
+    event, and the delivery records why.
 
     Operators only, except Get and Deliver, which Gateways call for each event.
     """

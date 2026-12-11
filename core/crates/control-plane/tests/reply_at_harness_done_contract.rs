@@ -290,6 +290,7 @@ async fn contract(url: String) {
                 at: String::new(),
                 every: "@hourly".into(),
                 time_zone: None,
+                project_id: None,
             },
         )
         .await

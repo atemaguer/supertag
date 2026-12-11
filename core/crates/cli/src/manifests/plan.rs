@@ -936,7 +936,24 @@ impl<'a> Catalog<'a> {
                 if self.create_only && prior.is_some() {
                     return Ok(None);
                 }
-                self.require_tag(declarations, &spec.tag).await?;
+                let project = spec.project.as_deref().map(str::trim).map(str::to_owned);
+                let tag = match (&spec.tag, &project) {
+                    (Some(tag), _) => {
+                        self.require_tag(declarations, tag).await?;
+                        tag.clone()
+                    }
+                    (None, Some(project)) => {
+                        self.require_project(declarations, project).await?;
+                        // The Control Plane reads the Project's owner Tag; an unchanged
+                        // Schedule already holds it.
+                        prior
+                            .as_ref()
+                            .filter(|prior| prior.project_id.as_ref() == Some(project))
+                            .map(|prior| prior.tag_id.clone())
+                            .unwrap_or_default()
+                    }
+                    (None, None) => bail!("Schedule/{name} names neither a Tag nor a Project"),
+                };
                 let old = prior.as_ref();
                 let every = |value: &Schedule| {
                     value
@@ -956,7 +973,12 @@ impl<'a> Catalog<'a> {
                     field(
                         "spec.tag",
                         old.map(|v| v.tag_id.as_bytes().to_vec()),
-                        spec.tag.as_bytes().to_vec(),
+                        tag.as_bytes().to_vec(),
+                    ),
+                    field(
+                        "spec.project",
+                        old.map(|v| v.project_id.clone().unwrap_or_default().into_bytes()),
+                        project.clone().unwrap_or_default().into_bytes(),
                     ),
                     field("spec.every", old.map(every), spec.every.as_bytes().to_vec()),
                     field(
@@ -974,7 +996,8 @@ impl<'a> Catalog<'a> {
                 }
                 let unchanged = old.is_some_and(|value| {
                     matches!(value.state(), ScheduleState::Active | ScheduleState::Paused)
-                        && value.tag_id == spec.tag
+                        && value.tag_id == tag
+                        && value.project_id == project
                         && value.note == spec.note.trim()
                         && value.every.as_ref().is_some_and(|every| {
                             every.cron == spec.every.trim()
@@ -989,10 +1012,11 @@ impl<'a> Catalog<'a> {
                         prior.is_some(),
                         Write::Schedule(PutScheduleRequest {
                             schedule_id: name.into(),
-                            tag_id: spec.tag,
+                            tag_id: tag,
                             note: spec.note,
                             every: spec.every,
                             time_zone: spec.time_zone,
+                            project_id: project,
                         }),
                     )
                 })
@@ -1009,7 +1033,6 @@ impl<'a> Catalog<'a> {
                 if self.create_only && prior.is_some() {
                     return Ok(None);
                 }
-                self.require_tag(declarations, &spec.tag).await?;
                 let trimmed = |value: &Option<String>| {
                     value
                         .as_deref()
@@ -1026,9 +1049,28 @@ impl<'a> Catalog<'a> {
                         TriggerSecret::Credential(name).reference()
                     }
                 };
+                let project_id = trimmed(&spec.project);
+                let tag_id = match (&spec.tag, &project_id) {
+                    (Some(tag), _) => {
+                        self.require_tag(declarations, tag).await?;
+                        tag.clone()
+                    }
+                    // The Control Plane reads the Project's owner Tag when it stores the
+                    // Trigger; an unchanged Trigger already holds it.
+                    (None, Some(project)) => {
+                        self.require_project(declarations, project).await?;
+                        prior
+                            .as_ref()
+                            .filter(|prior| prior.project_id.as_ref() == Some(project))
+                            .map(|prior| prior.tag_id.clone())
+                            .unwrap_or_default()
+                    }
+                    (None, None) => bail!("Trigger/{name} names neither a Tag nor a Project"),
+                };
                 let desired = PutTriggerRequest {
                     trigger_id: name.into(),
-                    tag_id: spec.tag,
+                    tag_id,
+                    project_id,
                     session_id: trimmed(&spec.session),
                     secret,
                     dedupe: trimmed(&spec.dedupe),
@@ -1043,6 +1085,11 @@ impl<'a> Catalog<'a> {
                         "spec.tag",
                         old.map(|v| v.tag_id.as_bytes().to_vec()),
                         desired.tag_id.as_bytes().to_vec(),
+                    ),
+                    field(
+                        "spec.project",
+                        old.map(|v| text(&v.project_id)),
+                        text(&desired.project_id),
                     ),
                     field(
                         "spec.session",
@@ -1077,6 +1124,7 @@ impl<'a> Catalog<'a> {
                 ];
                 let unchanged = old.is_some_and(|value| {
                     value.tag_id == desired.tag_id
+                        && value.project_id == desired.project_id
                         && value.session_id == desired.session_id
                         && value.secret == desired.secret
                         && value.dedupe == desired.dedupe
@@ -1206,6 +1254,21 @@ impl<'a> Catalog<'a> {
         }
         let value = self.tag(id).await?.ok_or_else(|| missing(Kind::Tag, id))?;
         ensure!(value.retired_at_ms.is_none(), "Tag/{id} is retired");
+        Ok(())
+    }
+
+    /// A Project a Schedule or Trigger names: declared beside it, or already there.
+    async fn require_project(&mut self, declarations: &Declarations, id: &str) -> Result<()> {
+        if declarations.resource_id(Kind::Project, id).is_none() {
+            lookup(self.projects.get_project(request(
+                GetProjectRequest {
+                    project_id: id.into(),
+                },
+                self.token,
+            )?))
+            .await?
+            .ok_or_else(|| missing(Kind::Project, id))?;
+        }
         Ok(())
     }
 

@@ -3277,7 +3277,8 @@ async fn local_hosts_serve_harness_memory_to_the_cli(database: String) -> Result
 /// context and handed a read-write copy beside its checkout, what it
 /// leaves there is kept on the Worker Host, the next turn reads it, and
 /// `supertag project context` lists and prints it from that host. A turn outside the Project
-/// gets none.
+/// gets none. An event posted to a Trigger that names the Project is a turn of that conversation
+/// with a read-only copy, and a closed Project refuses the event.
 async fn a_projects_conversation_keeps_context_its_next_turn_reads(database: String) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let state = temp.path().join("state");
@@ -3330,13 +3331,16 @@ async fn a_projects_conversation_keeps_context_its_next_turn_reads(database: Str
             None,
         )?)
         .await?;
-    let cli = |args: &[&str]| -> Result<Value> {
-        let output = reaped(Command::new(BIN))
+    let raw = |args: &[&str]| -> Result<std::process::Output> {
+        Ok(reaped(Command::new(BIN))
             .args(args)
             .arg("--state-directory")
             .arg(&state)
             .env_clear()
-            .output()?;
+            .output()?)
+    };
+    let cli = |args: &[&str]| -> Result<Value> {
+        let output = raw(args)?;
         ensure!(
             output.status.success(),
             "{args:?}: {}",
@@ -3421,6 +3425,54 @@ async fn a_projects_conversation_keeps_context_its_next_turn_reads(database: Str
         "{printed}"
     );
 
+    // Another system's event, posted to a Trigger that names the Project, is the conversation's
+    // next turn. It carries the event, reads the Project's instructions and context, and may
+    // not change the context: someone outside may have written what the event holds.
+    fs::write(
+        temp.path().join("trigger.secret"),
+        "0123456789abcdef-trigger-secret\n",
+    )?;
+    let manifest = temp.path().join("trigger.yaml");
+    fs::write(
+        &manifest,
+        "apiVersion: supertag/v1\nkind: Trigger\nmetadata:\n  name: releases\nspec:\n  project: handbook\n  secret: {file: ./trigger.secret}\n  prompt: \"A release was cut: {{event}}\"\n",
+    )?;
+    let applied = raw(&["apply", "-f", manifest.to_str().context("manifest path")?])?;
+    ensure!(
+        applied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    let declared = cli(&["get", "trigger", "releases"])?;
+    assert_eq!(declared["project_id"], "handbook", "{declared}");
+    assert_eq!(declared["tag_id"], "lead", "{declared}");
+    assert_eq!(declared["project_closed"], false, "{declared}");
+    let event = temp.path().join("event.json");
+    fs::write(&event, r#"{"version": "2.1"}"#)?;
+    let event = event.to_str().context("event path")?;
+    let posted = cli(&["trigger", "test", "releases", "--body", event])?;
+    assert_eq!(posted["delivery"], "accepted", "{posted}");
+    let delivered = cli(&["trigger", "deliveries", "releases"])?;
+    let woken = delivered["deliveries"][0]["task_id"]
+        .as_str()
+        .with_context(|| delivered.to_string())?;
+    let event_turn = settled(&mut operator, &credential, woken, TaskState::Succeeded).await?;
+    assert_eq!(event_turn.session_id, session);
+    assert!(
+        event_turn.prompt.starts_with("A release was cut: ")
+            && event_turn.prompt.contains(r#""version": "2.1""#),
+        "{}",
+        event_turn.prompt
+    );
+    let seen = event_turn
+        .result
+        .as_deref()
+        .and_then(|result| {
+            result.strip_prefix("told=true instructed=true read_write=false context:\n")
+        })
+        .with_context(|| format!("{:?}", event_turn.result))?;
+    assert!(noted(seen) >= 2, "{seen}");
+
     // A turn of the Tag outside the Project is told nothing and handed no copy.
     let chat = submit(&mut operator, &credential, "lead", "Task-chat").await?;
     let outside = settled(&mut operator, &credential, &chat, TaskState::Succeeded).await?;
@@ -3435,6 +3487,27 @@ async fn a_projects_conversation_keeps_context_its_next_turn_reads(database: Str
         "{}",
         copies.display()
     );
+
+    // Closing the Project keeps the Trigger, which says so, and the Gateway refuses its events
+    // with the reason the delivery records.
+    cli(&["project", "cancel", "handbook", "--reason", "Shipped"])?;
+    assert_eq!(
+        cli(&["get", "triggers", "--project", "handbook"])?["triggers"][0]["project_closed"],
+        true
+    );
+    let refused = raw(&["trigger", "test", "releases", "--body", event])?;
+    ensure!(!refused.status.success(), "a closed Project took an event");
+    let answer: Value = serde_json::from_slice(&refused.stdout)?;
+    assert_eq!(answer["status"], 409, "{answer}");
+    assert_eq!(answer["error"], "refused", "{answer}");
+    assert_eq!(
+        answer["reason"], "Project handbook is cancelled",
+        "{answer}"
+    );
+    let last = &cli(&["trigger", "deliveries", "releases"])?["deliveries"][0];
+    assert_eq!(last["outcome"], "refused", "{last}");
+    assert_eq!(last["reason"], "Project handbook is cancelled", "{last}");
+    assert_eq!(last["task_id"], Value::Null, "{last}");
     supervisor.stop().await?;
     Ok(())
 }

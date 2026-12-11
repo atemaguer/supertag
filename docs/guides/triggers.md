@@ -105,6 +105,26 @@ Each event starts a new Session. Add `session: ci` to continue one Session for e
 the Tag sees its earlier failures. [Declared Triggers](../reference/resource-model.md#declared-triggers)
 lists every field.
 
+### Wake a Project instead
+
+A **Project** is an outcome a Tag owns, with one coordinating conversation and the work Sessions
+it starts. To make an event the next turn of that conversation, name the Project in place of the
+Tag:
+
+```yaml
+spec:
+  project: ship-2-1
+  secret: {file: ./ci-trigger.secret}
+  prompt: |
+    A release check failed. Decide what the Project does next: {{event}}
+```
+
+The turn reads the Project's instructions and context, counts against its budget, and can start
+or continue the Project's work Sessions. It cannot change the context, because someone outside
+may have written what the event holds. A paused Project keeps the turn until it resumes. A
+completed, cancelled, or limited Project refuses the event; see
+[Triggers that name a Project](../reference/resource-model.md#triggers-that-name-a-project).
+
 ## 3. Test it
 
 Post a sample event as the other system would. `supertag trigger test` signs the body with the
@@ -124,8 +144,8 @@ It prints the Gateway's answer, such as `"delivery": "accepted"`. Run it again a
 supertag trigger deliveries ci-failures
 ```
 
-Each delivery is `accepted`, `filtered`, `duplicate`, or `bad_signature`, and an accepted one
-names the Task it queued.
+Each delivery is `accepted`, `filtered`, `duplicate`, `refused`, or `bad_signature`. An accepted
+one names the Task it queued, and a refused one gives the `reason` its Project took no turn.
 
 ## 4. Send events from the other system
 
@@ -152,6 +172,7 @@ run to the local one. The Gateway answers:
 | `400` | The body is not JSON. |
 | `401` | The signature does not match. The delivery is recorded as `bad_signature`. |
 | `404` | No Trigger has this ID, or it is disabled. |
+| `409` | The Trigger's Project takes no new turn. The delivery is recorded as `refused`, and the body's `reason` says why. |
 | `413` | The body is larger than 64 KB. |
 | `503` | The Gateway cannot read the Trigger's secret file or credential. |
 

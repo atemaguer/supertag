@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file supertag/runtime/v2/triggers.proto.
  */
 export const file_supertag_runtime_v2_triggers: GenFile = /*@__PURE__*/
-  fileDesc("CiJzdXBlcnRhZy9ydW50aW1lL3YyL3RyaWdnZXJzLnByb3RvEhNzdXBlcnRhZy5ydW50aW1lLnYyIoYCCgdUcmlnZ2VyEhIKCnRyaWdnZXJfaWQYASABKAkSDgoGdGFnX2lkGAIgASgJEhcKCnNlc3Npb25faWQYAyABKAlIAIgBARIOCgZzZWNyZXQYBCABKAkSEwoGZGVkdXBlGAUgASgJSAGIAQESDgoGcHJvbXB0GAYgASgJEhMKBmZpbHRlchgHIAEoCUgCiAEBEg8KB2VuYWJsZWQYCCABKAgSEAoIcmV2aXNpb24YCSABKAQSFQoNY3JlYXRlZF9hdF9tcxgKIAEoAxIVCg11cGRhdGVkX2F0X21zGAsgASgDQg0KC19zZXNzaW9uX2lkQgkKB19kZWR1cGVCCQoHX2ZpbHRlciLQAQoRUHV0VHJpZ2dlclJlcXVlc3QSEgoKdHJpZ2dlcl9pZBgBIAEoCRIOCgZ0YWdfaWQYAiABKAkSFwoKc2Vzc2lvbl9pZBgDIAEoCUgAiAEBEg4KBnNlY3JldBgEIAEoCRITCgZkZWR1cGUYBSABKAlIAYgBARIOCgZwcm9tcHQYBiABKAkSEwoGZmlsdGVyGAcgASgJSAKIAQESDwoHZW5hYmxlZBgIIAEoCEINCgtfc2Vzc2lvbl9pZEIJCgdfZGVkdXBlQgkKB19maWx0ZXIiJwoRR2V0VHJpZ2dlclJlcXVlc3QSEgoKdHJpZ2dlcl9pZBgBIAEoCSI1ChNMaXN0VHJpZ2dlcnNSZXF1ZXN0EhMKBnRhZ19pZBgBIAEoCUgAiAEBQgkKB190YWdfaWQiRgoUTGlzdFRyaWdnZXJzUmVzcG9uc2USLgoIdHJpZ2dlcnMYASADKAsyHC5zdXBlcnRhZy5ydW50aW1lLnYyLlRyaWdnZXIiMgocTGlzdFRyaWdnZXJEZWxpdmVyaWVzUmVxdWVzdBISCgp0cmlnZ2VyX2lkGAEgASgJIlkKHUxpc3RUcmlnZ2VyRGVsaXZlcmllc1Jlc3BvbnNlEjgKCmRlbGl2ZXJpZXMYASADKAsyJC5zdXBlcnRhZy5ydW50aW1lLnYyLlRyaWdnZXJEZWxpdmVyeSLsAQoPVHJpZ2dlckRlbGl2ZXJ5EhMKC2RlbGl2ZXJ5X2lkGAEgASgJEhIKCnRyaWdnZXJfaWQYAiABKAkSPAoHb3V0Y29tZRgDIAEoDjIrLnN1cGVydGFnLnJ1bnRpbWUudjIuVHJpZ2dlckRlbGl2ZXJ5T3V0Y29tZRIWCg5yZWNlaXZlZF9hdF9tcxgEIAEoAxIWCglkZWR1cGVfaWQYBSABKAlIAIgBARIUCgd0YXNrX2lkGAYgASgJSAGIAQESEgoKYm9keV9ieXRlcxgHIAEoDUIMCgpfZGVkdXBlX2lkQgoKCF90YXNrX2lkIlcKGkRlbGl2ZXJUcmlnZ2VyRXZlbnRSZXF1ZXN0EhIKCnRyaWdnZXJfaWQYASABKAkSDAoEYm9keRgCIAEoDBIXCg9zaWduYXR1cmVfdmFsaWQYAyABKAgq5AEKFlRyaWdnZXJEZWxpdmVyeU91dGNvbWUSKAokVFJJR0dFUl9ERUxJVkVSWV9PVVRDT01FX1VOU1BFQ0lGSUVEEAASJQohVFJJR0dFUl9ERUxJVkVSWV9PVVRDT01FX0FDQ0VQVEVEEAESJQohVFJJR0dFUl9ERUxJVkVSWV9PVVRDT01FX0ZJTFRFUkVEEAISJgoiVFJJR0dFUl9ERUxJVkVSWV9PVVRDT01FX0RVUExJQ0FURRADEioKJlRSSUdHRVJfREVMSVZFUllfT1VUQ09NRV9CQURfU0lHTkFUVVJFEAQyrAQKCFRyaWdnZXJzEksKA1B1dBImLnN1cGVydGFnLnJ1bnRpbWUudjIuUHV0VHJpZ2dlclJlcXVlc3QaHC5zdXBlcnRhZy5ydW50aW1lLnYyLlRyaWdnZXISSwoDR2V0EiYuc3VwZXJ0YWcucnVudGltZS52Mi5HZXRUcmlnZ2VyUmVxdWVzdBocLnN1cGVydGFnLnJ1bnRpbWUudjIuVHJpZ2dlchJbCgRMaXN0Eiguc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VHJpZ2dlcnNSZXF1ZXN0Gikuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VHJpZ2dlcnNSZXNwb25zZRJOCgZEZWxldGUSJi5zdXBlcnRhZy5ydW50aW1lLnYyLkdldFRyaWdnZXJSZXF1ZXN0Ghwuc3VwZXJ0YWcucnVudGltZS52Mi5UcmlnZ2VyEncKDkxpc3REZWxpdmVyaWVzEjEuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VHJpZ2dlckRlbGl2ZXJpZXNSZXF1ZXN0GjIuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VHJpZ2dlckRlbGl2ZXJpZXNSZXNwb25zZRJgCgdEZWxpdmVyEi8uc3VwZXJ0YWcucnVudGltZS52Mi5EZWxpdmVyVHJpZ2dlckV2ZW50UmVxdWVzdBokLnN1cGVydGFnLnJ1bnRpbWUudjIuVHJpZ2dlckRlbGl2ZXJ5YgZwcm90bzM");
+  fileDesc("CiJzdXBlcnRhZy9ydW50aW1lL3YyL3RyaWdnZXJzLnByb3RvEhNzdXBlcnRhZy5ydW50aW1lLnYyIsYCCgdUcmlnZ2VyEhIKCnRyaWdnZXJfaWQYASABKAkSDgoGdGFnX2lkGAIgASgJEhcKCnNlc3Npb25faWQYAyABKAlIAIgBARIOCgZzZWNyZXQYBCABKAkSEwoGZGVkdXBlGAUgASgJSAGIAQESDgoGcHJvbXB0GAYgASgJEhMKBmZpbHRlchgHIAEoCUgCiAEBEg8KB2VuYWJsZWQYCCABKAgSEAoIcmV2aXNpb24YCSABKAQSFQoNY3JlYXRlZF9hdF9tcxgKIAEoAxIVCg11cGRhdGVkX2F0X21zGAsgASgDEhcKCnByb2plY3RfaWQYDCABKAlIA4gBARIWCg5wcm9qZWN0X2Nsb3NlZBgNIAEoCEINCgtfc2Vzc2lvbl9pZEIJCgdfZGVkdXBlQgkKB19maWx0ZXJCDQoLX3Byb2plY3RfaWQi+AEKEVB1dFRyaWdnZXJSZXF1ZXN0EhIKCnRyaWdnZXJfaWQYASABKAkSDgoGdGFnX2lkGAIgASgJEhcKCnNlc3Npb25faWQYAyABKAlIAIgBARIOCgZzZWNyZXQYBCABKAkSEwoGZGVkdXBlGAUgASgJSAGIAQESDgoGcHJvbXB0GAYgASgJEhMKBmZpbHRlchgHIAEoCUgCiAEBEg8KB2VuYWJsZWQYCCABKAgSFwoKcHJvamVjdF9pZBgJIAEoCUgDiAEBQg0KC19zZXNzaW9uX2lkQgkKB19kZWR1cGVCCQoHX2ZpbHRlckINCgtfcHJvamVjdF9pZCInChFHZXRUcmlnZ2VyUmVxdWVzdBISCgp0cmlnZ2VyX2lkGAEgASgJIl0KE0xpc3RUcmlnZ2Vyc1JlcXVlc3QSEwoGdGFnX2lkGAEgASgJSACIAQESFwoKcHJvamVjdF9pZBgCIAEoCUgBiAEBQgkKB190YWdfaWRCDQoLX3Byb2plY3RfaWQiRgoUTGlzdFRyaWdnZXJzUmVzcG9uc2USLgoIdHJpZ2dlcnMYASADKAsyHC5zdXBlcnRhZy5ydW50aW1lLnYyLlRyaWdnZXIiMgocTGlzdFRyaWdnZXJEZWxpdmVyaWVzUmVxdWVzdBISCgp0cmlnZ2VyX2lkGAEgASgJIlkKHUxpc3RUcmlnZ2VyRGVsaXZlcmllc1Jlc3BvbnNlEjgKCmRlbGl2ZXJpZXMYASADKAsyJC5zdXBlcnRhZy5ydW50aW1lLnYyLlRyaWdnZXJEZWxpdmVyeSL8AQoPVHJpZ2dlckRlbGl2ZXJ5EhMKC2RlbGl2ZXJ5X2lkGAEgASgJEhIKCnRyaWdnZXJfaWQYAiABKAkSPAoHb3V0Y29tZRgDIAEoDjIrLnN1cGVydGFnLnJ1bnRpbWUudjIuVHJpZ2dlckRlbGl2ZXJ5T3V0Y29tZRIWCg5yZWNlaXZlZF9hdF9tcxgEIAEoAxIWCglkZWR1cGVfaWQYBSABKAlIAIgBARIUCgd0YXNrX2lkGAYgASgJSAGIAQESEgoKYm9keV9ieXRlcxgHIAEoDRIOCgZyZWFzb24YCCABKAlCDAoKX2RlZHVwZV9pZEIKCghfdGFza19pZCJXChpEZWxpdmVyVHJpZ2dlckV2ZW50UmVxdWVzdBISCgp0cmlnZ2VyX2lkGAEgASgJEgwKBGJvZHkYAiABKAwSFwoPc2lnbmF0dXJlX3ZhbGlkGAMgASgIKooCChZUcmlnZ2VyRGVsaXZlcnlPdXRjb21lEigKJFRSSUdHRVJfREVMSVZFUllfT1VUQ09NRV9VTlNQRUNJRklFRBAAEiUKIVRSSUdHRVJfREVMSVZFUllfT1VUQ09NRV9BQ0NFUFRFRBABEiUKIVRSSUdHRVJfREVMSVZFUllfT1VUQ09NRV9GSUxURVJFRBACEiYKIlRSSUdHRVJfREVMSVZFUllfT1VUQ09NRV9EVVBMSUNBVEUQAxIqCiZUUklHR0VSX0RFTElWRVJZX09VVENPTUVfQkFEX1NJR05BVFVSRRAEEiQKIFRSSUdHRVJfREVMSVZFUllfT1VUQ09NRV9SRUZVU0VEEAUyrAQKCFRyaWdnZXJzEksKA1B1dBImLnN1cGVydGFnLnJ1bnRpbWUudjIuUHV0VHJpZ2dlclJlcXVlc3QaHC5zdXBlcnRhZy5ydW50aW1lLnYyLlRyaWdnZXISSwoDR2V0EiYuc3VwZXJ0YWcucnVudGltZS52Mi5HZXRUcmlnZ2VyUmVxdWVzdBocLnN1cGVydGFnLnJ1bnRpbWUudjIuVHJpZ2dlchJbCgRMaXN0Eiguc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VHJpZ2dlcnNSZXF1ZXN0Gikuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VHJpZ2dlcnNSZXNwb25zZRJOCgZEZWxldGUSJi5zdXBlcnRhZy5ydW50aW1lLnYyLkdldFRyaWdnZXJSZXF1ZXN0Ghwuc3VwZXJ0YWcucnVudGltZS52Mi5UcmlnZ2VyEncKDkxpc3REZWxpdmVyaWVzEjEuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VHJpZ2dlckRlbGl2ZXJpZXNSZXF1ZXN0GjIuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VHJpZ2dlckRlbGl2ZXJpZXNSZXNwb25zZRJgCgdEZWxpdmVyEi8uc3VwZXJ0YWcucnVudGltZS52Mi5EZWxpdmVyVHJpZ2dlckV2ZW50UmVxdWVzdBokLnN1cGVydGFnLnJ1bnRpbWUudjIuVHJpZ2dlckRlbGl2ZXJ5YgZwcm90bzM");
 
 /**
  * @generated from message supertag.runtime.v2.Trigger
@@ -29,7 +29,8 @@ export type Trigger = Message<"supertag.runtime.v2.Trigger"> & {
   tagId: string;
 
   /**
-   * The Session every event continues. Unset: each event starts a new Session.
+   * The Session every event continues. Unset: each event starts a new Session, or continues
+   * the conversation of `project_id`.
    *
    * @generated from field: optional string session_id = 3;
    */
@@ -90,6 +91,20 @@ export type Trigger = Message<"supertag.runtime.v2.Trigger"> & {
    * @generated from field: int64 updated_at_ms = 11;
    */
   updatedAtMs: bigint;
+
+  /**
+   * The Project whose conversation every event continues. `tag_id` is its owner Tag.
+   *
+   * @generated from field: optional string project_id = 12;
+   */
+  projectId?: string | undefined;
+
+  /**
+   * The Project is completed or cancelled: the Trigger stays, and refuses every event.
+   *
+   * @generated from field: bool project_closed = 13;
+   */
+  projectClosed: boolean;
 };
 
 /**
@@ -146,6 +161,14 @@ export type PutTriggerRequest = Message<"supertag.runtime.v2.PutTriggerRequest">
    * @generated from field: bool enabled = 8;
    */
   enabled: boolean;
+
+  /**
+   * An open Project. With it `session_id` is unset, and `tag_id` is empty or the Project's
+   * owner Tag.
+   *
+   * @generated from field: optional string project_id = 9;
+   */
+  projectId?: string | undefined;
 };
 
 /**
@@ -180,6 +203,13 @@ export type ListTriggersRequest = Message<"supertag.runtime.v2.ListTriggersReque
    * @generated from field: optional string tag_id = 1;
    */
   tagId?: string | undefined;
+
+  /**
+   * Only the Triggers that name this Project.
+   *
+   * @generated from field: optional string project_id = 2;
+   */
+  projectId?: string | undefined;
 };
 
 /**
@@ -284,6 +314,13 @@ export type TriggerDelivery = Message<"supertag.runtime.v2.TriggerDelivery"> & {
    * @generated from field: uint32 body_bytes = 7;
    */
   bodyBytes: number;
+
+  /**
+   * TRIGGER_DELIVERY_OUTCOME_REFUSED: why, such as `Project launch is completed`.
+   *
+   * @generated from field: string reason = 8;
+   */
+  reason: string;
 };
 
 /**
@@ -362,6 +399,13 @@ export enum TriggerDeliveryOutcome {
    * @generated from enum value: TRIGGER_DELIVERY_OUTCOME_BAD_SIGNATURE = 4;
    */
   BAD_SIGNATURE = 4,
+
+  /**
+   * Its Project takes no new turn: see `reason`.
+   *
+   * @generated from enum value: TRIGGER_DELIVERY_OUTCOME_REFUSED = 5;
+   */
+  REFUSED = 5,
 }
 
 /**
@@ -376,6 +420,11 @@ export const TriggerDeliveryOutcomeSchema: GenEnum<TriggerDeliveryOutcome> = /*@
  * the Trigger's prompt. The Gateway checks the signature with the Trigger's secret, which stays
  * in a file on the Gateway's machine or in its credential store; the Control Plane keeps only
  * where it is. The turn runs with the Tag's own Permission Sets: a Trigger grants nothing.
+ *
+ * A Trigger may name a Project instead of a Session: an accepted event is then the next turn
+ * of the Project's conversation, under the Project's budget and limits. A paused Project
+ * queues the turn until it resumes. A completed, cancelled, or limited Project refuses the
+ * event, and the delivery records why.
  *
  * Operators only, except Get and Deliver, which Gateways call for each event.
  *
@@ -431,7 +480,8 @@ export const Triggers: GenService<{
   },
   /**
    * Gateways only. Records one event the Gateway received, and queues the Tag's turn when its
-   * signature is valid, it passes the filter, and its dedupe ID is new.
+   * signature is valid, it passes the filter, its dedupe ID is new, and its Project, if it
+   * has one, takes new turns.
    *
    * @generated from rpc supertag.runtime.v2.Triggers.Deliver
    */

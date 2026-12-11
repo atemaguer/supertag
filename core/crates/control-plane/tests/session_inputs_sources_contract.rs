@@ -289,6 +289,7 @@ async fn schedule_in_a_conversation(f: &Fixture) {
                 at: "10m".into(),
                 every: String::new(),
                 time_zone: None,
+                project_id: None,
             },
         )
         .await

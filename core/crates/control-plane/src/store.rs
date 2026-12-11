@@ -145,7 +145,7 @@ pub const CAPABILITIES: &[&str] = &[
 /// The line the Control Plane writes to standard error as it starts migrating an existing database.
 pub const MIGRATING: &str = "Migrating the database schema from version";
 
-pub const SCHEMA_VERSION: i64 = 156;
+pub const SCHEMA_VERSION: i64 = 157;
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
@@ -429,6 +429,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0154_projects.sql"),
                 include_str!("../migrations/sqlite/0155_project_settings.sql"),
                 include_str!("../migrations/sqlite/0156_project_context.sql"),
+                include_str!("../migrations/sqlite/0157_project_triggers.sql"),
             ]
         } else {
             [
@@ -590,6 +591,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0154_projects.sql"),
                 include_str!("../migrations/postgresql/0155_project_settings.sql"),
                 include_str!("../migrations/postgresql/0156_project_context.sql"),
+                include_str!("../migrations/postgresql/0157_project_triggers.sql"),
             ]
         };
         if version < SCHEMA_VERSION {

@@ -1,13 +1,16 @@
 //! Triggers: operators declare them, Gateways deliver signed events, and an accepted event queues
 //! an ordinary turn for the Tag; filtered, duplicate, and badly signed events queue none and are
-//! recorded.
+//! recorded. A Trigger that names a Project delivers its events as turns of the Project's
+//! conversation, under the Project's budget and limits.
+mod support;
+
 use std::sync::{
     Arc,
     atomic::{AtomicI64, Ordering},
 };
 
 use sqlx::{Connection, Executor};
-use supertag_control_plane::{Store, StoreError};
+use supertag_control_plane::{AttemptAccess, HostAuthority, Store, StoreError};
 use supertag_protocol::v2::*;
 use uuid::Uuid;
 
@@ -26,7 +29,405 @@ fn put(id: &str, session: Option<&str>) -> PutTriggerRequest {
         prompt: "CI reported a failure. Find the cause: {{event}}".into(),
         filter: Some(r#"$.conclusion == "failure""#.into()),
         enabled: true,
+        project_id: None,
     }
+}
+
+/// A Trigger that names a Project, and no Tag or Session.
+fn put_for_project(id: &str, project: &str) -> PutTriggerRequest {
+    PutTriggerRequest {
+        tag_id: String::new(),
+        project_id: Some(project.into()),
+        ..put(id, None)
+    }
+}
+
+/// Claims and starts the next queued Task, which must be `id`.
+async fn run(store: &Store, host: &HostAuthority, id: &str) -> (InspectAttemptRequest, Task) {
+    let assignment = store
+        .claim_task(host, &Uuid::new_v4().to_string())
+        .await
+        .unwrap()
+        .unwrap_or_else(|| panic!("Task {id} is not claimable"));
+    let task = assignment.task.unwrap();
+    assert_eq!(task.task_id, id);
+    let attempt = InspectAttemptRequest {
+        task_id: id.into(),
+        attempt_id: assignment.attempt_id,
+        lease_token: assignment.lease_token,
+    };
+    store
+        .start_task(
+            host,
+            &StartTaskRequest {
+                task_id: attempt.task_id.clone(),
+                attempt_id: attempt.attempt_id.clone(),
+                lease_token: attempt.lease_token.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    (attempt, task)
+}
+
+/// Reports what the Attempt cost so far, then finishes it.
+async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest, cost: u64) {
+    store
+        .report_attempt_usage(
+            &AttemptAccess::new(host, attempt),
+            &ReportAttemptUsageRequest {
+                sequence: 1,
+                native_usage: None,
+                amount_minor: Some(cost),
+                currency: Some("USD".into()),
+                estimated: false,
+            },
+        )
+        .await
+        .unwrap();
+    store
+        .finish_task(
+            host,
+            &FinishTaskRequest {
+                task_id: attempt.task_id.clone(),
+                attempt_id: attempt.attempt_id.clone(),
+                lease_token: attempt.lease_token.clone(),
+                succeeded: true,
+                result: "Done".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+}
+
+fn action(project: &str, operation: &str) -> ProjectActionRequest {
+    ProjectActionRequest {
+        project_id: project.into(),
+        operation_id: operation.into(),
+        reason: String::new(),
+    }
+}
+
+async fn deliveries(store: &Store, trigger: &str) -> Vec<TriggerDelivery> {
+    store
+        .list_trigger_deliveries(
+            ALICE,
+            &ListTriggerDeliveriesRequest {
+                trigger_id: trigger.into(),
+            },
+        )
+        .await
+        .unwrap()
+        .deliveries
+}
+
+/// A Trigger names a Project: an event is the next turn of the Project's conversation, counted
+/// against its budget, with a read-only copy of the Project's context; a paused Project holds
+/// the turn, and a
+/// limited or closed one refuses the event and says why on the delivery.
+async fn project_contract(url: String) {
+    let clock = Arc::new(AtomicI64::new(NOW));
+    let store = {
+        let clock = Arc::clone(&clock);
+        Store::open(&url)
+            .await
+            .unwrap()
+            .with_execution_clock(move || clock.load(Ordering::SeqCst))
+    };
+    for tag in ["captain", "other"] {
+        store
+            .put_tag(tag, "Release", vec!["files:read".into()])
+            .await
+            .unwrap();
+    }
+    let host = support::register_host(&store, "trigger-host").await;
+    let create = |id: &'static str| {
+        let store = store.clone();
+        async move {
+            store
+                .create_project(
+                    ALICE,
+                    &CreateProjectRequest {
+                        operation_id: id.into(),
+                        project_id: id.into(),
+                        owner_tag_id: "captain".into(),
+                        outcome: "Keep the release green".into(),
+                        ongoing: true,
+                        budget_limit_minor: Some(1000),
+                        budget_currency: Some("USD".into()),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+        }
+    };
+    let project = create("launch").await;
+    let (first, _) = run(&store, &host, &project.starting_task_id).await;
+    // A person's turn of the conversation keeps memory as the Tag's own.
+    assert!(
+        store
+            .attempt_capabilities(&AttemptAccess::new(&host, &first))
+            .await
+            .unwrap()
+            .memory_trusted
+    );
+    finish(&store, &host, &first, 400).await;
+
+    // Whoever may declare a Trigger for the owner Tag may name its Project, and nobody else.
+    assert!(matches!(
+        store
+            .put_trigger(GATEWAY, &put_for_project("deploys", "launch"))
+            .await,
+        Err(StoreError::PermissionDenied)
+    ));
+    assert!(matches!(
+        store
+            .put_trigger(ALICE, &put_for_project("deploys", "nowhere"))
+            .await,
+        Err(StoreError::NotFound(_))
+    ));
+    // The Project stands in for the Session, and its owner is the only Tag it may name.
+    let mut both = put_for_project("deploys", "launch");
+    both.session_id = Some("deploys".into());
+    assert!(matches!(
+        store.put_trigger(ALICE, &both).await,
+        Err(StoreError::InvalidArgument(_))
+    ));
+    let mut wrong = put_for_project("deploys", "launch");
+    wrong.tag_id = "other".into();
+    assert!(matches!(
+        store.put_trigger(ALICE, &wrong).await,
+        Err(StoreError::InvalidArgument(_))
+    ));
+    let trigger = store
+        .put_trigger(ALICE, &put_for_project("deploys", "launch"))
+        .await
+        .unwrap();
+    assert_eq!(trigger.tag_id, "captain");
+    assert_eq!(trigger.project_id.as_deref(), Some("launch"));
+    assert_eq!(trigger.session_id, None);
+    assert!(!trigger.project_closed);
+    store.put_trigger(ALICE, &put("ci", None)).await.unwrap();
+    let named = |project: Option<&'static str>| {
+        let store = store.clone();
+        async move {
+            store
+                .list_triggers(
+                    ALICE,
+                    &ListTriggersRequest {
+                        tag_id: None,
+                        project_id: project.map(Into::into),
+                    },
+                )
+                .await
+                .unwrap()
+                .triggers
+                .into_iter()
+                .map(|trigger| trigger.trigger_id)
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(named(Some("launch")).await, ["deploys"]);
+    assert_eq!(named(None).await, ["ci", "deploys"]);
+
+    // A badly signed event is recorded as before, and reaches no Project.
+    let bad = deliver(&store, &clock, "deploys", "not json", false).await;
+    assert_eq!(bad.outcome(), TriggerDeliveryOutcome::BadSignature);
+    assert_eq!(bad.task_id, None);
+
+    // An accepted event is the next turn of the Project's conversation.
+    let accepted = deliver(
+        &store,
+        &clock,
+        "deploys",
+        r#"{"id":"run-1","conclusion":"failure"}"#,
+        true,
+    )
+    .await;
+    assert_eq!(accepted.outcome(), TriggerDeliveryOutcome::Accepted);
+    assert!(accepted.reason.is_empty());
+    let turn = accepted.task_id.clone().unwrap();
+    let (attempt, task) = run(&store, &host, &turn).await;
+    assert_eq!(task.tag_id, "captain");
+    assert_eq!(task.session_id, project.session_id);
+    assert!(task.prompt.contains("untrusted data"), "{}", task.prompt);
+    // It counts against the Project's budget: it may spend what the pool has left.
+    assert_eq!(
+        task.execution_limits
+            .as_ref()
+            .and_then(|limits| limits.max_reported_cost.as_ref())
+            .map(|limit| limit.amount_minor),
+        Some(600)
+    );
+    let overview = store
+        .project_overview(
+            ALICE,
+            &GetProjectOverviewRequest {
+                project_id: "launch".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        overview.tasks.iter().any(|task| task.task_id == turn),
+        "the turn is one of the Project's Tasks"
+    );
+    // Another system's event started it: it reads the Project's context without changing it.
+    // Its memory is a Trigger turn's, as outside a Project: only a GitHub or Linear event's
+    // turn gets none.
+    let grant = task
+        .project_context
+        .as_ref()
+        .expect("the Project's context");
+    assert_eq!(grant.project_id, "launch");
+    assert!(!grant.writable);
+    assert!(
+        store
+            .attempt_capabilities(&AttemptAccess::new(&host, &attempt))
+            .await
+            .unwrap()
+            .memory_trusted
+    );
+    finish(&store, &host, &attempt, 300).await;
+
+    // A paused Project takes the event and holds its turn until it resumes, as it holds a
+    // Schedule's.
+    store
+        .pause_project(ALICE, &action("launch", "pause"))
+        .await
+        .unwrap();
+    let held = deliver(
+        &store,
+        &clock,
+        "deploys",
+        r#"{"id":"run-2","conclusion":"failure"}"#,
+        true,
+    )
+    .await;
+    assert_eq!(held.outcome(), TriggerDeliveryOutcome::Accepted);
+    let held = held.task_id.unwrap();
+    assert!(
+        store
+            .claim_task(&host, &Uuid::new_v4().to_string())
+            .await
+            .unwrap()
+            .is_none(),
+        "a paused Project starts no turn"
+    );
+    store
+        .resume_project(ALICE, &action("launch", "resume"))
+        .await
+        .unwrap();
+    let (attempt, task) = run(&store, &host, &held).await;
+    assert_eq!(task.session_id, project.session_id);
+    // The pool has 300 left; this turn spends it all.
+    finish(&store, &host, &attempt, 300).await;
+
+    // With its budget spent the Project refuses the event, and the delivery says why. The
+    // refusal queues nothing, and its dedupe ID stays new.
+    let spent = deliver(
+        &store,
+        &clock,
+        "deploys",
+        r#"{"id":"run-3","conclusion":"failure"}"#,
+        true,
+    )
+    .await;
+    assert_eq!(spent.outcome(), TriggerDeliveryOutcome::Refused);
+    assert_eq!(spent.task_id, None);
+    assert!(
+        spent.reason.starts_with("Project launch ")
+            && (spent.reason.contains("budget") || spent.reason.contains("limit")),
+        "{}",
+        spent.reason
+    );
+    // A Trigger whose Session is the Project's conversation is held to the same rule.
+    store
+        .put_trigger(ALICE, &put("by-session", Some(&project.session_id)))
+        .await
+        .unwrap();
+    let same = deliver(
+        &store,
+        &clock,
+        "by-session",
+        r#"{"id":"run-3","conclusion":"failure"}"#,
+        true,
+    )
+    .await;
+    assert_eq!(same.outcome(), TriggerDeliveryOutcome::Refused);
+    assert_eq!(same.reason, spent.reason);
+
+    // Closing the Project keeps the Trigger, which says its Project is closed and refuses every
+    // event with the reason on the delivery.
+    store
+        .cancel_project(ALICE, &action("launch", "cancel"))
+        .await
+        .unwrap();
+    let kept = store.get_trigger(ALICE, "deploys").await.unwrap();
+    assert_eq!(kept.project_id.as_deref(), Some("launch"));
+    assert!(kept.project_closed && kept.enabled);
+    let closed = deliver(
+        &store,
+        &clock,
+        "deploys",
+        r#"{"id":"run-3","conclusion":"failure"}"#,
+        true,
+    )
+    .await;
+    assert_eq!(closed.outcome(), TriggerDeliveryOutcome::Refused);
+    assert_eq!(closed.reason, "Project launch is cancelled");
+    assert_eq!(closed.task_id, None);
+    let recorded = deliveries(&store, "deploys").await;
+    assert_eq!(recorded[0].delivery_id, closed.delivery_id);
+    assert_eq!(recorded[0].reason, "Project launch is cancelled");
+    assert_eq!(
+        recorded.iter().map(|d| d.outcome()).collect::<Vec<_>>(),
+        [
+            TriggerDeliveryOutcome::Refused,
+            TriggerDeliveryOutcome::Refused,
+            TriggerDeliveryOutcome::Accepted,
+            TriggerDeliveryOutcome::Accepted,
+            TriggerDeliveryOutcome::BadSignature,
+        ]
+    );
+    // A badly signed event is still only that.
+    let bad = deliver(&store, &clock, "deploys", "{}", false).await;
+    assert_eq!(bad.outcome(), TriggerDeliveryOutcome::BadSignature);
+    // A Trigger cannot be declared for a closed Project, and one moved to an open Project
+    // delivers again.
+    assert!(matches!(
+        store
+            .put_trigger(ALICE, &put_for_project("late", "launch"))
+            .await,
+        Err(StoreError::FailedPrecondition(_))
+    ));
+    let next = create("relaunch").await;
+    let moved = store
+        .put_trigger(ALICE, &put_for_project("deploys", "relaunch"))
+        .await
+        .unwrap();
+    assert!(!moved.project_closed);
+    let again = deliver(
+        &store,
+        &clock,
+        "deploys",
+        r#"{"id":"run-3","conclusion":"failure"}"#,
+        true,
+    )
+    .await;
+    assert_eq!(again.outcome(), TriggerDeliveryOutcome::Accepted);
+    assert_eq!(
+        store
+            .get_task(again.task_id.as_deref().unwrap())
+            .await
+            .unwrap()
+            .session_id,
+        next.session_id
+    );
+    store.close().await;
 }
 
 fn event(trigger: &str, body: &str, signature_valid: bool) -> DeliverTriggerEventRequest {
@@ -300,9 +701,9 @@ async fn sqlite_triggers_contract() {
     .await;
 }
 
-#[tokio::test]
-#[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL server"]
-async fn postgres_triggers_contract() {
+async fn postgres(
+    contract: fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>,
+) {
     let path = std::env::var_os("SUPERTAG_RUST_TEST_POSTGRES_URL_FILE")
         .expect("PostgreSQL test URL file required");
     let admin_url = std::fs::read_to_string(path).unwrap();
@@ -325,4 +726,26 @@ async fn postgres_triggers_contract() {
         .unwrap();
     admin.close().await.unwrap();
     result.expect("PostgreSQL Triggers contract failed");
+}
+
+#[tokio::test]
+#[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL server"]
+async fn postgres_triggers_contract() {
+    postgres(|url| Box::pin(contract(url))).await;
+}
+
+#[tokio::test]
+async fn sqlite_project_triggers_contract() {
+    let directory = tempfile::tempdir().unwrap();
+    project_contract(format!(
+        "sqlite://{}?mode=rwc",
+        directory.path().join("project-triggers.db").display()
+    ))
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL server"]
+async fn postgres_project_triggers_contract() {
+    postgres(|url| Box::pin(project_contract(url))).await;
 }

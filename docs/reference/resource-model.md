@@ -119,10 +119,12 @@ scheduler then chooses a compatible harness and model on one of those hosts. Non
 - **Schedule** wakes one Tag later in one Session, once (`at`) or on a recurrence (`every`, a cron
   expression in a time zone). When it is due, the Control Plane queues an ordinary Task; it never
   starts a run. A Tag creates one with its `schedule` tool; an operator or client creates one in
-  its own conversation with `supertag schedule create`. See [Schedules](coordination.md#schedules).
+  its own conversation with `supertag schedule create`, and an operator may name a Project's
+  conversation instead. See [Schedules](coordination.md#schedules).
 - **Trigger** lets another system wake one Tag: it posts a signed JSON event to the Gateway's
   `/triggers/ID` endpoint, and the Control Plane queues an ordinary Task with the Trigger's prompt
-  and the event, marked as untrusted data. A Trigger grants nothing. See
+  and the event, marked as untrusted data. It may name a Project in place of the Tag: the Task
+  is then the next turn of that Project's conversation. A Trigger grants nothing. See
   [Declared Triggers](#declared-triggers).
 - **Memory** is what a Tag keeps of what it cannot look up again: its harness's own memory, such
   as Claude Code's auto-memory, which the Worker Host keeps, shared or private to one person's
@@ -1069,12 +1071,16 @@ spec:
 | Field | Meaning |
 | --- | --- |
 | `metadata.name` | The Schedule ID: 1 to 63 lowercase letters, digits, and hyphens. |
-| `spec.tag` | Required. The Tag's ID. It cannot change once the Schedule exists. |
+| `spec.tag` | The Tag's ID. Exactly one of `spec.tag` and `spec.project` is required, and neither can change once the Schedule exists. |
+| `spec.project` | The ID of an open Project. The Schedule wakes the Project's owner Tag in the Project's conversation. |
 | `spec.every` | Required. A cron expression. Occurrences are at least an hour apart. |
 | `spec.timeZone` | An IANA name. Omitted: the Control Plane's time zone. |
 | `spec.note` | Required. What the Tag should do when woken, up to 4,000 characters. |
 
-The Schedule fires in the applying operator's conversation with the Tag. Applying it again with a
+A Schedule that names a Tag fires in the applying operator's conversation with the Tag. One that
+names a Project fires in the Project's conversation: its turns count against the Project's
+budget, a paused or limited Project keeps them queued, and closing the Project cancels the
+Schedule, as for a Schedule the Project's own turn creates. Applying it again with a
 changed `every`, `timeZone`, or `note` updates it in place, keeps its history, and moves its next
 time to the next occurrence. A paused Schedule stays paused; a deleted one becomes active again.
 A one-off Schedule cannot be declared; use `supertag schedule create --at`. Each field has a
@@ -1104,8 +1110,9 @@ spec:
 | Field | Meaning |
 | --- | --- |
 | `metadata.name` | The Trigger ID: 1 to 63 lowercase letters, digits, and hyphens. |
-| `spec.tag` | Required. The ID of the Tag it wakes. |
-| `spec.session` | The Session ID every event continues. Omitted: each event starts a new Session. |
+| `spec.tag` | The ID of the Tag it wakes. Exactly one of `spec.tag` and `spec.project` is required. |
+| `spec.project` | The ID of an open Project. Every event is a turn of the Project's conversation, for its owner Tag; see [Triggers that name a Project](#triggers-that-name-a-project). |
+| `spec.session` | With `spec.tag`: the Session ID every event continues. Omitted: each event starts a new Session. |
 | `spec.secret` | Required. Where the Gateway reads the shared secret, at least 16 bytes, for each event: exactly one of `{file: PATH}` or `{credential: NAME}`. The Control Plane stores where the secret is, never the secret. |
 | `spec.secret.file` | A file on the Gateway's machine. A relative path is read from the manifest's directory. |
 | `spec.secret.credential` | A credential in the Gateway's credential store, such as `trigger/ci-failures`, whose `secret` field holds the secret. Store it with `supertag gateway credential store NAME`; a hosted deployment reads it after `supertag deploy secret push` and a deploy. |
@@ -1126,6 +1133,7 @@ secret. The Gateway compares it in constant time and records each event as one d
 | `filtered` | `202` | It did not match the filter. |
 | `duplicate` | `202` | Its dedupe ID was accepted in the last 7 days. |
 | `bad_signature` | `401` | The signature did not match the secret. |
+| `refused` | `409` | Its Project takes no new turn. The delivery and the answer's `reason` say why, such as `Project launch is completed`. |
 
 The Gateway answers `400` for a body that is not JSON, `404` for an unknown or disabled Trigger,
 `413` for a body over 64 KB, and `503` when it cannot read the secret file; none of these is
@@ -1133,6 +1141,44 @@ recorded. `supertag trigger deliveries NAME` lists the deliveries of the last 7 
 newest 100 that queued no turn are kept. Each field has a
 [field manager](#field-managers-and-apply-sets), and `apply --set NAME --prune` deletes a Trigger
 the set no longer declares.
+
+### Triggers that name a Project
+
+```yaml
+apiVersion: supertag/v1
+kind: Trigger
+metadata:
+  name: release-failures
+spec:
+  project: ship-2-1
+  secret: {file: ./ci-trigger.secret}
+  dedupe: "$.id"
+  prompt: |
+    A release check failed. Decide what the Project does next: {{event}}
+```
+
+With `spec.project`, an accepted event is the next turn of that Project's conversation, with
+the Project's instructions, context, and coordination tools. The signature check, the filter,
+deduplication, and the size limit are the same. Whoever may declare a Trigger for the Project's
+owner Tag may declare this one: an operator. It grants the turn nothing.
+
+| The Project is | An event |
+| --- | --- |
+| Open | Queues the turn. It counts against the Project's budget and resets its [idle rule](coordination.md#the-idle-rule), as a Schedule's wake-up does |
+| Paused | Queues the turn, which waits until the Project resumes |
+| Limited, out of budget, or past its deadline | Is `refused`, with the reason |
+| Completed or cancelled | Is `refused`, with the reason |
+
+The Project must be open when the Trigger is applied. Closing the Project keeps the Trigger:
+`supertag get trigger NAME` shows `project_closed: true`, and every event is refused until the
+Trigger names an open Project or is deleted. `supertag get triggers --project ID` lists a
+Project's Triggers. A Trigger whose `spec.session` is a Project's conversation follows the same
+table.
+
+A turn that an event posted to a Trigger started reads the
+[Project context](coordination.md#project-context) without changing it, because the event may
+hold text someone outside wrote. Its [memory](coordination.md#memory) is unchanged: a Trigger's
+turn uses the Tag's memory as it does outside a Project.
 
 ## Declared Surface Accounts
 

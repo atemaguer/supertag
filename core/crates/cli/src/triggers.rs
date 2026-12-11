@@ -1,6 +1,6 @@
 //! `supertag trigger test|deliveries`, and the Trigger rows of `get` and `delete`. A Trigger lets
-//! another system wake a Tag by posting a signed JSON event to `<gateway>/triggers/<id>`;
-//! operators declare one with a `kind: Trigger` manifest.
+//! another system wake a Tag, or a Project's conversation, by posting a signed JSON event to
+//! `<gateway>/triggers/<id>`; operators declare one with a `kind: Trigger` manifest.
 use std::{path::PathBuf, time::Duration};
 
 use anyhow::{Context, Result};
@@ -33,8 +33,8 @@ pub enum TriggerCommand {
         #[command(flatten)]
         deployment: crate::gateway_credentials::Deployment,
     },
-    /// List a Trigger's recent deliveries, newest first: accepted, filtered, duplicate, or with a
-    /// bad signature, from the last 7 days.
+    /// List a Trigger's recent deliveries, newest first: accepted, filtered, duplicate, refused
+    /// by its Project with the reason, or with a bad signature, from the last 7 days.
     Deliveries {
         /// Trigger ID.
         trigger_id: String,
@@ -47,6 +47,9 @@ pub struct ListArgs {
     /// Only this Tag's Triggers.
     #[arg(long, conflicts_with = "id")]
     tag: Option<String>,
+    /// Only the Triggers that name this Project.
+    #[arg(long, conflicts_with = "id")]
+    project: Option<String>,
 }
 
 /// Options for `supertag delete trigger`.
@@ -163,6 +166,7 @@ async fn test(
         "status": status.as_u16(),
         "delivery": answer.get("delivery"),
         "error": answer.get("error"),
+        "reason": answer.get("reason"),
     }))?;
     anyhow::ensure!(
         status.is_success(),
@@ -187,7 +191,13 @@ pub(crate) async fn fetch(
 pub(crate) async fn list(connection: Connection, args: ListArgs) -> Result<Value> {
     let (channel, token) = connect_operator(connection).await?;
     let listed = client(channel)
-        .list(request(ListTriggersRequest { tag_id: args.tag }, &token)?)
+        .list(request(
+            ListTriggersRequest {
+                tag_id: args.tag,
+                project_id: args.project,
+            },
+            &token,
+        )?)
         .await?
         .into_inner();
     Ok(json!({
@@ -227,6 +237,8 @@ fn trigger_json(trigger: &Trigger) -> Value {
         "trigger_id": trigger.trigger_id,
         "tag_id": trigger.tag_id,
         "session_id": trigger.session_id,
+        "project_id": trigger.project_id,
+        "project_closed": trigger.project_closed,
         "secret": secret_json(&trigger.secret),
         "dedupe": trigger.dedupe,
         "prompt": trigger.prompt,
@@ -249,5 +261,6 @@ fn delivery_json(delivery: &TriggerDelivery) -> Value {
         "dedupe_id": delivery.dedupe_id,
         "task_id": delivery.task_id,
         "body_bytes": delivery.body_bytes,
+        "reason": (!delivery.reason.is_empty()).then_some(&delivery.reason),
     })
 }

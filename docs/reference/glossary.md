@@ -39,7 +39,8 @@ whole system rather than another first-class resource.
   message. See [Schedules](coordination.md#schedules).
 - <a id="trigger"></a>**Trigger** — lets another system, such as CI or monitoring, wake a Tag by
   posting a signed JSON event to the Gateway. The Tag gets an ordinary turn with the Trigger's
-  prompt and the event, marked as untrusted data. See
+  prompt and the event, marked as untrusted data. A Trigger that names a Project delivers the
+  turn to that Project's conversation. See
   [Wake a Tag from another system](../guides/triggers.md).
 - <a id="session"></a>**Session** — a group of Tasks from the same conversation, with its own harness
   session. A Session is shared, such as a channel thread, or private to one person, such as a

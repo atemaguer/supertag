@@ -40,6 +40,7 @@ fn create(tag: &str, operation: &str, note: &str, at: &str, every: &str) -> Crea
         at: at.into(),
         every: every.into(),
         time_zone: None,
+        project_id: None,
     }
 }
 
@@ -811,6 +812,87 @@ async fn projects_wait_on_schedules(store: &Store, host: &HostAuthority, clock: 
         .schedule
         .unwrap();
     finish(store, host, &turn, true).await;
+    // An operator's Schedule may name the Project: it fires in the Project's conversation, not
+    // in the operator's conversation with the Tag.
+    let named = |id: &str, tag: &str, project: &str| PutScheduleRequest {
+        schedule_id: id.into(),
+        tag_id: tag.into(),
+        note: "Check the release train".into(),
+        every: "0 9 1 1 *".into(),
+        time_zone: Some("UTC".into()),
+        project_id: Some(project.into()),
+    };
+    let declared = store
+        .put_schedule(ALICE, &named("watch-yearly", "", "watch"))
+        .await
+        .unwrap();
+    assert_eq!(declared.tag_id, "lead");
+    assert_eq!(declared.session_id, project.session_id);
+    assert_eq!(declared.project_id.as_deref(), Some("watch"));
+    assert_eq!(declared.audience, None);
+    // Its owner is the only Tag it may name, and it stays where it was declared.
+    assert!(matches!(
+        store
+            .put_schedule(ALICE, &named("other-yearly", "watcher", "watch"))
+            .await,
+        Err(StoreError::InvalidArgument(_))
+    ));
+    assert!(matches!(
+        store
+            .put_schedule(ALICE, &named("other-yearly", "", "nowhere"))
+            .await,
+        Err(StoreError::NotFound(_))
+    ));
+    assert!(matches!(
+        store
+            .put_schedule(
+                ALICE,
+                &PutScheduleRequest {
+                    tag_id: "lead".into(),
+                    project_id: None,
+                    ..named("watch-yearly", "", "watch")
+                }
+            )
+            .await,
+        Err(StoreError::FailedPrecondition(reason)) if reason.contains("Project watch's conversation")
+    ));
+    // Only an operator names a Project; a client schedules in its own conversation.
+    let once = |project: Option<&str>| CreateScheduleRequest {
+        tag_id: String::new(),
+        project_id: project.map(Into::into),
+        ..create("lead", "watch-once", "Read the release notes", "30m", "")
+    };
+    assert!(matches!(
+        store
+            .create_schedule("client:laptop", &once(Some("watch")))
+            .await,
+        Err(StoreError::PermissionDenied)
+    ));
+    let one_off = store
+        .create_schedule(ALICE, &once(Some("watch")))
+        .await
+        .unwrap();
+    assert_eq!(one_off.session_id, project.session_id);
+    assert_eq!(one_off.project_id.as_deref(), Some("watch"));
+    // It fires as a turn of the Project's conversation, ahead of the Tag's own check.
+    clock.store(start + 2 * HOUR + HOUR / 2, Ordering::SeqCst);
+    assert_eq!(store.sweep_schedules().await.unwrap(), 1);
+    let mut fired = Vec::new();
+    while let Some((task, turn)) = next(store, host).await {
+        assert_eq!(task.session_id, project.session_id);
+        fired.push(task.prompt.clone());
+        finish(store, host, &turn, true).await;
+        // A resume notice is queued too, and an idle turn may follow.
+        if fired.len() == 6 {
+            break;
+        }
+    }
+    assert!(
+        fired
+            .iter()
+            .any(|prompt| prompt.contains("Read the release notes")),
+        "{fired:?}"
+    );
     // Closing the Project cancels its Schedules.
     store
         .cancel_project(
@@ -831,6 +913,21 @@ async fn projects_wait_on_schedules(store: &Store, host: &HostAuthority, clock: 
             .state(),
         ScheduleState::Cancelled
     );
+    assert_eq!(
+        store
+            .get_schedule(ALICE, "watch-yearly")
+            .await
+            .unwrap()
+            .state(),
+        ScheduleState::Cancelled
+    );
+    // A closed Project takes no new Schedule.
+    assert!(matches!(
+        store
+            .put_schedule(ALICE, &named("watch-yearly", "", "watch"))
+            .await,
+        Err(StoreError::FailedPrecondition(reason)) if reason.contains("is closed")
+    ));
     // Without a Schedule, the turn after a wake-up is woken again rather than blocked.
     let start = start + 10 * HOUR;
     clock.store(start, Ordering::SeqCst);
@@ -1003,6 +1100,7 @@ async fn declared_schedules_and_their_watch_notices(
         note: note.into(),
         every: every.into(),
         time_zone: Some("UTC".into()),
+        project_id: None,
     };
     let declared = store
         .put_schedule(

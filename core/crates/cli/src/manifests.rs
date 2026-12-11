@@ -224,21 +224,26 @@ struct WakeLimitsSpec {
     per_project_per_hour: Option<u32>,
 }
 
-/// A recurring Schedule that wakes a Tag in the applying operator's conversation with it.
+/// A recurring Schedule that wakes a Tag in the applying operator's conversation with it, or
+/// a Project in its own conversation. It names exactly one of `tag` and `project`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct ScheduleSpec {
-    tag: String,
+    tag: Option<String>,
+    project: Option<String>,
     every: String,
     time_zone: Option<String>,
     note: String,
 }
 
-/// A Trigger: another system wakes a Tag by posting a signed event to the Gateway.
+/// A Trigger: another system wakes a Tag, or a Project's conversation, by posting a signed
+/// event to the Gateway. It names exactly one of `tag` and `project`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct TriggerSpec {
-    tag: String,
+    tag: Option<String>,
+    /// The Project whose conversation every event continues, in place of `tag` and `session`.
+    project: Option<String>,
     /// The Session every event continues; omitted, each event starts a new one.
     session: Option<String>,
     secret: TriggerSecretSpec,
@@ -477,9 +482,24 @@ fn manifest(value: Value, source: &str, directory: Option<&Path>) -> Result<Mani
             Resource::SurfaceLocation(value.into())
         }
         Kind::Project => Resource::Project(typed(spec, kind)?),
-        Kind::Schedule => Resource::Schedule(typed(spec, kind)?),
+        Kind::Schedule => {
+            let value: ScheduleSpec = typed(spec, kind)?;
+            ensure!(
+                value.tag.is_some() != value.project.is_some(),
+                "Schedule/{name} names exactly one of spec.tag and spec.project"
+            );
+            Resource::Schedule(value)
+        }
         Kind::Trigger => {
             let mut value: TriggerSpec = typed(spec, kind)?;
+            match (&value.tag, &value.project) {
+                (Some(_), None) => {}
+                (None, Some(_)) => ensure!(
+                    value.session.is_none(),
+                    "Trigger/{name} names a Project, whose conversation its events continue: remove spec.session"
+                ),
+                _ => bail!("Trigger/{name} names exactly one of spec.tag and spec.project"),
+            }
             if let TriggerSecretSpec::File(file) = &mut value.secret
                 && file.is_relative()
             {
@@ -850,6 +870,10 @@ mod tests {
                 "Trigger",
                 json!({"tag": "t", "secret": {"credential": "trigger/ci"}, "prompt": "p"}),
             ),
+            (
+                "Trigger",
+                json!({"project": "launch", "secret": {"file": "/s"}, "prompt": "p"}),
+            ),
         ];
         for (kind, spec) in accepted {
             parse(kind, spec).unwrap_or_else(|error| panic!("{kind}: {error:#}"));
@@ -907,6 +931,16 @@ mod tests {
                 json!({"tag": "t", "secret": {"file": "/s", "credential": "c"}, "prompt": "p"}),
             ),
             ("Trigger", json!({"tag": "t", "secret": {}, "prompt": "p"})),
+            // A Trigger names a Tag or a Project, and a Project has its own conversation.
+            ("Trigger", json!({"secret": {"file": "/s"}, "prompt": "p"})),
+            (
+                "Trigger",
+                json!({"tag": "t", "project": "launch", "secret": {"file": "/s"}, "prompt": "p"}),
+            ),
+            (
+                "Trigger",
+                json!({"project": "launch", "session": "ci", "secret": {"file": "/s"}, "prompt": "p"}),
+            ),
         ];
         for (kind, spec) in refused {
             assert!(parse(kind, spec.clone()).is_err(), "{kind} accepted {spec}");

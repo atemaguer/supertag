@@ -152,7 +152,8 @@ the lead; add it to a set to let another Tag follow up on its own, and leave it 
 
 To wake a Tag from another system (CI, monitoring, a cron job elsewhere), declare a `kind: Trigger`
 with the Tag, a secret file on the Gateway's machine, and a prompt with `{{event}}`; the system
-posts signed JSON to `<gateway>/triggers/ID`. `supertag trigger test ID --body FILE` checks it. See
+posts signed JSON to `<gateway>/triggers/ID`. `supertag trigger test ID --body FILE` checks it. With
+`project: ID` in place of `tag`, each event is the next turn of that Project's conversation. See
 [Wake a Tag from another system](../../docs/guides/triggers.md).
 
 Every Tag keeps [Memory](../../docs/reference/coordination.md#memory) unless its spec sets

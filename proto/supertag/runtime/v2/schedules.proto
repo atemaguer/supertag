@@ -109,6 +109,9 @@ message CreateScheduleRequest {
   string at = 4;
   string every = 5;
   optional string time_zone = 6;
+  // Operators only: an open Project whose conversation the Schedule fires in, in place of the
+  // caller's conversation with the Tag. `tag_id` is then empty or the Project's owner Tag.
+  optional string project_id = 7;
 }
 
 message GetScheduleRequest {
@@ -123,6 +126,10 @@ message PutScheduleRequest {
   string note = 3;
   string every = 4;
   optional string time_zone = 5;
+  // An open Project whose conversation the Schedule fires in, in place of the operator's
+  // conversation with the Tag. `tag_id` is then empty or the Project's owner Tag. It cannot
+  // change once the Schedule exists.
+  optional string project_id = 6;
 }
 
 // A repeated backfill finds the occurrences it replayed already have turns, and queues none.

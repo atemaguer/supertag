@@ -128,6 +128,7 @@ async fn contract(url: String) {
                     at: "1m".into(),
                     every: String::new(),
                     time_zone: None,
+                    project_id: None,
                 },
             )
             .await

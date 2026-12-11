@@ -286,6 +286,34 @@ async fn project_of_in(
     .await?)
 }
 
+/// The owner Tag and conversation of the open Project an operator's Schedule names. `tag` is
+/// empty or that owner.
+async fn project_target_in(
+    tx: &mut Transaction<'_, Any>,
+    principal: &str,
+    project: &str,
+    tag: &str,
+) -> Result<(String, String)> {
+    crate::policy::operator(principal)?;
+    name("Project ID", project)?;
+    let (record, _) = crate::projects::project_limits_in(tx, project).await?;
+    if matches!(
+        record.status(),
+        ProjectStatus::Completed | ProjectStatus::Cancelled
+    ) {
+        return Err(StoreError::FailedPrecondition(format!(
+            "Project {project} is closed: a Schedule names an open Project"
+        )));
+    }
+    if !tag.is_empty() && tag != record.owner_tag_id {
+        return Err(invalid(&format!(
+            "Project {project} is owned by Tag {}, not {tag}",
+            record.owner_tag_id
+        )));
+    }
+    Ok((record.owner_tag_id, record.session_id))
+}
+
 async fn tag_limit_in(tx: &mut Transaction<'_, Any>, tag: &str) -> Result<()> {
     let held: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM supertag_v2_schedules WHERE tag_id=$1 AND state IN ($2,$3,$4)",
@@ -525,8 +553,11 @@ impl Store {
     ) -> Result<Schedule> {
         crate::store::actor(principal)?;
         name("operation ID", &input.operation_id)?;
-        name("Tag ID", &input.tag_id)?;
-        self.ensure_client_tag(principal, &input.tag_id).await?;
+        let project = input.project_id.as_deref().filter(|id| !id.is_empty());
+        if project.is_none() {
+            name("Tag ID", &input.tag_id)?;
+            self.ensure_client_tag(principal, &input.tag_id).await?;
+        }
         let note = note(&input.note)?;
         let request = digest(&(
             &input.tag_id,
@@ -534,6 +565,7 @@ impl Store {
             input.at.trim(),
             input.every.trim(),
             &input.time_zone,
+            project,
         ))?;
         let now = self.execution_now_ms();
         let when = parse_when(
@@ -548,18 +580,30 @@ impl Store {
             tx.rollback().await?;
             return Ok(prior);
         }
-        crate::tags::require_active(&mut tx, &input.tag_id).await?;
-        tag_limit_in(&mut tx, &input.tag_id).await?;
-        // The conversation's latest Session, or the one its first message will open.
-        let session = crate::conversations::session_in(&mut tx, principal, &input.tag_id)
-            .await?
-            .unwrap_or_else(crate::conversations::new_session_id);
+        let (tag, session, audience) = match project {
+            // The Project's conversation, which is no one person's.
+            Some(project) => {
+                let (tag, session) =
+                    project_target_in(&mut tx, principal, project, &input.tag_id).await?;
+                (tag, session, None)
+            }
+            // The conversation's latest Session, or the one its first message will open.
+            None => (
+                input.tag_id.clone(),
+                crate::conversations::session_in(&mut tx, principal, &input.tag_id)
+                    .await?
+                    .unwrap_or_else(crate::conversations::new_session_id),
+                Some(principal),
+            ),
+        };
+        crate::tags::require_active(&mut tx, &tag).await?;
+        tag_limit_in(&mut tx, &tag).await?;
         let schedule = insert_in(
             &mut tx,
             NewSchedule {
-                tag: &input.tag_id,
+                tag: &tag,
                 session: &session,
-                audience: Some(principal),
+                audience,
                 note: &note,
                 when: &when,
                 state: ACTIVE,
@@ -592,7 +636,10 @@ impl Store {
         crate::policy::operator(principal)?;
         let id = input.schedule_id.as_str();
         crate::store::resource_id("Schedule ID", id)?;
-        crate::store::resource_id("Tag ID", &input.tag_id)?;
+        let project = input.project_id.as_deref().filter(|id| !id.is_empty());
+        if project.is_none() {
+            crate::store::resource_id("Tag ID", &input.tag_id)?;
+        }
         let note = note(&input.note)?;
         if input.every.trim().is_empty() {
             return Err(invalid("a declared Schedule recurs: set every"));
@@ -609,23 +656,38 @@ impl Store {
             return Err(invalid("a declared Schedule recurs: set every"));
         };
         let (mut tx, _) = self.write().await?;
-        crate::tags::require_active(&mut tx, &input.tag_id).await?;
+        // The Project's owner Tag and conversation, or the operator's conversation with the Tag.
+        let (tag, target) = match project {
+            Some(project) => {
+                let (tag, session) =
+                    project_target_in(&mut tx, principal, project, &input.tag_id).await?;
+                (tag, Some(session))
+            }
+            None => (input.tag_id.clone(), None),
+        };
+        crate::tags::require_active(&mut tx, &tag).await?;
         let prior = sqlx::query("SELECT * FROM supertag_v2_schedules WHERE schedule_id=$1")
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?;
         let schedule = match prior {
             None => {
-                tag_limit_in(&mut tx, &input.tag_id).await?;
-                let session = crate::conversations::session_in(&mut tx, principal, &input.tag_id)
-                    .await?
-                    .unwrap_or_else(crate::conversations::new_session_id);
+                tag_limit_in(&mut tx, &tag).await?;
+                let (session, audience) = match target {
+                    Some(session) => (session, None),
+                    None => (
+                        crate::conversations::session_in(&mut tx, principal, &tag)
+                            .await?
+                            .unwrap_or_else(crate::conversations::new_session_id),
+                        Some(principal),
+                    ),
+                };
                 insert_in(
                     &mut tx,
                     NewSchedule {
-                        tag: &input.tag_id,
+                        tag: &tag,
                         session: &session,
-                        audience: Some(principal),
+                        audience,
                         note: &note,
                         when: &when,
                         state: ACTIVE,
@@ -639,10 +701,19 @@ impl Store {
             }
             Some(row) => {
                 let prior = schedule_row(&row)?;
-                if prior.tag_id != input.tag_id {
+                if prior.tag_id != tag {
                     return Err(StoreError::FailedPrecondition(format!(
                         "Schedule {id} wakes Tag {}; delete it to declare it for another Tag",
                         prior.tag_id
+                    )));
+                }
+                if prior.project_id.as_deref() != project {
+                    return Err(StoreError::FailedPrecondition(format!(
+                        "Schedule {id} fires in {}; delete it to declare it somewhere else",
+                        match &prior.project_id {
+                            Some(project) => format!("Project {project}'s conversation"),
+                            None => "a conversation with its Tag".to_owned(),
+                        }
                     )));
                 }
                 if prior.every.is_none() {

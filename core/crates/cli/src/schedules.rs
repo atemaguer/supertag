@@ -21,9 +21,13 @@ pub enum ScheduleCommand {
     /// Wake a Tag later in your conversation with it, once (--at) or on a recurrence (--every).
     /// The note is what the Tag is asked to do when it wakes.
     Create {
-        /// The Tag to wake.
+        /// The Tag to wake, in your conversation with it.
+        #[arg(long, required_unless_present = "project", conflicts_with = "project")]
+        tag: Option<String>,
+        /// The Project to wake instead: the Schedule fires in its conversation, counts against
+        /// its budget, and is cancelled when it closes.
         #[arg(long)]
-        tag: String,
+        project: Option<String>,
         /// Once: a duration ahead such as 90m, 2h, or 3d, or a time such as 2026-11-17T09:00.
         #[arg(long, required_unless_present = "every", conflicts_with = "every")]
         at: Option<String>,
@@ -115,6 +119,7 @@ pub async fn run(connection: Connection, command: ScheduleCommand) -> Result<()>
     let schedule = match command {
         ScheduleCommand::Create {
             tag,
+            project,
             at,
             every,
             time_zone,
@@ -124,11 +129,12 @@ pub async fn run(connection: Connection, command: ScheduleCommand) -> Result<()>
             .create(request(
                 CreateScheduleRequest {
                     operation_id: operation_id.unwrap_or_else(|| Uuid::new_v4().to_string()),
-                    tag_id: tag,
+                    tag_id: tag.unwrap_or_default(),
                     note,
                     at: at.unwrap_or_default(),
                     every: every.unwrap_or_default(),
                     time_zone,
+                    project_id: project,
                 },
                 &token,
             )?)

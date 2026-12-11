@@ -221,6 +221,8 @@ thread goes to the Project, not to the thread's own conversation with the Tag.
 | An answer to `ask` | The person's answer |
 | An approval decision | SuperTag's record of the decision |
 | A budget, deadline or overlap notice | SuperTag's text |
+| A [Schedule](#schedules) of the Project | SuperTag's wake-up, with the Schedule's note |
+| An event posted to a Trigger that names the Project | The Trigger's prompt, with the event as untrusted data; see [Declared Triggers](resource-model.md#declared-triggers) |
 | An idle turn | SuperTag's wake, once; see [The idle rule](#the-idle-rule) |
 
 Every turn of the conversation gets the same coordination tools, whatever delivered it: a
@@ -474,6 +476,10 @@ regular sweep.
 - The Project records its cancellation time and optional reason. The revision increments once.
 - Every queued, claimed, running, or uncertain Task in the Project's Sessions is cancelled, and
   running Task Attempts stop.
+- Its [Schedules](#schedules) are cancelled. A Trigger that names the Project stays, shows
+  `project_closed`, and refuses each event with the reason; see
+  [Triggers that name a Project](resource-model.md#triggers-that-name-a-project). The same holds
+  when a Project completes.
 - Cancellation needs no revision. Cancelling a cancelled Project succeeds and cancels any Task
   still open. Cancelling a completed Project fails with
   `failed_precondition`.
@@ -988,7 +994,10 @@ A turn gets the tools only when its Tag holds the `schedule:create` runtime acti
 Operators manage Schedules with `supertag schedule create`, `pause`, `resume`, and `backfill`,
 and `get`, `describe`, and `delete schedule`, or declare recurring ones in
 [manifests](resource-model.md#declared-schedules); see
-[Ask a Tag to follow up](../guides/talk-to-a-tag.md#ask-a-tag-to-follow-up). A client sees and
+[Ask a Tag to follow up](../guides/talk-to-a-tag.md#ask-a-tag-to-follow-up). An operator's
+Schedule fires in the operator's conversation with the Tag, or, with `--project ID` or a
+manifest's `spec.project`, in an open Project's conversation, as one the Project's own turn
+creates does. A client sees and
 changes the Schedules of its own conversations. `backfill ID --from TIME` queues one turn for
 each occurrence since `TIME` that queued none, at most 24; a replayed occurrence is never
 replayed again. The Watch reports each Schedule change as `WATCH_KIND_SCHEDULE`.
@@ -1223,7 +1232,7 @@ file tools, so the context never fills a prompt.
 | --- | --- |
 | A turn of the Project's conversation, a work Session's report there too | Reads it, and what it changes is kept |
 | A work Session's own turn | Reads it. It reports to the conversation, which records what matters |
-| A turn a GitHub or Linear event started | Reads it: an issue or pull request may hold text someone outside wrote |
+| A turn a GitHub or Linear event, or an event posted to a Trigger, started | Reads it: an issue, a pull request, or an event may hold text someone outside wrote |
 | A turn outside any Project | Gets no context and no paragraph |
 
 - **Where it lives.** On one [Worker Host](glossary.md#worker-host), in its artifact storage
