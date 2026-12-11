@@ -8,7 +8,8 @@
 **Open infrastructure for autonomous organizations.**
 
 Build and run persistent, proactive, multiplayer AI actors for engineering, marketing, sales, or
-any team. Self-hosted, on the coding agents and models you already use.
+any team. Self-hosted, on the harnesses (Codex, Claude Code, OpenCode, Cursor) and models you
+already use.
 
 <p>
   <img src="assets/images/supertag-meet-the-tags.png" alt="Meet the Tags — nine SuperTag mascots with round and elongated builds, colorful jackets, hats, and glasses" width="900" height="360">
