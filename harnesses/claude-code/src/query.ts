@@ -357,6 +357,15 @@ export async function* claudeQuery(
       // A hook already in flight must not return an allow after the result arrives either.
       return final || finalOnRead ? DENY_AFTER_FINAL : decision;
     };
+  // A hook of another event only observes: after the final result it is not called at all, and
+  // one already in flight returns nothing.
+  const quiet =
+    (hook: HookCallback): HookCallback =>
+    async (...args) => {
+      if (final || finalOnRead) return {};
+      const output = await hook(...args);
+      return final || finalOnRead ? {} : output;
+    };
   // Whether the process exited within `ms`.
   const exitWithin = (ms: number) =>
     new Promise<boolean>((resolve) => {
@@ -423,7 +432,12 @@ export async function* claudeQuery(
         ...options,
         abortController: processController,
         hooks: {
-          ...options.hooks,
+          ...Object.fromEntries(
+            Object.entries(options.hooks ?? {}).map(([event, matchers]) => [
+              event,
+              matchers.map((matcher) => ({ ...matcher, hooks: matcher.hooks.map(quiet) })),
+            ]),
+          ),
           // The last matcher has no tool pattern, so it covers every tool.
           PreToolUse: [
             ...(options.hooks?.PreToolUse ?? []).map((matcher) => ({

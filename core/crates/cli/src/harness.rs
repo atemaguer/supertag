@@ -115,6 +115,15 @@ pub struct AdapterOptions {
     /// the Workspace's base commit, with a 10-minute limit.
     #[arg(long, value_name = "ID=COMMAND", requires = "workspace_id")]
     workspace_setup: Vec<String>,
+    /// ID=PATH: the absolute path of a mascc executable on this host. Each Task checkout of the
+    /// local Workspace is attached to it (`mascc workspace attach`), and Claude Code reports its
+    /// tool calls there, so mascc can tell where Sessions' work overlaps.
+    #[arg(long, value_name = "ID=PATH", requires = "workspace_id")]
+    workspace_mascc: Vec<String>,
+    /// ID=BRANCH: the branch the local Workspace's Sessions merge into on this machine, which
+    /// its --workspace-mascc is told with each Task checkout.
+    #[arg(long, value_name = "ID=BRANCH", requires = "workspace_mascc")]
+    workspace_mascc_target: Vec<String>,
     /// ID: deliver a local Workspace as patches only; this host writes no Session branch into
     /// its repository.
     #[arg(long, value_name = "ID", requires = "workspace_source")]
@@ -184,6 +193,41 @@ impl AdapterOptions {
                 "--workspace-patch names an unmapped Workspace"
             );
         }
+        let mut masccs = std::collections::BTreeMap::new();
+        for value in &self.workspace_mascc {
+            let (id, path) = value
+                .split_once('=')
+                .context("give --workspace-mascc as ID=PATH")?;
+            ensure!(
+                self.workspace_id.iter().any(|workspace| workspace == id),
+                "--workspace-mascc names an unmapped Workspace"
+            );
+            let path = PathBuf::from(path);
+            supertag_workspaces::mascc::validate(&path)
+                .with_context(|| format!("Workspace {id}"))?;
+            ensure!(
+                masccs.insert(id, path).is_none(),
+                "Workspace {id} has more than one mascc"
+            );
+        }
+        let mut mascc_targets = std::collections::BTreeMap::new();
+        for value in &self.workspace_mascc_target {
+            let (id, branch) = value
+                .split_once('=')
+                .context("give --workspace-mascc-target as ID=BRANCH")?;
+            ensure!(
+                masccs.contains_key(id),
+                "--workspace-mascc-target names a Workspace without --workspace-mascc"
+            );
+            ensure!(
+                supertag_protocol::git_remote::valid_merge_target(branch),
+                "--workspace-mascc-target names a branch Sessions may merge into"
+            );
+            ensure!(
+                mascc_targets.insert(id, branch.to_owned()).is_none(),
+                "Workspace {id} has more than one mascc target"
+            );
+        }
         let mut seen = std::collections::BTreeSet::new();
         let local =
             self.workspace_id
@@ -194,6 +238,8 @@ impl AdapterOptions {
                     source: WorkspaceSource::Local(source.clone()),
                     setup: setups.get(workspace_id.as_str()).cloned(),
                     session_branches: !self.workspace_patch.contains(workspace_id),
+                    mascc: masccs.get(workspace_id.as_str()).cloned(),
+                    mascc_target: mascc_targets.get(workspace_id.as_str()).cloned(),
                 });
         let remote = self
             .remote_workspace
@@ -203,6 +249,8 @@ impl AdapterOptions {
                 source: WorkspaceSource::ControlPlane,
                 setup: None,
                 session_branches: false,
+                mascc: None,
+                mascc_target: None,
             });
         local
             .chain(remote)
@@ -420,6 +468,12 @@ impl AdapterOptions {
         }
         for setup in &self.workspace_setup {
             args.extend([OsString::from("--workspace-setup"), setup.into()]);
+        }
+        for mascc in &self.workspace_mascc {
+            args.extend([OsString::from("--workspace-mascc"), mascc.into()]);
+        }
+        for target in &self.workspace_mascc_target {
+            args.extend([OsString::from("--workspace-mascc-target"), target.into()]);
         }
         for id in &self.workspace_patch {
             args.extend([OsString::from("--workspace-patch"), id.into()]);

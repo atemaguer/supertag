@@ -224,6 +224,10 @@ enum WorkspaceMapping {
         /// Command that must pass on a Session's merge before `land.merge`'s branch moves to it.
         #[serde(default)]
         check: Option<WorkspaceCheck>,
+        /// The absolute path of a mascc executable, which is told of each Task checkout, of
+        /// Claude Code's tool calls in it, and of each Session this machine merges.
+        #[serde(default)]
+        mascc: Option<PathBuf>,
     },
     Remote {
         remote: bool,
@@ -260,17 +264,32 @@ enum LandMode {
     Patch,
 }
 impl WorkspaceMapping {
-    /// A local Workspace's path, `land`, setup, and check; `None` for a remote Workspace.
+    /// A local Workspace's path, `land`, setup, check, and mascc; `None` for a remote Workspace.
     #[allow(clippy::type_complexity)]
-    fn parts(&self) -> Option<(&Path, Option<&Land>, Option<&str>, Option<&WorkspaceCheck>)> {
+    fn parts(
+        &self,
+    ) -> Option<(
+        &Path,
+        Option<&Land>,
+        Option<&str>,
+        Option<&WorkspaceCheck>,
+        Option<&Path>,
+    )> {
         match self {
-            Self::Path(path) => Some((path, None, None, None)),
+            Self::Path(path) => Some((path, None, None, None, None)),
             Self::Detailed {
                 path,
                 land,
                 setup,
                 check,
-            } => Some((path, land.as_ref(), setup.as_deref(), check.as_ref())),
+                mascc,
+            } => Some((
+                path,
+                land.as_ref(),
+                setup.as_deref(),
+                check.as_ref(),
+                mascc.as_deref(),
+            )),
             Self::Remote { .. } => None,
         }
     }
@@ -911,7 +930,7 @@ pub(crate) fn parse(
         let mut remote_workspaces = Vec::new();
         for (id, workspace) in &workspaces {
             resource_name(id)?;
-            let Some((path, land, setup, check)) = workspace.parts() else {
+            let Some((path, land, setup, check, mascc)) = workspace.parts() else {
                 // Its landing is the Workspace resource's own `land`.
                 ensure!(
                     matches!(workspace, WorkspaceMapping::Remote { remote: true }),
@@ -924,6 +943,10 @@ pub(crate) fn parse(
                 continue;
             };
             let path = resolve_path(base, path)?;
+            if let Some(mascc) = mascc {
+                supertag_workspaces::mascc::validate(mascc)
+                    .with_context(|| format!("Workspace {id}"))?;
+            }
             let check = match check {
                 None => None,
                 Some(check) => {
@@ -942,7 +965,10 @@ pub(crate) fn parse(
             };
             let landing = match land {
                 None | Some(Land::Mode(LandMode::Local)) => {
-                    Some(crate::delivery_branches::LocalLanding::new(path.clone()))
+                    Some(crate::delivery_branches::LocalLanding {
+                        mascc: mascc.map(Path::to_owned),
+                        ..crate::delivery_branches::LocalLanding::new(path.clone())
+                    })
                 }
                 Some(Land::Mode(LandMode::Patch)) => None,
                 Some(Land::Remote { merge, push }) => {
@@ -970,6 +996,7 @@ pub(crate) fn parse(
                         push: push.clone(),
                         setup: setup.map(str::to_owned),
                         check,
+                        mascc: mascc.map(Path::to_owned),
                     })
                 }
             };
@@ -994,6 +1021,21 @@ pub(crate) fn parse(
                 "--workspace-source".into(),
                 path.into_os_string(),
             ]);
+            if let Some(mascc) = mascc {
+                let mut flag = OsString::from(format!("--workspace-mascc={id}="));
+                flag.push(mascc);
+                setups.push(flag);
+                // mascc is told where this machine merges the Workspace's Sessions.
+                if let Some(Land::Remote {
+                    merge: Some(target),
+                    ..
+                }) = land
+                {
+                    setups.push(OsString::from(format!(
+                        "--workspace-mascc-target={id}={target}"
+                    )));
+                }
+            }
             if let Some(setup) = setup {
                 supertag_workspaces::setup::validate_command(setup)?;
                 setups.push(OsString::from(format!("--workspace-setup={id}={setup}")));
@@ -1935,6 +1977,7 @@ secrets:
                     push: Some("origin".into()),
                     setup: None,
                     check: None,
+                    mascc: None,
                 }
             )]
             .into()
@@ -2027,6 +2070,92 @@ secrets:
                 .unwrap()
             )
         );
+    }
+    #[test]
+    fn a_local_workspace_names_an_absolute_executable_mascc() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let mascc = directory.path().join("mascc");
+        std::fs::write(&mascc, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&mascc, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let plain = directory.path().join("plain");
+        std::fs::write(&plain, "").unwrap();
+        std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let config = |workspace: String| {
+            parse(
+                format!(
+                    r#"services:
+  control-plane: {{type: control-plane, ports: ["127.0.0.1:0"]}}
+  h: {{type: host, harnesses: [claude-code], workspaces: {{app: {workspace}}}}}
+"#
+                )
+                .as_bytes(),
+                Path::new("/trusted"),
+                |_| None,
+            )
+        };
+        // The host's Workers attach checkouts to it, and the supervisor's landing tells it.
+        let configured = config(format!(
+            "{{path: ./app, land: {{merge: main}}, mascc: {}}}",
+            mascc.display()
+        ))
+        .unwrap();
+        let host = &configured.hosts[0];
+        assert_eq!(host.session_branches["app"].mascc.as_deref(), Some(&*mascc));
+        let mappings = host.harnesses[0].workspace_mappings().unwrap();
+        let mapped = &mappings[0];
+        assert_eq!(mapped.mascc.as_deref(), Some(&*mascc));
+        // It is told the branch this machine merges the Workspace's Sessions into.
+        assert_eq!(mapped.mascc_target.as_deref(), Some("main"));
+        // With `land: patch` only the checkouts are attached: this machine merges nothing.
+        let patch = config(format!(
+            "{{path: ./app, land: patch, mascc: {}}}",
+            mascc.display()
+        ))
+        .unwrap();
+        assert!(patch.hosts[0].session_branches.is_empty());
+        assert_eq!(
+            patch.hosts[0].harnesses[0].workspace_mappings().unwrap()[0].mascc_target,
+            None
+        );
+        assert!(
+            patch.hosts[0].harnesses[0].workspace_mappings().unwrap()[0]
+                .mascc
+                .is_some()
+        );
+        // Unset, nothing names mascc.
+        let unset = config("{path: ./app, land: {merge: main}}".into()).unwrap();
+        assert_eq!(unset.hosts[0].session_branches["app"].mascc, None);
+        assert_eq!(
+            unset.hosts[0].harnesses[0].workspace_mappings().unwrap()[0].mascc,
+            None
+        );
+        assert!(
+            !unset.hosts[0].harnesses[0]
+                .worker_args()
+                .iter()
+                .any(|argument| argument.to_string_lossy().contains("mascc"))
+        );
+        let refused = |workspace: String| format!("{:#}", config(workspace).err().unwrap());
+        assert_eq!(
+            refused("{path: ./app, mascc: bin/mascc}".into()),
+            "Workspace app: mascc must be an absolute path, not bin/mascc"
+        );
+        for path in [
+            &plain,
+            &directory.path().join("missing"),
+            &directory.path().to_owned(),
+        ] {
+            assert_eq!(
+                refused(format!("{{path: ./app, mascc: {}}}", path.display())),
+                format!(
+                    "Workspace app: mascc {} is not an executable file",
+                    path.display()
+                )
+            );
+        }
+        // Only a local Workspace names one.
+        assert!(config(format!("{{remote: true, mascc: {}}}", mascc.display())).is_err());
     }
     #[test]
     fn one_host_maps_several_workspaces_each_with_its_own_source() {

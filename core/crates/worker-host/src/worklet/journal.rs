@@ -364,6 +364,7 @@ impl Entry {
                             checkout: pending.checkout.clone(),
                             // Its references are removed by Attempt; a pending one needs none.
                             referenced: Vec::new(),
+                            mascc: None,
                         })
                     })
                 }),

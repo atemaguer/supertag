@@ -37,6 +37,11 @@ pub struct WorkspaceMapping {
     /// A local Workspace whose Session branches `supertag/session/<id>` this host writes into its
     /// repository as each Task delivers; `false` delivers patches only.
     pub session_branches: bool,
+    /// The operator's mascc executable, which is told of each Task checkout of a local Workspace.
+    pub mascc: Option<PathBuf>,
+    /// The branch the Workspace's Sessions merge into on this machine, which mascc is told with
+    /// each checkout; none when they merge into no branch.
+    pub mascc_target: Option<String>,
 }
 
 impl WorkspaceMapping {
@@ -66,6 +71,138 @@ pub(crate) struct PreparedWorkspace {
     /// The Task's Workspace references, checked out read-only outside the checkout.
     #[serde(default)]
     pub referenced: Vec<ReferencedWorkspace>,
+    /// The checkout as the operator's mascc knows it, when the Workspace names one and it took
+    /// the checkout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mascc: Option<MasccAttachment>,
+}
+
+/// A Task checkout attached to its Session's work in the operator's mascc.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub(crate) struct MasccAttachment {
+    pub executable: PathBuf,
+    /// The repository the Workspace maps, where mascc keeps its store.
+    pub repository: PathBuf,
+    /// The id mascc gave the checkout.
+    pub workspace: String,
+    /// The Tag's name.
+    pub agent: String,
+    /// The Session's key in mascc: its Tag's ID and its own.
+    pub task: String,
+}
+
+impl MasccAttachment {
+    /// What tells a harness adapter that runs in the checkout to report its tool calls to mascc.
+    pub(crate) fn adapter_environment(&self) -> Vec<(String, std::ffi::OsString)> {
+        vec![
+            ("SUPERTAG_MASCC".into(), self.executable.clone().into()),
+            ("SUPERTAG_MASCC_REPO".into(), self.repository.clone().into()),
+            (
+                "SUPERTAG_MASCC_WORKSPACE".into(),
+                self.workspace.clone().into(),
+            ),
+            ("SUPERTAG_MASCC_AGENT".into(), self.agent.clone().into()),
+            ("SUPERTAG_MASCC_TASK".into(), self.task.clone().into()),
+        ]
+    }
+}
+
+/// What tells the adapter of an Attempt to report its harness's tool calls to mascc: set only
+/// when the checkout is attached, the harness is Claude Code, whose adapter reports them, and the
+/// adapter runs in the checkout on this host rather than beside a sandbox that holds it.
+pub(crate) fn mascc_adapter_environment(
+    attached: Option<&MasccAttachment>,
+    harness: HarnessKind,
+    runs_in_checkout: bool,
+) -> Vec<(String, std::ffi::OsString)> {
+    match attached {
+        Some(attached) if runs_in_checkout && harness == HarnessKind::ClaudeCode => {
+            attached.adapter_environment()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Attaches a local Workspace's Task checkout to its Session's work in the operator's mascc.
+/// mascc refusing, failing, or taking too long leaves the checkout unattached and the Task as it
+/// was.
+async fn attach_to_mascc(
+    mapping: &WorkspaceMapping,
+    task: &Task,
+    checkout: &Checkout,
+) -> Option<MasccAttachment> {
+    let (executable, repository) = mapping.mascc.as_ref().zip(mapping.local_root())?;
+    let spec = task.workspace.as_ref();
+    let agent = spec
+        .map(|spec| spec.author_name.as_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&task.tag_id);
+    // The newest commit of the mapped repository the checkout's content derives from: the
+    // target commit a merge follow-up merged in, or else the Workspace's base commit. The
+    // Session's own deliveries are its work, not its base.
+    let base = spec
+        .map(|spec| spec.merge_commit.as_str())
+        .filter(|commit| !commit.is_empty())
+        .unwrap_or(&checkout.base_commit);
+    // Only a Work Session's first Task carries its title.
+    let title = match commit_title(task) {
+        Some(supertag_workspaces::CommitTitle::Given(title)) => Some(title),
+        _ => None,
+    };
+    // Who asked for the Task, by name: the part of the `Co-authored-by` value before its
+    // address, which never goes to mascc.
+    let requester = spec
+        .and_then(|spec| spec.co_author.split('<').next())
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && !name.contains('@'));
+    // Where the Sessions merge, and the commit this checkout started from when the mapped
+    // repository holds it, as it does once the Session's delivery is written there as its branch.
+    let target = mapping.mascc_target.as_deref();
+    let start = match target {
+        Some(_)
+            if supertag_workspaces::mascc::holds_commit(repository, &checkout.start_commit)
+                .await =>
+        {
+            Some(checkout.start_commit.as_str())
+        }
+        _ => None,
+    };
+    let key = supertag_workspaces::mascc::task_key(&task.tag_id, &task.session_id);
+    let attach = supertag_workspaces::mascc::Attach {
+        checkout: &checkout.path,
+        repository,
+        base,
+        target,
+        start,
+        task: &key,
+        agent,
+        title: title.as_deref(),
+        for_whom: requester,
+    };
+    let attached = supertag_workspaces::mascc::attach(executable, &attach).await;
+    match attached {
+        Ok(attached) => {
+            tracing::debug!(
+                "mascc attached the checkout of {key} as {}, based on its {}",
+                attached.id,
+                attached.base_from.as_deref().unwrap_or("base"),
+            );
+            Some(MasccAttachment {
+                executable: executable.clone(),
+                repository: repository.to_owned(),
+                workspace: attached.id,
+                agent: agent.to_owned(),
+                task: key,
+            })
+        }
+        Err(error) => {
+            crate::failures::note_unrecorded(
+                "the Task checkout was not attached to mascc",
+                &format!("{error:#}"),
+            );
+            None
+        }
+    }
 }
 
 /// One Workspace reference as this host checked it out for an Attempt.
@@ -581,10 +718,12 @@ impl Workspaces {
                 return Err(error);
             }
         };
+        let mascc = attach_to_mascc(mapping, task, &checkout).await;
         Ok(Some(PreparedWorkspace {
             workspace_id: spec.workspace_id.clone(),
             checkout,
             referenced,
+            mascc,
         }))
     }
 
@@ -1386,6 +1525,163 @@ mod tests {
     use std::process::Command;
 
     #[tokio::test]
+    async fn a_checkout_is_attached_to_the_mascc_its_local_workspace_names() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = tempfile::tempdir()?;
+        let root = root.path().canonicalize()?;
+        let executable = root.join("mascc");
+        let log = root.join("log");
+        fs::write(
+            &executable,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$*\" in *broken*) exit 1;; esac\nprintf '{{\"id\": \"ws-1\"}}'\n",
+                log.display()
+            ),
+        )?;
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))?;
+        let mapping = |source: WorkspaceSource, mascc: Option<&Path>| WorkspaceMapping {
+            workspace_id: "project".into(),
+            source,
+            setup: None,
+            session_branches: true,
+            mascc: mascc.map(Path::to_owned),
+            mascc_target: Some("agents".into()),
+        };
+        let task = |session: &str, author: &str| Task {
+            tag_id: "builder".into(),
+            session_id: session.into(),
+            workspace: Some(WorkspaceSpec {
+                workspace_id: "project".into(),
+                author_name: author.into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let checkout = Checkout {
+            path: root.join("checkout"),
+            task_id: "task".into(),
+            attempt_id: "attempt".into(),
+            session_id: "work/1".into(),
+            base_commit: "base".into(),
+            start_commit: "start".into(),
+        };
+        fs::create_dir(&checkout.path)?;
+        let local = || WorkspaceSource::Local(root.clone());
+        let attached = attach_to_mascc(
+            &mapping(local(), Some(&executable)),
+            &task("work/1", "Builder"),
+            &checkout,
+        )
+        .await
+        .context("not attached")?;
+        assert_eq!(
+            attached,
+            MasccAttachment {
+                executable: executable.clone(),
+                repository: root.clone(),
+                workspace: "ws-1".into(),
+                agent: "Builder".into(),
+                task: "builder/work/1".into(),
+            }
+        );
+        // The adapter is told with these variables, which the Claude Code adapter reads.
+        assert_eq!(
+            attached.adapter_environment(),
+            [
+                ("SUPERTAG_MASCC", executable.as_os_str()),
+                ("SUPERTAG_MASCC_REPO", root.as_os_str()),
+                ("SUPERTAG_MASCC_WORKSPACE", "ws-1".as_ref()),
+                ("SUPERTAG_MASCC_AGENT", "Builder".as_ref()),
+                ("SUPERTAG_MASCC_TASK", "builder/work/1".as_ref()),
+            ]
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        );
+        // Only Claude Code's adapter, running in an attached checkout on this host, gets them.
+        let told = |attached: Option<&MasccAttachment>, harness, runs_in_checkout| {
+            !mascc_adapter_environment(attached, harness, runs_in_checkout).is_empty()
+        };
+        assert_eq!(
+            mascc_adapter_environment(Some(&attached), HarnessKind::ClaudeCode, true),
+            attached.adapter_environment()
+        );
+        assert!(!told(None, HarnessKind::ClaudeCode, true));
+        assert!(!told(Some(&attached), HarnessKind::ClaudeCode, false));
+        for harness in [
+            HarnessKind::Codex,
+            HarnessKind::Cursor,
+            HarnessKind::Opencode,
+            HarnessKind::OpenaiAgents,
+            HarnessKind::Unspecified,
+        ] {
+            assert!(!told(Some(&attached), harness, true));
+        }
+        // A merge follow-up's base is the target commit merged into its checkout; a Work
+        // Session's first Task names its title; and a Task someone asked for names them, without
+        // their address.
+        let mut merging = task("work/5", "Builder");
+        merging.prompt = "Work Session: Add a glossary\nDefine each term.".into();
+        let spec = merging.workspace.as_mut().context("Workspace")?;
+        spec.merge_commit = "target".into();
+        spec.co_author = "Ada Lovelace <ada@example.invalid>".into();
+        // Its checkout starts from a commit the mapped repository holds, which is named too:
+        // but only for a Workspace that merges into a branch.
+        git(&root, &["init", "--quiet", "--initial-branch=main"])?;
+        git(
+            &root,
+            &["commit", "--quiet", "--allow-empty", "-m", "delivery"],
+        )?;
+        let held = Checkout {
+            start_commit: git(&root, &["rev-parse", "HEAD"])?,
+            ..checkout.clone()
+        };
+        attach_to_mascc(&mapping(local(), Some(&executable)), &merging, &held)
+            .await
+            .context("not attached")?;
+        let mut unmerged = mapping(local(), Some(&executable));
+        unmerged.mascc_target = None;
+        attach_to_mascc(&unmerged, &task("work/6", "Builder"), &held)
+            .await
+            .context("not attached")?;
+        // A Tag without a name is its ID; a mascc that fails attaches nothing, and neither does a
+        // Workspace that names none or is remote.
+        // An address alone names no one.
+        let mut unnamed = task("work/2", "");
+        unnamed.workspace.as_mut().context("Workspace")?.co_author = "<ada@example.invalid>".into();
+        let unnamed = attach_to_mascc(&mapping(local(), Some(&executable)), &unnamed, &checkout)
+            .await
+            .context("not attached")?;
+        assert_eq!(unnamed.agent, "builder");
+        for (mapping, session) in [
+            (mapping(local(), Some(&executable)), "broken"),
+            (mapping(local(), None), "work/3"),
+            (
+                mapping(WorkspaceSource::ControlPlane, Some(&executable)),
+                "work/4",
+            ),
+        ] {
+            assert_eq!(
+                attach_to_mascc(&mapping, &task(session, "Builder"), &checkout).await,
+                None
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(&log)?,
+            format!(
+                "workspace attach {checkout} --repo {root} --base base --target agents --task builder/work/1 --agent Builder --json\n\
+                 workspace attach {checkout} --repo {root} --base target --target agents --start {start} --task builder/work/5 --agent Builder --title Add a glossary --for Ada Lovelace --json\n\
+                 workspace attach {checkout} --repo {root} --base base --task builder/work/6 --agent Builder --json\n\
+                 workspace attach {checkout} --repo {root} --base base --target agents --task builder/work/2 --agent builder --json\n\
+                 workspace attach {checkout} --repo {root} --base base --target agents --task builder/broken --agent Builder --json\n",
+                start = held.start_commit,
+                checkout = checkout.path.display(),
+                root = root.display()
+            )
+        );
+        assert_eq!(fs::read_dir(&checkout.path)?.count(), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn only_a_missing_branch_fails_the_task_and_shutdown_leaves_it_for_recovery() -> Result<()>
     {
         let root = tempfile::tempdir()?;
@@ -1403,6 +1699,8 @@ mod tests {
                 source: WorkspaceSource::Local(source),
                 setup: None,
                 session_branches: false,
+                mascc: None,
+                mascc_target: None,
             }],
         )?;
         let live = CancellationToken::new();
@@ -1452,6 +1750,8 @@ mod tests {
             source: WorkspaceSource::Local(source.to_owned()),
             setup: None,
             session_branches: false,
+            mascc: None,
+            mascc_target: None,
         };
         let workspaces = Workspaces::new(
             &root.path().join("host"),
@@ -1556,6 +1856,8 @@ mod tests {
                 source: WorkspaceSource::Local(source.clone()),
                 setup: None,
                 session_branches: true,
+                mascc: None,
+                mascc_target: None,
             }],
         )?;
         let workspace = workspaces.open("project", &base)?;
@@ -1715,6 +2017,8 @@ mod tests {
             source: WorkspaceSource::Local(source.clone()),
             setup: None,
             session_branches: false,
+            mascc: None,
+            mascc_target: None,
         };
         let workspaces = Workspaces::new(&state, vec![mapping.clone()])?;
         assert_eq!(workspaces.ids(), ["project"]);
@@ -1763,6 +2067,7 @@ mod tests {
                 workspace_id: "project".into(),
                 checkout,
                 referenced: Vec::new(),
+                mascc: None,
             }),
             remote_tree: None,
             outputs: None,

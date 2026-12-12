@@ -266,6 +266,24 @@ Like `setup`, the check runs on your machine outside any harness sandbox, with o
 Session's code, so only give a check to a Workspace whose Tags you trust to run code on your
 machine. `timeout-seconds` is 1 through 14400; the default is 1800.
 
+The check also gets six variables that say what it judges. `setup` does not get them.
+
+| Variable | Holds |
+| --- | --- |
+| `SUPERTAG_TAG_ID` | The ID of the Tag whose Session is being merged |
+| `SUPERTAG_SESSION_ID` | The ID of the Session being merged, which is unique only within its Tag |
+| `SUPERTAG_SESSION_KEY` | `TAG_ID/SESSION_ID`, which names the Session among every Tag's |
+| `SUPERTAG_TARGET_BRANCH` | The branch it merges into, such as `agents` |
+| `SUPERTAG_SESSION_COMMIT` | The Session's delivered commit, the head of its Session branch |
+| `SUPERTAG_CANDIDATE_COMMIT` | The commit the check runs on, which the branch moves to if it passes |
+
+`supertag.yaml` replaces `$VAR` itself when it reads the file, so write `$$` for a variable the
+check's shell should read:
+
+```yaml
+    check: { command: 'echo "checking $$SUPERTAG_SESSION_KEY" && npm test' }
+```
+
 ## Use a repository on a git server
 
 A **remote Workspace** keeps its repository on a git server: GitHub, GitLab, Gitea or Forgejo,

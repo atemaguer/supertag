@@ -2720,6 +2720,12 @@ Options:
       --workspace-setup <ID=COMMAND>
           ID=COMMAND: a shell command, such as `npm ci`, that prepares each new Task checkout of a local Workspace. It runs on this host, outside any harness sandbox, in the checkout on the Workspace's base commit, with a 10-minute limit
 
+      --workspace-mascc <ID=PATH>
+          ID=PATH: the absolute path of a mascc executable on this host. Each Task checkout of the local Workspace is attached to it (`mascc workspace attach`), and Claude Code reports its tool calls there, so mascc can tell where Sessions' work overlaps
+
+      --workspace-mascc-target <ID=BRANCH>
+          ID=BRANCH: the branch the local Workspace's Sessions merge into on this machine, which its --workspace-mascc is told with each Task checkout
+
       --workspace-patch <ID>
           ID: deliver a local Workspace as patches only; this host writes no Session branch into its repository
 

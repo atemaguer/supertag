@@ -509,7 +509,8 @@ pub(crate) struct ExecutionInputs<'a> {
     pub processes: crate::worklet::journal::Processes,
     /// When a remote sandbox's harness must stop to leave its cleanup margin.
     pub sandbox_execution_ends: Option<Instant>,
-    /// The Attempt's egress proxy variables for the adapter, when its Task has a network scope.
+    /// The Attempt's egress proxy variables for the adapter, when its Task has a network scope,
+    /// and its mascc variables, when its checkout is attached to one.
     pub egress_environment: Vec<(String, std::ffi::OsString)>,
     /// The protocol minor the Worklet and its Control Plane both speak.
     pub protocol_minor: u32,
@@ -1445,6 +1446,9 @@ async fn supervise(
         }
     };
     let group = child.id().context("adapter process has no PID")?;
+    let reports_to_mascc = egress_environment
+        .iter()
+        .any(|(name, _)| name.as_str() == MASCC_EXECUTABLE);
     let diagnostics = child
         .stderr
         .take()
@@ -1529,6 +1533,16 @@ async fn supervise(
                 .unwrap_or_default();
             report_diagnostics(bridge, &complete.result, &stderr);
         }
+        // An adapter that reported to mascc says at the end how those calls went, and that is
+        // logged for a turn that succeeded too: nothing else of its standard error is.
+        Some(reader) if reports_to_mascc => {
+            let stderr = time::timeout(Duration::from_secs(1), reader)
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default();
+            report_mascc(bridge, &stderr);
+        }
         Some(reader) => reader.abort(),
         None if !complete.succeeded => report_diagnostics(bridge, &complete.result, &[]),
         None => {}
@@ -1590,6 +1604,22 @@ fn report_diagnostics(bridge: &Bridge, result: &str, stderr: &[u8]) {
     warn("  Harness adapter standard error (its last lines):");
     for line in text.lines() {
         warn(&format!("  | {line}"));
+    }
+}
+
+/// The variable that names the operator's mascc to an adapter whose checkout is attached to it.
+const MASCC_EXECUTABLE: &str = "SUPERTAG_MASCC";
+
+/// Says in the Worker Host log how an adapter's calls to the operator's mascc went: the lines
+/// it wrote about them to its standard error, a summary and its first failing calls.
+fn report_mascc(bridge: &Bridge, stderr: &[u8]) {
+    let text = bridge.redact(String::from_utf8_lossy(stderr).trim());
+    for line in text.lines().filter(|line| line.starts_with("mascc hook")) {
+        supertag_protocol::terminal_text::warn(&format!(
+            "Task {} Attempt {}: {line}",
+            bridge.task_id(),
+            bridge.assignment.attempt_id,
+        ));
     }
 }
 

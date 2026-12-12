@@ -57,12 +57,14 @@ pub enum Verdict {
 
 /// Runs the Workspace's `setup`, when it has one, and then `check`, in `checkout`, a checkout of
 /// the commit to judge. `scratch`, a path with no symlink in it, holds the commands' temporary
-/// directory; it must not exist.
+/// directory; it must not exist. The check, and only it, also sees `variables`, which say what is
+/// being judged; setup sees what it sees in a Task checkout.
 pub async fn run(
     checkout: &Path,
     scratch: &Path,
     setup: Option<&str>,
     check: &Check,
+    variables: &[(&str, &str)],
     cancel: &CancellationToken,
 ) -> Result<Verdict> {
     DirBuilder::new().mode(0o700).create(scratch)?;
@@ -76,6 +78,7 @@ pub async fn run(
                 setup,
                 SETUP_TIMEOUT,
                 "Workspace setup",
+                &[],
                 cancel,
             )
             .await?;
@@ -89,6 +92,7 @@ pub async fn run(
             &check.command,
             check.timeout,
             "The Workspace's check",
+            variables,
             cancel,
         )
         .await
@@ -104,6 +108,7 @@ async fn judge(
     command: &str,
     limit: Duration,
     what: &str,
+    variables: &[(&str, &str)],
     cancel: &CancellationToken,
 ) -> Result<Verdict> {
     Ok(
@@ -113,6 +118,7 @@ async fn judge(
             command,
             limit,
             OUTPUT_TAIL_BYTES,
+            variables,
             cancel,
         )
         .await
@@ -155,7 +161,8 @@ mod tests {
                 &directory.path().join("a"),
                 None,
                 &passing,
-                &cancel
+                &[],
+                &cancel,
             )
             .await
             .unwrap(),
@@ -169,6 +176,7 @@ mod tests {
             &directory.path().join("b"),
             None,
             &failing,
+            &[],
             &cancel,
         )
         .await
@@ -184,6 +192,7 @@ mod tests {
             &directory.path().join("c"),
             Some("echo cannot install; exit 1"),
             &passing,
+            &[],
             &cancel,
         )
         .await
@@ -193,14 +202,42 @@ mod tests {
         assert!(reason.starts_with("Workspace setup failed"), "{reason}");
 
         let slow = Check::new("sleep 30", Some(Duration::from_millis(200))).unwrap();
-        let Verdict::Failed(reason) =
-            run(&checkout, &directory.path().join("d"), None, &slow, &cancel)
-                .await
-                .unwrap()
-        else {
+        let Verdict::Failed(reason) = run(
+            &checkout,
+            &directory.path().join("d"),
+            None,
+            &slow,
+            &[],
+            &cancel,
+        )
+        .await
+        .unwrap() else {
             panic!("the check passed");
         };
         assert!(reason.contains("did not finish"), "{reason}");
+
+        // The check sees what it judges; setup, which runs the same in a Task checkout, does not.
+        let told = Check::new(
+            r#"test "$SUPERTAG_SESSION_ID" = work/1 && test "$SUPERTAG_CANDIDATE_COMMIT" = abc"#,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            run(
+                &checkout,
+                &directory.path().join("e"),
+                Some(r#"test -z "${SUPERTAG_SESSION_ID+set}""#),
+                &told,
+                &[
+                    ("SUPERTAG_SESSION_ID", "work/1"),
+                    ("SUPERTAG_CANDIDATE_COMMIT", "abc"),
+                ],
+                &cancel,
+            )
+            .await
+            .unwrap(),
+            Verdict::Passed
+        );
     }
 
     struct Holder(std::path::PathBuf);

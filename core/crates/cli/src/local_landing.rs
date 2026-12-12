@@ -47,6 +47,8 @@ pub struct LocalLanding {
     pub setup: Option<String>,
     /// What must pass on a Session's merge before the merge branch moves to it.
     pub check: Option<supertag_workspaces::check::Check>,
+    /// The operator's mascc executable, which is told of each Session this machine merges.
+    pub mascc: Option<PathBuf>,
 }
 
 impl LocalLanding {
@@ -58,6 +60,7 @@ impl LocalLanding {
             push: None,
             setup: None,
             check: None,
+            mascc: None,
         }
     }
 }
@@ -313,6 +316,19 @@ pub(crate) async fn merge_pending(
                     landing.path.display()
                 ));
                 drop(pending);
+                if let Some(mascc) = &landing.mascc
+                    && let Err(error) = supertag_workspaces::mascc::record_landing(
+                        mascc,
+                        &landing.path,
+                        &commit,
+                        &supertag_workspaces::mascc::task_key(tag_id, session_id),
+                    )
+                    .await
+                {
+                    log(&format!(
+                        "mascc was not told that Session {session_id} landed as {commit}: {error:#}"
+                    ));
+                }
                 tell(
                     channel,
                     token,
@@ -541,8 +557,18 @@ async fn merge_one(
     };
     if let Some(check) = &landing.check {
         let scratch = checks.join(&entry.workspace_id);
+        // A Session's ID is unique only within its Tag; the key names it among all of them.
+        let key = supertag_workspaces::mascc::task_key(tag_id, session_id);
+        let variables = [
+            ("SUPERTAG_TAG_ID", tag_id),
+            ("SUPERTAG_SESSION_ID", session_id),
+            ("SUPERTAG_SESSION_KEY", key.as_str()),
+            ("SUPERTAG_TARGET_BRANCH", target),
+            ("SUPERTAG_SESSION_COMMIT", head.as_str()),
+            ("SUPERTAG_CANDIDATE_COMMIT", candidate.as_str()),
+        ];
         if let supertag_workspaces::check::Verdict::Failed(failure) =
-            run_check(repository, &scratch, &candidate, landing, check).await?
+            run_check(repository, &scratch, &candidate, landing, check, &variables).await?
         {
             let target_commit = if expected.is_empty() {
                 head.clone()
@@ -733,14 +759,15 @@ fn landings(channel: &ProtocolChannel) -> WorkspaceLandingsClient<ProtocolChanne
 }
 
 /// Checks out `candidate` from the operator's repository into `scratch` and runs the Workspace's
-/// setup and check there. The checkout is removed afterwards, and before, if an interrupted run
-/// left one behind.
+/// setup and check there; the check sees `variables`. The checkout is removed afterwards, and
+/// before, if an interrupted run left one behind.
 async fn run_check(
     repository: &Path,
     scratch: &Path,
     candidate: &str,
     landing: &LocalLanding,
     check: &supertag_workspaces::check::Check,
+    variables: &[(&str, &str)],
 ) -> Result<supertag_workspaces::check::Verdict> {
     let checkout = scratch.join("checkout");
     remove_checkout(repository, scratch, &checkout).await?;
@@ -758,6 +785,7 @@ async fn run_check(
         &scratch.join("run"),
         landing.setup.as_deref(),
         check,
+        variables,
         &tokio_util::sync::CancellationToken::new(),
     )
     .await;

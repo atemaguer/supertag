@@ -11,6 +11,7 @@ pub mod devcontainer;
 mod failure;
 mod git;
 mod lock;
+pub mod mascc;
 pub mod packages;
 mod paths;
 pub mod reference;

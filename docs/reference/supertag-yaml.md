@@ -467,7 +467,7 @@ github=GITHUB_TOKEN` and reads the value from `SUPERTAG_NETWORK_CREDENTIAL_GITHU
 
 `{ remote: true }` serves a remote Workspace: a `Workspace` resource on a git server, which the
 Worklet reads and pushes itself with a credential the Control Plane grants for each operation. It
-takes no `path`, `land`, `setup`, or `check`: the resource's own `land` applies. `supertag up` warns when its
+takes no `path`, `land`, `setup`, `check`, or `mascc`: the resource's own `land` applies. `supertag up` warns when its
 Control Plane defines no such Workspace yet; create it with `supertag workspace put`. The rest of
 this section is about local repositories.
 
@@ -492,8 +492,35 @@ a follow-up Task that resolves it. See
 
 `check` needs `land.merge`: `{ command: COMMAND, timeout-seconds: N }` runs `setup` and then
 `COMMAND` on each merge before the branch moves, and a failure gives the Session a follow-up Task
-instead. `timeout-seconds` is 1 through 14400, 1800 by default. See
+instead. `timeout-seconds` is 1 through 14400, 1800 by default. `COMMAND` gets
+`SUPERTAG_TAG_ID`, `SUPERTAG_SESSION_ID`, `SUPERTAG_SESSION_KEY`, `SUPERTAG_TARGET_BRANCH`,
+`SUPERTAG_SESSION_COMMIT`, and `SUPERTAG_CANDIDATE_COMMIT` in its environment; write them as
+`$$SUPERTAG_SESSION_KEY`, because this file [interpolates](#interpolation) a single `$`. See
 [Check a merge before it lands](../guides/workspaces.md#check-a-merge-before-it-lands).
+
+`mascc: /ABSOLUTE/PATH` names the executable of mascc, a separate tool that records what each
+agent reads and writes in a repository and reports overlapping work. It is off unless set, and a
+relative path or one that is no executable file is refused. With it:
+
+- The Worklet attaches each Task Attempt's checkout of the Workspace to its Session's work in mascc
+  (`mascc workspace attach CHECKOUT --repo PATH --base COMMIT --task TAG_ID/SESSION_ID --agent
+  TAG_NAME --json`). `COMMIT` is the Workspace's base commit, or the commit of your branch that
+  a merge follow-up Task starts with. A Workspace with `land.merge` also passes that branch as
+  the target, and the commit the checkout starts from when the repository holds it. A Work
+  Session's first Task also passes its title, and a Task someone asked for passes their name,
+  never their email address. The Worklet's flags are `--workspace-mascc ID=PATH` and
+  `--workspace-mascc-target ID=BRANCH`.
+- Claude Code, when it runs in that checkout on the host, reports each tool call its permissions
+  allow, and the events around it, to `mascc hook`. mascc only records them: nothing it answers
+  reaches the Tag or changes a decision. Other harnesses report nothing. The Worker Host's log
+  gets one line for each Task Attempt with the number of calls, how many failed, and how long
+  they took.
+- `supertag up` tells mascc of each Session it merges (`mascc land --record COMMIT --task
+  TAG_ID/SESSION_ID`). A check can name the same Session to mascc with `$$SUPERTAG_SESSION_KEY`.
+
+Each call gets 10 seconds and only `PATH` and `HOME` from the environment. A call that fails or
+runs out of time is logged and changes nothing else: the Task Attempt runs and the merge stands.
+mascc keeps its records in its own store and writes nothing into a checkout.
 
 ## Secrets
 
@@ -509,8 +536,8 @@ unit, or a log.
 
 ### Interpolation
 
-`${VAR}` in a value is replaced from the environment or `env_file`. `supertag config` shows the
-resolved file with secrets still as references.
+`${VAR}` or `$VAR` in a value is replaced from the environment or `env_file`; `$$` is a literal
+`$`. `supertag config` shows the resolved file with secrets still as references.
 
 ## Provision resources
 

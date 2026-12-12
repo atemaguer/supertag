@@ -69,6 +69,7 @@ import {
   WORKSTREAM_POST_ACTION,
 } from "./coordination.js";
 import { CREDENTIAL_KEYS, nativeEnvironment } from "./environment.js";
+import { attemptHooks, masccFromEnvironment, masccRecorder } from "./mascc.js";
 import { taskMcpTools } from "./mcp.js";
 import { REMOTE_WORKSPACE_SERVER, remoteWorkspaceTools } from "./remote.js";
 import { selectSkills, stageSkills } from "./skills.js";
@@ -792,6 +793,8 @@ export async function runAdapter(
     keepTrace = undefined;
     return keep;
   };
+  // Reports how the turn's calls to mascc went, once: set when its checkout is attached to one.
+  let finishMascc: (() => void) | undefined;
   let backgroundError: unknown;
   let phase = "configuration";
   // A command sandbox's temporary directory, private to this Task Attempt.
@@ -1014,6 +1017,23 @@ export async function runAdapter(
     phase = "process supervision";
     tree = await ClaudeProcessTree.prepare();
     const ownedTree = tree;
+    const permission = permissionHook(
+      allowedTools,
+      cwd,
+      controller.signal,
+      names,
+      roots,
+      toolServers,
+      mounts,
+      scope,
+      nativeToolCheck(harness.mcp, sequenced, secrets, (error) => {
+        backgroundError ??= error;
+        controller.abort(error);
+      }),
+    );
+    const mascc = masccFromEnvironment(environment);
+    const recorder = mascc && masccRecorder(mascc, { environment, signal: controller.signal });
+    finishMascc = recorder?.finish;
     const sdkOptions: Options = {
       cwd,
       tools,
@@ -1066,28 +1086,9 @@ export async function runAdapter(
       includePartialMessages: true,
       sessionStore: store,
       sessionStoreFlush: "eager",
-      hooks: {
-        PreToolUse: [
-          {
-            hooks: [
-              permissionHook(
-                allowedTools,
-                cwd,
-                controller.signal,
-                names,
-                roots,
-                toolServers,
-                mounts,
-                scope,
-                nativeToolCheck(harness.mcp, sequenced, secrets, (error) => {
-                  backgroundError ??= error;
-                  controller.abort(error);
-                }),
-              ),
-            ],
-          },
-        ],
-      },
+      // mascc, where the Worklet attached this checkout to it, hears of the tool calls the
+      // permission hook allowed and of the events around them, and changes nothing.
+      hooks: attemptHooks(permission, recorder?.ask),
       ...(restored ? { resume: restored.nativeSessionId } : {}),
       ...(configuration.executable ? { pathToClaudeCodeExecutable: configuration.executable } : {}),
       ...(model ? { model } : {}),
@@ -1370,6 +1371,7 @@ export async function runAdapter(
       quiet,
     );
     takeTrace()?.();
+    finishMascc?.();
     completionProposed = true;
     await receipt(() => client.complete(outcome, options()));
   } catch (error) {
@@ -1409,6 +1411,7 @@ export async function runAdapter(
             : `Claude ${phase} failed${detail}. No checkpoint was accepted.`;
     // What a failed or stopped turn did is kept too, once Claude Code has stopped.
     takeTrace()?.();
+    finishMascc?.();
     await receipt(() => client.complete({ succeeded: false, result: failure }, options()));
   } finally {
     clearTimeout(timeout);

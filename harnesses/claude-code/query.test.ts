@@ -1057,6 +1057,35 @@ describe("after the final result", () => {
     expect(hooks?.at(-1)?.matcher).toBeUndefined();
   });
 
+  it("calls no hook of another event once the final result exists", async () => {
+    type Hooks = NonNullable<NonNullable<Parameters<typeof query>[0]["options"]>["hooks"]>;
+    let hooks: Hooks["PostToolUse"];
+    const outputs: unknown[] = [];
+    const call = async () => {
+      for (const matcher of hooks ?? [])
+        for (const hook of matcher.hooks) outputs.push(await hook(...hookInput("Write")));
+    };
+    const run = (({ prompt, options }) =>
+      (async function* () {
+        hooks = options?.hooks?.PostToolUse;
+        await promptOf(prompt).next();
+        yield working;
+        await call();
+        yield finalResult;
+        await call();
+      })()) as typeof query;
+    const own = vi.fn(async () => ({ systemMessage: "seen" }));
+    for await (const _ of claudeQuery(
+      run,
+      "test",
+      { hooks: { PostToolUse: [{ hooks: [own] }] } },
+      new AbortController().signal,
+    )) {
+    }
+    expect(outputs).toEqual([{ systemMessage: "seen" }, {}]);
+    expect(own).toHaveBeenCalledTimes(1);
+  });
+
   it("denies a hook that started before the final result but resolves after it", async () => {
     const decision = Promise.withResolvers<Record<string, never>>();
     let response: Promise<unknown> | undefined;

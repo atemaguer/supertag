@@ -649,6 +649,15 @@ impl Worker<'_> {
             .as_ref()
             .filter(|_| remote_workspace.is_none())
             .map(|prepared| prepared.checkout.path.as_path());
+        // Claude Code running in a checkout its Worklet attached to the operator's mascc reports
+        // its tool calls there.
+        let mascc_environment = workspaces::mascc_adapter_environment(
+            workspace
+                .as_ref()
+                .and_then(|prepared| prepared.mascc.as_ref()),
+            options.harness,
+            adapter_workspace.is_some(),
+        );
         let output_directory = outputs
             .as_ref()
             .zip(adapter_workspace)
@@ -792,7 +801,10 @@ impl Worker<'_> {
                     egress_environment: egress
                         .as_ref()
                         .map(|egress| egress.environment.clone())
-                        .unwrap_or_default(),
+                        .unwrap_or_default()
+                        .into_iter()
+                        .chain(mascc_environment)
+                        .collect(),
                 },
                 (
                     coordination.attempt.clone(),

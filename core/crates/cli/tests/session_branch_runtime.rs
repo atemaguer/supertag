@@ -37,6 +37,8 @@ const WAIT: Duration = Duration::from_secs(30);
 
 database_tests! {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    a_workspace_with_mascc_attaches_each_checkout_and_records_the_landing;
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     the_host_writes_each_session_delivery_to_its_branch_and_leaves_moved_branches;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     local_supervisor_advances_one_session_branch_for_each_task;
@@ -579,12 +581,13 @@ async fn checked_session_with(
         before_close,
         false,
         &[],
+        None,
     )
     .await
 }
 
 /// [`checked_session_with`], closing the Session with `--discard` when `discard` is set, with
-/// `environment` set for the supervisor.
+/// `environment` set for the supervisor, and with the Workspace naming `mascc`.
 #[allow(clippy::too_many_arguments)]
 async fn checked_session_closed(
     root: &Path,
@@ -596,6 +599,7 @@ async fn checked_session_closed(
     before_close: impl AsyncFnOnce(&Path) -> Result<()>,
     discard: bool,
     environment: &[(&str, &str)],
+    mascc: Option<&Path>,
 ) -> Result<(Supervisor, String, String, String)> {
     let source = root.join("source");
     fs::create_dir(&source)?;
@@ -606,15 +610,19 @@ async fn checked_session_closed(
     git(&source, &["branch", "agents"]).await?;
     let base = git(&source, &["rev-parse", "HEAD"]).await?;
     prepare(&source).await?;
+    let mut workspace = serde_json::json!({
+        "path": "./source",
+        "land": land,
+        "check": {"command": check, "timeout-seconds": 60},
+    });
+    if let Some(mascc) = mascc {
+        workspace["mascc"] = mascc.to_str().context("mascc path")?.into();
+    }
     let supervisor = Supervisor::start_with(
         root,
         database,
         &["--journey"],
-        serde_json::json!({
-            "path": "./source",
-            "land": land,
-            "check": {"command": check, "timeout-seconds": 60},
-        }),
+        workspace,
         environment,
         Value::Null,
     )?;
@@ -763,6 +771,160 @@ async fn a_failed_check_returns_the_merge_to_its_session_until_it_passes(
     result
 }
 
+/// A local Workspace that names a mascc executable attaches every Task checkout to it, tells the
+/// check what it judges, and tells mascc of the landing. A mascc that fails changes nothing.
+async fn a_workspace_with_mascc_attaches_each_checkout_and_records_the_landing(
+    database: String,
+) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    // A stand-in mascc: it logs its arguments, directory, and environment, fails the first
+    // attach, and answers the others with a workspace id.
+    let mascc = root.join("mascc");
+    let calls = root.join("mascc.log");
+    fs::write(
+        &mascc,
+        format!(
+            r#"#!/bin/sh
+printf 'cwd=%s|PATH=%s|HOST=%s|%s\n' "$PWD" "${{PATH+set}}" "${{SUPERTAG_HOST_TOKEN+set}}" "$*" >> '{calls}'
+case "$1" in
+  workspace)
+    if [ ! -e '{failed}' ]; then : > '{failed}'; exit 1; fi
+    printf '{{\n  "id": "ws-00000000000000aa"\n}}\n' ;;
+esac
+"#,
+            calls = calls.display(),
+            failed = root.join("mascc.failed").display(),
+        ),
+    )?;
+    fs::set_permissions(&mascc, fs::Permissions::from_mode(0o755))?;
+    let checked = root.join("check.log");
+    // `supertag.yaml` interpolates `$`, so the check's own variables are written `$$`.
+    let check = format!(
+        r#"printf '%s|%s|%s|%s|%s|%s\n' "$$SUPERTAG_SESSION_ID" "$$SUPERTAG_TARGET_BRANCH" "$$SUPERTAG_SESSION_COMMIT" "$$SUPERTAG_CANDIDATE_COMMIT" "$$SUPERTAG_TAG_ID" "$$SUPERTAG_SESSION_KEY" >> '{}'; /usr/bin/grep -q fixed workspace.txt || {{ echo 'workspace.txt is not fixed'; exit 1; }}"#,
+        checked.display()
+    );
+    // The first Task's attach fails, and the Task runs all the same.
+    let (supervisor, session, _, base) = checked_session_closed(
+        root,
+        &database,
+        serde_json::json!({"merge": "agents"}),
+        &check,
+        "session",
+        async |_: &Path| Ok(()),
+        async |_: &Path| Ok(()),
+        false,
+        &[("PATH", "/usr/bin:/bin")],
+        Some(&mascc),
+    )
+    .await?;
+    let source = root.join("source");
+    let result = async {
+        timeout(WAIT, async {
+            while git(&source, &["rev-parse", "agents"]).await? == base
+                || !fs::read_to_string(&calls)?.contains("land --record")
+            {
+                sleep(Duration::from_millis(50)).await;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        .with_context(|| format!("the Session was not merged: {}", supervisor.logs()))??;
+        let landed = git(&source, &["rev-parse", "agents"]).await?;
+        let branch = supertag_protocol::session_branch("builder", &session);
+        let delivered = git(&source, &["rev-parse", &branch]).await?;
+        let log = fs::read_to_string(&calls)?;
+        // Its arguments come last: a title may hold any character.
+        let calls: Vec<Vec<&str>> = log
+            .lines()
+            .map(|line| line.splitn(4, '|').collect())
+            .collect();
+        // Every call runs in the mapped repository with PATH and without the host's credential.
+        let repository = source.canonicalize()?.display().to_string();
+        let directory = format!("cwd={repository}");
+        for call in &calls {
+            ensure!(
+                call.len() == 4 && call[..3] == [directory.as_str(), "PATH=set", "HOST="],
+                "{log}"
+            );
+        }
+        let attached: Vec<Vec<&str>> = calls
+            .iter()
+            .filter(|call| call[3].starts_with("workspace attach "))
+            .map(|call| call[3].split(' ').collect())
+            .collect();
+        // Each names the checkout, the mapped repository, a base commit, the branch Sessions
+        // merge into, the commit the checkout started from, the Session's key, and the Tag; a
+        // Work Session's first Task also names its title.
+        for words in &attached {
+            ensure!(
+                words.len() >= 16
+                    && Path::new(words[2]).is_absolute()
+                    && words[3..6] == ["--repo", repository.as_str(), "--base"]
+                    && words[7..10] == ["--target", "agents", "--start"]
+                    && words[11] == "--task"
+                    && words[13..15] == ["--agent", "builder"]
+                    && words.last() == Some(&"--json"),
+                "{log}"
+            );
+            // The mapped repository holds every start commit named.
+            git(
+                &source,
+                &["cat-file", "-e", &format!("{}^{{commit}}", words[10])],
+            )
+            .await?;
+        }
+        // The conversation's Task attached first, to its own Session.
+        let key = format!("builder/{session}");
+        ensure!(attached[0][12] == "builder/conversation", "{log}");
+        // The Work Session's Task and its check follow-up each attached their own checkout to
+        // the same work. Both derive from the base commit: the first starts there, and the
+        // follow-up merged the target in, which had not moved. The follow-up starts from the
+        // Session's first delivery.
+        let work: Vec<&Vec<&str>> = attached.iter().filter(|words| words[12] == key).collect();
+        ensure!(work.len() == 2, "{log}");
+        ensure!(work[0][6] == base && work[1][6] == base, "{log}");
+        ensure!(work[0][10] == base && work[1][10] != base, "{log}");
+        ensure!(work[0][2] != work[1][2], "{log}");
+        // The landing is recorded once, as the commit the target moved to.
+        let recorded: Vec<&str> = calls
+            .iter()
+            .map(|call| call[3])
+            .filter(|call| call.starts_with("land "))
+            .collect();
+        ensure!(
+            recorded == [format!("land --record {landed} --task {key}")],
+            "{log}"
+        );
+        // The check ran twice, each time told the Session, the target, the Session's delivery,
+        // the merge it judged, the Tag, and the Session's key; the second judged what landed.
+        let checks = fs::read_to_string(&checked)?;
+        let checks: Vec<Vec<&str>> = checks
+            .lines()
+            .map(|line| line.split('|').collect())
+            .collect();
+        ensure!(checks.len() == 2, "{checks:?}");
+        for check in &checks {
+            ensure!(check[..2] == [session.as_str(), "agents"], "{checks:?}");
+            ensure!(check[4..] == ["builder", key.as_str()], "{checks:?}");
+            ensure!(check[2].len() == 40 && check[3].len() == 40, "{checks:?}");
+        }
+        ensure!(checks[0][2] != checks[1][2], "{checks:?}");
+        ensure!(
+            checks[1][2] == delivered && checks[1][3] == landed,
+            "{checks:?}"
+        );
+        // mascc put nothing into what the Session delivered.
+        let files = git(&source, &["ls-tree", "-r", "--name-only", "agents"]).await?;
+        ensure!(!files.contains("mascc"), "{files}");
+        Ok(())
+    }
+    .await;
+    supervisor.stop().await;
+    result
+}
+
 /// A check that fails after three follow-ups in a row gives the Session no fourth: the merge
 /// waits for a person, and the target never moves.
 async fn a_check_that_keeps_failing_waits_for_a_person(database: String) -> Result<()> {
@@ -894,6 +1056,7 @@ async fn a_discarded_work_session_never_lands(database: String) -> Result<()> {
         async |_: &Path| Ok(()),
         true,
         &[],
+        None,
     )
     .await?;
     let source = root.join("source");
@@ -1033,6 +1196,7 @@ async fn a_closed_session_whose_change_was_missed_lands_by_reconciling(
         async |_: &Path| Ok(()),
         false,
         &drop_changes,
+        None,
     )
     .await?;
     let source = root.join("source");
@@ -1088,6 +1252,7 @@ async fn a_session_closed_before_the_upgrade_lands_after_it(database: String) ->
         async |_: &Path| Ok(()),
         false,
         &[("SUPERTAG_TEST_DROP_LANDING_EVENTS", "1")],
+        None,
     )
     .await?;
     supervisor.stop().await;

@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- A local Workspace can name an operator's [mascc](docs/reference/supertag-yaml.md#workspaces), a separate tool that records what each agent reads and writes in a repository and reports overlapping work. `mascc: /ABSOLUTE/PATH` on the Workspace in `supertag.yaml` makes the Worklet attach each Task Attempt's checkout to its Session's work in mascc, makes Claude Code report its allowed tool calls to it, and makes `supertag up` tell it of each Session it merges. mascc only records for now: nothing it answers reaches a Tag, and a call that fails or takes over 10 seconds is logged and changes nothing. A Workspace's `check` command also gets `SUPERTAG_SESSION_ID`, `SUPERTAG_SESSION_KEY`, `SUPERTAG_TAG_ID`, `SUPERTAG_TARGET_BRANCH`, `SUPERTAG_SESSION_COMMIT` and `SUPERTAG_CANDIDATE_COMMIT`. It is off unless set.
+
 ## [0.3.39] - 2026-12-12
 
 ### Added

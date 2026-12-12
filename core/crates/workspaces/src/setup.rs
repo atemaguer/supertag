@@ -143,7 +143,17 @@ async fn execute(
     limit: Duration,
     cancel: &CancellationToken,
 ) -> Result<()> {
-    match shell(tree, temporary, command, limit, OUTPUT_TAIL_BYTES, cancel).await {
+    match shell(
+        tree,
+        temporary,
+        command,
+        limit,
+        OUTPUT_TAIL_BYTES,
+        &[],
+        cancel,
+    )
+    .await
+    {
         Ok(Shell::Passed) => Ok(()),
         Ok(Shell::TimedOut) => Err(SetupFailed(format!(
             "Workspace setup failed: it did not finish within {} seconds",
@@ -187,7 +197,7 @@ impl std::fmt::Display for ShellNotStarted {
 impl std::error::Error for ShellNotStarted {}
 
 /// Runs `command` with `/bin/sh` in `tree`, with only [`INHERITED`] host variables and its own
-/// temporary directory, for at most `limit`. Every process it started, even in the background,
+/// temporary directory, and the caller's `variables`, for at most `limit`. Every process it started, even in the background,
 /// is killed when it ends. Keeps the last `tail_bytes` of its output.
 pub(crate) async fn shell(
     tree: &Path,
@@ -195,6 +205,7 @@ pub(crate) async fn shell(
     command: &str,
     limit: Duration,
     tail_bytes: usize,
+    variables: &[(&str, &str)],
     cancel: &CancellationToken,
 ) -> Result<Shell> {
     check_cancelled(cancel)?;
@@ -211,6 +222,7 @@ pub(crate) async fn shell(
         .env("TMPDIR", temporary)
         .env("TMP", temporary)
         .env("TEMP", temporary)
+        .envs(variables.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
