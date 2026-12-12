@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.39] - 2026-12-12
+
 ### Added
 
 - A Project says where its work stands. `supertag describe project ID` groups the Project's conversation and its work Sessions as waiting on a person (with who, and the question or approval), working, in review, landed, or not working, each with the first line of its summary, its landing and its delivery; `--output json` carries each Session's `stage`, `waiting_on`, `approval`, `landing` and `summary`. A Tag's `read_project` tool returns the same, so a Tag asked "where are we?" answers from one call. In a turn of a Project's conversation `list_sessions` now lists that Project's work Sessions, open and closed; `all: true` lists the Tag's other Sessions as before. The overview no longer has a separate Delivered section, and shows a Project's instructions under Details. Codex Sessions start fresh once after the upgrade, because their tools changed.
@@ -2454,7 +2456,8 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.38...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.39...HEAD
+[0.3.39]: https://github.com/atemaguer/supertag/compare/v0.3.38...v0.3.39
 [0.3.38]: https://github.com/atemaguer/supertag/compare/v0.3.37...v0.3.38
 [0.3.37]: https://github.com/atemaguer/supertag/compare/v0.3.36...v0.3.37
 [0.3.36]: https://github.com/atemaguer/supertag/compare/v0.3.35...v0.3.36

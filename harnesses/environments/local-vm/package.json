@@ -1,6 +1,6 @@
 {
   "name": "@supertag/worker-environment-local-vm",
-  "version": "0.3.38",
+  "version": "0.3.39",
   "private": true,
   "type": "module",
   "exports": {
