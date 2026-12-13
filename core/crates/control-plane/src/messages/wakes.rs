@@ -418,12 +418,21 @@ pub(crate) async fn turn_in(
     tx: &mut Transaction<'_, Any>,
     request: &WakeRequest<'_>,
 ) -> Result<bool> {
+    Ok(turn_refusal_in(tx, request).await?.is_none())
+}
+
+/// [`turn_in`] for a caller that tells its sender why: the limit the turn would pass, and then
+/// nothing is counted, or `None` once the turn is counted.
+pub(crate) async fn turn_refusal_in(
+    tx: &mut Transaction<'_, Any>,
+    request: &WakeRequest<'_>,
+) -> Result<Option<String>> {
     let limits = limits_in(tx, request.team_id).await?;
-    if trip_in(tx, request, limits).await?.is_some() {
-        return Ok(false);
+    if let Some(trip) = trip_in(tx, request, limits).await? {
+        return Ok(Some(trip.reason));
     }
     count_in(tx, request).await?;
-    Ok(true)
+    Ok(None)
 }
 
 /// The states in which a Task has ended.
@@ -473,8 +482,9 @@ pub(crate) async fn release_ended_in(tx: &mut Transaction<'_, Any>, now: i64) ->
 }
 
 /// The hops and originating Task of a message the Task sends. An inbox turn, a turn that a reply
-/// returned to its Session started, or an approval continuation of either, continues the chain of
-/// the deepest message delivered to it; any other Task starts a chain of its own.
+/// returned to its Session or another Session's message started, or an approval continuation of
+/// one of them, continues the chain of the deepest message delivered to it; any other Task starts
+/// a chain of its own.
 pub(crate) async fn origin_in(
     tx: &mut Transaction<'_, Any>,
     task_id: &str,
@@ -496,6 +506,11 @@ pub(crate) async fn origin_in(
           FROM supertag_v2_message_asks k
           JOIN source_tasks s ON k.answer_task_id=s.task_id
           JOIN supertag_v2_messages m ON m.message_id=k.answer_message_id
+          UNION ALL
+          SELECT m.hops,m.origin_task_id,m.created_at_ms,0
+          FROM supertag_v2_session_messages d
+          JOIN source_tasks s ON d.task_id=s.task_id
+          JOIN supertag_v2_messages m ON m.message_id=d.message_id
           ORDER BY 1 DESC,3,4 LIMIT 1",
     )
     .bind(task_id)

@@ -284,6 +284,35 @@ check's shell should read:
     check: { command: 'echo "checking $$SUPERTAG_SESSION_KEY" && npm test' }
 ```
 
+### Warn Tags about each other's changes
+
+Sessions that work in one repository at the same time can change the same code. mascc is a
+separate tool that records what each agent reads and changes in a repository and warns an
+agent when another's work touches its own. Name its executable on a local Workspace and SuperTag
+connects each Session's checkout to it:
+
+```yaml
+workspaces:
+  app:
+    path: ~/code/app
+    mascc: /usr/local/bin/mascc
+```
+
+With it set, a Tag that runs Claude Code sees mascc's warnings while it works. A warning is a
+few lines of text beside a tool call, such as "reviewer changed `charge()` in
+`src/billing.rs`, which you are editing". The Tag reads it and adjusts its own work.
+
+When mascc says two Sessions' changes conflict, such as both changing the same lines, the
+warned Tag also gets one more tool for that turn: it may message the other Session directly,
+and that Session may answer. No other Session and no Tag becomes reachable this way.
+[Conflict warnings](../reference/coordination.md#conflict-warnings) has the rules.
+
+mascc only adds text to what the Tag sees. It cannot allow or deny a tool call or stop a turn:
+the Tag's permissions decide every call before mascc hears of it. If mascc fails or takes
+longer than 10 seconds, the Tag works on without the warning. The
+[`workspaces` reference](../reference/supertag-yaml.md#workspaces) lists every call SuperTag
+makes to mascc.
+
 ## Use a repository on a git server
 
 A **remote Workspace** keeps its repository on a git server: GitHub, GitLab, Gitea or Forgejo,

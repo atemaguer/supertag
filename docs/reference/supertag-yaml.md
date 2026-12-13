@@ -511,10 +511,19 @@ relative path or one that is no executable file is refused. With it:
   never their email address. The Worklet's flags are `--workspace-mascc ID=PATH` and
   `--workspace-mascc-target ID=BRANCH`.
 - Claude Code, when it runs in that checkout on the host, reports each tool call its permissions
-  allow, and the events around it, to `mascc hook`. mascc only records them: nothing it answers
-  reaches the Tag or changes a decision. Other harnesses report nothing. The Worker Host's log
-  gets one line for each Task Attempt with the number of calls, how many failed, and how long
-  they took.
+  allow, and the events around it, to `mascc hook`, with `MASCC_ANSWER=full` set. mascc's
+  answer may carry a warning about another Session's work, and the Tag sees that text beside
+  the tool call. Nothing else in the answer is used: mascc cannot allow or deny a tool call or
+  stop a turn, and a tool call the Tag's permissions deny never reaches it. A warning mascc marks
+  as a conflict also lets the Session message the Session it names; see
+  [Conflict warnings](coordination.md#conflict-warnings). Other harnesses report nothing and
+  are warned of nothing. The Worker Host's log gets one line for each Task Attempt with the
+  number of calls, how many failed, how many answers reached the Tag, how many warnings they
+  listed, how many conflicts SuperTag recorded, and how long the calls took.
+- Deny and ask rules in the repository's mascc policy do not apply to Tags. A Tag's Permission
+  Sets decide each tool call, and SuperTag drops a decision in mascc's answer. The log line
+  counts them as `decisions_ignored=N`, so a count above zero means the policy has such rules
+  and they had no effect.
 - `supertag up` tells mascc of each Session it merges (`mascc land --record COMMIT --task
   TAG_ID/SESSION_ID`). A check can name the same Session to mascc with `$$SUPERTAG_SESSION_KEY`.
 

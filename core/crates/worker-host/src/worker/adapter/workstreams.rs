@@ -3,9 +3,11 @@ use supertag_protocol::{
     v2::{
         Approval, ApprovalState, AskAttemptTagRequest, AskTagResponse, HarnessAskTagRequest,
         HarnessPostWorkstreamRequest, HarnessReadMailboxRequest, HarnessReadWorkstreamRequest,
-        HarnessSendTagMessageRequest, ListMailboxMessagesResponse, PostAttemptWorkstreamRequest,
-        PostAttemptWorkstreamResponse, ReadAttemptWorkstreamRequest, ReadAttemptWorkstreamResponse,
-        ReadMailboxRequest, SendAttemptTagMessageRequest, SendTagMessageResponse,
+        HarnessSendTagMessageRequest, ListMailboxMessagesResponse, MessageSessionRequest,
+        MessageSessionResponse, PostAttemptWorkstreamRequest, PostAttemptWorkstreamResponse,
+        ReadAttemptWorkstreamRequest, ReadAttemptWorkstreamResponse, ReadMailboxRequest,
+        ReportSessionConflictRequest, ReportSessionConflictResponse, SendAttemptTagMessageRequest,
+        SendTagMessageResponse,
         harness_mailbox_server::{HarnessMailbox, HarnessMailboxServer},
         harness_workstreams_server::{HarnessWorkstreams, HarnessWorkstreamsServer},
     },
@@ -169,6 +171,62 @@ impl HarnessMailbox for Bridge {
             .await;
         drop(state);
         response
+    }
+
+    /// The adapter passes on a conflict warning of the operator's mascc. Only an Attempt whose
+    /// checkout its Worklet attached to mascc has such warnings; any other adapter is refused, so
+    /// it cannot name itself a Session to message.
+    async fn report_session_conflict(
+        &self,
+        request: Request<ReportSessionConflictRequest>,
+    ) -> Result<Response<ReportSessionConflictResponse>, Status> {
+        self.authenticate(&request)?;
+        self.require_attached()?;
+        if !self.reports_to_mascc {
+            return Err(Status::permission_denied(
+                "this Attempt's checkout is not attached to mascc",
+            ));
+        }
+        let state = self.state.lock().await;
+        if state.outcome.is_some() {
+            return Err(Status::failed_precondition("execution is complete"));
+        }
+        // The Control Plane renews the same conflict on a repeat.
+        let response = self
+            .retry(request.into_inner(), |request| {
+                let mut client = self.coordination.mailbox.clone();
+                async move { client.report_session_conflict(request).await }
+            })
+            .await;
+        drop(state);
+        response
+    }
+
+    async fn message_session(
+        &self,
+        request: Request<MessageSessionRequest>,
+    ) -> Result<Response<MessageSessionResponse>, Status> {
+        self.authenticate(&request)?;
+        self.require_attached()?;
+        let mut state = self.state.lock().await;
+        if state.outcome.is_some() {
+            return Err(Status::failed_precondition("execution is complete"));
+        }
+        let input = request.into_inner();
+        // The Control Plane replays a send by its operation ID.
+        let upstream = MessageSessionRequest {
+            operation_id: input.operation_id,
+            session: input.session,
+            text: self.redact(&input.text),
+        };
+        let sent = self
+            .retry(upstream, |request| {
+                let mut client = self.coordination.mailbox.clone();
+                async move { client.message_session(request).await }
+            })
+            .await?;
+        self.record_pending(&mut state, sent.get_ref().approval.as_ref())?;
+        Ok(sent)
     }
 
     async fn read(

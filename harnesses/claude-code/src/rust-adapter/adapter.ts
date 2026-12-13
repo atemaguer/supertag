@@ -69,7 +69,7 @@ import {
   WORKSTREAM_POST_ACTION,
 } from "./coordination.js";
 import { CREDENTIAL_KEYS, nativeEnvironment } from "./environment.js";
-import { attemptHooks, masccFromEnvironment, masccRecorder } from "./mascc.js";
+import { attemptHooks, conflictReporter, masccFromEnvironment, masccRecorder } from "./mascc.js";
 import { taskMcpTools } from "./mcp.js";
 import { REMOTE_WORKSPACE_SERVER, remoteWorkspaceTools } from "./remote.js";
 import { selectSkills, stageSkills } from "./skills.js";
@@ -858,16 +858,24 @@ export async function runAdapter(
       throw new SafeAdapterFailure("Claude received an invalid reasoning effort.");
     phase = "MCP tool preparation";
     const mcp = await taskMcpTools(harness, task, controller.signal, () => !finalSeen, secrets);
-    const coordination = coordinationTools(harness, run, {
-      taskId: task.taskId,
-      tagId: task.tagId,
-      attemptId: run.attemptId,
-      secrets,
-      signal: controller.signal,
-      active: () => !finalSeen,
-      nativeSessionId: () => nativeSessionId,
-      hasPendingExternalApprovals: mcp.hasPendingApprovals,
-    });
+    // A checkout its Worklet attached to the operator's mascc: mascc's warnings reach this turn,
+    // and a conflict warning names a Session the turn may then message.
+    const mascc = masccFromEnvironment(environment);
+    const coordination = coordinationTools(
+      harness,
+      run,
+      {
+        taskId: task.taskId,
+        tagId: task.tagId,
+        attemptId: run.attemptId,
+        secrets,
+        signal: controller.signal,
+        active: () => !finalSeen,
+        nativeSessionId: () => nativeSessionId,
+        hasPendingExternalApprovals: mcp.hasPendingApprovals,
+      },
+      mascc !== undefined,
+    );
     const { env, cwd, memory } = await nativeEnvironment(environment, task.outputPolicy?.directory);
     // Claude Code keeps its memories with its own file tools, which run on this host. A Task whose
     // actions admit none of them (read-only, or in a remote Workspace, where every Workspace tool
@@ -1031,8 +1039,14 @@ export async function runAdapter(
         controller.abort(error);
       }),
     );
-    const mascc = masccFromEnvironment(environment);
-    const recorder = mascc && masccRecorder(mascc, { environment, signal: controller.signal });
+    const recorder =
+      mascc &&
+      masccRecorder(
+        mascc,
+        { environment, signal: controller.signal },
+        undefined,
+        conflictReporter(harness.mailbox, controller.signal),
+      );
     finishMascc = recorder?.finish;
     const sdkOptions: Options = {
       cwd,
@@ -1087,7 +1101,8 @@ export async function runAdapter(
       sessionStore: store,
       sessionStoreFlush: "eager",
       // mascc, where the Worklet attached this checkout to it, hears of the tool calls the
-      // permission hook allowed and of the events around them, and changes nothing.
+      // permission hook allowed and of the events around them. Its warnings join the model's
+      // context; it decides no tool call.
       hooks: attemptHooks(permission, recorder?.ask),
       ...(restored ? { resume: restored.nativeSessionId } : {}),
       ...(configuration.executable ? { pathToClaudeCodeExecutable: configuration.executable } : {}),

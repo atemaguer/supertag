@@ -478,6 +478,28 @@ pub(crate) async fn answer_turn_in(
     .await?)
 }
 
+/// A message another Session sent this Project's Session
+/// (`crate::mailbox::session_messages`) runs as the Project's next turn. `None` when the Project
+/// is closed.
+pub(crate) async fn session_message_turn_in(
+    tx: &mut Transaction<'_, Any>,
+    project_id: &str,
+    message_id: &str,
+    prompt: &str,
+    now_ms: i64,
+) -> Result<Option<String>> {
+    let record = get_in(tx, project_id).await?;
+    let key = format!("session-message:{message_id}");
+    internal_turn_in(tx, &record, &key, prompt, "work", now_ms).await?;
+    Ok(sqlx::query_scalar(
+        "SELECT task_id FROM supertag_v2_project_notices WHERE project_id=$1 AND notice_key=$2",
+    )
+    .bind(project_id)
+    .bind(&key)
+    .fetch_optional(&mut **tx)
+    .await?)
+}
+
 /// Records a Project's own turn as the input of `task`. It acts for the Project's creator.
 async fn admit_project_input_in(
     tx: &mut Transaction<'_, Any>,

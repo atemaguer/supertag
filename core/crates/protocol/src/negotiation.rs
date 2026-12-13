@@ -47,7 +47,7 @@ use crate::v2::{
 };
 
 /// The protocol version this build speaks.
-pub const PROTOCOL: Version = Version::new(0, 2, 0);
+pub const PROTOCOL: Version = Version::new(0, 2, 1);
 /// The legacy major of [`PROTOCOL`]'s compatibility unit, which releases before protocol
 /// versions read, and which every call names in [`PROTOCOL_HEADER`]. It changes only when the
 /// unit does: `0.1` was 8, and `0.2` is 9.

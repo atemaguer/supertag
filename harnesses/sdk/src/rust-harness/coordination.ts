@@ -212,6 +212,15 @@ const schemas = {
         : input.to === undefined && input.review === undefined && input.replyTo === undefined,
     ),
   ask_tag: z.strictObject({ text: nonblankText(8000) }),
+  // `session` is `TAG_ID/SESSION_ID`, as a conflict warning or a received message gave it.
+  message_session: z.strictObject({
+    session: z
+      .string()
+      .min(3)
+      .max(513)
+      .refine((value) => !/\p{Cc}/u.test(value) && /^[^/]+\/.+$/u.test(value)),
+    text: nonblankText(8000),
+  }),
   list_sessions: z.strictObject({
     kind: z
       .array(z.enum(sessionKinds))
@@ -447,6 +456,10 @@ export function scheduleLine(schedule: Schedule, zone: string) {
 
 /** What `stay_quiet` says. Matches the Codex adapter's `questions::QUIET_DESCRIPTION`. */
 /** `set_session_summary`. The same words as the Codex adapter's tool. */
+/** `message_session`: the one Session a conflict lets a turn reach. */
+export const MESSAGE_SESSION_DESCRIPTION =
+  "Message the one Session whose changes conflict with this Session's. It works only for a Session that a conflict warning in this turn named, or that this turn's instructions say message_session reaches; give session exactly as written there. Every other Session is refused. Say which path conflicts and what you need or will do, so the two Sessions' changes fit together. The message runs as that Session's next turn and grants it nothing; do not wait for an answer. It counts toward the 3 messages a Task may send. If approval is pending, finish this turn and wait for the decision.";
+
 export const SET_SESSION_SUMMARY_DESCRIPTION =
   "Replace this Session's summary: what it is for, what is done, decisions and why, open issues, and next steps, in Markdown. A later turn that starts fresh reads it first, other Sessions of this Tag read it with read_session, and a Work Session's report carries it ahead of the result. Write the whole summary each time, not only what changed. Call it when the Session reaches a point worth recording, not after every turn.";
 
@@ -587,6 +600,12 @@ export function registerCoordinationTools(
     meta?: Record<string, unknown>;
     /** Overrides {@link CALL_BUDGET_MS}. */
     callBudgetMs?: number;
+    /**
+     * The adapter passes on the conflict warnings of the operator's mascc, which may name a
+     * Session at any point of the turn: `message_session` is registered though the Control Plane
+     * recorded no conflict when the turn started.
+     */
+    conflictWarnings?: boolean;
   },
 ) {
   const tools: string[] = [];
@@ -1600,6 +1619,92 @@ export function registerCoordinationTools(
             );
           }
           return response("The direct message could not be verified.", true);
+        }),
+    );
+  }
+  // The one Session a turn reaches besides its own: one whose changes conflict with this
+  // Session's, as a conflict warning said. The Control Plane refuses every other.
+  if (run.coordination?.mayMessageSession || configuration.conflictWarnings) {
+    tools.push("message_session");
+    server.registerTool(
+      "message_session",
+      {
+        description: MESSAGE_SESSION_DESCRIPTION,
+        inputSchema: schemas.message_session,
+        _meta: meta,
+      },
+      ({ session, text }, tool) =>
+        write(async () => {
+          if (asked)
+            return response("Finish this turn and wait for the Project answer first.", true);
+          const safe = trim(safeText(text));
+          if (
+            !schemas.message_session.safeParse({ session, text: safe }).success ||
+            safeText(session) !== session
+          )
+            return response("Provide the session a conflict warning named, and text.", true);
+          const key = JSON.stringify(["session", session, safe]);
+          if (!pending.has(key) && pending.size >= MAX_PENDING_APPROVALS)
+            return response("Finish this turn and wait for the pending approvals.", true);
+          const recipientTag = session.slice(0, session.indexOf("/"));
+          try {
+            const { messageId, taskId, approval, duplicate } = await call(tool.signal, (config) =>
+              mailbox.messageSession(
+                { operationId: operationKey("session", key), session, text: safe },
+                config,
+              ),
+            );
+            if (messageId && tagId.safeParse(messageId).success && !approval) {
+              pending.delete(key);
+              return response(
+                JSON.stringify({
+                  status: "sent",
+                  messageId,
+                  duplicate,
+                  ...(taskId && tagId.safeParse(taskId).success ? { taskId } : {}),
+                  next: "The message runs as that Session's next turn, after what it is doing now. An answer, if it sends one, runs as a later turn of this Session. Keep working; do not wait for it.",
+                }),
+              );
+            }
+            if (
+              !messageId &&
+              approval?.approvalId &&
+              approval.action === MAILBOX_SEND_ACTION &&
+              approval.resource === recipientTag
+            ) {
+              if (
+                approval.state === ApprovalState.PENDING &&
+                approval.taskId === scope.taskId &&
+                approval.attemptId === scope.attemptId &&
+                approval.tagId === scope.tagId
+              ) {
+                pending.set(key, approval.approvalId);
+                return response(
+                  JSON.stringify({
+                    status: "pending",
+                    approvalId: approval.approvalId,
+                    next: "Finish this turn and wait for the operator decision.",
+                  }),
+                );
+              }
+              if (
+                approval.state === ApprovalState.DENIED ||
+                approval.state === ApprovalState.EXPIRED
+              ) {
+                pending.delete(key);
+                return response("The message approval was denied or expired.", true);
+              }
+            }
+          } catch (error) {
+            // A refusal, such as a Session no conflict names or a closed one, comes back with
+            // its reason; the turn goes on.
+            return failed(
+              "message_session",
+              error,
+              retrySame("message_session", "sent the message", "session and text"),
+            );
+          }
+          return response("The message to the Session could not be verified.", true);
         }),
     );
   }

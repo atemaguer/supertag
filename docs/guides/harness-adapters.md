@@ -86,7 +86,10 @@ Sessions the Tag has open of its limit; show them in the `start_session` descrip
 Project's turn has `may_ask_tag` instead of `may_send_tag_message`, `may_read_mailbox`, and
 `may_use_workstream`: offer an `ask_tag` tool that calls `HarnessMailbox.AskTag`. An inbox turn's
 `send_message` may name `recipient_project_id` instead of a Tag to answer one of its Tag's
-Projects. When it may schedule, `may_schedule` is set and `time_zone` names the
+Projects. With `may_message_session`, a
+[conflict warning](../reference/coordination.md#conflict-warnings) lets the turn's Session
+message another: offer a `message_session` tool that calls `HarnessMailbox.MessageSession`;
+`delivery_note` lists the Sessions it reaches. When it may schedule, `may_schedule` is set and `time_zone` names the
 zone a time without an offset is read in. When no person waits on the turn, `may_stay_quiet` is
 set: offer a `stay_quiet` tool, and when the agent calls it, `Complete` with `quiet` set so nothing
 is posted ([quiet results](../reference/coordination.md#quiet-results)). The messages are defined in

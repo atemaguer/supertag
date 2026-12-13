@@ -512,6 +512,22 @@ impl HarnessMailbox for HarnessFixture {
         Err(Status::unimplemented("no Project in this fixture"))
     }
 
+    async fn report_session_conflict(
+        &self,
+        request: Request<supertag_protocol::v2::ReportSessionConflictRequest>,
+    ) -> Result<Response<supertag_protocol::v2::ReportSessionConflictResponse>, Status> {
+        self.authenticate(&request)?;
+        Err(Status::unimplemented("no mascc in this fixture"))
+    }
+
+    async fn message_session(
+        &self,
+        request: Request<supertag_protocol::v2::MessageSessionRequest>,
+    ) -> Result<Response<supertag_protocol::v2::MessageSessionResponse>, Status> {
+        self.authenticate(&request)?;
+        Err(Status::unimplemented("no conflict in this fixture"))
+    }
+
     async fn send_message(
         &self,
         request: Request<HarnessSendTagMessageRequest>,

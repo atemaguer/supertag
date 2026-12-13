@@ -27,6 +27,8 @@ export function coordinationTools(
   run: Pick<HarnessRun, "task" | "mayAskProjectQuestion" | "coordination"> &
     Partial<Pick<HarnessRun, "mayCaptureArtifacts">>,
   scope: CoordinationScope,
+  /** The adapter passes on mascc's conflict warnings, so the turn has `message_session`. */
+  conflictWarnings = false,
 ) {
   const server = createSdkMcpServer({
     name: COORDINATION_SERVER,
@@ -42,6 +44,7 @@ export function coordinationTools(
     {
       questionOperationPrefix: "claude",
       meta: { "anthropic/alwaysLoad": true },
+      conflictWarnings,
     },
   );
   return {

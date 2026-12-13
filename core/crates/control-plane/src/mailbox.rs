@@ -29,6 +29,7 @@ use crate::{
 mod direct;
 pub(crate) mod project_asks;
 pub(crate) mod replies;
+pub(crate) mod session_messages;
 
 const MAX_MESSAGE_UTF16: usize = 8_000;
 const PAGE_LIMIT: u32 = 16;
@@ -862,6 +863,30 @@ impl attempt_mailbox_server::AttemptMailbox for ControlPlane {
         let host = self.attempt(&request).await?;
         Ok(Response::new(
             self.store.ask_attempt_tag(&host, request.get_ref()).await?,
+        ))
+    }
+
+    async fn report_session_conflict(
+        &self,
+        request: Request<ReportSessionConflictRequest>,
+    ) -> std::result::Result<Response<ReportSessionConflictResponse>, Status> {
+        let host = self.attempt(&request).await?;
+        Ok(Response::new(
+            self.store
+                .report_session_conflict(&host, request.get_ref())
+                .await?,
+        ))
+    }
+
+    async fn message_session(
+        &self,
+        request: Request<MessageSessionRequest>,
+    ) -> std::result::Result<Response<MessageSessionResponse>, Status> {
+        let host = self.attempt(&request).await?;
+        Ok(Response::new(
+            self.store
+                .message_attempt_session(&host, request.get_ref())
+                .await?,
         ))
     }
 }

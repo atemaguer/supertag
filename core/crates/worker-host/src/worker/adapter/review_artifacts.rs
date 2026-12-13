@@ -268,6 +268,7 @@ mod tests {
             memory_watch: None,
             protocol_minor: 0,
             tool_authority: Default::default(),
+            reports_to_mascc: false,
         }
     }
 

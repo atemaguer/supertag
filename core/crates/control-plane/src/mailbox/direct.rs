@@ -6,7 +6,7 @@ use supertag_protocol::v2::commit_review_submission::Kind as ReviewKind;
 use super::*;
 use crate::{commit_reviews, messages::OperationScope, messages::wakes::WakeRequest};
 
-const SENDS_PER_TASK: i64 = 3;
+pub(super) const SENDS_PER_TASK: i64 = 3;
 
 fn operator(principal: &str) -> Result<()> {
     let id = principal
@@ -14,7 +14,7 @@ fn operator(principal: &str) -> Result<()> {
         .ok_or(StoreError::PermissionDenied)?;
     name("operator identity", id)
 }
-fn fingerprint(value: &impl serde::Serialize) -> Result<String> {
+pub(super) fn fingerprint(value: &impl serde::Serialize) -> Result<String> {
     Ok(format!(
         "sha256:{:x}",
         Sha256::digest(serde_json::to_vec(value)?)
@@ -107,8 +107,21 @@ async fn record_operation_in(
     .await
 }
 
+/// The messages the Task has sent other Tags and Sessions: direct messages, and messages to a
+/// Session a conflict warning named. Its asks of its own Tag are counted apart.
+pub(super) async fn sent_in(tx: &mut Transaction<'_, Any>, task_id: &str) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT COUNT(*) FROM supertag_v2_messages m
+         JOIN supertag_v2_conversations c ON c.conversation_id=m.conversation_id AND c.kind=1
+         WHERE m.source_task_id=$1 AND m.sender_kind=1 AND substr(c.direct_key,1,2)<>'o:'",
+    )
+    .bind(task_id)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
 /// The Team whose wake limits a Task's direct messages use: its Workstream's, if it has one.
-async fn limits_team_in(
+pub(super) async fn limits_team_in(
     tx: &mut Transaction<'_, Any>,
     task_id: &str,
     sender: &str,
@@ -447,15 +460,7 @@ impl Store {
         let (is_verdict, (hops, origin)) = if matches!(review, Some(ReviewKind::Response(_))) {
             (true, (0, attempt.task_id.clone()))
         } else {
-            let sent: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM supertag_v2_messages m
-                 JOIN supertag_v2_conversations c ON c.conversation_id=m.conversation_id AND c.kind=1
-                 WHERE m.source_task_id=$1 AND m.sender_kind=1 AND substr(c.direct_key,1,2)<>'o:'",
-            )
-            .bind(&attempt.task_id)
-            .fetch_one(&mut *tx)
-            .await?;
-            if sent >= SENDS_PER_TASK {
+            if sent_in(&mut tx, &attempt.task_id).await? >= SENDS_PER_TASK {
                 return Err(StoreError::FailedPrecondition(
                     "this Task already sent three direct messages".into(),
                 ));

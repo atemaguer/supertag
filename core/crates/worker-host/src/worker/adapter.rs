@@ -110,6 +110,9 @@ struct Bridge {
     protocol_minor: u32,
     /// What the Worker learned mid-Task that narrows its native tool calls.
     tool_authority: Arc<std::sync::Mutex<tools::ToolAuthority>>,
+    /// The Attempt's checkout is attached to the operator's mascc, whose conflict warnings the
+    /// adapter may report.
+    reports_to_mascc: bool,
 }
 
 #[derive(Default)]
@@ -727,6 +730,9 @@ async fn run(
         memory_watch,
         protocol_minor,
         tool_authority: Arc::default(),
+        reports_to_mascc: egress_environment
+            .iter()
+            .any(|(name, _)| name.as_str() == MASCC_EXECUTABLE),
     };
     let stop_server = CancellationToken::new();
     let mut server = tokio::spawn(

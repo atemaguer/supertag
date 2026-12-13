@@ -602,6 +602,10 @@ message AttemptCapabilities {
   // The `set_session_summary` tool: a root turn or a Work Session's own turn replaces its own
   // Session's summary (AttemptTagSessions.SetSummary). Since protocol 0.1.6.
   bool may_set_session_summary = 23;
+  // The `message_session` tool (AttemptMailbox.MessageSession): a conflict warning named another
+  // Session to this turn's Session, or another Session messaged it about one, and both are open.
+  // `delivery_note` lists the Sessions it reaches. Since protocol 0.2.1.
+  bool may_message_session = 24;
 }
 
 // Operators see the work started in Sessions they can access.
@@ -782,6 +786,55 @@ service AttemptMailbox {
   rpc SendMessage(SendAttemptTagMessageRequest) returns (SendTagMessageResponse);
   // A Project's turn asks its own Tag's inbox Session.
   rpc AskTag(AskAttemptTagRequest) returns (AskTagResponse);
+  // A Worker reports that the Attempt's Session and another Session have conflicting changes, as
+  // the operator's mascc found. Since protocol 0.2.1.
+  rpc ReportSessionConflict(ReportSessionConflictRequest) returns (ReportSessionConflictResponse);
+  // A turn messages a Session that a reported conflict names. Since protocol 0.2.1.
+  rpc MessageSession(MessageSessionRequest) returns (MessageSessionResponse);
+}
+
+// One conflict warning: the changes of the Attempt's Session and of another Session conflict.
+// Recording it lets each Session of the two message the other, and only the other, with
+// MessageSession, until either closes or the conflict is a day old. The request carries no
+// Attempt identity; the caller's execution authority names it.
+message ReportSessionConflictRequest {
+  string other_tag_id = 1;
+  string other_session_id = 2;
+  // The warning's ID, unique in the repository's mascc store. A report repeats freely.
+  string warning_id = 3;
+  // The Workspace-relative path the two Sessions both changed.
+  string path = 4;
+  // The first and last conflicting line, when the warning names lines.
+  optional uint32 first_line = 5;
+  optional uint32 last_line = 6;
+  // What conflicts, in a few words, such as "both changed the same lines".
+  string label = 7;
+}
+
+message ReportSessionConflictResponse {
+  // False when nothing was recorded: the other Session is unknown, closed, or the caller's own.
+  bool recorded = 1;
+  // How MessageSession names the other Session: its Tag's ID and its own, `TAG_ID/SESSION_ID`.
+  string session = 2;
+  // What the other Session is, for the turn to read, such as `Work Session "Fix billing"`.
+  string description = 3;
+}
+
+message MessageSessionRequest {
+  string operation_id = 1;
+  // The Session to message, as ReportSessionConflictResponse.session names it.
+  string session = 2;
+  string text = 3;
+}
+
+message MessageSessionResponse {
+  // The stored message. Empty while an approval is pending.
+  string message_id = 1;
+  bool duplicate = 2;
+  // The pending, denied or expired approval of a sender whose Tag requires one for Mailbox sends.
+  Approval approval = 3;
+  // The turn the message runs as in the recipient Session.
+  string task_id = 4;
 }
 
 message AskAttemptTagRequest {
@@ -1685,6 +1738,10 @@ service HarnessMailbox {
   rpc SendMessage(HarnessSendTagMessageRequest) returns (SendTagMessageResponse);
   rpc ReadReviewPatch(HarnessReadReviewPatchRequest) returns (HarnessReviewPatch);
   rpc AskTag(HarnessAskTagRequest) returns (AskTagResponse);
+  // The adapter reports a conflict warning of the operator's mascc. Since protocol 0.2.1.
+  rpc ReportSessionConflict(ReportSessionConflictRequest) returns (ReportSessionConflictResponse);
+  // Since protocol 0.2.1.
+  rpc MessageSession(MessageSessionRequest) returns (MessageSessionResponse);
 }
 
 // The supervising Worker Host supplies the Attempt identity.

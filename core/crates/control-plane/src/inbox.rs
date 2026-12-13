@@ -148,8 +148,17 @@ impl Store {
                 ) => false,
                 Err(error) => return Err(error),
             };
+        // A conflict warning named another Session to this one, or one messaged it about one.
+        let session_note = crate::mailbox::session_messages::note_in(
+            &mut tx,
+            &tag,
+            &session,
+            self.execution_now_ms(),
+        )
+        .await?;
         tx.commit().await?;
         Ok(AttemptCapabilities {
+            may_message_session: session_note.is_some(),
             may_ask_project_question,
             may_use_workstream,
             may_read_mailbox: reaches_tags,
@@ -184,6 +193,7 @@ impl Store {
                 .map(str::to_owned),
                 (kind == Some(crate::work_sessions::CHILD))
                     .then(|| crate::session_summaries::WORK_SESSION_NOTE.to_owned()),
+                session_note,
             ]
             .into_iter()
             .flatten()

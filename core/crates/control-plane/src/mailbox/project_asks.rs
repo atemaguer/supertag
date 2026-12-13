@@ -13,7 +13,7 @@ use crate::{messages::OperationScope, messages::wakes::WakeRequest};
 /// At most this many asks in one Task.
 const ASKS_PER_TASK: i64 = 3;
 
-fn untrusted(text: &str) -> String {
+pub(super) fn untrusted(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -27,7 +27,7 @@ fn digest(value: &impl serde::Serialize) -> Result<String> {
     ))
 }
 
-fn message_text(text: &str) -> Result<&str> {
+pub(super) fn message_text(text: &str) -> Result<&str> {
     let text = text.trim();
     if text.is_empty() || text.encode_utf16().count() > MAX_MESSAGE_UTF16 || text.contains('\0') {
         return Err(invalid(

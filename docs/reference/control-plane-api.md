@@ -191,7 +191,7 @@ Generated bindings for TypeScript and Python are checked in;
 exposes messages and gRPC stubs.
 
 ```text
-1. Negotiate(role: SERVICE_ROLE_CLIENT, protocol: "0.2.0", protocol_versions: [9], protocol_minor: 8)
+1. Negotiate(role: SERVICE_ROLE_CLIENT, protocol: "0.2.1", protocol_versions: [9], protocol_minor: 8)
      → protocol: <the Control Plane's version>, protocol_version: 9, status: PROTOCOL_STATUS_CURRENT
 2. Operator.SubmitTask(tag_id: "lead", session_id: "triage", operation_id: "...", prompt: "...")
      metadata: authorization: Bearer stop_..., x-supertag-protocol: 9

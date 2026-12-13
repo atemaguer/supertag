@@ -224,6 +224,34 @@ pub(crate) async fn project_conversation_in(
     Ok(id)
 }
 
+/// Gets or creates the conversation of two Sessions that a conflict warning lets message each
+/// other (`crate::mailbox::session_messages`): a direct conversation keyed `s:` and the two
+/// Sessions' keys, with no members. Its messages name no addressee, so they reach no inbox.
+pub(crate) async fn session_conversation_in(
+    tx: &mut Transaction<'_, Any>,
+    a: &str,
+    b: &str,
+    now: i64,
+) -> Result<String> {
+    let (first, second) = if a <= b { (a, b) } else { (b, a) };
+    let key = format!("s:{first}\n{second}");
+    sqlx::query(
+        "INSERT INTO supertag_v2_conversations (conversation_id,kind,direct_key,created_at_ms)
+         VALUES ($1,1,$2,$3) ON CONFLICT(direct_key) DO NOTHING",
+    )
+    .bind(format!("direct/{}", Uuid::new_v4().simple()))
+    .bind(&key)
+    .bind(now)
+    .execute(&mut **tx)
+    .await?;
+    Ok(sqlx::query_scalar(
+        "SELECT conversation_id FROM supertag_v2_conversations WHERE direct_key=$1",
+    )
+    .bind(&key)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
 /// The Project whose conversation with its Tag this is, if it is one.
 pub(crate) async fn conversation_project_in(
     tx: &mut Transaction<'_, Any>,

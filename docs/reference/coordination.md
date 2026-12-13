@@ -39,6 +39,8 @@ Three rules cover every exchange in SuperTag.
    with `ask_tag`. Only a Tag's inbox turns and its conversations with people reach other Tags:
    they address the work Sessions they started, Tags in their Team, and the Workstream. To get
    another Tag's work, a Project asks its own Tag, and the inbox turn messages the other Tag.
+   The rule has one exception: a Session whose changes conflict with another Session's, as a
+   [conflict warning](#conflict-warnings) said, may address that one Session.
 
 A Project is a conversation with a goal. A person directs it from the CLI or the
 thread where it was created. Its owner Tag asks the person when it needs a decision. The work
@@ -622,6 +624,9 @@ tool the turn does not get; it does not only leave it out of the list.
 | A work Session's report turn in a conversation | The Session reads, `close_session` for the reported work Session, and `continue_session` for it when it asked a question |
 | A work Session's turn | `ask`, `set_session_summary`, and `read_session`, `read_turn`, `read_trace`, and `search_traces` of its own Session |
 
+A turn of any kind also gets `message_session` while a [conflict warning](#conflict-warnings)
+lets its Session message another. The Codex adapter does not offer `message_session` yet.
+
 Every turn above except a memory review also gets `set_session_summary`, which replaces its own
 Session's [summary](#session-summaries).
 
@@ -632,8 +637,8 @@ notice or idle wake, a memory review, an inbox turn, and a turn that another Tag
 A refused call returns the Control Plane's reason, such as `start_session was refused: ...`, and
 the turn goes on. A call that gets no answer within about 12 seconds, such as while the Control
 Plane restarts, says its outcome is unknown. `start_session`, `continue_session`, `ask`,
-`ask_tag`, `send_message`, `post`, `schedule`, and `close_session` are safe to call again with the
-same arguments in the same turn: the same request is the same operation, so it returns the first
+`ask_tag`, `send_message`, `message_session`, `post`, `schedule`, and `close_session` are safe to
+call again with the same arguments in the same turn: the same request is the same operation, so it returns the first
 call's result, such as the work Session the first call started, instead of repeating it. Calling
 `start_session` twice with the same title and instruction in one turn therefore starts one work
 Session.
@@ -663,6 +668,7 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 | `report_project` | `status` (`ready_for_review`, `completed`, or `blocked`; not `completed` for an ongoing Project), `summary` (up to 16,000 characters) | When the turn ends, sets the Project's status; the summary becomes the turn's result, and the Project records it with the Session's delivered commit and branch |
 | `ask_tag` | `text` (up to 8,000 characters) | Asks the Project's own Tag; the inbox answer is the Project's next turn. See [Asking the Tag](#asking-the-tag) |
 | `send_message` | `to`, `text` (up to 8,000 characters), optional `replyTo` (the ID of the message it answers) or commit review; or, in an inbox turn, `project` and `text` | Delivers a message to another Tag's Mailbox, or answers one of the Tag's Projects |
+| `message_session` | `session` (`TAG_ID/SESSION_ID`, as the warning or the turn's instructions give it), `text` (up to 8,000 characters) | Messages the one Session whose changes conflict with this Session's. See [Conflict warnings](#conflict-warnings) |
 | `read_mailbox` | optional `limit` (1–16), `cursor` | Reads the Tag's Mailbox |
 | `post` | `text` (up to 16,384 characters), optional `to` (up to 20 Tags) | Posts to the Team's Workstream |
 | `read_workstream` | `afterSequence` or `cursor`, `limit` (1–16, default 16) | Reads the Team's Workstream |
@@ -1353,7 +1359,9 @@ waiting when a turn starts is handled together in that one turn.
   nobody.
 - `send_message {to, text, replyTo?}` is allowed from a Tag's conversations with people and its own
   inbox turns. A Project's conversation cannot send: it asks its own Tag with `ask_tag`. A work
-  Session cannot send: its result reaches the Session that started it.
+  Session cannot send: its result reaches the Session that started it. A
+  [conflict warning](#conflict-warnings) changes none of this: it gives `message_session`, which
+  reaches one Session, and never `send_message`.
 - An inbox turn answers its Tag's Project with `send_message {project, text}`; see
   [Asking the Tag](#asking-the-tag).
 - A Tag may message another when they share a Team, or when the recipient accepts messages from
@@ -1418,7 +1426,8 @@ as its inbox turn showed it and `to` is the Tag that sent it.
 
 ### Limits
 
-- At most **3** messages per Task. A fourth returns 429.
+- At most **3** messages per Task, `send_message` and `message_session` together. A fourth
+  returns 429.
 - A chain of messages may pass through at most **4** inbox turns. A message sent from an inbox turn
   carries one more hop than the messages that turn handled; above the limit the call returns 409
   and tells the Tag to answer in its reply instead.
@@ -1726,6 +1735,68 @@ SuperTag delivers one notice to the Project's conversation naming both Tasks, up
 paths and the repository, and asks the owner to coordinate them. Each pair of Task Attempts and
 batch of paths is reported once. A remote environment without a readable local worktree is
 skipped.
+
+## Conflict warnings
+
+[mascc](supertag-yaml.md#workspaces) is a separate tool an operator can run beside a local
+Workspace. It records what each Session reads and changes in the repository, and warns a turn
+when another Session's work touches its own. SuperTag passes those warnings to the turn. Only
+Claude Code reports to mascc, so only its turns are warned.
+
+A warning is text in the turn's context, beside the tool call it arrived with. It tells the Tag
+what the other Session changed; the Tag decides what to do about it. Most warnings need no
+message to anyone: the Tag reads the other change, adjusts its own, and goes on.
+
+mascc marks a warning `conflict` when the two Sessions' changes cannot both stand, such as both
+changing the same lines. A conflict warning does one more thing: it lets the warned Session
+message the Session it names.
+
+```text
+Tag builder, work Session "Rework charge()"        Tag reviewer, work Session "Fix billing"
+  edits src/billing.rs
+  mascc: conflict with reviewer's "Fix billing"
+  message_session {session: "reviewer/work/…",
+                   text: "I own charge(); …"}  ──▶  next turn: <session-message from="builder/work/…">
+                                               ◀──  message_session {session: "builder/work/…", …}
+  next turn: <session-message from="reviewer/work/…">
+```
+
+- The Worker reports each conflict warning to the Control Plane, which records the conflict
+  between the two Sessions. A warning that names a Session the Control Plane does not know, a
+  closed work Session, or the turn's own Session records nothing.
+- From then on the warned Session has `message_session {session, text}`. `session` is the other
+  Session's Tag ID and Session ID, `TAG_ID/SESSION_ID`, as the warning's last sentence gives it.
+  It reaches that Session and no other: any other `session` is refused, and the refusal names
+  this rule. It
+  works the same from a work Session, a Project's conversation, and any other Session, across
+  Tags and between two Sessions of one Tag, whether or not the Tags share a Team.
+- The message runs as the recipient Session's next turn, behind a turn already running there. A
+  work Session takes it as a turn of its own, under the budget of the Task that started its
+  latest turn, and reports that turn to its parent as usual. A Project's conversation takes it
+  as a Project turn. A conversation with a person takes it for the same person and audience.
+  The turn shows the message as `<session-message from="TAG_ID/SESSION_ID">` with the path and
+  what conflicts. Nobody is waiting on it, and its text grants nothing.
+- The recipient may answer: delivering the message lets the recipient Session message the
+  sender, and only the sender, the same way. Its later turns are told which Sessions
+  `message_session` reaches.
+- A conflict lets its Sessions message each other while both are open and its last warning is
+  under a day old. A closed work Session neither sends nor receives; reopening it within the
+  day restores the conflict. A message to a closed or cancelled work Session, a closed
+  Project, or a Project that is paused or past its deadline is refused with the reason.
+- A message counts toward the [3 messages](#limits) a Task may send and continues its chain's
+  hops. It counts against the [wake limits](#wake-limits) as an inbox wake would. Over a wake
+  limit it is refused with the reason and not stored, since it may reach only the one Session
+  and never its Tag's inbox.
+- A Tag with an approval rule for `mailbox:send` needs the same approval for `message_session`;
+  the approval's resource is the recipient's Tag.
+- The message is stored in the two Sessions' own conversation. No inbox turn delivers it, and
+  no Mailbox lists it.
+
+mascc adds context and decides nothing. SuperTag reads two things from its answer: the text for
+the Tag and the list of warnings. A permission decision, a block, or a stop in mascc's answer is
+dropped, so mascc cannot allow or deny a tool call or end a turn. The text loses its control
+characters and is cut at 8 KiB. An answer that is malformed, late, or from a failed call passes
+nothing.
 
 ## Overview fields
 

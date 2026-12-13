@@ -57,8 +57,9 @@ enum Turn {
     Person,
     /// A Work Session's own or report turn: the report is the point.
     WorkSession,
-    /// A Schedule fire, a Project notice, or another Tag's reply returned to the Session that
-    /// asked: it may reach a person, and nobody waits on it.
+    /// A Schedule fire, a Project notice, another Tag's reply returned to the Session that
+    /// asked, or a message from a Session a conflict names: it may reach a person, and nobody
+    /// waits on it.
     Unprompted,
     /// A memory review or inbox turn, which reaches no one.
     Internal,
@@ -80,7 +81,8 @@ async fn turn_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<Turn> {
     let unprompted: Option<i64> = sqlx::query_scalar(
         "SELECT 1 FROM supertag_v2_schedule_fires WHERE task_id=$1
          UNION ALL SELECT 1 FROM supertag_v2_project_notices WHERE task_id=$1
-         UNION ALL SELECT 1 FROM supertag_v2_message_asks WHERE answer_task_id=$1",
+         UNION ALL SELECT 1 FROM supertag_v2_message_asks WHERE answer_task_id=$1
+         UNION ALL SELECT 1 FROM supertag_v2_session_messages WHERE task_id=$1",
     )
     .bind(&task.task_id)
     .fetch_optional(&mut **tx)

@@ -99,4 +99,28 @@ impl attempt_mailbox_server::AttemptMailbox for Api {
         })
         .await
     }
+    async fn report_session_conflict(
+        &self,
+        request: Request<ReportSessionConflictRequest>,
+    ) -> Result<Response<ReportSessionConflictResponse>, Status> {
+        self.forward_attempt(request, |channel, request| async {
+            attempt_mailbox_client::AttemptMailboxClient::new(channel)
+                .report_session_conflict(request)
+                .await
+        })
+        .await
+    }
+    async fn message_session(
+        &self,
+        request: Request<MessageSessionRequest>,
+    ) -> Result<Response<MessageSessionResponse>, Status> {
+        self.forward_attempt(request, |channel, request| async {
+            attempt_mailbox_client::AttemptMailboxClient::new(channel)
+                .max_decoding_message_size(MAX_MESSAGE_BYTES)
+                .max_encoding_message_size(MAX_MESSAGE_BYTES)
+                .message_session(request)
+                .await
+        })
+        .await
+    }
 }

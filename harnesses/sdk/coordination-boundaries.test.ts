@@ -21,6 +21,7 @@ function register(
   coordination: Partial<NonNullable<HarnessRun["coordination"]>>,
   extra: Record<string, unknown> = {},
   callBudgetMs?: number,
+  conflictWarnings = false,
 ) {
   const registered = new Map<string, { spec: { inputSchema: unknown }; handler: Handler }>();
   const requests: { method: string; input: Record<string, unknown> }[] = [];
@@ -72,9 +73,9 @@ function register(
       signal: new AbortController().signal,
       active: () => true,
     },
-    { questionOperationPrefix: "test", callBudgetMs },
+    { questionOperationPrefix: "test", callBudgetMs, conflictWarnings },
   );
-  return { tools: result.tools, registered, requests };
+  return { tools: result.tools, registered, requests, waiting: result.waitingApprovalIds };
 }
 
 const call = (handler: Handler | undefined, input: Record<string, unknown>) =>
@@ -151,6 +152,89 @@ it("keeps a person conversation's reach to other Tags", () => {
   });
   expect(conversation.tools).toEqual(expect.arrayContaining(["send_message", "read_mailbox"]));
   expect(conversation.tools).not.toContain("ask_tag");
+});
+
+it("offers message_session only to a turn a conflict names a Session to, or that mascc warns", async () => {
+  // No conflict and no mascc: no tool, for a Work Session's turn or any other.
+  for (const capabilities of [
+    {},
+    { mayAskWorkSessionQuestion: true, mayReadOwnSession: true },
+    { maySendTagMessage: true, mayReadMailbox: true },
+    { mayAskTag: true, mayStartWorkSession: true },
+  ])
+    expect(register(capabilities).tools).not.toContain("message_session");
+  const sent: Record<string, unknown>[] = [];
+  const mailbox = {
+    async messageSession(input: Record<string, unknown>) {
+      sent.push(input);
+      if (input.session === "helper/work/closed")
+        throw new ConnectError(
+          "Session helper/work/closed takes no message: its Work Session is closed",
+          Code.FailedPrecondition,
+        );
+      if (input.session === "guarded/work/x")
+        return {
+          messageId: "",
+          taskId: "",
+          duplicate: false,
+          approval: {
+            approvalId: "approval-1",
+            action: "mailbox:send",
+            resource: "guarded",
+            state: 1,
+            taskId: "task",
+            attemptId: "attempt",
+            tagId: "lead",
+          },
+        };
+      return { messageId: "message-1", taskId: "turn-1", duplicate: false };
+    },
+  };
+  // A Work Session's turn that a recorded conflict gives one address: it gets the tool, and
+  // still none that reaches a Tag.
+  const work = register({ mayMessageSession: true, mayAskWorkSessionQuestion: true }, { mailbox });
+  expect(work.tools).toContain("message_session");
+  for (const tool of ["send_message", "read_mailbox", "post", "ask_tag"])
+    expect(work.tools).not.toContain(tool);
+  // A turn whose adapter passes mascc's warnings has it before any conflict is recorded.
+  expect(register({}, { mailbox }, undefined, true).tools).toContain("message_session");
+
+  const message = work.registered.get("message_session")?.handler;
+  const delivered = await call(message, {
+    session: "helper/work/0c0f2c61-55b5-4b53-9f0e-5a0d6d9c0a11",
+    text: "  I am changing charge() in src/billing.rs; keep its signature.  ",
+  });
+  expect(delivered?.isError).toBeUndefined();
+  expect(JSON.parse(delivered?.content[0]?.text ?? "{}")).toMatchObject({
+    status: "sent",
+    messageId: "message-1",
+    taskId: "turn-1",
+  });
+  expect(sent).toEqual([
+    {
+      operationId: expect.stringMatching(/^claude-session:[0-9a-f]{64}$/),
+      session: "helper/work/0c0f2c61-55b5-4b53-9f0e-5a0d6d9c0a11",
+      text: "I am changing charge() in src/billing.rs; keep its signature.",
+    },
+  ]);
+  // The Control Plane's refusal reaches the model with its reason.
+  const refused = await call(message, { session: "helper/work/closed", text: "Hello" });
+  expect(refused?.isError).toBe(true);
+  expect(refused?.content[0]?.text).toBe(
+    "message_session was refused: Session helper/work/closed takes no message: its Work Session is closed",
+  );
+  // A session that is no TAG/SESSION never leaves the adapter.
+  for (const session of ["helper", "/work/x", "helper/", "helper/work\nx", ""])
+    expect((await call(message, { session, text: "Hello" }))?.isError).toBe(true);
+  expect((await call(message, { session: "helper/work/x", text: "  " }))?.isError).toBe(true);
+  expect(sent).toHaveLength(2);
+  // A sender whose Tag needs approval for Mailbox sends waits for the decision.
+  const pending = await call(message, { session: "guarded/work/x", text: "Hello" });
+  expect(JSON.parse(pending?.content[0]?.text ?? "{}")).toMatchObject({
+    status: "pending",
+    approvalId: "approval-1",
+  });
+  expect(await work.waiting()).toEqual(["approval-1"]);
 });
 
 const workSession = {
