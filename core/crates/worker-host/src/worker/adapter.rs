@@ -121,8 +121,35 @@ struct RunState {
     observed_approvals: HashSet<String>,
     applied_limits: Option<AppliedExecutionLimits>,
     native_usage_sequence: u64,
+    /// The turn asked a person a question: its Project's creator, or its Tag's Sponsor.
+    asked_person: bool,
+    /// The operators named by the pending approvals that name who may decide them, and how
+    /// many approvals those are. An approval any operator may decide names no one.
+    approvers: std::collections::BTreeSet<String>,
+    approvals_naming: usize,
     reported_tokens: Option<u64>,
     measured_cost: Option<ReportedCostLimit>,
+}
+
+impl RunState {
+    /// Records a pending approval the turn will wait for, and who may decide it.
+    fn observe_approval(&mut self, approval: &supertag_protocol::v2::Approval) {
+        if self.observed_approvals.insert(approval.approval_id.clone())
+            && !approval.operator_ids.is_empty()
+        {
+            self.approvers.extend(approval.operator_ids.iter().cloned());
+            self.approvals_naming += 1;
+        }
+    }
+
+    /// The one operator every pending approval names, when there is exactly one.
+    fn approver(&self) -> Option<&str> {
+        if self.approvals_naming == self.observed_approvals.len() && self.approvers.len() == 1 {
+            self.approvers.first().map(String::as_str)
+        } else {
+            None
+        }
+    }
 }
 
 impl Bridge {
@@ -517,6 +544,9 @@ pub(crate) struct ExecutionInputs<'a> {
     pub egress_environment: Vec<(String, std::ffi::OsString)>,
     /// The protocol minor the Worklet and its Control Plane both speak.
     pub protocol_minor: u32,
+    /// The Attempt's checkout as the operator's mascc knows it, whatever its harness: mascc is
+    /// told when the turn ends waiting on a person.
+    pub mascc: Option<&'a crate::worklet::workspaces::MasccAttachment>,
 }
 
 /// Runs the Attempt's adapter. Every error leaves the Attempt's cleanup unconfirmed, and carries
@@ -598,6 +628,7 @@ async fn run(
         sandbox_execution_ends,
         egress_environment,
         protocol_minor,
+        mascc,
     }: ExecutionInputs<'_>,
     (host, lease, inputs, coordination, storage): (
         AttemptClient,
@@ -781,6 +812,10 @@ async fn run(
         (&processes, &egress_environment, provider.as_ref()),
     )
     .await;
+    // A turn that ended waiting on a person keeps its place in the operator's mascc.
+    if let (Some(mascc), Ok(complete)) = (mascc, &result) {
+        hold_while_waiting(&bridge, mascc, complete).await;
+    }
     // Whatever became of the turn, what its harness recorded is stored.
     if let Some(trace) = trace {
         trace.finish().await;
@@ -1613,6 +1648,69 @@ fn report_diagnostics(bridge: &Bridge, result: &str, stderr: &[u8]) {
     }
 }
 
+/// Why a turn that just ended waits on a person, as other agents read it in mascc after "is
+/// paused: ": it asked for an approval, or asked a person a question. The person is named only
+/// when exactly one operator may decide every approval and no question was asked; an
+/// operator's ID that is an address, a client, or the machine's own `local` names no one.
+fn waiting_reason(
+    complete: &HarnessCompleteRequest,
+    asked_person: bool,
+    approver: Option<&str>,
+) -> Option<String> {
+    let approval = !complete.waiting_approval_ids.is_empty();
+    if !complete.succeeded || !(approval || asked_person) {
+        return None;
+    }
+    let name = approver
+        .filter(|_| approval && !asked_person)
+        .filter(|name| {
+            *name != "local"
+                && !name.contains('@')
+                && !name.contains(':')
+                && !name.chars().any(char::is_control)
+        });
+    Some(match name {
+        Some(name) => format!("waiting on {name}"),
+        None => "waiting on a person".to_owned(),
+    })
+}
+
+/// Tells the operator's mascc that the Session waits on a person, when the turn ended that way
+/// (`mascc workspace hold`), so its work keeps its locks and others read why it is paused. The
+/// Session's next turn resumes it: any later hook event does. Best effort: a mascc with no open
+/// work for the Session yet is no failure, and any other is one line in the Worker Host log.
+async fn hold_while_waiting(
+    bridge: &Bridge,
+    mascc: &crate::worklet::workspaces::MasccAttachment,
+    complete: &HarnessCompleteRequest,
+) {
+    let reason = {
+        let state = bridge.state.lock().await;
+        waiting_reason(complete, state.asked_person, state.approver())
+    };
+    let Some(reason) = reason else {
+        return;
+    };
+    match supertag_workspaces::mascc::hold(
+        &mascc.executable,
+        &mascc.repository,
+        &mascc.task,
+        &reason,
+    )
+    .await
+    {
+        Ok(true) => {}
+        Ok(false) => tracing::debug!(
+            "mascc has no open work of {} to hold while it waits",
+            mascc.task
+        ),
+        Err(error) => crate::failures::note_unrecorded(
+            "mascc was not told that the Session waits on a person",
+            &error,
+        ),
+    }
+}
+
 /// The variable that names the operator's mascc to an adapter whose checkout is attached to it.
 const MASCC_EXECUTABLE: &str = "SUPERTAG_MASCC";
 
@@ -2077,5 +2175,83 @@ mod redaction_tests {
         assert!(enrolled_credentials("nothing shaped like a credential here").is_empty());
         let unrelated = STANDARD.encode("a".repeat(120));
         assert!(enrolled_credentials(&unrelated).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod waiting_tests {
+    use super::*;
+    use supertag_protocol::v2::Approval;
+
+    fn approval(id: &str, operators: &[&str]) -> Approval {
+        Approval {
+            approval_id: id.into(),
+            operator_ids: operators.iter().map(|id| (*id).to_owned()).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn ended(succeeded: bool, waiting: &[&str]) -> HarnessCompleteRequest {
+        HarnessCompleteRequest {
+            succeeded,
+            waiting_approval_ids: waiting.iter().map(|id| (*id).to_owned()).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_turn_that_ends_waiting_on_a_person_says_so_and_names_them_only_when_known() {
+        // A turn that waits on no one is not held, and neither is one that failed.
+        assert_eq!(waiting_reason(&ended(true, &[]), false, None), None);
+        assert_eq!(
+            waiting_reason(&ended(false, &["a"]), true, Some("ada")),
+            None
+        );
+        // A question goes to a person the Worker cannot name.
+        assert_eq!(
+            waiting_reason(&ended(true, &[]), true, Some("ada")).as_deref(),
+            Some("waiting on a person")
+        );
+        // An approval names its one approver; an address, a client, or the machine's own
+        // operator names no one.
+        assert_eq!(
+            waiting_reason(&ended(true, &["a"]), false, Some("ada")).as_deref(),
+            Some("waiting on ada")
+        );
+        for unnamed in [
+            None,
+            Some("local"),
+            Some("ada@example.invalid"),
+            Some("client:ada-laptop"),
+        ] {
+            assert_eq!(
+                waiting_reason(&ended(true, &["a"]), false, unnamed).as_deref(),
+                Some("waiting on a person"),
+                "{unnamed:?}"
+            );
+        }
+        assert_eq!(
+            waiting_reason(&ended(true, &["a"]), true, Some("ada")).as_deref(),
+            Some("waiting on a person")
+        );
+
+        // The approver is known when every pending approval names the same single operator.
+        let mut state = RunState::default();
+        assert_eq!(state.approver(), None);
+        state.observe_approval(&approval("a", &["ada"]));
+        state.observe_approval(&approval("a", &["ada"]));
+        state.observe_approval(&approval("b", &["ada"]));
+        assert_eq!(state.approver(), Some("ada"));
+        let mut several = RunState::default();
+        several.observe_approval(&approval("a", &["ada", "grace"]));
+        assert_eq!(several.approver(), None);
+        // One that any operator may decide, or that another path recorded by its ID alone,
+        // names no one.
+        state.observe_approval(&approval("c", &[]));
+        assert_eq!(state.approver(), None);
+        let mut untracked = RunState::default();
+        untracked.observe_approval(&approval("a", &["ada"]));
+        untracked.observed_approvals.insert("tool-gate".into());
+        assert_eq!(untracked.approver(), None);
     }
 }

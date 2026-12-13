@@ -175,11 +175,7 @@ impl Bridge {
                         "MCP approval receipt is outside this Attempt",
                     ));
                 }
-                self.state
-                    .lock()
-                    .await
-                    .observed_approvals
-                    .insert(approval.approval_id.clone());
+                self.state.lock().await.observe_approval(&approval);
                 HarnessMcpApprovalState::Pending
             }
             ApprovalState::Denied | ApprovalState::Expired => HarnessMcpApprovalState::Denied,

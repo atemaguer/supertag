@@ -586,7 +586,9 @@ async fn follow_up_in(
         return Ok(Err("its Project closed".into()));
     }
     if check_failure.is_some() {
-        // Check follow-ups since the Session's last Task of any other kind.
+        // Check follow-ups since the Session's last Task of any other kind that a person or its
+        // starter caused. A turn another Session's message started, or a conflict warning woke,
+        // is neither: it does not give the check three more tries.
         let in_a_row: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM supertag_v2_landing_check_failures f
                JOIN supertag_v2_tasks t ON t.task_id=f.task_id
@@ -594,7 +596,11 @@ async fn follow_up_in(
                 SELECT MAX(o.accepted_order) FROM supertag_v2_work_session_tasks k
                   JOIN supertag_v2_tasks o ON o.task_id=k.task_id
                   LEFT JOIN supertag_v2_landing_check_failures c ON c.task_id=k.task_id
-                 WHERE k.work_session_id=$1 AND k.kind=1 AND c.task_id IS NULL), -1)",
+                 WHERE k.work_session_id=$1 AND k.kind=1 AND c.task_id IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM supertag_v2_session_messages m
+                                    WHERE m.task_id=k.task_id)
+                   AND NOT EXISTS (SELECT 1 FROM supertag_v2_session_conflict_wakes w
+                                    WHERE w.task_id=k.task_id)), -1)",
         )
         .bind(&session)
         .fetch_one(&mut **tx)

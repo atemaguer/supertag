@@ -792,10 +792,13 @@ case "$1" in
   workspace)
     if [ ! -e '{failed}' ]; then : > '{failed}'; exit 1; fi
     printf '{{\n  "id": "ws-00000000000000aa"\n}}\n' ;;
+  findings)
+    if [ -e '{feed}' ]; then cat '{feed}'; else printf '{{"works": [], "cursor": "c0"}}'; fi ;;
 esac
 "#,
             calls = calls.display(),
             failed = root.join("mascc.failed").display(),
+            feed = root.join("mascc.feed").display(),
         ),
     )?;
     fs::set_permissions(&mascc, fs::Permissions::from_mode(0o755))?;
@@ -815,7 +818,11 @@ esac
         async |_: &Path| Ok(()),
         async |_: &Path| Ok(()),
         false,
-        &[("PATH", "/usr/bin:/bin")],
+        // The supervisor reads mascc's warnings every second here, not once a minute.
+        &[
+            ("PATH", "/usr/bin:/bin"),
+            ("SUPERTAG_TEST_MASCC_FEED_SECONDS", "1"),
+        ],
         Some(&mascc),
     )
     .await?;
@@ -930,6 +937,148 @@ esac
         // mascc put nothing into what the Session delivered.
         let files = git(&source, &["ls-tree", "-r", "--name-only", "agents"]).await?;
         ensure!(!files.contains("mascc"), "{files}");
+        // The supervisor moved `agents` with update-ref, which fires no git hook, so it had
+        // mascc check the open work itself, after it recorded the landing.
+        let words: Vec<&str> = calls.iter().map(|call| call[3]).collect();
+        let landing = words
+            .iter()
+            .position(|call| call.starts_with("land --record"))
+            .context("no landing recorded")?;
+        ensure!(
+            words[landing..].contains(&"check --all --warn --quiet --coalesce"),
+            "{log}"
+        );
+        // It read mascc's warnings from the start, then from where the last reading ended.
+        ensure!(
+            words
+                .iter()
+                .any(|call| call.starts_with("findings --all --attached --repo ")
+                    && call.ends_with(" --json")),
+            "{log}"
+        );
+        ensure!(
+            words
+                .iter()
+                .any(|call| call.starts_with("findings --all --attached --since c0 --repo ")),
+            "{log}"
+        );
+
+        // mascc holds a conflict warning for a Session that is not running: its work and the
+        // conversation's conflict. The supervisor has the Control Plane wake it, once, with a
+        // prompt of SuperTag's own that carries none of mascc's words.
+        let cli = |args: &[&str]| supervisor.cli(args);
+        json(cli(&[
+            "task",
+            "submit",
+            "--tag",
+            "builder",
+            "--session",
+            "second",
+            "Wait for news",
+        ]))
+        .await?;
+        let turns = async || {
+            let listed = json(cli(&["get", "tasks", "--session", "second"])).await?;
+            anyhow::Ok(listed["tasks"].as_array().context("tasks")?.clone())
+        };
+        timeout(WAIT, async {
+            loop {
+                let listed = turns().await?;
+                if listed.len() == 1 && listed[0]["state"] == "TASK_STATE_SUCCEEDED" {
+                    return anyhow::Ok(());
+                }
+                sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .with_context(|| format!("the second Session never finished: {}", supervisor.logs()))??;
+        fs::write(
+            root.join("mascc.feed"),
+            r#"{"works": [{"task": "builder/second", "txn_id": 7, "gone": [], "warnings": [
+                {"id": "w-00000000000000b1", "severity": "conflict", "delivery": "interrupt",
+                 "kind": "ww", "label": "changed the same code", "path": "workspace.txt",
+                 "lines": [1, 1],
+                 "other": {"task": "builder/conversation", "state": "uncommitted"},
+                 "text": "MASCC'S OWN WORDS"},
+                {"id": "w-00000000000000b2", "severity": "awareness", "delivery": "interrupt",
+                 "label": "read before it changed", "path": "workspace.txt", "lines": null,
+                 "other": {"task": "builder/conversation", "state": "uncommitted"},
+                 "text": "MASCC'S OWN WORDS"}]}], "cursor": "c1"}"#,
+        )?;
+        timeout(WAIT, async {
+            loop {
+                if turns().await?.len() > 1 {
+                    return anyhow::Ok(());
+                }
+                sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .with_context(|| format!("the Session was never woken: {}", supervisor.logs()))??;
+        // The fixture answers a conflict notice with its prompt.
+        let woken = timeout(WAIT, async {
+            loop {
+                let listed = turns().await?;
+                if listed
+                    .iter()
+                    .all(|task| task["state"] == "TASK_STATE_SUCCEEDED")
+                {
+                    return anyhow::Ok(listed);
+                }
+                sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .with_context(|| format!("the woken turn never ended: {}", supervisor.logs()))??;
+        let prompts: Vec<&str> = woken
+            .iter()
+            .filter_map(|task| task["result"].as_str())
+            .collect();
+        ensure!(
+            prompts
+                .iter()
+                .any(|prompt| prompt.starts_with("This is SuperTag's notice")
+                    && prompt.contains("in workspace.txt line 1: changed the same code")
+                    && prompt.contains("\"builder/conversation\"")),
+            "{woken:?}"
+        );
+        ensure!(!format!("{woken:?}").contains("MASCC"), "{woken:?}");
+        // mascc tells of the same warning on every later reading; the Session is not woken
+        // again, whether its turn still runs or has ended.
+        let readings = |log: &str| log.matches("findings --all --attached --since c1").count();
+        let before = readings(&fs::read_to_string(root.join("mascc.log"))?);
+        timeout(WAIT, async {
+            while readings(&fs::read_to_string(root.join("mascc.log"))?) < before + 3
+                || turns()
+                    .await?
+                    .iter()
+                    .any(|task| task["state"] != "TASK_STATE_SUCCEEDED")
+            {
+                sleep(Duration::from_millis(200)).await;
+            }
+            anyhow::Ok(())
+        })
+        .await
+        .with_context(|| format!("mascc was not read again: {}", supervisor.logs()))??;
+        let passes = readings(&fs::read_to_string(root.join("mascc.log"))?);
+        timeout(WAIT, async {
+            while readings(&fs::read_to_string(root.join("mascc.log"))?) < passes + 2 {
+                sleep(Duration::from_millis(200)).await;
+            }
+            anyhow::Ok(())
+        })
+        .await
+        .context("mascc was not read again")??;
+        ensure!(turns().await?.len() == 2, "{:?}", turns().await?);
+        ensure!(
+            supervisor
+                .logs()
+                .matches("Session second of Tag builder was woken for a conflict")
+                .count()
+                == 1,
+            "{}",
+            supervisor.logs()
+        );
         Ok(())
     }
     .await;

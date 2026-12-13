@@ -484,18 +484,17 @@ pub(crate) async fn answer_turn_in(
 pub(crate) async fn session_message_turn_in(
     tx: &mut Transaction<'_, Any>,
     project_id: &str,
-    message_id: &str,
+    key: &str,
     prompt: &str,
     now_ms: i64,
 ) -> Result<Option<String>> {
     let record = get_in(tx, project_id).await?;
-    let key = format!("session-message:{message_id}");
-    internal_turn_in(tx, &record, &key, prompt, "work", now_ms).await?;
+    internal_turn_in(tx, &record, key, prompt, "work", now_ms).await?;
     Ok(sqlx::query_scalar(
         "SELECT task_id FROM supertag_v2_project_notices WHERE project_id=$1 AND notice_key=$2",
     )
     .bind(project_id)
-    .bind(&key)
+    .bind(key)
     .fetch_optional(&mut **tx)
     .await?)
 }

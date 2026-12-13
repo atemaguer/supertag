@@ -779,6 +779,53 @@ service Mailbox {
   rpc ListMessages(ListMailboxMessagesRequest) returns (ListMailboxMessagesResponse);
   rpc ChangeGrant(ChangeMailboxGrantRequest) returns (ChangeMailboxGrantResponse);
   rpc ListGrants(ListMailboxGrantsRequest) returns (ListMailboxGrantsResponse);
+  // The machine that maps a local Workspace reports a conflict warning the operator's mascc
+  // holds for a Session that is not running, so the Session is woken for it once. Since
+  // protocol 0.2.1.
+  rpc WakeSessionConflict(WakeSessionConflictRequest) returns (WakeSessionConflictResponse);
+}
+
+// One conflict warning queued for a Session: its changes and another Session's conflict.
+// Records the conflict, as AttemptMailbox.ReportSessionConflict does for a running Attempt, and
+// starts one turn in the Session when it has none running or queued. A warning wakes a Session
+// at most once, whoever asks and however often.
+message WakeSessionConflictRequest {
+  // The Session the warning is for.
+  string tag_id = 1;
+  string session_id = 2;
+  // The Session whose work conflicts with it.
+  string other_tag_id = 3;
+  string other_session_id = 4;
+  // The warning's ID, unique in the repository's mascc store.
+  string warning_id = 5;
+  // The Workspace-relative path the two Sessions both changed.
+  string path = 6;
+  optional uint32 first_line = 7;
+  optional uint32 last_line = 8;
+  // What conflicts, in a few words, such as "changed the same code".
+  string label = 9;
+}
+
+enum SessionConflictWake {
+  SESSION_CONFLICT_WAKE_UNSPECIFIED = 0;
+  // The Session takes a turn for the warning: `task_id`.
+  SESSION_CONFLICT_WAKE_STARTED = 1;
+  // This warning already woke the Session. Nothing more happens for it.
+  SESSION_CONFLICT_WAKE_ALREADY = 2;
+  // The Session has a turn running or queued, which hears the warning itself. Ask again later
+  // if the warning is still queued.
+  SESSION_CONFLICT_WAKE_BUSY = 3;
+  // A wake limit holds the turn. Ask again later.
+  SESSION_CONFLICT_WAKE_LIMITED = 4;
+  // Nothing to wake: a Session is unknown, closed, the same, not the caller's to see, or its
+  // Tag is retired; or the Session takes no turn now. Do not ask again for this warning.
+  SESSION_CONFLICT_WAKE_SKIPPED = 5;
+}
+
+message WakeSessionConflictResponse {
+  SessionConflictWake outcome = 1;
+  // The turn started, with SESSION_CONFLICT_WAKE_STARTED.
+  string task_id = 2;
 }
 
 service AttemptMailbox {

@@ -25,7 +25,7 @@ impl HarnessQuestions for Bridge {
     ) -> Result<Response<ProjectQuestion>, Status> {
         self.authenticate(&request)?;
         self.require_attached()?;
-        let state = self.state.lock().await;
+        let mut state = self.state.lock().await;
         if state.outcome.is_some() {
             return Err(Status::failed_precondition(
                 "execution is not accepting questions",
@@ -43,6 +43,8 @@ impl HarnessQuestions for Bridge {
                 async move { host.ask_question(request).await }
             })
             .await?;
+        // The turn ends waiting on the person it asked.
+        state.asked_person = true;
         drop(state);
         Ok(question)
     }

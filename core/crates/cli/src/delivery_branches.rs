@@ -130,6 +130,21 @@ pub async fn follow(
             ))
         });
     let _merges = merges.map(AbortOnDrop);
+    // The warnings an operator's mascc holds for Sessions that are not running are read on a
+    // schedule of their own: a Workspace may name a mascc without merging anywhere.
+    let conflicts = repositories
+        .values()
+        .any(|landing| landing.mascc.is_some())
+        .then(|| {
+            tokio::spawn(conflict_loop(
+                endpoint.clone(),
+                server_ca.clone(),
+                token.clone(),
+                repositories.clone(),
+                log.clone(),
+            ))
+        });
+    let _conflicts = conflicts.map(AbortOnDrop);
     // Deliveries already in their branch; a Task's later changes need no second download.
     let mut imported = HashSet::new();
     let mut delay = Duration::from_millis(250);
@@ -360,6 +375,64 @@ impl Drop for AbortOnDrop {
     }
 }
 
+/// How often each mapped repository's mascc is asked for the warnings it holds: mascc's own
+/// measure of a cheap poll. Test builds read a shorter one from
+/// `SUPERTAG_TEST_MASCC_FEED_SECONDS`.
+fn conflict_interval() -> Duration {
+    #[cfg(feature = "test-fixtures")]
+    if let Some(seconds) = std::env::var("SUPERTAG_TEST_MASCC_FEED_SECONDS")
+        .ok()
+        .and_then(|seconds| seconds.parse().ok())
+        .filter(|seconds| *seconds > 0)
+    {
+        return Duration::from_secs(seconds);
+    }
+    Duration::from_secs(60)
+}
+
+/// About once a minute, reads the conflict warnings each mapped repository's mascc holds for
+/// Sessions that are not running, and has the Control Plane wake each such Session once
+/// ([`crate::local_mascc`]). The Control Plane is dialed only when a warning waits.
+async fn conflict_loop(
+    endpoint: String,
+    server_ca: Option<PathBuf>,
+    token: String,
+    repositories: Repositories,
+    log: std::sync::Arc<impl Fn(&str) + Send + Sync + 'static>,
+) {
+    let mut interval = tokio::time::interval(conflict_interval());
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut feeds = crate::local_mascc::Feeds::default();
+    loop {
+        interval.tick().await;
+        let mut channel: Option<ProtocolChannel> = None;
+        for waiting in feeds.read(repositories.values(), &*log).await {
+            let answer: Result<_> = async {
+                let channel = match &channel {
+                    Some(channel) => channel.clone(),
+                    None => {
+                        let dialed = crate::network::operator_channel(
+                            &dial(&endpoint, server_ca.as_ref(), Duration::from_secs(30)).await?,
+                        )
+                        .await?;
+                        channel = Some(dialed.clone());
+                        dialed
+                    }
+                };
+                let woken = supertag_protocol::v2::mailbox_client::MailboxClient::new(channel)
+                    .wake_session_conflict(request(waiting.request.clone(), &token)?)
+                    .await?
+                    .into_inner();
+                Ok(woken.outcome())
+            }
+            .await;
+            if !feeds.settle(&waiting, answer, &*log) {
+                break;
+            }
+        }
+    }
+}
+
 /// Merges each pending Session once its work is done, every few seconds, and reconciles closed
 /// Work Sessions at start and every [`RECONCILE_INTERVAL`].
 async fn merge_loop(
@@ -391,6 +464,8 @@ async fn merge_loop(
                             "{target} in {} caught up with {remote}'s",
                             landing.path.display()
                         ));
+                        // The branch moved without a git hook: mascc checks the open work.
+                        crate::local_mascc::check(landing, &*log).await;
                     }
                     Ok(false) => {
                         caught_up_error.remove(workspace);

@@ -613,6 +613,66 @@ async fn close_means_land_when_green(url: &str) {
             .await,
         Err(StoreError::FailedPrecondition(_))
     ));
+
+    // A check that keeps failing gets three follow-ups in a row. A turn that a conflict warning
+    // woke between them is no new start: it does not give the check three more.
+    let goal = project(&store, "stubborn").await;
+    let session = delivered_and_closed(&store, &host, &goal).await;
+    let id = session.work_session_id.clone();
+    let mut follow_ups = Vec::new();
+    for attempt in 0..4 {
+        let follow_up = store
+            .return_landing_check_failure(
+                OPERATOR,
+                &check_failure(&format!("stubborn-{attempt}"), &id),
+            )
+            .await
+            .unwrap();
+        let fixing = start(&store, &host, &follow_up.task_id).await;
+        finish(&store, &host, &fixing, true, Some(FIXED)).await;
+        follow_ups.push(follow_up.task_id);
+        if attempt == 1 {
+            // The second turn, recorded as a conflict wake instead of a check follow-up.
+            let mut database = sqlx::AnyConnection::connect(url).await.unwrap();
+            sqlx::query("DELETE FROM supertag_v2_landing_check_failures WHERE task_id=$1")
+                .bind(&follow_ups[1])
+                .execute(&mut database)
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO supertag_v2_session_conflict_wakes
+                    (tag_id,session_id,warning_id,task_id,woken_at_ms) VALUES ('lead',$1,'w-1',$2,0)",
+            )
+            .bind(&id)
+            .bind(&follow_ups[1])
+            .execute(&mut database)
+            .await
+            .unwrap();
+            database.close().await.unwrap();
+        }
+        // Such a turn reports to its parent like any other of the Work Session's.
+        for (report, _) in queued(url, &goal.session_id).await {
+            let report = start(&store, &host, &report).await;
+            finish_with(
+                &store,
+                &host,
+                &report,
+                true,
+                Some(FIRST),
+                ProjectSignal::Blocked,
+            )
+            .await;
+        }
+    }
+    match store
+        .return_landing_check_failure(OPERATOR, &check_failure("stubborn-4", &id))
+        .await
+    {
+        Err(StoreError::FailedPrecondition(reason)) => {
+            assert!(reason.contains("3 follow-up Tasks in a row"), "{reason}")
+        }
+        other => panic!("a fourth follow-up in a row was started: {other:?}"),
+    }
     store.close().await;
 }
 

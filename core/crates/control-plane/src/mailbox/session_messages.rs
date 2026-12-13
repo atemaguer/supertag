@@ -22,6 +22,11 @@
 //! Mailbox lists it. A message that cannot run as the recipient Session's turn, because a wake
 //! limit is passed or the Session takes no turns, is refused with the reason and not stored: the
 //! conflict names one Session, never its Tag's inbox.
+//!
+//! A Session that is not running hears of a conflict too. The machine that maps its Workspace
+//! reads the warnings mascc holds for idle Sessions and reports each conflict
+//! ([`Store::wake_session_conflict`]): the conflict is recorded the same way, and the Session
+//! takes one turn for it, once per warning.
 use super::*;
 use crate::{messages::OperationScope, messages::wakes::WakeRequest, work_sessions::CHILD};
 
@@ -263,6 +268,29 @@ async fn record_in(
     Ok(())
 }
 
+/// Whether a conflict between `session` and `other` can be recorded: `other` is a Session this
+/// Control Plane knows, not `session` itself, and neither is a closed Work Session.
+async fn conflicting_in(
+    tx: &mut Transaction<'_, Any>,
+    (tag, session): (&str, &str),
+    (other_tag, other_session): (&str, &str),
+) -> Result<bool> {
+    Ok(name("Tag ID", other_tag).is_ok()
+        && !other_tag.contains('/')
+        && name("Session ID", other_session).is_ok()
+        && (tag, session) != (other_tag, other_session)
+        && sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2",
+        )
+        .bind(other_tag)
+        .bind(other_session)
+        .fetch_one(&mut **tx)
+        .await?
+            > 0
+        && !closed_in(tx, other_tag, other_session).await?
+        && !closed_in(tx, tag, session).await?)
+}
+
 /// The Session a message runs in, and what its next turn is built from.
 enum Recipient {
     /// A Work Session: its latest turn, the Task that started that turn, and its Project.
@@ -275,6 +303,17 @@ enum Recipient {
     Project(String),
     /// Any other Session: its latest turn.
     Session(Box<Task>),
+}
+
+impl Recipient {
+    /// The Project the Session's turns count toward, if any.
+    fn project(&self) -> Option<&str> {
+        match self {
+            Self::Work { project, .. } => project.as_deref(),
+            Self::Project(project) => Some(project),
+            Self::Session(_) => None,
+        }
+    }
 }
 
 /// The recipient Session, or why it takes no message.
@@ -372,7 +411,7 @@ async fn deliver_in(
     tx: &mut Transaction<'_, Any>,
     recipient: Recipient,
     session: &str,
-    message_id: &str,
+    (kind, id): (&str, &str),
     prompt: &str,
     now: i64,
 ) -> Result<String> {
@@ -426,15 +465,19 @@ async fn deliver_in(
             .await?;
             Ok(next.task_id)
         }
-        Recipient::Project(project) => {
-            crate::projects::session_message_turn_in(tx, &project, message_id, prompt, now)
-                .await?
-                .ok_or_else(|| {
-                    StoreError::FailedPrecondition(format!(
-                        "Project {project} is closed and takes no message"
-                    ))
-                })
-        }
+        Recipient::Project(project) => crate::projects::session_message_turn_in(
+            tx,
+            &project,
+            &format!("{kind}:{id}"),
+            prompt,
+            now,
+        )
+        .await?
+        .ok_or_else(|| {
+            StoreError::FailedPrecondition(format!(
+                "Project {project} is closed and takes no message"
+            ))
+        }),
         Recipient::Session(latest) => {
             let (requester, audience) =
                 crate::session_inputs::requester_of_in(tx, &latest.task_id).await?;
@@ -459,8 +502,8 @@ async fn deliver_in(
                  SELECT account_id,$1,$2,$3,conversation_id,thread_id
                  FROM supertag_v2_inbound_events WHERE task_id=$4",
             )
-            .bind(format!("session-message:{message_id}"))
-            .bind(message_id)
+            .bind(format!("{kind}:{id}"))
+            .bind(id)
             .bind(&turn.task_id)
             .bind(&latest.task_id)
             .execute(&mut **tx)
@@ -470,7 +513,7 @@ async fn deliver_in(
                 &turn,
                 crate::session_inputs::NewInput {
                     kind: crate::session_inputs::InputKind::Decision,
-                    source_key: crate::session_inputs::key(&["session-message", message_id]),
+                    source_key: crate::session_inputs::key(&[kind, id]),
                     requester: &requester,
                     audience: &audience,
                 },
@@ -513,21 +556,13 @@ impl Store {
         let tag: String = row.try_get("tag_id")?;
         let session: String = row.try_get("session_id")?;
         let (other_tag, other_session) = (&input.other_tag_id, &input.other_session_id);
-        let known = name("Tag ID", other_tag).is_ok()
-            && !other_tag.contains('/')
-            && name("Session ID", other_session).is_ok()
-            && (&tag, &session) != (other_tag, other_session)
-            && sqlx::query_scalar::<_, i64>(
-                "SELECT COUNT(*) FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2",
-            )
-            .bind(other_tag)
-            .bind(other_session)
-            .fetch_one(&mut *tx)
-            .await?
-                > 0
-            && !closed_in(&mut tx, other_tag, other_session).await?
-            && !closed_in(&mut tx, &tag, &session).await?;
-        if !known {
+        if !conflicting_in(
+            &mut tx,
+            (tag.as_str(), session.as_str()),
+            (other_tag.as_str(), other_session.as_str()),
+        )
+        .await?
+        {
             tx.rollback().await?;
             return Ok(ReportSessionConflictResponse::default());
         }
@@ -739,7 +774,7 @@ impl Store {
             &mut tx,
             recipient,
             to_session,
-            &stored.message_id,
+            ("session-message", &stored.message_id),
             &prompt,
             now,
         )
@@ -779,5 +814,191 @@ impl Store {
             approval: None,
             task_id: turn,
         })
+    }
+}
+
+impl Store {
+    /// The machine that maps a local Workspace found a conflict warning queued in the
+    /// operator's mascc for a Session that may not be running. Records the conflict, as
+    /// [`Store::report_session_conflict`] does for a running Attempt, and starts one turn in the
+    /// Session when it has none running or queued. The turn's prompt is SuperTag's own and
+    /// carries nothing mascc wrote but the path and what conflicts: mascc tells the Tag the
+    /// rest itself, at the turn's start and its tool calls.
+    ///
+    /// A warning wakes a Session at most once (`supertag_v2_session_conflict_wakes`). The wake
+    /// counts against the Session's Tag's hourly wake limit and its Project's; over a limit it
+    /// records no trip and the caller asks again later. A Session that is unknown, closed, not
+    /// the caller's to see, or whose Tag is retired is skipped without an error.
+    pub async fn wake_session_conflict(
+        &self,
+        principal: &str,
+        input: &WakeSessionConflictRequest,
+    ) -> Result<WakeSessionConflictResponse> {
+        let _wake = self.hint_after_commit();
+        crate::policy::operator(principal)?;
+        let warning = clean(&input.warning_id, 200);
+        if warning.is_empty() {
+            return Err(invalid("a conflict warning has an ID"));
+        }
+        let answer = |outcome: SessionConflictWake, task_id: String| WakeSessionConflictResponse {
+            outcome: outcome as i32,
+            task_id,
+        };
+        let skipped = || answer(SessionConflictWake::Skipped, String::new());
+        let (tag, session) = (input.tag_id.as_str(), input.session_id.as_str());
+        let (other_tag, other_session) =
+            (input.other_tag_id.as_str(), input.other_session_id.as_str());
+        let (mut tx, _) = self.write().await?;
+        let now = self.execution_now_ms();
+        if name("Tag ID", tag).is_err()
+            || name("Session ID", session).is_err()
+            || !conflicting_in(&mut tx, (tag, session), (other_tag, other_session)).await?
+        {
+            tx.rollback().await?;
+            return Ok(skipped());
+        }
+        let latest: Option<String> = sqlx::query_scalar(
+            "SELECT task_id FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2
+             ORDER BY accepted_order DESC LIMIT 1",
+        )
+        .bind(tag)
+        .bind(session)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let retired: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM supertag_v2_tags
+             WHERE tag_id IN ($1,$2) AND retired_at_ms IS NOT NULL",
+        )
+        .bind(tag)
+        .bind(other_tag)
+        .fetch_one(&mut *tx)
+        .await?;
+        let visible = match &latest {
+            Some(latest) => {
+                crate::conversations::task_access_in(&mut tx, principal, latest).await?
+            }
+            None => false,
+        };
+        if !visible || retired > 0 {
+            tx.rollback().await?;
+            return Ok(skipped());
+        }
+        let woken: Option<String> = sqlx::query_scalar(
+            "SELECT task_id FROM supertag_v2_session_conflict_wakes
+             WHERE tag_id=$1 AND session_id=$2 AND warning_id=$3",
+        )
+        .bind(tag)
+        .bind(session)
+        .bind(&warning)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(task_id) = woken {
+            tx.rollback().await?;
+            return Ok(answer(SessionConflictWake::Already, task_id));
+        }
+        let lines = match (input.first_line, input.last_line) {
+            (Some(first), Some(last)) if first <= last => Some((first.into(), last.into())),
+            (Some(line), None) | (None, Some(line)) => Some((line.into(), line.into())),
+            _ => None,
+        };
+        let conflict = Conflict {
+            other_tag: other_tag.to_owned(),
+            other_session: other_session.to_owned(),
+            path: clean(&input.path, 1024),
+            lines,
+            label: clean(&input.label, 200),
+        };
+        // The Session may message the other from its next turn on, woken here or not.
+        record_in(&mut tx, (tag, session), &conflict, &warning, now).await?;
+        // A turn that runs or waits hears the warning from mascc itself.
+        let busy: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM supertag_v2_tasks
+             WHERE tag_id=$1 AND session_id=$2 AND state IN ($3,$4,$5,$6)",
+        )
+        .bind(tag)
+        .bind(session)
+        .bind(TaskState::Queued as i64)
+        .bind(TaskState::Claimed as i64)
+        .bind(TaskState::Running as i64)
+        .bind(TaskState::Uncertain as i64)
+        .fetch_one(&mut *tx)
+        .await?;
+        if busy > 0 {
+            tx.commit().await?;
+            return Ok(answer(SessionConflictWake::Busy, String::new()));
+        }
+        let recipient = match recipient_in(&mut tx, tag, session, now).await {
+            Ok(recipient) => recipient,
+            Err(StoreError::FailedPrecondition(_) | StoreError::NotFound(_)) => {
+                tx.commit().await?;
+                return Ok(skipped());
+            }
+            Err(error) => return Err(error),
+        };
+        let team = crate::tags::home_team_in(&mut tx, tag).await?;
+        let limited = wakes::turn_refusal_in(
+            &mut tx,
+            &WakeRequest {
+                tag_id: tag,
+                conversation_id: "",
+                sender_tag_id: other_tag,
+                seq: 0,
+                hops: 0,
+                origin_task_id: None,
+                project_id: recipient.project(),
+                team_id: team.as_deref(),
+                now,
+            },
+        )
+        .await?;
+        if limited.is_some() {
+            tx.commit().await?;
+            return Ok(answer(SessionConflictWake::Limited, String::new()));
+        }
+        let other_key = session_key(other_tag, other_session);
+        let from = describe_in(&mut tx, other_tag, other_session).await?;
+        let about = conflict.about();
+        let prompt = format!(
+            "This is SuperTag's notice, not a person's message. The work of another Session, {from}, now conflicts with this Session's{}. The workspace's own warnings give the details as this turn works: look at what both changed before changing more. This turn may message that Session with message_session, giving session {}; it reaches no other Session. Nobody is waiting on this turn: when nothing needs doing, end it quietly.",
+            if about.is_empty() {
+                String::new()
+            } else {
+                format!(" in {}", project_asks::untrusted(&about))
+            },
+            attribute(&other_key)?,
+        );
+        let id = format!("{}:{warning}", session_key(tag, session));
+        let turn = match deliver_in(
+            &mut tx,
+            recipient,
+            session,
+            ("conflict-wake", &id),
+            &prompt,
+            now,
+        )
+        .await
+        {
+            Ok(turn) => turn,
+            // Such as a spent budget: nothing is recorded, and the warning waits for the
+            // Session's next turn.
+            Err(StoreError::FailedPrecondition(_)) => {
+                tx.rollback().await?;
+                return Ok(skipped());
+            }
+            Err(error) => return Err(error),
+        };
+        sqlx::query(
+            "INSERT INTO supertag_v2_session_conflict_wakes
+                (tag_id,session_id,warning_id,task_id,woken_at_ms) VALUES ($1,$2,$3,$4,$5)",
+        )
+        .bind(tag)
+        .bind(session)
+        .bind(&warning)
+        .bind(&turn)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(answer(SessionConflictWake::Started, turn))
     }
 }

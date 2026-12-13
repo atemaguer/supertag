@@ -3276,6 +3276,11 @@ class MailboxStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListMailboxGrantsRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListMailboxGrantsResponse.FromString,
                 _registered_method=True)
+        self.WakeSessionConflict = channel.unary_unary(
+                '/supertag.runtime.v2.Mailbox/WakeSessionConflict',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WakeSessionConflictRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WakeSessionConflictResponse.FromString,
+                _registered_method=True)
 
 
 class MailboxServicer:
@@ -3299,6 +3304,15 @@ class MailboxServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def WakeSessionConflict(self, request, context):
+        """The machine that maps a local Workspace reports a conflict warning the operator's mascc
+        holds for a Session that is not running, so the Session is woken for it once. Since
+        protocol 0.2.1.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_MailboxServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -3316,6 +3330,11 @@ def add_MailboxServicer_to_server(servicer, server):
                     servicer.ListGrants,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListMailboxGrantsRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListMailboxGrantsResponse.SerializeToString,
+            ),
+            'WakeSessionConflict': grpc.unary_unary_rpc_method_handler(
+                    servicer.WakeSessionConflict,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WakeSessionConflictRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WakeSessionConflictResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -3399,6 +3418,33 @@ class Mailbox:
             '/supertag.runtime.v2.Mailbox/ListGrants',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListMailboxGrantsRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListMailboxGrantsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def WakeSessionConflict(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Mailbox/WakeSessionConflict',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.WakeSessionConflictRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.WakeSessionConflictResponse.FromString,
             options,
             channel_credentials,
             insecure,

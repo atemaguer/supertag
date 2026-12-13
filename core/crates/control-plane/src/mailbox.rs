@@ -795,6 +795,17 @@ impl ControlPlane {
 }
 #[tonic::async_trait]
 impl mailbox_server::Mailbox for ControlPlane {
+    async fn wake_session_conflict(
+        &self,
+        request: Request<WakeSessionConflictRequest>,
+    ) -> std::result::Result<Response<WakeSessionConflictResponse>, Status> {
+        let principal = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .wake_session_conflict(&principal, request.get_ref())
+                .await?,
+        ))
+    }
     async fn change_grant(
         &self,
         request: Request<ChangeMailboxGrantRequest>,

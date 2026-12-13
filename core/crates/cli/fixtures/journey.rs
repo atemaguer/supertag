@@ -7,6 +7,8 @@
 //! - A check follow-up, whose prompt holds a `<check-failure>`, appends `fixed` to
 //!   `workspace.txt` and answers with the failure's last line; it fails when the file has a line
 //!   `crash`.
+//! - A conflict notice, whose prompt opens with `This is SuperTag's notice`, changes nothing and
+//!   answers with the prompt, so a test can read what the Session was told.
 //! - Anything else, such as a Work Session's report, changes nothing.
 //!
 //! With `--journey-environment=DIR`, each turn first writes the environment it received to
@@ -146,6 +148,9 @@ pub async fn exercise(
             "Resolved {}, keeping both sides",
             resolved.join(", ")
         ));
+    }
+    if task.prompt.starts_with("This is SuperTag's notice") {
+        return Ok(task.prompt.clone());
     }
     Ok("Noted".into())
 }

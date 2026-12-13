@@ -298,7 +298,10 @@ pub(crate) async fn merge_pending(
             stored.ready = true;
             entry = stored.clone();
         }
-        let outcome = merge_one(channel, token, checks, landing, tag_id, session_id, &entry).await;
+        let outcome = merge_one(
+            channel, token, checks, landing, tag_id, session_id, &entry, log,
+        )
+        .await;
         let mut pending = pending.lock().await;
         // A newer delivery replaced this entry while it was being merged.
         if pending.get(&key) != Some(&entry) {
@@ -329,6 +332,8 @@ pub(crate) async fn merge_pending(
                         "mascc was not told that Session {session_id} landed as {commit}: {error:#}"
                     ));
                 }
+                // The branch moved without a git hook: mascc checks the open work against it.
+                crate::local_mascc::check(landing, log).await;
                 tell(
                     channel,
                     token,
@@ -418,6 +423,7 @@ async fn merge_one(
     tag_id: &str,
     session_id: &str,
     entry: &PendingMerge,
+    log: &(impl Fn(&str) + Send + Sync),
 ) -> Result<Merged> {
     let target = landing.merge.as_deref().context("no merge branch")?;
     ensure!(
@@ -432,8 +438,11 @@ async fn merge_one(
     let repository = &landing.path;
     let head = &entry.head_commit;
     let target_ref = format!("refs/heads/{target}");
-    if let Some(remote) = &landing.push {
-        catch_up(repository, remote, target).await?;
+    if let Some(remote) = &landing.push
+        && catch_up(repository, remote, target).await?
+    {
+        // Others' commits moved the branch, whatever becomes of this merge.
+        crate::local_mascc::check(landing, log).await;
     }
     let mut resolve = git(repository, true);
     resolve.args([

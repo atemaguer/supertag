@@ -798,6 +798,11 @@ impl Worker<'_> {
                     processes: processes.clone(),
                     sandbox_execution_ends,
                     protocol_minor: assign.protocol_minor,
+                    mascc: adapter_workspace.and(
+                        workspace
+                            .as_ref()
+                            .and_then(|prepared| prepared.mascc.as_ref()),
+                    ),
                     egress_environment: egress
                         .as_ref()
                         .map(|egress| egress.environment.clone())

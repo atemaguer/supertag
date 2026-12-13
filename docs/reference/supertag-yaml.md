@@ -530,6 +530,24 @@ relative path or one that is no executable file is refused. With it:
   and they had no effect.
 - `supertag up` tells mascc of each Session it merges (`mascc land --record COMMIT --task
   TAG_ID/SESSION_ID`). A check can name the same Session to mascc with `$$SUPERTAG_SESSION_KEY`.
+- After `supertag up` moves the `land.merge` branch itself, by merging a Session or by catching
+  the branch up with its remote, it runs `mascc check --all --warn --quiet --coalesce` in the
+  repository. mascc then compares every open Session's work with the branch as it is now and
+  queues what it finds as warnings. mascc's own git hooks do this after a merge you make; the
+  way `supertag up` moves a branch runs no hook.
+- About once a minute `supertag up` reads the warnings mascc holds for Sessions that are not
+  running (`mascc findings --all --attached --since CURSOR --json`; reading marks nothing
+  delivered). For each warning mascc marks as a conflict and would interrupt the agent with,
+  SuperTag records the conflict and wakes that Session once; see
+  [Conflict warnings](coordination.md#conflict-warnings). Other warnings wait for the Session's
+  next turn, where mascc tells them itself. `supertag up` keeps its place in the feed in
+  memory: after a restart it reads the feed from the start, and no Session is woken twice.
+- When a Task Attempt ends with its Session waiting on a person, for an approval or for an
+  answer to a question, the Worker Host runs `mascc workspace hold --task TAG_ID/SESSION_ID
+  --reason "waiting on a person"`. The reason names the approver instead when exactly one
+  operator may decide, by operator ID and never by email address. mascc keeps the Session's
+  locks meanwhile and tells other Sessions that it is paused and why. The Session's next turn
+  resumes it; SuperTag sends no resume. A Session mascc has no open work for is not held.
 
 Each call gets 10 seconds and only `PATH` and `HOME` from the environment. A call that fails or
 runs out of time is logged and changes nothing else: the Task Attempt runs and the merge stands.

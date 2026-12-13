@@ -19,6 +19,17 @@ impl Api {
 
 #[tonic::async_trait]
 impl mailbox_server::Mailbox for Api {
+    async fn wake_session_conflict(
+        &self,
+        request: Request<WakeSessionConflictRequest>,
+    ) -> Result<Response<WakeSessionConflictResponse>, Status> {
+        self.forward(request, |channel, request| async {
+            mailbox_client::MailboxClient::new(channel)
+                .wake_session_conflict(request)
+                .await
+        })
+        .await
+    }
     async fn list_messages(
         &self,
         request: Request<ListMailboxMessagesRequest>,

@@ -20,6 +20,7 @@ mod local;
 mod local_config;
 mod local_gateway;
 mod local_landing;
+mod local_mascc;
 mod local_workspaces;
 mod mailbox;
 mod manifests;

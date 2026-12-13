@@ -82,7 +82,8 @@ async fn turn_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<Turn> {
         "SELECT 1 FROM supertag_v2_schedule_fires WHERE task_id=$1
          UNION ALL SELECT 1 FROM supertag_v2_project_notices WHERE task_id=$1
          UNION ALL SELECT 1 FROM supertag_v2_message_asks WHERE answer_task_id=$1
-         UNION ALL SELECT 1 FROM supertag_v2_session_messages WHERE task_id=$1",
+         UNION ALL SELECT 1 FROM supertag_v2_session_messages WHERE task_id=$1
+         UNION ALL SELECT 1 FROM supertag_v2_session_conflict_wakes WHERE task_id=$1",
     )
     .bind(&task.task_id)
     .fetch_optional(&mut **tx)

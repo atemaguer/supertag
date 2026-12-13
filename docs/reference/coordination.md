@@ -1766,6 +1766,17 @@ Tag builder, work Session "Rework charge()"        Tag reviewer, work Session "F
 - The Worker reports each conflict warning to the Control Plane, which records the conflict
   between the two Sessions. A warning that names a Session the Control Plane does not know, a
   closed work Session, or the turn's own Session records nothing.
+- A Session with no turn running or queued is woken for a conflict, once per warning. The
+  machine that maps the Workspace reads the warnings mascc holds for idle Sessions about once a
+  minute and reports each conflict that mascc would interrupt the agent with. The Control
+  Plane records the conflict the same way and starts one turn in the Session. Its prompt is
+  SuperTag's own: where the conflict is, which Session `message_session` reaches, and that the
+  turn may end quietly. mascc's own words reach the Tag from mascc, as the turn works. A
+  Session with a turn running or queued is not given a second one: that turn hears the
+  warning itself. The wake counts against the [wake limits](#wake-limits) of the Session's Tag
+  and Project; over a limit it waits for a later pass, and no limit notice is recorded. A
+  closed work Session, a Session of a retired Tag, and a Session the Control Plane does not
+  know are skipped.
 - From then on the warned Session has `message_session {session, text}`. `session` is the other
   Session's Tag ID and Session ID, `TAG_ID/SESSION_ID`, as the warning's last sentence gives it.
   It reaches that Session and no other: any other `session` is refused, and the refusal names

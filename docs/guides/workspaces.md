@@ -307,6 +307,21 @@ warned Tag also gets one more tool for that turn: it may message the other Sessi
 and that Session may answer. No other Session and no Tag becomes reachable this way.
 [Conflict warnings](../reference/coordination.md#conflict-warnings) has the rules.
 
+A Session that is not running hears of a conflict too. `supertag up` asks mascc about once a
+minute for the warnings it holds for idle Sessions, and wakes a Session once for each conflict:
+the turn is told where the conflict is and which Session it may message, and mascc tells it the
+rest as it works. A Session that waits on a person, for an approval or an answer, stays in
+mascc as paused, with its locks, so others read that it is waiting and not gone.
+
+`supertag up` also keeps mascc current with the branch your Sessions merge into. Each time it
+moves that branch, by merging a Session or by catching up with the branch's remote, it has
+mascc check every open Session's work against the new branch.
+
+Your [check](#check-a-merge-before-it-lands) can ask mascc too, for example with `mascc prepare
+--task "$$SUPERTAG_SESSION_KEY"`. A check that fails on what mascc finds is an ordinary check
+failure: the Session gets the same follow-up Task, with the end of the check's output, and the
+same limit of three follow-ups in a row applies.
+
 mascc only adds text to what the Tag sees. It cannot allow or deny a tool call or stop a turn:
 the Tag's permissions decide every call before mascc hears of it. If mascc fails or takes
 longer than 10 seconds, the Tag works on without the warning. The

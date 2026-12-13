@@ -84,6 +84,15 @@ class WorkSessionCloseReason(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     WORK_SESSION_CLOSE_REASON_MERGED: _ClassVar[WorkSessionCloseReason]
     WORK_SESSION_CLOSE_REASON_DISCARDED: _ClassVar[WorkSessionCloseReason]
 
+class SessionConflictWake(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    SESSION_CONFLICT_WAKE_UNSPECIFIED: _ClassVar[SessionConflictWake]
+    SESSION_CONFLICT_WAKE_STARTED: _ClassVar[SessionConflictWake]
+    SESSION_CONFLICT_WAKE_ALREADY: _ClassVar[SessionConflictWake]
+    SESSION_CONFLICT_WAKE_BUSY: _ClassVar[SessionConflictWake]
+    SESSION_CONFLICT_WAKE_LIMITED: _ClassVar[SessionConflictWake]
+    SESSION_CONFLICT_WAKE_SKIPPED: _ClassVar[SessionConflictWake]
+
 class MessageKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
     MESSAGE_KIND_UNSPECIFIED: _ClassVar[MessageKind]
@@ -414,6 +423,12 @@ WORK_SESSION_CLOSE_REASON_UPGRADE: WorkSessionCloseReason
 WORK_SESSION_CLOSE_REASON_IDLE: WorkSessionCloseReason
 WORK_SESSION_CLOSE_REASON_MERGED: WorkSessionCloseReason
 WORK_SESSION_CLOSE_REASON_DISCARDED: WorkSessionCloseReason
+SESSION_CONFLICT_WAKE_UNSPECIFIED: SessionConflictWake
+SESSION_CONFLICT_WAKE_STARTED: SessionConflictWake
+SESSION_CONFLICT_WAKE_ALREADY: SessionConflictWake
+SESSION_CONFLICT_WAKE_BUSY: SessionConflictWake
+SESSION_CONFLICT_WAKE_LIMITED: SessionConflictWake
+SESSION_CONFLICT_WAKE_SKIPPED: SessionConflictWake
 MESSAGE_KIND_UNSPECIFIED: MessageKind
 MESSAGE_KIND_NOTE: MessageKind
 MESSAGE_KIND_QUESTION: MessageKind
@@ -1270,6 +1285,36 @@ class ListWorkSessionsResponse(_message.Message):
     open_work_sessions: int
     max_work_sessions: int
     def __init__(self, work_sessions: _Optional[_Iterable[_Union[WorkSession, _Mapping]]] = ..., next_cursor: _Optional[str] = ..., open_work_sessions: _Optional[int] = ..., max_work_sessions: _Optional[int] = ...) -> None: ...
+
+class WakeSessionConflictRequest(_message.Message):
+    __slots__ = ("tag_id", "session_id", "other_tag_id", "other_session_id", "warning_id", "path", "first_line", "last_line", "label")
+    TAG_ID_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    OTHER_TAG_ID_FIELD_NUMBER: _ClassVar[int]
+    OTHER_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    WARNING_ID_FIELD_NUMBER: _ClassVar[int]
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    FIRST_LINE_FIELD_NUMBER: _ClassVar[int]
+    LAST_LINE_FIELD_NUMBER: _ClassVar[int]
+    LABEL_FIELD_NUMBER: _ClassVar[int]
+    tag_id: str
+    session_id: str
+    other_tag_id: str
+    other_session_id: str
+    warning_id: str
+    path: str
+    first_line: int
+    last_line: int
+    label: str
+    def __init__(self, tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., other_tag_id: _Optional[str] = ..., other_session_id: _Optional[str] = ..., warning_id: _Optional[str] = ..., path: _Optional[str] = ..., first_line: _Optional[int] = ..., last_line: _Optional[int] = ..., label: _Optional[str] = ...) -> None: ...
+
+class WakeSessionConflictResponse(_message.Message):
+    __slots__ = ("outcome", "task_id")
+    OUTCOME_FIELD_NUMBER: _ClassVar[int]
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    outcome: SessionConflictWake
+    task_id: str
+    def __init__(self, outcome: _Optional[_Union[SessionConflictWake, str]] = ..., task_id: _Optional[str] = ...) -> None: ...
 
 class ReportSessionConflictRequest(_message.Message):
     __slots__ = ("other_tag_id", "other_session_id", "warning_id", "path", "first_line", "last_line", "label")

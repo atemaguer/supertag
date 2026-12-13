@@ -44,9 +44,7 @@ impl Bridge {
                     "approval response belongs to a different Attempt",
                 ));
             }
-            state
-                .observed_approvals
-                .insert(approval.approval_id.clone());
+            state.observe_approval(approval);
         }
         Ok(())
     }
