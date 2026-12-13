@@ -220,6 +220,9 @@ struct Stream {
     unknown_progress: std::collections::HashSet<String>,
     /// The turn's reports to the operator's mascc, when its checkout is attached to one.
     mascc: Option<crate::mascc::Observer>,
+    /// What gives the Task web:fetch and files:write, for the failure that asks for them: on
+    /// its Tag, or on its Project when the Project's ceiling keeps them from it.
+    code_mode_grant: String,
 }
 
 impl Stream {
@@ -259,6 +262,7 @@ impl Stream {
             unpriced,
             unknown_progress: Default::default(),
             mascc: None,
+            code_mode_grant: "Grant the Tag web:fetch and files:write".to_owned(),
         })
     }
 
@@ -615,13 +619,13 @@ impl Stream {
                     "Codex model {} needs Codex code mode to run commands, and SuperTag starts \
                      code mode only when the Task also has web:fetch, because code-mode commands \
                      can reach the network that the commands:execute sandbox otherwise blocks. \
-                     Grant the Tag web:fetch and files:write, select a Codex model that is not \
-                     code-mode-only, or, to only read files, take commands:execute away and keep \
-                     files:read",
+                     {}. Or select a Codex model that is not code-mode-only, or, to only read \
+                     files, take commands:execute away and keep files:read",
                     self.configured_model
                         .as_deref()
                         .or(self.observed_model.as_deref())
-                        .unwrap_or("default")
+                        .unwrap_or("default"),
+                    self.code_mode_grant
                 )
             }
             // The reply text as Codex writes it, shown while the turn runs. The completed
@@ -925,6 +929,8 @@ pub(crate) async fn execute(
     )?;
     stream.model(&response)?;
     stream.mascc = questions.mascc.take();
+    stream.code_mode_grant =
+        supertag_protocol::native_tools::grant_advice(task, &["web:fetch", "files:write"]);
     for notification in buffered.drain(..) {
         if respond_tool(&mut transport, &stream, questions, &notification).await? {
             continue;

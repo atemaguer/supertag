@@ -205,6 +205,19 @@ impl Scope {
 }
 
 impl Policy {
+    /// [`Policy::from_actions`] for `task`'s admitted actions. A refusal that tells the operator
+    /// to grant an action says where: on the Tag, or on the Task's Project when its ceiling is
+    /// what keeps the action from the Task.
+    pub(crate) fn from_task(task: &supertag_protocol::v2::Task, disposable: bool) -> Result<Self> {
+        let has = |name: &str| task.allowed_actions.iter().any(|action| action == name);
+        ensure!(
+            !has("web:fetch") || has("files:write"),
+            "Codex runs web:fetch only with files:write. {}, or take web:fetch away",
+            supertag_protocol::native_tools::grant_advice(task, &["files:write"])
+        );
+        Self::from_actions(&task.allowed_actions, disposable)
+    }
+
     pub(crate) fn from_actions(actions: &[String], disposable: bool) -> Result<Self> {
         ensure!(
             actions.iter().all(|action| matches!(
@@ -248,7 +261,7 @@ impl Policy {
         );
         ensure!(
             !policy.network || policy.write,
-            "Codex runs web:fetch only with files:write: grant the Tag files:write too, or take \
+            "Codex runs web:fetch only with files:write. Grant the Tag files:write, or take \
              web:fetch away"
         );
         Ok(policy)
@@ -958,7 +971,31 @@ mod tests {
         let refused = Policy::from_actions(&actions(&["files:read", "web:fetch"]), true)
             .err()
             .unwrap();
-        assert!(refused.to_string().contains("grant the Tag files:write"));
+        assert!(refused.to_string().contains("Grant the Tag files:write"));
+        // A Project's Task is told of its Project's ceiling, which is what keeps the action
+        // from it.
+        let task = supertag_protocol::v2::Task {
+            allowed_actions: actions(&["files:read", "web:fetch"]),
+            policy_snapshot: Some(supertag_protocol::v2::TaskPolicySnapshot {
+                runtime_authority: Some(supertag_protocol::v2::TaskRuntimeAuthority {
+                    actions: actions(&["files:read", "web:fetch"]),
+                    project_id: Some("launch".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let refused = Policy::from_task(&task, true)
+            .err()
+            .expect("web:fetch without files:write is refused")
+            .to_string();
+        assert!(
+            refused.contains(
+                "supertag project set-runtime-actions launch --runtime-action files:read --runtime-action files:write --runtime-action web:fetch"
+            ),
+            "{refused}"
+        );
         Ok(())
     }
 

@@ -1246,12 +1246,16 @@ pub async fn configured(
                     &crate::network::endpoint(endpoint.clone()).await?,
                 )
                 .await?;
-                crate::manifests::provision(
+                let differing = crate::manifests::provision(
                     channel,
                     &credentials.as_ref().expect("local credentials").operator,
                     plane.provision,
                 )
                 .await?;
+                // An edit to a provisioned manifest is not applied by `up`: say which ones wait.
+                if let Some(line) = crate::manifests::provision_differs(&differing) {
+                    supervisor_log(&line);
+                }
             }
             Some(endpoint)
         } else {

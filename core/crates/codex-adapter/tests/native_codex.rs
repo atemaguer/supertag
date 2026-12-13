@@ -2302,9 +2302,9 @@ async fn code_mode_commands_run_only_with_web_fetch_and_fail_clearly_without_it(
                 "Codex model gpt-fixture-exact needs Codex code mode to run commands, and \
                  SuperTag starts code mode only when the Task also has web:fetch, because \
                  code-mode commands can reach the network that the commands:execute sandbox \
-                 otherwise blocks. Grant the Tag web:fetch and files:write, select a Codex model \
-                 that is not code-mode-only, or, to only read files, take commands:execute away \
-                 and keep files:read"
+                 otherwise blocks. Grant the Tag web:fetch and files:write. Or select a Codex \
+                 model that is not code-mode-only, or, to only read files, take commands:execute \
+                 away and keep files:read"
             );
         }
     }

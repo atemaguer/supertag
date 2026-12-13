@@ -550,6 +550,8 @@ spec: {permissions: [{target: runtime, action: 'files:read'}]}
     yaml(&file, &config)?;
     let mut supervisor = Process::spawn(&state, Some(&file), &database_env(&database))?;
     let endpoint = supervisor.ready()?;
+    // Nothing differs from the file on the `up` that created everything.
+    assert!(!fs::read_to_string(&supervisor.log)?.contains("from `provision` in supertag.yaml"));
     uses_database(&state, &database)?;
     let credential = token(&state)?;
     let channel =
@@ -661,6 +663,19 @@ spec: {permissions: [{target: runtime, action: 'files:read'}]}
     yaml(&file, &config)?;
     let mut restarted = Process::spawn(&state, Some(&file), &database_env(&database))?;
     assert_eq!(restarted.ready()?, endpoint);
+    // The edited Tag keeps the operator's edit, and `up` says that the file's version of it
+    // was not applied, and how to apply it. Resources the file still describes are not named.
+    let said = fs::read_to_string(&restarted.log)?;
+    let line = said
+        .lines()
+        .find(|line| line.contains("from `provision` in supertag.yaml"))
+        .with_context(|| format!("no line about the differing resource: {said}"))?;
+    assert!(
+        line.ends_with(
+            "Tag/engineer differs from `provision` in supertag.yaml and was not changed: `supertag up` only creates what is missing. Apply a manifest's change with `supertag apply -f FILE`, adding `--force-conflicts` when it names a field's owner"
+        ),
+        "{line}"
+    );
     let channel = protocol::negotiated(Channel::from_shared(endpoint)?.connect().await?).await?;
     let mut operator = operator_client::OperatorClient::new(channel.clone());
     let current = operator

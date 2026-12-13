@@ -109,6 +109,11 @@ pub(super) struct Change {
 }
 
 impl Change {
+    /// The resource this change would update, as `Kind/name`; none for a change that creates.
+    pub(super) fn updated(&self) -> Option<&str> {
+        (self.action == "update").then_some(self.label.as_str())
+    }
+
     pub(super) fn preview(&self) -> String {
         if self.details.is_empty() {
             format!("{} {}", self.action, crate::terminal::text(&self.label))

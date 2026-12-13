@@ -593,6 +593,7 @@ fn read(path: &Path, remaining: usize, provision: bool) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+#[derive(Clone)]
 pub(crate) enum ProvisionSource {
     File(PathBuf),
     Inline(Value),
@@ -705,21 +706,67 @@ pub(crate) fn validate_provision(sources: Vec<ProvisionSource>) -> Result<usize>
     Ok(load(sources, true)?.len())
 }
 
+/// Creates each provisioned resource that is missing, and returns the resources that exist and
+/// differ from what the sources say of them, as `Kind/name`. Provisioning never changes an
+/// existing resource beyond the Sets and Roles it adds, so an edit to a provisioned manifest
+/// does nothing until it is applied: the caller says so.
 pub(crate) async fn provision(
     channel: ProtocolChannel,
     token: &str,
     sources: Vec<ProvisionSource>,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     if sources.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
-    let manifests = load(sources, true)?;
-    let mut catalog = plan::Catalog::new(channel, token, "provision", true)?;
+    let manifests = load(sources.clone(), true)?;
+    let mut catalog = plan::Catalog::new(channel.clone(), token, "provision", true)?;
     let changes = catalog.plan(manifests).await?;
     for change in changes {
         catalog.apply(change, false).await?;
     }
-    Ok(())
+    // What `supertag apply` would change now, with nothing written. Best effort: a source
+    // that applying would refuse says nothing here.
+    let differing = async {
+        let mut catalog = plan::Catalog::new(channel, token, "", false)?;
+        let changes = catalog.plan(load(sources, true)?).await?;
+        anyhow::Ok(
+            changes
+                .iter()
+                .filter_map(plan::Change::updated)
+                .map(str::to_owned)
+                .collect::<Vec<_>>(),
+        )
+    }
+    .await
+    .unwrap_or_default();
+    Ok(differing)
+}
+
+/// What `supertag up` says when provisioned resources differ from their manifests.
+pub(crate) fn provision_differs(differing: &[String]) -> Option<String> {
+    const SHOWN: usize = 8;
+    if differing.is_empty() {
+        return None;
+    }
+    let more = differing.len().saturating_sub(SHOWN);
+    Some(format!(
+        "{} {} from `provision` in supertag.yaml and {} not changed: `supertag up` only creates what is missing. Apply a manifest's change with `supertag apply -f FILE`, adding `--force-conflicts` when it names a field's owner",
+        format_args!(
+            "{}{}",
+            crate::terminal::text(&differing[..differing.len().min(SHOWN)].join(", ")),
+            if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            }
+        ),
+        if differing.len() == 1 {
+            "differs"
+        } else {
+            "differ"
+        },
+        if differing.len() == 1 { "was" } else { "were" },
+    ))
 }
 
 pub async fn run(args: ManifestArgs, apply: bool) -> Result<()> {

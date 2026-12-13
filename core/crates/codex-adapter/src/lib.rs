@@ -302,8 +302,7 @@ async fn execute(
             .map(String::as_str)
             .or(options.model.as_deref()),
     };
-    let mut policy =
-        config::Policy::from_actions(&task.allowed_actions, options.allow_workspace_write)?;
+    let mut policy = config::Policy::from_task(task, options.allow_workspace_write)?;
     policy.remote = exec_socket.is_some();
     policy.writable_roots = task
         .workspace

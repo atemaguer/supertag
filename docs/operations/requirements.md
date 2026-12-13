@@ -89,6 +89,13 @@ starts, naming the model. To let it run commands, do one of these:
   [network scope](../reference/iam.md#network-scopes); or
 - select a Codex model that is not code-mode-only in the Tag's or Role's `execution.models`.
 
+A **Project** is a goal a Tag works toward, and its Tasks may use only the actions its own
+runtime-action ceiling admits, which is set when the Project is created. Granting the Tag
+`web:fetch` afterwards does not reach a Project's Tasks until the ceiling admits it too. The
+failure then names the Project and the command that raises the ceiling, such as `supertag
+project set-runtime-actions PROJECT --runtime-action files:read --runtime-action web:fetch`.
+The command replaces the ceiling, so pass every action the Project should keep.
+
 A Tag that only needs to read the Workspace needs neither: with `files:read` and without
 `files:write` and `commands:execute`, SuperTag starts code mode under a profile with no network
 and no writes, and Codex reads with read-only commands.

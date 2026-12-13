@@ -617,8 +617,13 @@ ways, both additive:
   remove it from the file too.
 - An existing Tag gains each Role its manifest lists that the same `up` creates.
 
-Neither removes a Set or a Role, and nothing else about an existing resource changes; change it
-with `supertag apply -f`. Tasks already accepted keep the policy they were admitted with; later
+Neither removes a Set or a Role, and nothing else about an existing resource changes. So an
+edit to a manifest listed here, such as a permission added to a Permission Set, does nothing to
+a resource that already exists. `supertag up` says so in its log, which `supertag logs` shows:
+it names each resource that differs from its manifest. Apply the edit with
+`supertag apply -f FILE`; for an inline manifest, put it in a file of its own first. When
+`apply` refuses because another manager owns a field, such as `cli` for a resource a command
+last wrote, run `supertag apply -f FILE --force-conflicts` to take the field over. Tasks already accepted keep the policy they were admitted with; later
 Tasks see the added Sets. Provisioned resources belong to the apply set `provision`.
 
 ## Service units
