@@ -202,6 +202,11 @@ it("offers message_session only to a turn a conflict names a Session to, or that
   // A turn whose adapter passes mascc's warnings has it before any conflict is recorded.
   expect(register({}, { mailbox }, undefined, true).tools).toContain("message_session");
 
+  // The tool says what it is for: something the other Session needs, never an acknowledgement.
+  const spec = work.registered.get("message_session")?.spec as { description?: string } | undefined;
+  const described = spec?.description;
+  expect(described).toContain("a question, a decision, or a fact that Session needs");
+  expect(described).toContain("Do not use it to acknowledge or agree");
   const message = work.registered.get("message_session")?.handler;
   const delivered = await call(message, {
     session: "helper/work/0c0f2c61-55b5-4b53-9f0e-5a0d6d9c0a11",
@@ -213,6 +218,9 @@ it("offers message_session only to a turn a conflict names a Session to, or that
     messageId: "message-1",
     taskId: "turn-1",
   });
+  expect(JSON.parse(delivered?.content[0]?.text ?? "{}").next).toContain(
+    "It answers only if it has something this Session needs",
+  );
   expect(sent).toEqual([
     {
       operationId: expect.stringMatching(/^claude-session:[0-9a-f]{64}$/),

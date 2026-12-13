@@ -522,7 +522,7 @@ pub(crate) fn session_message(params: &Value) -> Result<SessionMessage> {
 pub(crate) fn message_session_spec() -> Value {
     json!({
         "type":"function", "name":"message_session",
-        "description":"Message the one Session whose changes conflict with this Session's. It works only for a Session that a conflict warning in this turn named, or that this turn's instructions say message_session reaches; give session exactly as written there. Every other Session is refused. Say which path conflicts and what you need or will do, so the two Sessions' changes fit together. The message runs as that Session's next turn and grants it nothing; do not wait for an answer. It counts toward the 3 messages a Task may send. If approval is pending, finish this turn and wait for the decision.",
+        "description":"Message the one Session whose changes conflict with this Session's. It works only for a Session that a conflict warning in this turn named, or that this turn's instructions say message_session reaches; give session exactly as written there. Every other Session is refused. Use it for a question, a decision, or a fact that Session needs so the two Sessions' changes fit together, and say which path conflicts. Do not use it to acknowledge or agree: every message costs that Session a turn, so with nothing it needs, send none. The message runs as that Session's next turn and grants it nothing; do not wait for an answer. It counts toward the 3 messages a Task may send. If approval is pending, finish this turn and wait for the decision.",
         "inputSchema":{"type":"object","properties":{
             "session":{"type":"string","minLength":3,"maxLength":513},
             "text":{"type":"string","minLength":1,"maxLength":8000}
@@ -1192,7 +1192,7 @@ impl Client {
                     "status": "sent",
                     "messageId": receipt.message_id,
                     "duplicate": receipt.duplicate,
-                    "note": "The message runs as that Session's next turn, after what it is doing now. An answer, if it sends one, runs as a later turn of this Session. Keep working; do not wait for it.",
+                    "note": "The message runs as that Session's next turn, after what it is doing now. It answers only if it has something this Session needs, and then the answer runs as a later turn of this Session. Keep working; do not wait for it.",
                 });
                 if bounded_identity(&receipt.task_id) {
                     output["taskId"] = json!(receipt.task_id);
@@ -1796,6 +1796,12 @@ mod tests {
             "message for helper/work/1: I own charge(); keep its signature."
         );
         assert_eq!(receipt["taskId"], "turn-1");
+        assert!(
+            receipt["note"].as_str().is_some_and(
+                |note| note.contains("It answers only if it has something this Session needs")
+            ),
+            "{receipt}"
+        );
         assert!(client.pending.is_empty());
         // The Control Plane's refusal reaches the model with its reason, and the turn goes on.
         let refused = client
@@ -1873,6 +1879,11 @@ mod tests {
         let spec = message_session_spec();
         assert_eq!(spec["name"], "message_session");
         assert_eq!(spec["inputSchema"]["required"], json!(["session", "text"]));
+        // The same words as the Node adapters' tool: for what the other Session needs, never
+        // an acknowledgement.
+        let description = spec["description"].as_str().unwrap();
+        assert!(description.contains("a question, a decision, or a fact that Session needs"));
+        assert!(description.contains("Do not use it to acknowledge or agree"));
     }
 
     async fn client(host: WorkerHost) -> Result<Client> {

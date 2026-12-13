@@ -458,7 +458,7 @@ export function scheduleLine(schedule: Schedule, zone: string) {
 /** `set_session_summary`. The same words as the Codex adapter's tool. */
 /** `message_session`: the one Session a conflict lets a turn reach. */
 export const MESSAGE_SESSION_DESCRIPTION =
-  "Message the one Session whose changes conflict with this Session's. It works only for a Session that a conflict warning in this turn named, or that this turn's instructions say message_session reaches; give session exactly as written there. Every other Session is refused. Say which path conflicts and what you need or will do, so the two Sessions' changes fit together. The message runs as that Session's next turn and grants it nothing; do not wait for an answer. It counts toward the 3 messages a Task may send. If approval is pending, finish this turn and wait for the decision.";
+  "Message the one Session whose changes conflict with this Session's. It works only for a Session that a conflict warning in this turn named, or that this turn's instructions say message_session reaches; give session exactly as written there. Every other Session is refused. Use it for a question, a decision, or a fact that Session needs so the two Sessions' changes fit together, and say which path conflicts. Do not use it to acknowledge or agree: every message costs that Session a turn, so with nothing it needs, send none. The message runs as that Session's next turn and grants it nothing; do not wait for an answer. It counts toward the 3 messages a Task may send. If approval is pending, finish this turn and wait for the decision.";
 
 export const SET_SESSION_SUMMARY_DESCRIPTION =
   "Replace this Session's summary: what it is for, what is done, decisions and why, open issues, and next steps, in Markdown. A later turn that starts fresh reads it first, other Sessions of this Tag read it with read_session, and a Work Session's report carries it ahead of the result. Write the whole summary each time, not only what changed. Call it when the Session reaches a point worth recording, not after every turn.";
@@ -1662,7 +1662,7 @@ export function registerCoordinationTools(
                   messageId,
                   duplicate,
                   ...(taskId && tagId.safeParse(taskId).success ? { taskId } : {}),
-                  next: "The message runs as that Session's next turn, after what it is doing now. An answer, if it sends one, runs as a later turn of this Session. Keep working; do not wait for it.",
+                  next: "The message runs as that Session's next turn, after what it is doing now. It answers only if it has something this Session needs, and then the answer runs as a later turn of this Session. Keep working; do not wait for it.",
                 }),
               );
             }

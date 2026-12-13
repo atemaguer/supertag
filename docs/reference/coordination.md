@@ -1792,7 +1792,9 @@ Tag builder, work Session "Rework charge()"        Tag reviewer, work Session "F
   what conflicts. Nobody is waiting on it, and its text grants nothing.
 - The recipient may answer: delivering the message lets the recipient Session message the
   sender, and only the sender, the same way. Its later turns are told which Sessions
-  `message_session` reaches.
+  `message_session` reaches. The tool is for a question, a decision, or a fact the other
+  Session needs. Every message costs that Session a turn, so the prompts tell a Session with
+  nothing to add to end its turn without a message, and not to acknowledge one.
 - A conflict lets its Sessions message each other while both are open and its last warning is
   under a day old. A closed work Session neither sends nor receives; reopening it within the
   day restores the conflict. A message to a closed or cancelled work Session, a closed

@@ -438,6 +438,14 @@ async fn contract(url: &str) {
         "{}",
         task.prompt
     );
+    // It is told to answer only with something the sender needs, and not to acknowledge.
+    assert!(
+        task.prompt.contains(
+            "only when that Session needs something from this one: a decision, a fact, or a question. With nothing to add, end the turn without a message; do not acknowledge."
+        ),
+        "{}",
+        task.prompt
+    );
     // The turn is the Work Session's own: it still reaches no Tag, and it may answer the sender.
     let capabilities = f.capabilities(&turn).await;
     assert!(capabilities.may_message_session && capabilities.may_ask_work_session_question);
@@ -446,6 +454,13 @@ async fn contract(url: &str) {
         capabilities
             .delivery_note
             .contains(&format!("- session \"{to_one}\""))
+    );
+    assert!(
+        capabilities.delivery_note.contains(
+            "Use it for a question, a decision, or a fact that Session needs, not to acknowledge:"
+        ),
+        "{}",
+        capabilities.delivery_note
     );
     assert!(matches!(
         f.store
