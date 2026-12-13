@@ -568,8 +568,9 @@ relative path or one that is no executable file is refused. With it:
   locks meanwhile and tells other Sessions that it is paused and why. The Session's next turn
   resumes it; SuperTag sends no resume. A Session mascc has no open work for is not held.
 
-Each call gets 10 seconds and only `PATH` and `HOME` from the environment. A call that fails or
-runs out of time is logged and changes nothing else: the Task Attempt runs and the merge stands.
+Each call gets 10 seconds and only the Worker Host's own `PATH` and `HOME` from the
+environment, whichever harness the Tag runs on. A call that fails or runs out of time is logged
+and changes nothing else: the Task Attempt runs and the merge stands.
 mascc keeps its records in its own store and writes nothing into a checkout.
 
 ## Secrets

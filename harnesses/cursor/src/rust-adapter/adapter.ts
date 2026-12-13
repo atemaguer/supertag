@@ -194,7 +194,7 @@ export async function runAdapter(
       genericRecorder(
         mascc,
         "Cursor",
-        { environment: process.env, signal: cancellation },
+        { signal: cancellation },
         undefined,
         conflictReporter(bridge.mailbox, cancellation),
       );

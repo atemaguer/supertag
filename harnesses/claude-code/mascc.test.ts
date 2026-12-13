@@ -25,19 +25,23 @@ import {
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
 /** A stand-in mascc: appends its arguments, selected environment and stdin to a log, then runs
- * `body`. */
+ * `body`. Like mascc, it keeps its state under the operator's home: run with any other home, or
+ * none, it knows no repository and refuses. */
 async function stub(body = "printf '%s' '{\"hookSpecificOutput\":{}}'") {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "supertag-mascc-")));
   cleanups.push(() => rm(directory, { recursive: true, force: true }));
   const log = join(directory, "log");
   const executable = join(directory, "mascc");
+  const home = join(directory, "operator-home");
   await writeFile(
     executable,
     `#!/bin/sh
+[ "$HOME" = '${home}' ] || { echo 'not a repository where mascc is set up' >&2; exit 1; }
 {
   printf 'argv=%s\\n' "$*"
   printf 'cwd=%s\\n' "$PWD"
@@ -56,6 +60,8 @@ ${body}
     workspace: "ws-0123456789abcdef",
     agent: "builder",
     task: "builder/work/abc",
+    home,
+    path: "/usr/bin:/bin",
   };
   const logged = async () => readFile(log, "utf8").catch(() => "");
   return { mascc, logged, directory };
@@ -82,16 +88,17 @@ const decision = (permissionDecision: "allow" | "deny"): HookJSONOutput => ({
 
 it("runs mascc hook with the hook input and only the variables mascc needs", async () => {
   const { mascc, logged, directory } = await stub();
-  // The Worker Host's own PATH and the operator's home, as the adapter has them.
-  const result = await masccHook(mascc, input(), {
-    environment: { PATH: "/usr/bin:/bin", HOME: "/home/operator", SECRET: "never" },
-  });
+  // The Worker Host's own PATH and the operator's home, as the Worker named them, and nothing
+  // of the adapter's own environment.
+  vi.stubEnv("SECRET", "never");
+  vi.stubEnv("HOME", "/private/adapter-home");
+  const result = await masccHook(mascc, input());
   expect(result).toMatchObject({ answer: '{"hookSpecificOutput":{}}', exit: 0 });
   expect(await logged()).toBe(
     [
       "argv=hook --agent claude-code",
       `cwd=${directory}`,
-      "HOME=/home/operator",
+      `HOME=${directory}/operator-home`,
       "MASCC_AGENT=builder",
       "MASCC_ANSWER=full",
       "MASCC_HARNESS=claude-code",
@@ -104,6 +111,37 @@ it("runs mascc hook with the hook input and only the variables mascc needs", asy
       "",
     ].join("\n"),
   );
+});
+
+it("runs mascc with the Worker Host's home and PATH, whatever home the adapter was started with", async () => {
+  const { mascc, logged, directory } = await stub();
+  // What the Worker starts Claude Code's adapter with: `PATH`, `TMPDIR` and `LANG` of its own,
+  // the home Claude Code signs in from, and what names the attachment, with its host's own home
+  // and `PATH` for mascc.
+  const started = {
+    PATH: "/adapter/bin",
+    HOME: "/home/claude-sign-in",
+    [MASCC_VARIABLES.executable]: mascc.executable,
+    [MASCC_VARIABLES.repository]: mascc.repository,
+    [MASCC_VARIABLES.workspace]: mascc.workspace,
+    [MASCC_VARIABLES.agent]: mascc.agent,
+    [MASCC_VARIABLES.task]: mascc.task,
+    [MASCC_VARIABLES.home]: join(directory, "operator-home"),
+    [MASCC_VARIABLES.path]: "/usr/bin:/bin",
+  };
+  for (const [name, value] of Object.entries(started)) vi.stubEnv(name, value);
+  const attached = masccFromEnvironment(process.env);
+  if (!attached) throw new Error("the checkout is attached");
+  const lines: string[] = [];
+  const recorder = masccRecorder(attached, {}, (line) => void lines.push(line));
+  await recorder.ask(input("SessionStart"));
+  recorder.finish();
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toMatch(/^mascc hooks: calls=1 failed=0 /);
+  const log = await logged();
+  expect(log).toContain(`HOME=${directory}/operator-home\n`);
+  expect(log).toContain("PATH=/usr/bin:/bin\n");
+  expect(log).not.toContain("claude-sign-in");
 });
 
 it("has no answer when mascc fails, prints nothing, is missing, or runs too long", async () => {
@@ -684,6 +722,18 @@ it("is attached only when the Worker named the executable, repository, workspace
     "SUPERTAG_MASCC_AGENT",
     "SUPERTAG_MASCC_TASK",
   ]);
+  // With them the Worker names its host's own home and `PATH`, which mascc runs with.
+  expect([MASCC_VARIABLES.home, MASCC_VARIABLES.path]).toEqual([
+    "SUPERTAG_MASCC_HOME",
+    "SUPERTAG_MASCC_PATH",
+  ]);
+  expect(
+    masccFromEnvironment({
+      ...complete,
+      [MASCC_VARIABLES.home]: "/home/operator",
+      [MASCC_VARIABLES.path]: "/opt/git/bin:/usr/bin",
+    }),
+  ).toMatchObject({ home: "/home/operator", path: "/opt/git/bin:/usr/bin" });
   expect(masccFromEnvironment(complete)).toEqual({
     executable: "/opt/mascc",
     repository: "/repo",

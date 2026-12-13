@@ -111,14 +111,37 @@ impl MasccAttachment {
 /// when the checkout is attached and the adapter runs in the checkout on this host rather than
 /// beside a sandbox that holds it. Every harness gets it: the built-in adapters report what
 /// their harness shows them, and a custom adapter may.
+///
+/// With it go this host's own `HOME` and `PATH`, as `SUPERTAG_MASCC_HOME` and
+/// `SUPERTAG_MASCC_PATH`: mascc keeps its state under the operator's home and needs the host's
+/// git, and an adapter's own environment holds a home only for some harnesses. An adapter runs
+/// mascc with these and gives them to nothing else.
 pub(crate) fn mascc_adapter_environment(
     attached: Option<&MasccAttachment>,
     runs_in_checkout: bool,
 ) -> Vec<(String, std::ffi::OsString)> {
-    match attached {
-        Some(attached) if runs_in_checkout => attached.adapter_environment(),
-        _ => Vec::new(),
-    }
+    mascc_adapter_environment_on(attached, runs_in_checkout, |name| std::env::var_os(name))
+}
+
+/// [`mascc_adapter_environment`] on a host whose own variables `host` reads.
+fn mascc_adapter_environment_on(
+    attached: Option<&MasccAttachment>,
+    runs_in_checkout: bool,
+    host: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Vec<(String, std::ffi::OsString)> {
+    let Some(attached) = attached.filter(|_| runs_in_checkout) else {
+        return Vec::new();
+    };
+    let mut environment = attached.adapter_environment();
+    environment.extend(
+        [
+            ("SUPERTAG_MASCC_HOME", "HOME"),
+            ("SUPERTAG_MASCC_PATH", "PATH"),
+        ]
+        .into_iter()
+        .filter_map(|(name, own)| Some((name.to_owned(), host(own)?))),
+    );
+    environment
 }
 
 /// Attaches a local Workspace's Task checkout to its Session's work in the operator's mascc.
@@ -1653,7 +1676,7 @@ mod tests {
                 task: "builder/work/1".into(),
             }
         );
-        // The adapter is told with these variables, which the Claude Code adapter reads.
+        // The adapter is told with these variables.
         assert_eq!(
             attached.adapter_environment(),
             [
@@ -1665,12 +1688,35 @@ mod tests {
             ]
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
         );
-        // Only Claude Code's adapter, running in an attached checkout on this host, gets them.
         // The adapter is told of the attachment when it runs in the checkout, whatever its
-        // harness, and never beside a sandbox that holds the checkout.
+        // harness, and never beside a sandbox that holds the checkout. With it go this host's
+        // own home and `PATH`, which mascc runs with: an adapter is started with `PATH`,
+        // `TMPDIR` and `LANG` alone, and with a home only for the harnesses that sign in from
+        // one, so its own environment cannot say where mascc keeps its state.
+        let host = |name: &str| match name {
+            "HOME" => Some(std::ffi::OsString::from("/home/operator")),
+            "PATH" => Some(std::ffi::OsString::from("/opt/git/bin:/usr/bin")),
+            _ => None,
+        };
+        let told = mascc_adapter_environment_on(Some(&attached), true, host);
+        assert_eq!(told[..5], attached.adapter_environment());
+        assert_eq!(
+            told[5..],
+            [
+                ("SUPERTAG_MASCC_HOME", "/home/operator"),
+                ("SUPERTAG_MASCC_PATH", "/opt/git/bin:/usr/bin"),
+            ]
+            .map(|(name, value)| (name.to_owned(), std::ffi::OsString::from(value)))
+        );
+        // A host that has neither names neither.
+        assert_eq!(
+            mascc_adapter_environment_on(Some(&attached), true, |_| None),
+            attached.adapter_environment()
+        );
+        // The Worker reads its own.
         assert_eq!(
             mascc_adapter_environment(Some(&attached), true),
-            attached.adapter_environment()
+            mascc_adapter_environment_on(Some(&attached), true, |name| std::env::var_os(name))
         );
         assert!(mascc_adapter_environment(None, true).is_empty());
         assert!(mascc_adapter_environment(Some(&attached), false).is_empty());

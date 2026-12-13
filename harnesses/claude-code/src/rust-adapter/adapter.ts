@@ -1043,7 +1043,7 @@ export async function runAdapter(
       mascc &&
       masccRecorder(
         mascc,
-        { environment, signal: controller.signal },
+        { signal: controller.signal },
         undefined,
         conflictReporter(harness.mailbox, controller.signal),
       );

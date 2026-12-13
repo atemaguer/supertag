@@ -2331,13 +2331,16 @@ async fn an_attached_checkout_tells_mascc_what_codex_does_and_passes_its_answers
     ]);
     let fixture = NativeFixture::new(&events, "exit 0")?;
     // A stand-in mascc: it keeps each event, and has something to say when the turn starts and
-    // when the command has ended, with a decision the adapter must not act on.
+    // when the command has ended, with a decision the adapter must not act on. Like mascc, it
+    // keeps its state under the operator's home: run with another home, or none, it refuses.
     let root = fixture.directory.path().canonicalize()?;
     let (mascc, log) = (root.join("mascc"), root.join("mascc.log"));
+    let home = root.join("operator-home");
     std::fs::write(
         &mascc,
         format!(
             r#"#!/bin/sh
+[ "$HOME" = '{home}' ] || {{ echo 'not a repository where mascc is set up' >&2; exit 1; }}
 event=$(cat)
 printf '%s|%s|%s\n' "$*" "$MASCC_TASK" "$event" >> '{log}'
 case "$event" in
@@ -2347,6 +2350,7 @@ case "$event" in
   *) printf '{{"warnings": [], "context": ""}}' ;;
 esac
 "#,
+            home = home.display(),
             log = log.display()
         ),
     )?;
@@ -2359,6 +2363,9 @@ esac
         workspace: "ws-0123456789abcdef".into(),
         agent: "Builder".into(),
         task: "native-tag/native-session".into(),
+        // The Worker Host's own home, as the Worker names it: not the one Codex runs with.
+        home: Some(home.clone().into()),
+        path: std::env::var_os("PATH"),
     });
     let checkout = options.workspace.clone();
     let server =
@@ -2485,6 +2492,8 @@ esac
         workspace: "ws-0123456789abcdef".into(),
         agent: "Builder".into(),
         task: "native-tag/native-session".into(),
+        home: None,
+        path: None,
     });
     let server =
         HarnessProcess::start(&["files:read", "files:write", "commands:execute", "web:fetch"])

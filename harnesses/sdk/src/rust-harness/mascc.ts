@@ -25,6 +25,14 @@ export interface Mascc {
   readonly agent: string;
   /** The Session's key in mascc: its Tag's id and its own, `TAG/SESSION`. */
   readonly task: string;
+  /**
+   * The Worker Host's own `HOME` and `PATH`, which every call to mascc runs with: mascc keeps its
+   * state under the operator's home and needs the host's git. The Worker names them because an
+   * adapter's own environment may hold neither. Nothing else of them is used: they never reach
+   * the harness or a tool.
+   */
+  readonly home?: string;
+  readonly path?: string;
 }
 
 /** The variables the Worker sets on the adapter when, and only when, the checkout is attached. */
@@ -34,6 +42,8 @@ export const MASCC_VARIABLES = {
   workspace: "SUPERTAG_MASCC_WORKSPACE",
   agent: "SUPERTAG_MASCC_AGENT",
   task: "SUPERTAG_MASCC_TASK",
+  home: "SUPERTAG_MASCC_HOME",
+  path: "SUPERTAG_MASCC_PATH",
 } as const;
 
 /** How long one `mascc hook` call may take before it is killed and counts as no answer. */
@@ -52,6 +62,8 @@ export function masccFromEnvironment(environment: NodeJS.ProcessEnv): Mascc | un
     workspace: read("workspace"),
     agent: read("agent"),
     task: read("task"),
+    ...(read("home") ? { home: read("home") } : {}),
+    ...(read("path") ? { path: read("path") } : {}),
   };
   if (
     !isAbsolute(mascc.executable) ||
@@ -65,12 +77,6 @@ export function masccFromEnvironment(environment: NodeJS.ProcessEnv): Mascc | un
 
 export interface MasccCall {
   readonly timeoutMs?: number;
-  /**
-   * Where `PATH` and `HOME` come from: the adapter's own environment, which is the Worker
-   * Host's. mascc keeps its state under the operator's home and needs the host's git, so this is
-   * never the private home and narrowed `PATH` Claude Code's own processes get.
-   */
-  readonly environment?: NodeJS.ProcessEnv;
   /** Aborting stops a call in flight, which then has no answer. */
   readonly signal?: AbortSignal;
   /**
@@ -114,12 +120,7 @@ function firstLine(text: string): string | undefined {
 export function masccHook(
   mascc: Mascc,
   input: unknown,
-  {
-    timeoutMs = MASCC_TIMEOUT_MS,
-    environment = process.env,
-    signal,
-    agent = "claude-code",
-  }: MasccCall = {},
+  { timeoutMs = MASCC_TIMEOUT_MS, signal, agent = "claude-code" }: MasccCall = {},
 ): Promise<MasccResult> {
   const started = performance.now();
   return new Promise((resolve) => {
@@ -161,8 +162,10 @@ export function masccHook(
         detached: true,
         stdio: ["pipe", "pipe", "pipe"],
         env: {
-          ...(environment["PATH"] ? { PATH: environment["PATH"] } : {}),
-          ...(environment["HOME"] ? { HOME: environment["HOME"] } : {}),
+          // The Worker Host's own, as the Worker named them, and never the adapter's: an adapter
+          // may run with no home, or with a private one.
+          ...(mascc.path ? { PATH: mascc.path } : {}),
+          ...(mascc.home ? { HOME: mascc.home } : {}),
           MASCC_REPO: mascc.repository,
           MASCC_WORKSPACE: mascc.workspace,
           MASCC_AGENT: mascc.agent,

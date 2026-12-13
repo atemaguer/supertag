@@ -15,19 +15,23 @@ import {
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
 /** A stand-in mascc: appends its arguments, mascc's variables and stdin to a log, then runs
- * `body`, which may read the event from `$event`. */
+ * `body`, which may read the event from `$event`. Like mascc, it keeps its state under the
+ * operator's home: run with any other home, or none, it knows no repository and refuses. */
 async function stub(body = `printf '%s' '{"warnings": [], "context": ""}'`) {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "supertag-mascc-generic-")));
   cleanups.push(() => rm(directory, { recursive: true, force: true }));
   const log = join(directory, "log");
   const executable = join(directory, "mascc");
+  const home = join(directory, "operator-home");
   await writeFile(
     executable,
     `#!/bin/sh
+[ "$HOME" = '${home}' ] || { echo 'not a repository where mascc is set up' >&2; exit 1; }
 event=$(cat)
 {
   printf 'argv=%s\\n' "$*"
@@ -44,6 +48,8 @@ ${body}
     workspace: "ws-0123456789abcdef",
     agent: "builder",
     task: "builder/work/abc",
+    home,
+    path: "/usr/bin:/bin",
   };
   const events = async () =>
     (await readFile(log, "utf8").catch(() => ""))
@@ -76,12 +82,9 @@ const warning = (id: string, severity = "conflict") => ({
 it("tells mascc of each event in its harness-neutral form, with only the variables it needs", async () => {
   const { mascc, events, logged } = await stub();
   const lines: string[] = [];
-  const recorder = genericRecorder(
-    mascc,
-    "Cursor",
-    { environment: { PATH: "/usr/bin:/bin", HOME: "/home/operator", SECRET: "never" } },
-    (line) => void lines.push(line),
-  );
+  // Nothing of the adapter's own environment goes along.
+  vi.stubEnv("SECRET", "never");
+  const recorder = genericRecorder(mascc, "Cursor", {}, (line) => void lines.push(line));
   const sent: GenericEvent[] = [
     { event: "start", ...session },
     { event: "prompt", ...session },

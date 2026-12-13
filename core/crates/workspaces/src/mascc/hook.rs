@@ -9,7 +9,7 @@
 //! `text` is never read.
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -23,6 +23,9 @@ pub const REPOSITORY: &str = "SUPERTAG_MASCC_REPO";
 pub const WORKSPACE: &str = "SUPERTAG_MASCC_WORKSPACE";
 pub const AGENT: &str = "SUPERTAG_MASCC_AGENT";
 pub const TASK: &str = "SUPERTAG_MASCC_TASK";
+/// The Worker Host's own `HOME` and `PATH`, which every call to mascc runs with.
+pub const HOME: &str = "SUPERTAG_MASCC_HOME";
+pub const PATH: &str = "SUPERTAG_MASCC_PATH";
 
 /// The most of one answer's message that reaches the model, in UTF-8 bytes.
 pub const MAX_CONTEXT_BYTES: usize = 8 * 1024;
@@ -48,6 +51,11 @@ pub struct Attachment {
     pub agent: String,
     /// The Session's key in mascc: its Tag's id and its own.
     pub task: String,
+    /// The Worker Host's own `HOME` and `PATH`, as the Worker named them: mascc keeps its state
+    /// under the operator's home and needs the host's git, and an adapter's own environment may
+    /// hold neither. Every call to mascc runs with them, and nothing else gets them.
+    pub home: Option<OsString>,
+    pub path: Option<OsString>,
 }
 
 impl Attachment {
@@ -72,6 +80,8 @@ impl Attachment {
             workspace: text(WORKSPACE)?,
             agent: text(AGENT).unwrap_or_default(),
             task: text(TASK)?,
+            home: variable(HOME).filter(|value| !value.is_empty()),
+            path: variable(PATH).filter(|value| !value.is_empty()),
         };
         (attachment.executable.is_absolute()
             && attachment.repository.is_absolute()
@@ -300,8 +310,8 @@ impl Recorder {
         self.attachment.session()
     }
 
-    /// Runs `mascc hook --agent generic` on one event, in the mapped repository with `PATH`,
-    /// `HOME` and mascc's own variables alone, within the limit. A call that fails, hangs or
+    /// Runs `mascc hook --agent generic` on one event, in the mapped repository with the Worker
+    /// Host's `PATH` and `HOME` and mascc's own variables alone, within the limit. A call that fails, hangs or
     /// answers something else leaves nothing to pass on; it never fails its caller.
     pub async fn event(&mut self, event: &Value, report: &impl Fn(&str)) -> Heard {
         let name = event["event"].as_str().unwrap_or("unknown").to_owned();
@@ -323,7 +333,7 @@ impl Recorder {
         let started = Instant::now();
         let mut command = Command::new(&self.attachment.executable);
         command.args(["hook", "--agent", "generic"]);
-        let environment: [(&str, &OsStr); 7] = [
+        let mut environment: Vec<(&str, &OsStr)> = vec![
             ("MASCC_REPO", self.attachment.repository.as_os_str()),
             ("MASCC_WORKSPACE", OsStr::new(&self.attachment.workspace)),
             ("MASCC_AGENT", OsStr::new(&self.attachment.agent)),
@@ -333,6 +343,15 @@ impl Recorder {
             ("MASCC_STRICT", OsStr::new("1")),
             ("MASCC_ANSWER", OsStr::new("full")),
         ];
+        // The Worker Host's own, as the Worker named them, over this adapter's.
+        environment.extend(
+            [
+                ("HOME", self.attachment.home.as_deref()),
+                ("PATH", self.attachment.path.as_deref()),
+            ]
+            .into_iter()
+            .filter_map(|(name, value)| Some((name, value?))),
+        );
         let ran = super::fed(
             command,
             &self.attachment.repository,
@@ -519,13 +538,16 @@ mod tests {
     use super::*;
 
     /// A stand-in mascc that appends its arguments, directory, environment and standard input
-    /// to `log`, then runs `body`.
+    /// to `log`, then runs `body`. Like mascc, it keeps its state under the operator's home: run
+    /// with any other home, or none, it knows no repository and refuses.
     fn stub(directory: &Path, body: &str) -> Attachment {
         let executable = directory.join("mascc");
+        let home = directory.join("operator-home");
         std::fs::write(
             &executable,
             format!(
-                "#!/bin/sh\n{{ printf 'argv=%s\\n' \"$*\"; printf 'cwd=%s\\n' \"$PWD\"; env | grep -E '^(MASCC_|SUPERTAG_|PATH=|HOME=|SECRET=)' | sort; printf 'stdin='; cat; printf '\\n'; }} >> '{}'\n{body}\n",
+                "#!/bin/sh\n[ \"$HOME\" = '{}' ] || {{ echo 'not a repository where mascc is set up' >&2; exit 1; }}\n{{ printf 'argv=%s\\n' \"$*\"; printf 'cwd=%s\\n' \"$PWD\"; env | grep -E '^(MASCC_|SUPERTAG_|PATH=|HOME=|SECRET=)' | sort; printf 'stdin='; cat; printf '\\n'; }} >> '{}'\n{body}\n",
+                home.display(),
                 directory.join("log").display()
             ),
         )
@@ -537,6 +559,9 @@ mod tests {
             workspace: "ws-0123456789abcdef".into(),
             agent: "Builder".into(),
             task: "builder/work/1".into(),
+            // The Worker Host's own, which are not this process's.
+            home: Some(home.into()),
+            path: Some("/usr/bin:/bin".into()),
         }
     }
 
@@ -575,8 +600,19 @@ mod tests {
                 workspace: "ws-1".into(),
                 agent: "Builder".into(),
                 task: "builder/work/1".into(),
+                home: None,
+                path: None,
             })
         );
+        // The Worker Host's own home and `PATH`, when the Worker named them.
+        let hosted = [
+            &complete[..],
+            &[(HOME, "/home/operator"), (PATH, "/usr/bin")],
+        ]
+        .concat();
+        let hosted = named(&hosted).unwrap();
+        assert_eq!(hosted.home.as_deref(), Some(OsStr::new("/home/operator")));
+        assert_eq!(hosted.path.as_deref(), Some(OsStr::new("/usr/bin")));
         // A Tag without a name still reports; anything else missing or relative does not.
         assert!(
             named(
@@ -732,7 +768,8 @@ mod tests {
             [
                 "argv=hook --agent generic".to_owned(),
                 format!("cwd={repository}"),
-                format!("HOME={}", std::env::var("HOME").unwrap()),
+                // The home and `PATH` the Worker named, not this process's own.
+                format!("HOME={repository}/operator-home"),
                 "MASCC_AGENT=Builder".to_owned(),
                 "MASCC_ANSWER=full".to_owned(),
                 "MASCC_HARNESS=generic".to_owned(),
@@ -740,7 +777,7 @@ mod tests {
                 "MASCC_STRICT=1".to_owned(),
                 "MASCC_TASK=builder/work/1".to_owned(),
                 "MASCC_WORKSPACE=ws-0123456789abcdef".to_owned(),
-                format!("PATH={}", std::env::var("PATH").unwrap()),
+                "PATH=/usr/bin:/bin".to_owned(),
             ]
         );
         let sent = log

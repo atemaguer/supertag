@@ -593,7 +593,7 @@ export async function runAdapter(
       genericRecorder(
         mascc,
         "OpenCode",
-        { environment, signal: cancellation },
+        { signal: cancellation },
         undefined,
         conflictReporter(bridge.mailbox, cancellation),
       );

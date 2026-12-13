@@ -19,6 +19,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- Cursor and OpenCode Sessions reach a Workspace's mascc. Their reports all failed, because mascc was started without the Worker Host's home directory and could not find its records; every harness now runs it with the Worker Host's own `HOME` and `PATH`.
 - Two Sessions that message each other about a conflict no longer trade acknowledgements. The tool and the prompts now say to message only with a decision, a fact or a question the other Session needs.
 - A Codex failure for a missing permission inside a Project now says what to change. When the Project's own ceiling of runtime actions keeps the action from the Task, the message names the Project and gives the `supertag project set-runtime-actions` command with every action to pass; it used to say only to grant the Tag the permission, which did not help.
 - `supertag up` says when a resource under `provision` in `supertag.yaml` differs from the one the Control Plane holds. Provisioning still only creates what is missing; the log line names the resources and says to apply the change with `supertag apply -f`.
