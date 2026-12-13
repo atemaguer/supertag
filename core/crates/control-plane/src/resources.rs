@@ -157,22 +157,33 @@ pub(crate) struct Wait {
 impl Wait {
     pub(crate) fn explain(&self) -> String {
         let rule = self.balance.rule.as_ref().expect("checked limit");
+        let available = rule
+            .limit
+            .saturating_sub(self.balance.used)
+            .saturating_sub(self.balance.held);
+        // Spend is stored in minor units. Never present a count of cents as dollars
+        // or assume every currency has two decimal places.
+        let unit = match (rule.resource.as_str(), rule.unit.as_str()) {
+            ("inference.spend", "USD") => "US cents".to_owned(),
+            ("inference.spend", code) => format!("{code} minor units"),
+            ("execution.concurrent", _) => "slots".to_owned(),
+            ("execution.starts", _) => "starts".to_owned(),
+            _ => rule.unit.clone(),
+        };
         let reset = self
             .balance
             .resets_at_ms
             .and_then(chrono::DateTime::from_timestamp_millis)
-            .map(|at| format!(", resets at {}", at.format("%Y-%m-%d %H:%M UTC")))
+            .map(|at| format!(" Resets at {}.", at.format("%Y-%m-%d %H:%M UTC")))
             .unwrap_or_default();
         format!(
-            "Waiting for Resource Set {} ({}): {} used, {} held, {} needed, limit {} {}{}",
+            "Waiting for Resource Set {} ({}, {unit}). {available} available, {} needed ({} used, {} held, limit {}).{reset}",
             self.set_id,
             rule.resource,
+            rule.reserve.max(1),
             self.balance.used,
             self.balance.held,
-            rule.reserve.max(1),
             rule.limit,
-            rule.unit,
-            reset
         )
     }
 
@@ -535,6 +546,32 @@ mod tests {
         ];
         normalize(&mut valid).unwrap();
         assert_eq!(valid[0].unit, "EUR");
+    }
+
+    #[test]
+    fn wait_explains_available_room_in_the_correct_units() {
+        let explain = |unit, used, held| {
+            Wait {
+                set_id: "studio".into(),
+                revision: 1,
+                balance: ResourceBalance {
+                    rule: Some(ResourceLimit {
+                        limit: 15,
+                        ..rule("inference.spend", unit, "daily", 10)
+                    }),
+                    used,
+                    held,
+                    resets_at_ms: Some(86_400_000),
+                },
+            }
+            .explain()
+        };
+        assert_eq!(
+            explain("USD", 6, 0),
+            "Waiting for Resource Set studio (inference.spend, US cents). 9 available, 10 needed (6 used, 0 held, limit 15). Resets at 1970-01-02 00:00 UTC."
+        );
+        assert!(explain("JPY", 1, 10).contains("JPY minor units). 4 available, 10 needed"));
+        assert!(explain("USD", 17, 0).contains("0 available, 10 needed"));
     }
 
     #[test]

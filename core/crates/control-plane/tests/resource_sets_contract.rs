@@ -498,7 +498,7 @@ async fn metering(store: &Store, clock: &AtomicI64, host: &HostAuthority) {
     ];
     queue(store, "free", "first").await;
     queue(store, "free", "second").await;
-    queue(store, "free", "third").await;
+    let queued = queue(store, "free", "third").await;
     // Previously queued work checks the new organization-wide pool at claim.
     store
         .put_resource_set(OP, &put("global", limits.clone(), true))
@@ -597,6 +597,17 @@ async fn metering(store: &Store, clock: &AtomicI64, host: &HostAuthority) {
         (0, 0)
     );
     assert!(claim(store, host).await.is_none());
+    let diagnosis = store
+        .diagnose_task_placement(&queued.task_id)
+        .await
+        .unwrap();
+    assert_eq!(diagnosis.requirement, "resource-set");
+    assert!(
+        diagnosis
+            .summary
+            .contains("inference.spend, EUR minor units")
+    );
+    assert!(diagnosis.summary.contains("20 available, 40 needed"));
     // Revisions share usage, including when a limit is raised.
     let mut edit = put("global", limits, true);
     edit.expected_revision = Some(1);

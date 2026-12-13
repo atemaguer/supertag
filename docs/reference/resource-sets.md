@@ -61,7 +61,9 @@ supertag placement explain TASK_ID
 ```
 
 A Task waits in the queue if any limit lacks room. The placement explanation names the
-blocking set and how much the next claim needs. Other eligible work can still start.
+blocking set, how much is available and how much the next claim needs. For example, if
+a 15-cent pool has spent 6 cents, a Task that needs 10 cents waits even though 9 cents
+remain. Other eligible work can still start.
 A slot becomes available on release. A budget needs enough room for a whole reservation.
 Wait for settlement or a reset, or raise the limit and apply the manifest again.
 
@@ -118,6 +120,9 @@ conservative `reserve` per attempt, at most the limit. With a 10,000-token reser
 a report of 6,000 shows 6,000 used and 4,000 held. A normal finish returns the 4,000.
 A report of 12,000 counts in full. The scheduler will withhold new claims that no longer fit.
 
+For example, two attempts can each reserve 2 cents from a 5-cent pool. If both report
+3 cents, the pool records 6 cents used. Further claims wait until the pool has room again.
+
 - Repeating a claim or usage report with its original operation or sequence counts once.
   Later cumulative reports replace earlier evidence. Different currencies stay separate.
 - An expired claim that never started returns its slot and its estimates. A running attempt
@@ -167,7 +172,10 @@ with GatewayClientSync(
     )
     for balance in usage.balances:
         rule = balance.rule
-        print(rule.resource, balance.used + balance.held, "of", rule.limit, rule.unit)
+        unit = rule.unit
+        if rule.resource == "inference.spend":
+            unit = "US cents" if unit == "USD" else f"{unit} minor units"
+        print(rule.resource, balance.used + balance.held, "of", rule.limit, unit)
 ```
 
 With the TypeScript SDK, call `client.policy.getResourceUsage({ setId: "engineering" })`
