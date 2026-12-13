@@ -3694,6 +3694,44 @@ async fn native_tag_session_tools_read_and_carry_the_portfolio() -> Result<()> {
     Ok(())
 }
 
+/// A turn whose Session a conflict lets message another registers `message_session`, a Work
+/// Session's turn included; any other turn registers none.
+#[tokio::test]
+async fn native_message_session_is_registered_only_with_the_capability() -> Result<()> {
+    for may_message_session in [true, false] {
+        let native = NativeFixture::new(&successful("Adjusted my change"), "exit 0")?;
+        let server = HarnessProcess::configured_tools(
+            &["files:read"],
+            None,
+            "Another Session sent this Session a message.",
+            false,
+            Some(AttemptCapabilities {
+                may_message_session,
+                may_ask_work_session_question: true,
+                ..Default::default()
+            }),
+        )
+        .await?;
+        run(native.options(), server.bootstrap.clone()).await?;
+        let observed = server.observed.lock().await;
+        let outcome = observed.outcome.as_ref().context("outcome")?;
+        ensure!(outcome.succeeded, "{}", outcome.result);
+        let manifest =
+            String::from_utf8_lossy(&outcome.checkpoint.as_ref().context("checkpoint")?.payload)
+                .contains("+message-session-v1");
+        assert_eq!(manifest, may_message_session);
+        let logs = native.read("requests.jsonl")?;
+        assert_eq!(
+            logs.contains("\"message_session\""),
+            may_message_session,
+            "{logs}"
+        );
+        // It reaches one Session and no Tag.
+        assert!(!logs.contains("\"send_message\""), "{logs}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn native_stay_quiet_finishes_quietly_only_with_the_capability() -> Result<()> {
     for may_stay_quiet in [true, false] {

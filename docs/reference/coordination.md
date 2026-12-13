@@ -625,7 +625,7 @@ tool the turn does not get; it does not only leave it out of the list.
 | A work Session's turn | `ask`, `set_session_summary`, and `read_session`, `read_turn`, `read_trace`, and `search_traces` of its own Session |
 
 A turn of any kind also gets `message_session` while a [conflict warning](#conflict-warnings)
-lets its Session message another. The Codex adapter does not offer `message_session` yet.
+lets its Session message another.
 
 Every turn above except a memory review also gets `set_session_summary`, which replaces its own
 Session's [summary](#session-summaries).
@@ -1741,7 +1741,9 @@ skipped.
 [mascc](supertag-yaml.md#workspaces) is a separate tool an operator can run beside a local
 Workspace. It records what each Session reads and changes in the repository, and warns a turn
 when another Session's work touches its own. SuperTag passes those warnings to the turn. Only
-Claude Code reports to mascc, so only its turns are warned.
+Claude Code reports to mascc, so only its turns are warned. A Session on any harness can be
+named in a warning, receive a message about one, and answer it: Codex, Claude Code, Cursor, and
+OpenCode all offer `message_session`.
 
 A warning is text in the turn's context, beside the tool call it arrived with. It tells the Tag
 what the other Session changed; the Tag decides what to do about it. Most warnings need no

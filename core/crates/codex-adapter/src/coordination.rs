@@ -11,7 +11,7 @@ use supertag_protocol::{
         HarnessCloseWorkSessionRequest, HarnessContinueWorkSessionRequest,
         HarnessPostWorkstreamRequest, HarnessReadMailboxRequest, HarnessReadReviewPatchRequest,
         HarnessReadWorkstreamRequest, HarnessSendTagMessageRequest, HarnessStartWorkSessionRequest,
-        TagMessageOrigin, TaskState, WorkspaceDeliveryReference,
+        MessageSessionRequest, TagMessageOrigin, TaskState, WorkspaceDeliveryReference,
         commit_review_submission::Kind as ReviewKind, harness_mailbox_client::HarnessMailboxClient,
         harness_work_sessions_client::HarnessWorkSessionsClient,
         harness_workstreams_client::HarnessWorkstreamsClient,
@@ -34,6 +34,7 @@ pub(crate) enum Arguments {
     ReadMailbox(Page),
     ReadReviewPatch(ReviewPage),
     Send(DirectMessage),
+    MessageSession(SessionMessage),
     Start(StartSession),
     Continue(ContinueSession),
     TagSessions(crate::tag_sessions::Call),
@@ -485,6 +486,50 @@ pub(crate) fn close_arguments(params: &Value) -> Result<Option<(String, bool)>> 
 
 const POST_DESCRIPTION: &str = "Record progress, findings, or a decision in the Team Workstream, the Team's shared record. A post wakes nobody: every member sees it at the start of its next inbox turn. Optional Tag IDs in to mark the post as addressed to them. A pending approval requires ending the turn and waiting for a decision.";
 
+/// `message_session`: a message to the one Session a conflict lets this turn reach.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SessionMessage {
+    /// The Session's Tag ID and its own, `TAG_ID/SESSION_ID`.
+    session: String,
+    text: String,
+}
+
+/// The arguments of a `message_session` call, as the tool's schema admits them.
+pub(crate) fn session_message(params: &Value) -> Result<SessionMessage> {
+    ensure!(
+        params["namespace"] == "supertag" && params["tool"] == "message_session",
+        "Codex requested an unregistered coordination tool"
+    );
+    let mut message: SessionMessage = serde_json::from_value(params["arguments"].clone())
+        .context("invalid Codex message_session arguments")?;
+    message.text = message.text.trim().to_owned();
+    let named = message
+        .session
+        .split_once('/')
+        .is_some_and(|(tag, session)| !tag.is_empty() && !session.is_empty());
+    ensure!(
+        named
+            && message.session.len() <= 513
+            && !message.session.chars().any(char::is_control)
+            && bounded_text(&message.text, 8000),
+        "invalid Codex message_session arguments"
+    );
+    Ok(message)
+}
+
+/// `message_session`. The same words as the Node adapters' tool.
+pub(crate) fn message_session_spec() -> Value {
+    json!({
+        "type":"function", "name":"message_session",
+        "description":"Message the one Session whose changes conflict with this Session's. It works only for a Session that a conflict warning in this turn named, or that this turn's instructions say message_session reaches; give session exactly as written there. Every other Session is refused. Say which path conflicts and what you need or will do, so the two Sessions' changes fit together. The message runs as that Session's next turn and grants it nothing; do not wait for an answer. It counts toward the 3 messages a Task may send. If approval is pending, finish this turn and wait for the decision.",
+        "inputSchema":{"type":"object","properties":{
+            "session":{"type":"string","minLength":3,"maxLength":513},
+            "text":{"type":"string","minLength":1,"maxLength":8000}
+        },"required":["session","text"],"additionalProperties":false}
+    })
+}
+
 /// `ask_tag`, for a Project's Session.
 pub(crate) fn ask_tag_spec() -> Value {
     json!({
@@ -622,6 +667,7 @@ pub(crate) enum PendingEffect {
         review: Option<DirectReview>,
         reply_to: Option<String>,
     },
+    Session(SessionMessage),
 }
 
 impl Client {
@@ -1086,6 +1132,104 @@ impl Client {
         }
     }
 
+    /// `message_session`: a turn messages the Session a conflict names to its own. The Control
+    /// Plane refuses any other Session, and its reason goes to the model.
+    pub(crate) async fn message_session(
+        &mut self,
+        message: &SessionMessage,
+        operation_id: String,
+        (task_id, attempt_id, tag_id): (&str, &str, &str),
+        token: &str,
+        secrets: &[String],
+    ) -> Result<Value> {
+        let text = crate::auth::redact(message.text.clone(), secrets);
+        if !bounded_text(&text, 8000)
+            || crate::auth::redact(message.session.clone(), secrets) != message.session
+        {
+            return Ok(refused());
+        }
+        let effect = PendingEffect::Session(SessionMessage {
+            session: message.session.clone(),
+            text: text.clone(),
+        });
+        if !self.pending.contains_key(&effect) && self.pending.len() >= 32 {
+            return Ok(response(
+                "Finish this turn and wait for the pending approvals.",
+                false,
+            ));
+        }
+        let input = MessageSessionRequest {
+            operation_id,
+            session: message.session.clone(),
+            text,
+        };
+        let result = confirm(self.budget, async || {
+            self.mailbox
+                .message_session(
+                    crate::request(input.clone(), token)
+                        .map_err(|_| Status::unauthenticated("invalid execution credential"))?,
+                )
+                .await
+        })
+        .await;
+        let receipt = match result {
+            Ok(receipt) => receipt,
+            // A Session no conflict names, a closed one, or a spent limit: the model can say so
+            // and go on.
+            Err(failure) => {
+                let unknown = retry_same("message_session", "sent the message", "session and text");
+                return Ok(failed("message_session", failure, &unknown, secrets));
+            }
+        };
+        match receipt.approval {
+            None => {
+                ensure!(
+                    bounded_identity(&receipt.message_id),
+                    "message_session receipt has no message identity"
+                );
+                self.pending.remove(&effect);
+                let mut output = json!({
+                    "status": "sent",
+                    "messageId": receipt.message_id,
+                    "duplicate": receipt.duplicate,
+                    "note": "The message runs as that Session's next turn, after what it is doing now. An answer, if it sends one, runs as a later turn of this Session. Keep working; do not wait for it.",
+                });
+                if bounded_identity(&receipt.task_id) {
+                    output["taskId"] = json!(receipt.task_id);
+                }
+                Ok(response(output.to_string(), true))
+            }
+            Some(approval) if approval.state() == ApprovalState::Pending => {
+                let recipient = message.session.split('/').next().unwrap_or_default();
+                ensure!(
+                    receipt.message_id.is_empty()
+                        && approval.task_id == task_id
+                        && approval.attempt_id == attempt_id
+                        && approval.tag_id == tag_id
+                        && approval.action == "mailbox:send"
+                        && approval.resource == recipient
+                        && !approval.approval_id.is_empty(),
+                    "Session message approval belongs to a different Attempt"
+                );
+                self.pending.insert(effect, approval.approval_id);
+                Ok(response(
+                    "This message is awaiting operator approval. End the turn and wait for the decision.",
+                    false,
+                ))
+            }
+            Some(approval)
+                if matches!(
+                    approval.state(),
+                    ApprovalState::Denied | ApprovalState::Expired
+                ) =>
+            {
+                self.pending.remove(&effect);
+                Ok(refused())
+            }
+            Some(_) => bail!("invalid Session message receipt"),
+        }
+    }
+
     /// `ask_tag`: a Project's turn asks its own Tag's inbox Session; the turn goes on.
     pub(crate) async fn ask_tag(
         &mut self,
@@ -1486,7 +1630,10 @@ mod tests {
         atomic::{AtomicBool, Ordering},
     };
     use supertag_protocol::v2::{
-        WorkSession, WorkSessionQuestion,
+        Approval, AskTagResponse, HarnessReviewPatch, ListMailboxMessagesResponse,
+        MessageSessionResponse, ReportSessionConflictRequest, ReportSessionConflictResponse,
+        SendTagMessageResponse, WorkSession, WorkSessionQuestion,
+        harness_mailbox_server::{HarnessMailbox, HarnessMailboxServer},
         harness_work_sessions_server::{HarnessWorkSessions, HarnessWorkSessionsServer},
     };
 
@@ -1553,12 +1700,188 @@ mod tests {
         }
     }
 
+    /// The Control Plane's answers to `message_session`, by the Session named.
+    #[tonic::async_trait]
+    impl HarnessMailbox for WorkerHost {
+        async fn message_session(
+            &self,
+            request: tonic::Request<MessageSessionRequest>,
+        ) -> Result<Response<MessageSessionResponse>, Status> {
+            let request = request.into_inner();
+            match request.session.as_str() {
+                "helper/work/closed" => Err(Status::failed_precondition(
+                    "Session helper/work/closed takes no message: its Work Session is closed",
+                )),
+                "guarded/work/x" => Ok(Response::new(MessageSessionResponse {
+                    approval: Some(Approval {
+                        approval_id: "approval-1".into(),
+                        action: "mailbox:send".into(),
+                        resource: "guarded".into(),
+                        state: ApprovalState::Pending as i32,
+                        task_id: "task".into(),
+                        attempt_id: "attempt".into(),
+                        tag_id: "tag".into(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })),
+                _ => Ok(Response::new(MessageSessionResponse {
+                    message_id: format!("message for {}: {}", request.session, request.text),
+                    task_id: "turn-1".into(),
+                    ..Default::default()
+                })),
+            }
+        }
+
+        async fn report_session_conflict(
+            &self,
+            _: tonic::Request<ReportSessionConflictRequest>,
+        ) -> Result<Response<ReportSessionConflictResponse>, Status> {
+            Err(Status::unimplemented("report"))
+        }
+
+        async fn read(
+            &self,
+            _: tonic::Request<HarnessReadMailboxRequest>,
+        ) -> Result<Response<ListMailboxMessagesResponse>, Status> {
+            Err(Status::unimplemented("read"))
+        }
+
+        async fn send_message(
+            &self,
+            _: tonic::Request<HarnessSendTagMessageRequest>,
+        ) -> Result<Response<SendTagMessageResponse>, Status> {
+            Err(Status::unimplemented("send"))
+        }
+
+        async fn read_review_patch(
+            &self,
+            _: tonic::Request<HarnessReadReviewPatchRequest>,
+        ) -> Result<Response<HarnessReviewPatch>, Status> {
+            Err(Status::unimplemented("patch"))
+        }
+
+        async fn ask_tag(
+            &self,
+            _: tonic::Request<HarnessAskTagRequest>,
+        ) -> Result<Response<AskTagResponse>, Status> {
+            Err(Status::unimplemented("ask_tag"))
+        }
+    }
+
+    #[tokio::test]
+    async fn message_session_sends_waits_for_approval_and_passes_a_refusal_through() -> Result<()> {
+        let host = WorkerHost::default();
+        host.reachable.store(true, Ordering::SeqCst);
+        let mut client = client(host).await?;
+        let identity = ("task", "attempt", "tag");
+        let message = |session: &str| SessionMessage {
+            session: session.into(),
+            text: "I own charge(); keep its signature.".into(),
+        };
+        let sent = client
+            .message_session(
+                &message("helper/work/1"),
+                "op".into(),
+                identity,
+                "token",
+                &[],
+            )
+            .await?;
+        assert_eq!(sent["success"], true);
+        let receipt: Value = serde_json::from_str(text(&sent))?;
+        assert_eq!(receipt["status"], "sent");
+        assert_eq!(
+            receipt["messageId"],
+            "message for helper/work/1: I own charge(); keep its signature."
+        );
+        assert_eq!(receipt["taskId"], "turn-1");
+        assert!(client.pending.is_empty());
+        // The Control Plane's refusal reaches the model with its reason, and the turn goes on.
+        let refused = client
+            .message_session(
+                &message("helper/work/closed"),
+                "op2".into(),
+                identity,
+                "token",
+                &[],
+            )
+            .await?;
+        assert_eq!(refused["success"], false);
+        assert_eq!(
+            text(&refused),
+            "message_session was refused: Session helper/work/closed takes no message: its Work Session is closed"
+        );
+        // A sender whose Tag needs approval for Mailbox sends waits for the decision.
+        let pending = client
+            .message_session(
+                &message("guarded/work/x"),
+                "op3".into(),
+                identity,
+                "token",
+                &[],
+            )
+            .await?;
+        assert_eq!(pending["success"], false);
+        assert!(text(&pending).contains("awaiting operator approval"));
+        assert_eq!(
+            client.pending.values().collect::<Vec<_>>(),
+            [&"approval-1".to_owned()]
+        );
+        // A secret never leaves in a Session's name.
+        let leaked = client
+            .message_session(
+                &message("helper/work/secret"),
+                "op4".into(),
+                identity,
+                "token",
+                &["secret".to_owned()],
+            )
+            .await?;
+        assert_eq!(leaked, super::refused());
+        Ok(())
+    }
+
+    #[test]
+    fn message_session_takes_a_session_key_and_text_and_nothing_else() {
+        let call = |arguments: Value| {
+            session_message(
+                &json!({"namespace":"supertag","tool":"message_session","arguments":arguments}),
+            )
+        };
+        assert_eq!(
+            call(json!({"session":"helper/work/1","text":"  Hello  "})).unwrap(),
+            SessionMessage {
+                session: "helper/work/1".into(),
+                text: "Hello".into()
+            }
+        );
+        for malformed in [
+            json!({"session":"helper","text":"Hello"}),
+            json!({"session":"/work/1","text":"Hello"}),
+            json!({"session":"helper/","text":"Hello"}),
+            json!({"session":"helper/work\n1","text":"Hello"}),
+            json!({"session":"helper/work/1","text":"   "}),
+            json!({"session":"helper/work/1"}),
+            json!({"session":"helper/work/1","text":"Hello","to":"other"}),
+            json!({"session":format!("helper/{}", "x".repeat(520)),"text":"Hello"}),
+        ] {
+            assert!(call(malformed.clone()).is_err(), "{malformed}");
+        }
+        let foreign = json!({"namespace":"operator","tool":"message_session","arguments":{"session":"a/b","text":"x"}});
+        assert!(session_message(&foreign).is_err());
+        let spec = message_session_spec();
+        assert_eq!(spec["name"], "message_session");
+        assert_eq!(spec["inputSchema"]["required"], json!(["session", "text"]));
+    }
+
     async fn client(host: WorkerHost) -> Result<Client> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         tokio::spawn(
             tonic::transport::Server::builder()
-                .add_service(HarnessWorkSessionsServer::new(host))
+                .add_service(HarnessWorkSessionsServer::new(host.clone()))
+                .add_service(HarnessMailboxServer::new(host))
                 .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
         );
         let channel =

@@ -144,17 +144,11 @@ async fn attach_to_mascc(
         .map(|spec| spec.merge_commit.as_str())
         .filter(|commit| !commit.is_empty())
         .unwrap_or(&checkout.base_commit);
-    // Only a Work Session's first Task carries its title.
-    let title = match commit_title(task) {
-        Some(supertag_workspaces::CommitTitle::Given(title)) => Some(title),
-        _ => None,
-    };
+    let title = mascc_title(task, checkout);
     // Who asked for the Task, by name: the part of the `Co-authored-by` value before its
-    // address, which never goes to mascc.
-    let requester = spec
-        .and_then(|spec| spec.co_author.split('<').next())
-        .map(str::trim)
-        .filter(|name| !name.is_empty() && !name.contains('@'));
+    // address, which never goes to mascc. The machine's own operator, `operator:local`, is
+    // nobody's name: a Task it asked for names no one.
+    let requester = mascc_requester(task);
     // Where the Sessions merge, and the commit this checkout started from when the mapped
     // repository holds it, as it does once the Session's delivery is written there as its branch.
     let target = mapping.mascc_target.as_deref();
@@ -278,6 +272,83 @@ const WORK_SESSION_PREFIX: &str = "work/";
 
 /// Most read-only references one checkout gets: its Workspace's branch and its Work Sessions'.
 const MAX_CHECKOUT_REFERENCES: usize = 64;
+
+/// Who a Task is for, by name, when a person asked for it.
+fn mascc_requester(task: &Task) -> Option<&str> {
+    task.workspace
+        .as_ref()
+        .filter(|spec| {
+            spec.co_author != supertag_protocol::git_remote::requester_co_author("operator:local")
+        })
+        .and_then(|spec| spec.co_author.split('<').next())
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && !name.contains('@'))
+}
+
+/// The longest title made from a Task's prompt.
+const MASCC_TITLE_CHARACTERS: usize = 60;
+
+/// What a Session's work is called in mascc, where other Sessions' warnings name it. mascc keeps
+/// a title for the Session's later attaches, so a Task with nothing better to say names none.
+///
+/// A Work Session's first Task names the Work Session's title; its later Tasks name none, and
+/// the title stays. A Tag's inbox Session is `inbox`. Any other Session is named after the
+/// start of its first Task's prompt: the Task whose checkout starts where the Workspace does,
+/// before the Session delivered anything. The Worklet has the Task and nothing else of its
+/// Session, so a Session summary written later does not reach mascc. Never the Session's ID.
+fn mascc_title(task: &Task, checkout: &Checkout) -> Option<String> {
+    match commit_title(task) {
+        Some(supertag_workspaces::CommitTitle::Given(title)) => return Some(title),
+        Some(supertag_workspaces::CommitTitle::FirstCommit) => return None,
+        None => {}
+    }
+    if task.session_id.starts_with("inbox:") {
+        return Some("inbox".to_owned());
+    }
+    let delivered = checkout.start_commit != checkout.base_commit
+        || task
+            .workspace
+            .as_ref()
+            .is_some_and(|spec| !spec.merge_commit.is_empty());
+    if delivered {
+        return None;
+    }
+    prompt_title(&task.prompt)
+}
+
+/// The start of a prompt's first line that says something, in at most
+/// [`MASCC_TITLE_CHARACTERS`] characters, cut at a word where it is longer.
+fn prompt_title(prompt: &str) -> Option<String> {
+    let line = prompt
+        .lines()
+        .map(|line| {
+            line.split(|character: char| character.is_whitespace() || character.is_control())
+                .filter(|word| !word.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .find(|line| !line.is_empty())?;
+    if line.chars().count() <= MASCC_TITLE_CHARACTERS {
+        return Some(line);
+    }
+    let mut title = String::new();
+    for word in line.split(' ') {
+        // Room is kept for the ellipsis.
+        if title.chars().count() + word.chars().count() + 1 >= MASCC_TITLE_CHARACTERS {
+            break;
+        }
+        if !title.is_empty() {
+            title.push(' ');
+        }
+        title.push_str(word);
+    }
+    if title.is_empty() {
+        // One word longer than a title: its start.
+        title = line.chars().take(MASCC_TITLE_CHARACTERS - 1).collect();
+    }
+    title.push('…');
+    Some(title)
+}
 
 /// A Work Session's commits are titled after the Work Session: its first Task's prompt names
 /// it as `Work Session: <title>`, and a later Task's commit takes its first commit's subject.
@@ -1664,6 +1735,23 @@ mod tests {
                 None
             );
         }
+        // A Session that is no Work Session is named after its first Task's prompt, and the
+        // machine's own operator is nobody to name. Its later Task, whose checkout starts from
+        // its own delivery, names no title, so mascc keeps the first.
+        let fresh = Checkout {
+            start_commit: "base".into(),
+            ..checkout.clone()
+        };
+        let mut asked = task("conversation/7", "Builder");
+        asked.prompt =
+            "\n  Fix the   billing rounding bug in invoices\nIt is off by a cent.".into();
+        asked.workspace.as_mut().context("Workspace")?.co_author =
+            supertag_protocol::git_remote::requester_co_author("operator:local");
+        for checkout in [&fresh, &checkout] {
+            attach_to_mascc(&mapping(local(), Some(&executable)), &asked, checkout)
+                .await
+                .context("not attached")?;
+        }
         assert_eq!(
             fs::read_to_string(&log)?,
             format!(
@@ -1671,7 +1759,9 @@ mod tests {
                  workspace attach {checkout} --repo {root} --base target --target agents --start {start} --task builder/work/5 --agent Builder --title Add a glossary --for Ada Lovelace --json\n\
                  workspace attach {checkout} --repo {root} --base base --task builder/work/6 --agent Builder --json\n\
                  workspace attach {checkout} --repo {root} --base base --target agents --task builder/work/2 --agent builder --json\n\
-                 workspace attach {checkout} --repo {root} --base base --target agents --task builder/broken --agent Builder --json\n",
+                 workspace attach {checkout} --repo {root} --base base --target agents --task builder/broken --agent Builder --json\n\
+                 workspace attach {checkout} --repo {root} --base base --target agents --task builder/conversation/7 --agent Builder --title Fix the billing rounding bug in invoices --json\n\
+                 workspace attach {checkout} --repo {root} --base base --target agents --task builder/conversation/7 --agent Builder --json\n",
                 start = held.start_commit,
                 checkout = checkout.path.display(),
                 root = root.display()
@@ -1907,6 +1997,104 @@ mod tests {
         assert_eq!(git(path, &["diff", "--name-only"])?, "readme");
         git(path, &["fsck", "--connectivity-only", "--no-dangling"])?;
         Ok(())
+    }
+
+    #[test]
+    fn a_session_is_named_to_mascc_by_what_it_is_for_and_never_by_its_id() {
+        let checkout = |start: &str| Checkout {
+            path: PathBuf::from("/checkout"),
+            task_id: "task".into(),
+            attempt_id: "attempt".into(),
+            session_id: "session".into(),
+            base_commit: "base".into(),
+            start_commit: start.into(),
+        };
+        let task = |session: &str, prompt: &str| Task {
+            tag_id: "builder".into(),
+            session_id: session.into(),
+            prompt: prompt.into(),
+            workspace: Some(Default::default()),
+            ..Default::default()
+        };
+        let title = |session: &str, prompt: &str, start: &str| {
+            mascc_title(&task(session, prompt), &checkout(start))
+        };
+        // A Work Session's title, on its first Task alone; its later prompts name nothing.
+        assert_eq!(
+            title(
+                "work/1",
+                "Work Session: Add a glossary\n\nDefine terms",
+                "base"
+            )
+            .as_deref(),
+            Some("Add a glossary")
+        );
+        assert_eq!(
+            title("work/1", "Continue Work Session \"work/1\"", "base"),
+            None
+        );
+        assert_eq!(title("work/1", "Fix the failing check", "start"), None);
+        // An inbox Session, whose prompts SuperTag writes.
+        assert_eq!(
+            title(
+                "inbox:builder",
+                "Messages are waiting in this Tag's inbox.",
+                "base"
+            )
+            .as_deref(),
+            Some("inbox")
+        );
+        // Any other Session: the start of its first Task's prompt, cut at a word.
+        assert_eq!(
+            title("live-a", "Rename the ledger module", "base").as_deref(),
+            Some("Rename the ledger module")
+        );
+        let long = "Move every billing calculation to the new ledger and delete the old one";
+        let cut = title("live-a", long, "base").expect("a title");
+        assert_eq!(
+            cut,
+            "Move every billing calculation to the new ledger and delete…"
+        );
+        assert!(cut.chars().count() <= MASCC_TITLE_CHARACTERS);
+        let word = "x".repeat(200);
+        let cut = title("live-a", &word, "base").expect("a title");
+        assert_eq!(cut.chars().count(), MASCC_TITLE_CHARACTERS);
+        assert!(cut.ends_with('…'));
+        assert_eq!(
+            title("live-a", " \n\t\nSecond\u{7}  line  here\nthird", "base").as_deref(),
+            Some("Second line here")
+        );
+        assert_eq!(title("live-a", " \n ", "base"), None);
+        // A later Task of the Session, after a delivery or in a merge follow-up, names none.
+        assert_eq!(title("live-a", "And now the tests", "delivered"), None);
+        let mut merging = task("live-a", "Merge it");
+        merging.workspace.as_mut().expect("Workspace").merge_commit = "target".into();
+        assert_eq!(mascc_title(&merging, &checkout("base")), None);
+        // The Session's ID is never its title.
+        for (session, prompt) in [("live-a", ""), ("work/9", ""), ("conversation/3", "\n")] {
+            assert_eq!(title(session, prompt, "base"), None);
+        }
+
+        // A Task names who asked for it, never an address, and never the machine's own operator.
+        let asked_by = |co_author: String| {
+            let mut task = task("live-a", "Go");
+            task.workspace.as_mut().expect("Workspace").co_author = co_author;
+            mascc_requester(&task).map(str::to_owned)
+        };
+        let co_author = supertag_protocol::git_remote::requester_co_author;
+        assert_eq!(asked_by(co_author("operator:ada")).as_deref(), Some("ada"));
+        assert_eq!(
+            asked_by(co_author("user:Ada Lovelace")).as_deref(),
+            Some("Ada Lovelace")
+        );
+        assert_eq!(asked_by(co_author("operator:local")), None);
+        assert_eq!(
+            asked_by(co_author("operator:localhost")).as_deref(),
+            Some("localhost")
+        );
+        assert_eq!(asked_by("<ada@example.invalid>".into()), None);
+        assert_eq!(asked_by("ada@example.invalid".into()), None);
+        assert_eq!(asked_by(String::new()), None);
     }
 
     #[tokio::test]

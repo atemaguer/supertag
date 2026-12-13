@@ -34,6 +34,7 @@ pub(crate) const OWN_SESSION_SUFFIX: &str = "+own-session-v3";
 pub(crate) const SCHEDULE_SUFFIX: &str = "+schedule-v1";
 pub(crate) const CLOSE_SESSION_SUFFIX: &str = "+close-session-v3";
 pub(crate) const QUIET_SUFFIX: &str = "+quiet-v1";
+pub(crate) const MESSAGE_SESSION_SUFFIX: &str = "+message-session-v1";
 pub(crate) const SESSION_SUMMARY_SUFFIX: &str = "+session-summary-v1";
 pub(crate) const PROJECT_REPORT_SUFFIX: &str = "+project-report-v1";
 /// A Project's Session: `ask_tag`, and none of the tools that reach other Tags.
@@ -67,6 +68,8 @@ pub(crate) struct Tools {
     pub(crate) close_sessions: bool,
     /// `stay_quiet`, for a turn no person is waiting on.
     pub(crate) quiet: bool,
+    /// `message_session`, for a turn whose Session a conflict lets message another.
+    pub(crate) message_session: bool,
     /// `report_project`, for the owner Session of an open Project.
     pub(crate) report_project: Reporting,
 }
@@ -123,6 +126,7 @@ impl Tools {
             || self.schedule
             || self.close_sessions
             || self.quiet
+            || self.message_session
             || self.report_project.offered()
     }
 
@@ -176,6 +180,9 @@ impl Tools {
         if self.quiet {
             manifest.push_str(QUIET_SUFFIX);
         }
+        if self.message_session {
+            manifest.push_str(MESSAGE_SESSION_SUFFIX);
+        }
         manifest.push_str(self.report_project.suffix());
         manifest
     }
@@ -199,6 +206,11 @@ impl Tools {
         }
         if params["tool"] == "stay_quiet" && self.quiet {
             return Ok(Arguments::Quiet(validate_quiet(params)?));
+        }
+        if params["tool"] == "message_session" && self.message_session {
+            return Ok(Arguments::MessageSession(coordination::session_message(
+                params,
+            )?));
         }
         if self.close_sessions
             && let Some((id, discard)) = coordination::close_arguments(params)?
@@ -404,6 +416,12 @@ impl Bridge {
                 .expect("tool specifications")
                 .push(quiet_spec());
         }
+        if self.tools.message_session {
+            specs[0]["tools"]
+                .as_array_mut()
+                .expect("tool specifications")
+                .push(coordination::message_session_spec());
+        }
         specs
     }
     pub(crate) async fn call(&mut self, params: &Value) -> Result<Value> {
@@ -533,6 +551,19 @@ impl Bridge {
             {
                 self.coordination
                     .send(
+                        message,
+                        operation_id,
+                        (&self.task_id, &self.attempt_id, &self.tag_id),
+                        &self.token,
+                        &self.secrets,
+                    )
+                    .await?
+            }
+            Arguments::MessageSession(message)
+                if self.capabilities.may_message_session && !self.asked =>
+            {
+                self.coordination
+                    .message_session(
                         message,
                         operation_id,
                         (&self.task_id, &self.attempt_id, &self.tag_id),
@@ -1004,6 +1035,47 @@ mod tests {
     }
 
     #[test]
+    fn message_session_is_parsed_and_named_only_with_its_capability() -> Result<()> {
+        let tools = |message_session: bool| Tools {
+            coordination: Inventory::ChildQuestions,
+            reach: Reach::None,
+            capture_artifact: false,
+            acquire_artifacts: false,
+            attach_artifacts: false,
+            tag_sessions: crate::tag_sessions::Reads::None,
+            session_summary: false,
+            schedule: false,
+            close_sessions: false,
+            quiet: false,
+            message_session,
+            report_project: Reporting::new(&AttemptCapabilities::default()),
+        };
+        let params = json!({"namespace":"supertag","tool":"message_session","arguments":{
+            "session":"helper/work/1","text":"Keep charge()'s signature"}});
+        // A Work Session's turn a conflict gives one address: the tool, and still none that
+        // reaches a Tag.
+        assert!(matches!(
+            tools(true).arguments(&params)?,
+            Arguments::MessageSession(_)
+        ));
+        assert!(tools(true).manifest().contains(MESSAGE_SESSION_SUFFIX));
+        let send = json!({"namespace":"supertag","tool":"send_message","arguments":{
+            "to":"helper","text":"Hello"}});
+        assert!(tools(true).arguments(&send).is_err());
+        // Without the capability the call is no registered tool, and the thread's manifest
+        // names none.
+        assert!(tools(false).arguments(&params).is_err());
+        assert!(!tools(false).manifest().contains(MESSAGE_SESSION_SUFFIX));
+        // The tool alone is enough to register SuperTag's tools.
+        let only = Tools {
+            coordination: Inventory::None,
+            ..tools(true)
+        };
+        assert!(only.enabled());
+        Ok(())
+    }
+
+    #[test]
     fn report_is_offered_and_parsed_only_when_admitted() -> Result<()> {
         let tools = |report_project: Reporting| Tools {
             coordination: Inventory::Ask,
@@ -1016,6 +1088,7 @@ mod tests {
             schedule: false,
             close_sessions: false,
             quiet: false,
+            message_session: false,
             report_project,
         };
         let params = call(json!({"status":"completed","summary":"Done"}));

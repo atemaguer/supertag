@@ -1,9 +1,12 @@
+import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { expect, it } from "vitest";
 import type { harnessClient } from "./src/rust-harness/client.js";
 import { registerCoordinationTools } from "./src/rust-harness/coordination.js";
+import { startCoordinationHttp } from "./src/rust-harness/coordination-http.js";
 import {
   type HarnessRun,
+  HarnessRunSchema,
   TagMessageOrigin,
   TaskState,
 } from "./src/rust-harness/gen/supertag/runtime/v2/runtime_pb.js";
@@ -235,6 +238,52 @@ it("offers message_session only to a turn a conflict names a Session to, or that
     approvalId: "approval-1",
   });
   expect(await work.waiting()).toEqual(["approval-1"]);
+});
+
+it("gives Cursor and OpenCode message_session through the loopback server they share", async () => {
+  const bridge = { options: () => ({ timeoutMs: 5000 }) } as unknown as ReturnType<
+    typeof harnessClient
+  >;
+  const scope = {
+    taskId: "task",
+    tagId: "lead",
+    attemptId: "attempt",
+    secrets: [],
+    signal: new AbortController().signal,
+    active: () => true,
+  };
+  const run = (coordination: Record<string, boolean>) =>
+    create(HarnessRunSchema, {
+      task: { taskId: "task", tagId: "lead", sessionId: "work/1" },
+      attemptId: "attempt",
+      coordination,
+    });
+  // A Work Session's turn a conflict gives one address, on either harness's prefix.
+  for (const prefix of ["cursor", "opencode"]) {
+    const granted = await startCoordinationHttp(
+      bridge,
+      run({ mayMessageSession: true, mayAskWorkSessionQuestion: true }),
+      scope,
+      prefix,
+    );
+    try {
+      expect(granted.server?.toolNames).toContain("message_session");
+      expect(granted.server?.toolNames).not.toContain("send_message");
+    } finally {
+      await granted.close();
+    }
+    const plain = await startCoordinationHttp(
+      bridge,
+      run({ mayAskWorkSessionQuestion: true }),
+      scope,
+      prefix,
+    );
+    try {
+      expect(plain.server?.toolNames).not.toContain("message_session");
+    } finally {
+      await plain.close();
+    }
+  }
 });
 
 const workSession = {

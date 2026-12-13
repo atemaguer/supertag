@@ -156,6 +156,7 @@ pub async fn run(options: CodexOptions, bootstrap: AdapterBootstrap) -> Result<(
         schedule: capabilities.may_schedule,
         close_sessions: capabilities.may_start_work_session || capabilities.may_close_work_session,
         quiet: capabilities.may_stay_quiet,
+        message_session: capabilities.may_message_session,
         report_project: questions::Reporting::new(&capabilities),
     };
     let reread = tools.tag_sessions.offered();

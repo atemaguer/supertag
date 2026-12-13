@@ -887,6 +887,18 @@ esac
         ensure!(work[0][6] == base && work[1][6] == base, "{log}");
         ensure!(work[0][10] == base && work[1][10] != base, "{log}");
         ensure!(work[0][2] != work[1][2], "{log}");
+        // Each Session's first Task names a title: the conversation's from its prompt, the Work
+        // Session's its own. The follow-up names none, so mascc keeps the Work Session's. The
+        // machine's own operator asked for all of them, and is named to mascc as nobody.
+        ensure!(
+            attached[0][15] == "--title" && attached[0][16] != "--json",
+            "{log}"
+        );
+        ensure!(work[0][15] == "--title" && work[1][15] == "--json", "{log}");
+        for words in &attached {
+            ensure!(!words.contains(&"--for"), "{log}");
+            ensure!(!words[15..].contains(&session.as_str()), "{log}");
+        }
         // The landing is recorded once, as the commit the target moved to.
         let recorded: Vec<&str> = calls
             .iter()

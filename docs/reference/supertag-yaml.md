@@ -506,9 +506,13 @@ relative path or one that is no executable file is refused. With it:
   (`mascc workspace attach CHECKOUT --repo PATH --base COMMIT --task TAG_ID/SESSION_ID --agent
   TAG_NAME --json`). `COMMIT` is the Workspace's base commit, or the commit of your branch that
   a merge follow-up Task starts with. A Workspace with `land.merge` also passes that branch as
-  the target, and the commit the checkout starts from when the repository holds it. A Work
-  Session's first Task also passes its title, and a Task someone asked for passes their name,
-  never their email address. The Worklet's flags are `--workspace-mascc ID=PATH` and
+  the target, and the commit the checkout starts from when the repository holds it. A
+  Session's first Task also passes a title, which mascc keeps for the Session and
+  uses to name its work in other Sessions' warnings: a Work Session's own title, `inbox` for a
+  Tag's inbox, and for any other Session the start of that Task's prompt, up to 60 characters.
+  Later Tasks pass none, and a title is never the Session's ID. A Task someone asked for passes
+  their name, never their email address; a Task the machine's own operator
+  (`operator:local`) asked for passes no name. The Worklet's flags are `--workspace-mascc ID=PATH` and
   `--workspace-mascc-target ID=BRANCH`.
 - Claude Code, when it runs in that checkout on the host, reports each tool call its permissions
   allow, and the events around it, to `mascc hook`, with `MASCC_ANSWER=full` set. mascc's

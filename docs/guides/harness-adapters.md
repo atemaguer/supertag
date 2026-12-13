@@ -89,7 +89,8 @@ Project's turn has `may_ask_tag` instead of `may_send_tag_message`, `may_read_ma
 Projects. With `may_message_session`, a
 [conflict warning](../reference/coordination.md#conflict-warnings) lets the turn's Session
 message another: offer a `message_session` tool that calls `HarnessMailbox.MessageSession`;
-`delivery_note` lists the Sessions it reaches. When it may schedule, `may_schedule` is set and `time_zone` names the
+`delivery_note` lists the Sessions it reaches, and a message from one of them tells the turn to
+answer with that tool, as the built-in adapters all do. When it may schedule, `may_schedule` is set and `time_zone` names the
 zone a time without an offset is read in. When no person waits on the turn, `may_stay_quiet` is
 set: offer a `stay_quiet` tool, and when the agent calls it, `Complete` with `quiet` set so nothing
 is posted ([quiet results](../reference/coordination.md#quiet-results)). The messages are defined in
