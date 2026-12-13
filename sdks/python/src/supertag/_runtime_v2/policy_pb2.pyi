@@ -338,6 +338,120 @@ class ContextSet(_message.Message):
     items: _containers.RepeatedCompositeFieldContainer[PolicyContextItem]
     def __init__(self, set_id: _Optional[str] = ..., name: _Optional[str] = ..., revision: _Optional[int] = ..., items: _Optional[_Iterable[_Union[PolicyContextItem, _Mapping]]] = ...) -> None: ...
 
+class ResourceSet(_message.Message):
+    __slots__ = ("set_id", "name", "revision", "resources", "organization")
+    SET_ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    REVISION_FIELD_NUMBER: _ClassVar[int]
+    RESOURCES_FIELD_NUMBER: _ClassVar[int]
+    ORGANIZATION_FIELD_NUMBER: _ClassVar[int]
+    set_id: str
+    name: str
+    revision: int
+    resources: _containers.RepeatedCompositeFieldContainer[ResourceLimit]
+    organization: bool
+    def __init__(self, set_id: _Optional[str] = ..., name: _Optional[str] = ..., revision: _Optional[int] = ..., resources: _Optional[_Iterable[_Union[ResourceLimit, _Mapping]]] = ..., organization: _Optional[bool] = ...) -> None: ...
+
+class ResourceLimit(_message.Message):
+    __slots__ = ("resource", "limit", "unit", "period", "reserve")
+    RESOURCE_FIELD_NUMBER: _ClassVar[int]
+    LIMIT_FIELD_NUMBER: _ClassVar[int]
+    UNIT_FIELD_NUMBER: _ClassVar[int]
+    PERIOD_FIELD_NUMBER: _ClassVar[int]
+    RESERVE_FIELD_NUMBER: _ClassVar[int]
+    resource: str
+    limit: int
+    unit: str
+    period: str
+    reserve: int
+    def __init__(self, resource: _Optional[str] = ..., limit: _Optional[int] = ..., unit: _Optional[str] = ..., period: _Optional[str] = ..., reserve: _Optional[int] = ...) -> None: ...
+
+class ResourceSetReferences(_message.Message):
+    __slots__ = ("ids",)
+    IDS_FIELD_NUMBER: _ClassVar[int]
+    ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, ids: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class PutResourceSetRequest(_message.Message):
+    __slots__ = ("operation_id", "resource_set", "expected_revision")
+    OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    RESOURCE_SET_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_REVISION_FIELD_NUMBER: _ClassVar[int]
+    operation_id: str
+    resource_set: ResourceSet
+    expected_revision: int
+    def __init__(self, operation_id: _Optional[str] = ..., resource_set: _Optional[_Union[ResourceSet, _Mapping]] = ..., expected_revision: _Optional[int] = ...) -> None: ...
+
+class ListResourceSetsResponse(_message.Message):
+    __slots__ = ("resource_sets", "next_cursor")
+    RESOURCE_SETS_FIELD_NUMBER: _ClassVar[int]
+    NEXT_CURSOR_FIELD_NUMBER: _ClassVar[int]
+    resource_sets: _containers.RepeatedCompositeFieldContainer[ResourceSet]
+    next_cursor: str
+    def __init__(self, resource_sets: _Optional[_Iterable[_Union[ResourceSet, _Mapping]]] = ..., next_cursor: _Optional[str] = ...) -> None: ...
+
+class GetResourceUsageRequest(_message.Message):
+    __slots__ = ("set_id", "limit", "cursor")
+    SET_ID_FIELD_NUMBER: _ClassVar[int]
+    LIMIT_FIELD_NUMBER: _ClassVar[int]
+    CURSOR_FIELD_NUMBER: _ClassVar[int]
+    set_id: str
+    limit: int
+    cursor: str
+    def __init__(self, set_id: _Optional[str] = ..., limit: _Optional[int] = ..., cursor: _Optional[str] = ...) -> None: ...
+
+class ResourceUsage(_message.Message):
+    __slots__ = ("balances", "entries", "next_cursor")
+    BALANCES_FIELD_NUMBER: _ClassVar[int]
+    ENTRIES_FIELD_NUMBER: _ClassVar[int]
+    NEXT_CURSOR_FIELD_NUMBER: _ClassVar[int]
+    balances: _containers.RepeatedCompositeFieldContainer[ResourceBalance]
+    entries: _containers.RepeatedCompositeFieldContainer[ResourceEntry]
+    next_cursor: str
+    def __init__(self, balances: _Optional[_Iterable[_Union[ResourceBalance, _Mapping]]] = ..., entries: _Optional[_Iterable[_Union[ResourceEntry, _Mapping]]] = ..., next_cursor: _Optional[str] = ...) -> None: ...
+
+class ResourceBalance(_message.Message):
+    __slots__ = ("rule", "used", "held", "resets_at_ms")
+    RULE_FIELD_NUMBER: _ClassVar[int]
+    USED_FIELD_NUMBER: _ClassVar[int]
+    HELD_FIELD_NUMBER: _ClassVar[int]
+    RESETS_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    rule: ResourceLimit
+    used: int
+    held: int
+    resets_at_ms: int
+    def __init__(self, rule: _Optional[_Union[ResourceLimit, _Mapping]] = ..., used: _Optional[int] = ..., held: _Optional[int] = ..., resets_at_ms: _Optional[int] = ...) -> None: ...
+
+class ResourceEntry(_message.Message):
+    __slots__ = ("set_id", "revision", "rule", "tag_id", "task_id", "attempt_id", "recorded_at_ms", "held", "used", "observed", "estimated", "active", "blocked_by")
+    SET_ID_FIELD_NUMBER: _ClassVar[int]
+    REVISION_FIELD_NUMBER: _ClassVar[int]
+    RULE_FIELD_NUMBER: _ClassVar[int]
+    TAG_ID_FIELD_NUMBER: _ClassVar[int]
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
+    RECORDED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    HELD_FIELD_NUMBER: _ClassVar[int]
+    USED_FIELD_NUMBER: _ClassVar[int]
+    OBSERVED_FIELD_NUMBER: _ClassVar[int]
+    ESTIMATED_FIELD_NUMBER: _ClassVar[int]
+    ACTIVE_FIELD_NUMBER: _ClassVar[int]
+    BLOCKED_BY_FIELD_NUMBER: _ClassVar[int]
+    set_id: str
+    revision: int
+    rule: ResourceLimit
+    tag_id: str
+    task_id: str
+    attempt_id: str
+    recorded_at_ms: int
+    held: int
+    used: int
+    observed: int
+    estimated: bool
+    active: bool
+    blocked_by: ResourceBalance
+    def __init__(self, set_id: _Optional[str] = ..., revision: _Optional[int] = ..., rule: _Optional[_Union[ResourceLimit, _Mapping]] = ..., tag_id: _Optional[str] = ..., task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., recorded_at_ms: _Optional[int] = ..., held: _Optional[int] = ..., used: _Optional[int] = ..., observed: _Optional[int] = ..., estimated: _Optional[bool] = ..., active: _Optional[bool] = ..., blocked_by: _Optional[_Union[ResourceBalance, _Mapping]] = ...) -> None: ...
+
 class PolicyExecutionSettings(_message.Message):
     __slots__ = ("harness", "models", "efforts")
     HARNESS_FIELD_NUMBER: _ClassVar[int]
@@ -349,7 +463,7 @@ class PolicyExecutionSettings(_message.Message):
     def __init__(self, harness: _Optional[str] = ..., models: _Optional[_Iterable[str]] = ..., efforts: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class Role(_message.Message):
-    __slots__ = ("role_id", "name", "purpose", "instructions", "permission_set_ids", "context_set_ids", "status", "revision", "execution", "responsibilities", "success")
+    __slots__ = ("role_id", "name", "purpose", "instructions", "permission_set_ids", "context_set_ids", "status", "revision", "execution", "responsibilities", "success", "resource_sets")
     ROLE_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     PURPOSE_FIELD_NUMBER: _ClassVar[int]
@@ -361,6 +475,7 @@ class Role(_message.Message):
     EXECUTION_FIELD_NUMBER: _ClassVar[int]
     RESPONSIBILITIES_FIELD_NUMBER: _ClassVar[int]
     SUCCESS_FIELD_NUMBER: _ClassVar[int]
+    RESOURCE_SETS_FIELD_NUMBER: _ClassVar[int]
     role_id: str
     name: str
     purpose: str
@@ -372,7 +487,8 @@ class Role(_message.Message):
     execution: PolicyExecutionSettings
     responsibilities: _containers.RepeatedCompositeFieldContainer[RoleResponsibility]
     success: str
-    def __init__(self, role_id: _Optional[str] = ..., name: _Optional[str] = ..., purpose: _Optional[str] = ..., instructions: _Optional[str] = ..., permission_set_ids: _Optional[_Iterable[str]] = ..., context_set_ids: _Optional[_Iterable[str]] = ..., status: _Optional[_Union[RoleStatus, str]] = ..., revision: _Optional[int] = ..., execution: _Optional[_Union[PolicyExecutionSettings, _Mapping]] = ..., responsibilities: _Optional[_Iterable[_Union[RoleResponsibility, _Mapping]]] = ..., success: _Optional[str] = ...) -> None: ...
+    resource_sets: ResourceSetReferences
+    def __init__(self, role_id: _Optional[str] = ..., name: _Optional[str] = ..., purpose: _Optional[str] = ..., instructions: _Optional[str] = ..., permission_set_ids: _Optional[_Iterable[str]] = ..., context_set_ids: _Optional[_Iterable[str]] = ..., status: _Optional[_Union[RoleStatus, str]] = ..., revision: _Optional[int] = ..., execution: _Optional[_Union[PolicyExecutionSettings, _Mapping]] = ..., responsibilities: _Optional[_Iterable[_Union[RoleResponsibility, _Mapping]]] = ..., success: _Optional[str] = ..., resource_sets: _Optional[_Union[ResourceSetReferences, _Mapping]] = ...) -> None: ...
 
 class RoleResponsibility(_message.Message):
     __slots__ = ("id", "text", "standing")

@@ -15,7 +15,7 @@ use supertag_protocol::v2::*;
 
 use crate::{
     Connection,
-    policy::{ContextSpec, ExecutionSpec, PermissionSpec, RoleSpec},
+    policy::{ContextSpec, ExecutionSpec, PermissionSpec, ResourceSpec, RoleSpec},
     surface_policy::{AccountSpec, LocationSpec},
 };
 
@@ -53,6 +53,7 @@ enum Kind {
     Volume,
     Workspace,
     ContextSet,
+    ResourceSet,
     PermissionSet,
     Role,
     Tag,
@@ -164,6 +165,7 @@ struct TagSpec {
     permission_sets: Option<Vec<String>>,
     /// The Context Sets the Tag holds itself, outside any Role. Omitted keeps the current ones.
     context_sets: Option<Vec<String>>,
+    resource_sets: Option<Vec<String>>,
     #[serde(default)]
     accepts_messages_from: Vec<String>,
     /// Labels a bound Worker Host must carry. Omitted keeps the current labels.
@@ -200,6 +202,7 @@ struct StartRateSpec {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct TeamSpec {
+    resource_sets: Option<Vec<String>>,
     name: Option<String>,
     /// The member Tags, by ID. Omitted keeps the current members.
     members: Option<Vec<String>>,
@@ -305,6 +308,7 @@ enum Resource {
     Volume(String),
     Workspace(supertag_protocol::v2::Workspace),
     ContextSet(ContextSet),
+    ResourceSet(ResourceSet),
     PermissionSet(PermissionSet),
     Role(Role),
     // Boxed: a Tag's spec is far larger than any other kind's.
@@ -454,6 +458,13 @@ fn manifest(value: Value, source: &str, directory: Option<&Path>) -> Result<Mani
             value.set_id.clone_from(&name);
             display_name(value.display_name.as_deref())?;
             Resource::ContextSet(value.into())
+        }
+        Kind::ResourceSet => {
+            let mut value: ResourceSpec = typed(spec, kind)?;
+            same_identity(&value.set_id, &name)?;
+            value.set_id.clone_from(&name);
+            display_name(value.display_name.as_deref())?;
+            Resource::ResourceSet(value.into())
         }
         Kind::PermissionSet => {
             let mut value: PermissionSpec = typed(spec, kind)?;

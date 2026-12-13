@@ -9,7 +9,7 @@ use sqlx::{Any, Row, Transaction, any::AnyRow};
 use supertag_protocol::v2::{
     AttemptAuthority, AttemptDecision, AttemptExecutionSelection, AttemptResolution,
     HarnessExecutionProfile, HarnessKind, InspectAttemptRequest, ReclaimAttemptRequest,
-    ReportAppliedLimitsRequest, ResolveAttemptRequest, Task, TaskState,
+    ReportAppliedLimitsRequest, ResolveAttemptRequest, ResourceSet, Task, TaskState,
 };
 
 use super::{
@@ -697,11 +697,13 @@ impl ClaimScope {
 
 pub(super) async fn claim_candidate(
     transaction: &mut Transaction<'_, Any>,
+    order: i64,
     now: i64,
     scope: &ClaimScope,
     (waiting, sandboxed): (&HashMap<String, Vec<ClaimScope>>, &[ClaimScope]),
-) -> Result<Option<(String, AttemptExecutionSelection)>> {
+) -> Result<Option<(String, AttemptExecutionSelection, Vec<ResourceSet>)>> {
     let mut placement = scope.placement(transaction).await?;
+    let mut resources = crate::resources::ClaimCheck::default();
     let mut after = 0_i64;
     loop {
         // A redelivered Task waits out its backoff, and the later Tasks of its Session wait
@@ -745,7 +747,19 @@ pub(super) async fn claim_candidate(
             {
                 continue;
             }
-            return Ok(Some((id, attempt_execution)));
+            // Do not retain a partial reservation for a skipped candidate. The winning
+            // candidate's entire allocation commits in this same serialized write.
+            match resources
+                .allocation_in(transaction, &task.tag_id, now)
+                .await?
+            {
+                crate::resources::Allocation::Available(sets) => {
+                    return Ok(Some((id, attempt_execution, sets)));
+                }
+                crate::resources::Allocation::Waiting(wait) => {
+                    wait.record_in(transaction, &task, order, now).await?
+                }
+            }
         }
         if last_page {
             return Ok(None);

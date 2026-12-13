@@ -46,6 +46,7 @@ impl Store {
                 parent: parent.into(),
                 lead: lead.into(),
                 member_users: users.clone(),
+                resource_set_ids: input.resource_set_ids.clone(),
             },
         );
         let (mut tx, order) = self.write().await?;
@@ -53,6 +54,8 @@ impl Store {
             tx.rollback().await?;
             return Ok(prior);
         }
+        let resource_set_ids =
+            crate::policy::resource_ids_in(&mut tx, &input.resource_set_ids).await?;
         let parent = parent_id_in(&mut tx, parent).await?;
         let team = if let Some(prior) = team_by_id_in(&mut tx, id).await? {
             if prior.name != label
@@ -61,6 +64,7 @@ impl Store {
                 || prior.parent != parent
                 || prior.lead != lead
                 || prior.member_users != users
+                || prior.resource_set_ids != resource_set_ids
             {
                 return Err(StoreError::Conflict(
                     "Team ID already exists with a different definition".into(),
@@ -81,11 +85,13 @@ impl Store {
             let now = self.execution_now_ms();
             let (mutual, per_tag, per_project) = wake_limit_columns(wake_limits);
             let (lead_user, lead_tag) = lead_columns(lead);
-            sqlx::query("INSERT INTO supertag_v2_teams (team_id,name,revision,created_at_ms,updated_at_ms,wake_mutual_limit,wake_tag_hourly_limit,wake_project_hourly_limit,parent_team_id,lead_user,lead_tag_id) VALUES ($1,$2,$3,$4,$4,$5,$6,$7,$8,$9,$10)")
+            sqlx::query("INSERT INTO supertag_v2_teams (team_id,name,revision,created_at_ms,updated_at_ms,wake_mutual_limit,wake_tag_hourly_limit,wake_project_hourly_limit,parent_team_id,lead_user,lead_tag_id,resource_set_ids) VALUES ($1,$2,$3,$4,$4,$5,$6,$7,$8,$9,$10,$11)")
                 .bind(id).bind(label).bind(revision).bind(now)
                 .bind(mutual).bind(per_tag).bind(per_project)
                 .bind((!parent.is_empty()).then_some(&parent)).bind(lead_user).bind(lead_tag)
+                .bind(serde_json::to_string(&resource_set_ids)?)
                 .execute(&mut *tx).await?;
+            crate::resources::bind_in(&mut tx, "Team", id, &resource_set_ids).await?;
             replace_members(&mut tx, id, &members).await?;
             replace_users(&mut tx, id, &users).await?;
             // The Team's Workstream is its channel; its member Tags read it.
@@ -104,6 +110,7 @@ impl Store {
                 parent,
                 lead: lead.into(),
                 member_users: users,
+                resource_set_ids,
             }
         };
         receipt(
@@ -251,9 +258,10 @@ impl Store {
             && lead.is_none()
             && parent.is_none()
             && input.halted.is_none()
+            && input.resource_sets.is_none()
         {
             return Err(invalid(
-                "set at least one of Team name, members, member Users, lead, parent, wake limits, or halted",
+                "set at least one of Team name, members, member Users, lead, parent, Resource Sets, wake limits, or halted",
             ));
         }
         // A caller may refresh its revision before replaying an update. The
@@ -273,6 +281,7 @@ impl Store {
                 parent: parent.map(str::to_owned),
                 lead: lead.map(str::to_owned),
                 member_users: users.clone().map(|names| TeamUsers { names }),
+                resource_sets: input.resource_sets.clone(),
             },
         );
         let (mut tx, order) = self.write().await?;
@@ -285,7 +294,12 @@ impl Store {
             Some(parent) => Some(parent_id_in(&mut tx, parent).await?),
             None => None,
         };
+        let resource_set_ids = match &input.resource_sets {
+            Some(sets) => crate::policy::resource_ids_in(&mut tx, &sets.ids).await?,
+            None => team.resource_set_ids.clone(),
+        };
         let satisfied = label.is_none_or(|label| team.name == label)
+            && resource_set_ids == team.resource_set_ids
             && members
                 .as_ref()
                 .is_none_or(|members| team.member_tag_ids == *members)
@@ -341,17 +355,23 @@ impl Store {
                 }
                 team.parent = parent;
             }
+            if team.resource_set_ids != resource_set_ids {
+                crate::resources::bind_in(&mut tx, "Team", &team.team_id, &resource_set_ids)
+                    .await?;
+                team.resource_set_ids = resource_set_ids;
+            }
             team.wake_limits = wakes.unwrap_or(team.wake_limits);
             team.revision = next_revision(team.revision as i64)? as u64;
             team.updated_at_ms = now;
             let (mutual, per_tag, per_project) = wake_limit_columns(team.wake_limits);
             let (lead_user, lead_tag) = lead_columns(&team.lead);
-            sqlx::query("UPDATE supertag_v2_teams SET name=$1,revision=$2,updated_at_ms=$3,wake_mutual_limit=$5,wake_tag_hourly_limit=$6,wake_project_hourly_limit=$7,parent_team_id=$8,lead_user=$9,lead_tag_id=$10 WHERE team_id=$4")
+            sqlx::query("UPDATE supertag_v2_teams SET name=$1,revision=$2,updated_at_ms=$3,wake_mutual_limit=$5,wake_tag_hourly_limit=$6,wake_project_hourly_limit=$7,parent_team_id=$8,lead_user=$9,lead_tag_id=$10,resource_set_ids=$11 WHERE team_id=$4")
                 .bind(&team.name).bind(team.revision as i64)
                 .bind(team.updated_at_ms).bind(&team.team_id)
                 .bind(mutual).bind(per_tag).bind(per_project)
                 .bind((!team.parent.is_empty()).then_some(&team.parent))
                 .bind(lead_user).bind(lead_tag)
+                .bind(serde_json::to_string(&team.resource_set_ids)?)
                 .execute(&mut *tx).await?;
             // After the members and the parent are stored: a halt reads the tree as it is now.
             match input.halted {
@@ -583,6 +603,7 @@ pub(crate) async fn delete_team_in(
         .execute(&mut **tx)
         .await?;
     crate::tags::follow_sponsors_in(tx, None).await?;
+    crate::resources::bind_in(tx, "Team", &team.team_id, &[]).await?;
     crate::apply_sets::forget(tx, "Team", &team.team_id).await
 }
 
@@ -687,6 +708,7 @@ fn team_row(row: &AnyRow) -> Result<Team> {
             row.try_get::<Option<String>, _>("lead_tag_id")?.as_deref(),
         ),
         member_users: Vec::new(),
+        resource_set_ids: serde_json::from_str(&row.try_get::<String, _>("resource_set_ids")?)?,
     })
 }
 

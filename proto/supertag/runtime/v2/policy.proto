@@ -11,6 +11,11 @@ service PolicyCatalog {
   rpc GetContextSet(GetPolicyResourceRequest) returns (ContextSet);
   rpc ListContextSets(ListPolicyResourcesRequest) returns (ListContextSetsResponse);
   rpc DeleteContextSet(DeletePolicyResourceRequest) returns (DeletePolicyResourceResponse);
+  rpc PutResourceSet(PutResourceSetRequest) returns (ResourceSet);
+  rpc GetResourceSet(GetPolicyResourceRequest) returns (ResourceSet);
+  rpc ListResourceSets(ListPolicyResourcesRequest) returns (ListResourceSetsResponse);
+  rpc DeleteResourceSet(DeletePolicyResourceRequest) returns (DeletePolicyResourceResponse);
+  rpc GetResourceUsage(GetResourceUsageRequest) returns (ResourceUsage);
   rpc PutRole(PutRoleRequest) returns (Role);
   rpc GetRole(GetPolicyResourceRequest) returns (Role);
   rpc ListRoles(ListPolicyResourcesRequest) returns (ListRolesResponse);
@@ -201,6 +206,75 @@ message ContextSet {
   uint64 revision = 3;
   repeated PolicyContextItem items = 4;
 }
+// A single shared pool. Every attached Tag, Role and Team draws from the same limits.
+message ResourceSet {
+  string set_id = 1;
+  string name = 2;
+  uint64 revision = 3;
+  repeated ResourceLimit resources = 4;
+  // Applies to every Tag, including Tags created later.
+  bool organization = 5;
+}
+message ResourceLimit {
+  // execution.concurrent, execution.starts, tokens.input, tokens.output, tokens.total,
+  // or inference.spend. The Control Plane rejects meters it cannot account for.
+  string resource = 1;
+  uint64 limit = 2;
+  // count, tokens, or an uppercase currency code in minor units.
+  string unit = 3;
+  // Empty for no reset, otherwise hourly or daily (UTC). Occupancy never resets.
+  string period = 4;
+  // Positive per-claim estimate for tokens and spend. Omit for exact counts.
+  uint64 reserve = 5;
+}
+message ResourceSetReferences { repeated string ids = 1; }
+message PutResourceSetRequest {
+  string operation_id = 1;
+  ResourceSet resource_set = 2;
+  optional uint64 expected_revision = 3;
+}
+message ListResourceSetsResponse {
+  repeated ResourceSet resource_sets = 1;
+  string next_cursor = 2;
+}
+message GetResourceUsageRequest {
+  // Stable ID. Historical entries remain readable after deletion.
+  string set_id = 1;
+  uint32 limit = 2;
+  string cursor = 3;
+}
+message ResourceUsage {
+  repeated ResourceBalance balances = 1;
+  // Newest entry first, across all revisions and periods.
+  repeated ResourceEntry entries = 2;
+  string next_cursor = 3;
+}
+message ResourceBalance {
+  ResourceLimit rule = 1;
+  uint64 used = 2;
+  uint64 held = 3;
+  optional int64 resets_at_ms = 4;
+}
+message ResourceEntry {
+  string set_id = 1;
+  uint64 revision = 2;
+  ResourceLimit rule = 3;
+  string tag_id = 4;
+  string task_id = 5;
+  // Empty for a wait, which granted no attempt.
+  string attempt_id = 6;
+  int64 recorded_at_ms = 7;
+  // Amount still reserved and amount charged. Together they count against the limit.
+  uint64 held = 8;
+  uint64 used = 9;
+  // Missing evidence is distinct from an observed zero.
+  optional uint64 observed = 10;
+  bool estimated = 11;
+  // The claim still has execution authority or awaits resolution or cleanup.
+  bool active = 12;
+  // The balance that first blocked this Task on this rule revision. Waits charge nothing.
+  ResourceBalance blocked_by = 13;
+}
 message PolicyExecutionSettings {
   optional string harness = 1;
   // Order matters: the first entry is the default. Empty means unset.
@@ -228,6 +302,8 @@ message Role {
   repeated RoleResponsibility responsibilities = 10;
   // What success looks like in this Role. The Tag reads it with its instructions.
   string success = 11;
+  // Omission preserves the previous bindings. An empty list detaches them.
+  ResourceSetReferences resource_sets = 12;
 }
 // One ongoing duty of a Role. A standing one becomes an ongoing Project, owned by each Tag
 // that holds the Role, for as long as the Tag holds it.

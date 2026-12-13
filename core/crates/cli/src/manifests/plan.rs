@@ -6,9 +6,9 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
 use supertag_control_plane::{
-    normalize_manifest_context, normalize_manifest_permission, normalize_manifest_role,
-    normalize_tag_execution, validate_manifest_account, validate_manifest_location,
-    validate_manifest_project, validate_manifest_workspace,
+    normalize_manifest_context, normalize_manifest_permission, normalize_manifest_resource,
+    normalize_manifest_role, normalize_tag_execution, validate_manifest_account,
+    validate_manifest_location, validate_manifest_project, validate_manifest_workspace,
 };
 use supertag_protocol::negotiation::ProtocolChannel;
 use supertag_protocol::{MAX_MESSAGE_BYTES, TriggerSecret, v2::*};
@@ -78,6 +78,7 @@ enum Write {
     Volume(PutArtifactVolumeRequest),
     Workspace(PutWorkspaceRequest),
     Context(PutContextSetRequest),
+    Resources(PutResourceSetRequest),
     Permission(PutPermissionSetRequest),
     Role(PutRoleRequest),
     Tag(PutTagRequest),
@@ -702,6 +703,59 @@ impl<'a> Catalog<'a> {
                     )
                 })
             }
+            Resource::ResourceSet(mut value) => {
+                let prior =
+                    lookup(self.policy.get_resource_set(request(reference(), token)?)).await?;
+                self.observed = prior.as_ref().map(|value| value.revision);
+                if self.create_only
+                    && let Some(prior) = prior
+                {
+                    declarations
+                        .ids
+                        .insert((Kind::ResourceSet, name.into()), prior.set_id);
+                    return Ok(None);
+                }
+                let named = display_name(&mut value.name, prior.as_ref().map(|v| &v.name), name);
+                normalize_manifest_resource(&mut value, prior.as_ref())?;
+                let revision = prior.as_ref().map(|value| value.revision);
+                preserve_identity(
+                    &mut value.set_id,
+                    prior.as_ref().map(|value| value.set_id.as_str()),
+                )?;
+                value.revision = revision.unwrap_or_default();
+                declarations
+                    .ids
+                    .insert((Kind::ResourceSet, name.into()), value.set_id.clone());
+                let previous = prior;
+                self.planned_fields = vec![
+                    field(
+                        "spec.resources",
+                        previous.as_ref().map(|v| messages(&v.resources)),
+                        messages(&value.resources),
+                    ),
+                    field(
+                        "spec.organization",
+                        previous.as_ref().map(|v| flag(v.organization)),
+                        flag(value.organization),
+                    ),
+                ];
+                if named {
+                    self.planned_fields.push(display_field(
+                        previous.as_ref().map(|v| &v.name),
+                        &value.name,
+                    ));
+                }
+                (previous.as_ref() != Some(&value)).then(|| {
+                    (
+                        previous.is_some(),
+                        Write::Resources(PutResourceSetRequest {
+                            operation_id: id(),
+                            expected_revision: revision,
+                            resource_set: Some(value),
+                        }),
+                    )
+                })
+            }
             Resource::PermissionSet(mut value) => {
                 let prior =
                     lookup(self.policy.get_permission_set(request(reference(), token)?)).await?;
@@ -779,7 +833,12 @@ impl<'a> Catalog<'a> {
                     declarations.created_roles.insert(name.into());
                 }
                 let named = display_name(&mut value.name, prior.as_ref().map(|v| &v.name), name);
+                let resources_declared = value.resource_sets.is_some();
                 normalize_manifest_role(&mut value, prior.as_ref())?;
+                if let Some(sets) = &mut value.resource_sets {
+                    self.resolve_sets(declarations, Kind::ResourceSet, &mut sets.ids)
+                        .await?;
+                }
                 self.resolve_sets(
                     declarations,
                     Kind::PermissionSet,
@@ -838,6 +897,13 @@ impl<'a> Catalog<'a> {
                         message(&value.execution),
                     ),
                 ];
+                if resources_declared {
+                    self.planned_fields.push(field(
+                        "spec.resourceSets",
+                        old.map(|v| message(&v.resource_sets)),
+                        message(&value.resource_sets),
+                    ));
+                }
                 if named {
                     self.planned_fields
                         .push(display_field(old.map(|v| &v.name), &value.name));
@@ -1165,6 +1231,7 @@ impl<'a> Catalog<'a> {
     ) -> Result<()> {
         let label = match kind {
             Kind::ContextSet => "a Context Set reference",
+            Kind::ResourceSet => "a Resource Set reference",
             _ => "a Permission Set reference",
         };
         references(ids, label)?;
@@ -1181,6 +1248,9 @@ impl<'a> Catalog<'a> {
             )?;
             let value = match kind {
                 Kind::ContextSet => lookup(self.policy.get_context_set(input))
+                    .await?
+                    .map(|value| value.set_id),
+                Kind::ResourceSet => lookup(self.policy.get_resource_set(input))
                     .await?
                     .map(|value| value.set_id),
                 Kind::PermissionSet => lookup(self.policy.get_permission_set(input))
@@ -1220,6 +1290,18 @@ impl<'a> Catalog<'a> {
         )
         .await?;
         let mut changed = false;
+        if let Some(mut sets) = declared.resource_sets {
+            self.resolve_sets(declarations, Kind::ResourceSet, &mut sets.ids)
+                .await?;
+            let stored = &mut prior.resource_sets.get_or_insert_default().ids;
+            for id in sets.ids {
+                if !stored.contains(&id) {
+                    stored.push(id);
+                    changed = true;
+                }
+            }
+            stored.sort_unstable();
+        }
         for (stored, wanted) in [
             (&mut prior.permission_set_ids, declared.permission_set_ids),
             (&mut prior.context_set_ids, declared.context_set_ids),
@@ -1358,6 +1440,7 @@ impl<'a> Catalog<'a> {
             spec.display_name.is_some(),
             spec.permission_sets.is_some(),
             spec.context_sets.is_some(),
+            spec.resource_sets.is_some(),
         ];
         let mut value = PutTagRequest {
             tag_id: name.into(),
@@ -1401,6 +1484,7 @@ impl<'a> Catalog<'a> {
             home_team: None,
             permission_sets: None,
             context_sets: None,
+            resource_sets: None,
         };
         // Omitted keeps the Tag's own Sets; declared ones replace them.
         for (kind, declared, target) in [
@@ -1413,6 +1497,11 @@ impl<'a> Catalog<'a> {
                 Kind::ContextSet,
                 spec.context_sets.take(),
                 &mut value.context_sets,
+            ),
+            (
+                Kind::ResourceSet,
+                spec.resource_sets.take(),
+                &mut value.resource_sets,
             ),
         ] {
             if let Some(mut ids) = declared {
@@ -1751,6 +1840,11 @@ impl<'a> Catalog<'a> {
                 old.map(|v| list(&v.context_set_ids)),
                 list(set_ids(&value.context_sets)),
             ),
+            field(
+                "spec.resourceSets",
+                old.map(|v| list(&v.resource_set_ids)),
+                list(set_ids(&value.resource_sets)),
+            ),
         ]
         .into_iter()
         .zip(declared)
@@ -1791,6 +1885,10 @@ impl<'a> Catalog<'a> {
                     .context_sets
                     .as_ref()
                     .is_none_or(|sets| sets.ids == old.context_set_ids)
+                && value
+                    .resource_sets
+                    .as_ref()
+                    .is_none_or(|sets| sets.ids == old.resource_set_ids)
         });
         if let Some(old) = &prior {
             let set = |e: Option<&PolicyExecutionSettings>| {
@@ -1840,6 +1938,11 @@ impl<'a> Catalog<'a> {
             prior.as_ref().is_none_or(|prior| prior.team_id == name),
             "Team name belongs to a different ID"
         );
+        let mut resource_sets = spec.resource_sets;
+        if let Some(ids) = &mut resource_sets {
+            self.resolve_sets(declarations, Kind::ResourceSet, ids)
+                .await?;
+        }
         let wakes_declared = spec.wake_limits.is_some();
         let declared = [
             spec.name.is_some(),
@@ -1847,6 +1950,7 @@ impl<'a> Catalog<'a> {
             spec.member_users.is_some(),
             spec.lead.is_some(),
             spec.parent.is_some(),
+            resource_sets.is_some(),
             wakes_declared,
             wakes_declared,
             wakes_declared,
@@ -1986,6 +2090,11 @@ impl<'a> Catalog<'a> {
                 parent.as_bytes().to_vec(),
             ),
             field(
+                "spec.resourceSets",
+                old.map(|v| list(&v.resource_set_ids)),
+                list(resource_sets.as_deref().unwrap_or_default()),
+            ),
+            field(
                 "spec.wakeLimits.mutualPerTask",
                 old.map(|v| limit(v.wake_limits.and_then(|w| w.mutual_per_task))),
                 limit(wakes.mutual_per_task),
@@ -2010,6 +2119,9 @@ impl<'a> Catalog<'a> {
                 if prior.name != display
                     || prior.member_tag_ids != members
                     || prior.member_users != users
+                    || resource_sets
+                        .as_ref()
+                        .is_some_and(|ids| prior.resource_set_ids != *ids)
                     || prior.lead != lead
                     || prior.parent != parent
                     || (wakes_declared && prior.wake_limits != desired_wakes) =>
@@ -2026,6 +2138,7 @@ impl<'a> Catalog<'a> {
                         // A halt is operational state, not part of a Team's definition.
                         halted: None,
                         member_users: Some(TeamUsers { names: users }),
+                        resource_sets: resource_sets.map(|ids| PolicySetReferences { ids }),
                         lead: Some(lead),
                         parent: Some(parent),
                     }),
@@ -2041,6 +2154,7 @@ impl<'a> Catalog<'a> {
                     name: display,
                     member_tag_ids: members,
                     member_users: users,
+                    resource_set_ids: resource_sets.unwrap_or_default(),
                     lead,
                     parent,
                 }),
@@ -2209,6 +2323,11 @@ impl<'a> Catalog<'a> {
             Write::Context(input) => self
                 .policy
                 .put_context_set(request(input, token)?)
+                .await
+                .map(|value| Some(value.into_inner().revision)),
+            Write::Resources(input) => self
+                .policy
+                .put_resource_set(request(input, token)?)
                 .await
                 .map(|value| Some(value.into_inner().revision)),
             Write::Permission(input) => self

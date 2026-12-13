@@ -308,6 +308,13 @@ enum Command {
         #[command(subcommand)]
         command: policy::SetCommand,
     },
+    /// Define shared resource limits and inspect usage.
+    ResourceSet {
+        #[command(flatten)]
+        connection: Connection,
+        #[command(subcommand)]
+        command: policy::ResourceCommand,
+    },
     /// Record verified connector accounts for surface policy.
     SurfaceAccount {
         #[command(flatten)]
@@ -926,6 +933,10 @@ async fn run(command: Command) -> Result<()> {
             connection,
             command,
         } => policy::run_set(connection, surface_setup::SetKind::ContextSet, command).await?,
+        Command::ResourceSet {
+            connection,
+            command,
+        } => policy::run_resource(connection, command).await?,
         Command::SurfaceAccount {
             connection,
             command,
@@ -2860,6 +2871,7 @@ fn tag_json(tag: &Tag) -> serde_json::Value {
         // The Permission Sets and Context Sets the Tag holds itself, outside its Roles.
         "permission_set_ids": tag.permission_set_ids,
         "context_set_ids": tag.context_set_ids,
+        "resource_set_ids": tag.resource_set_ids,
         "harness": tag.harness_kind().as_str_name(),
         // What the harness supports and the Tag's settings it cannot honor; GetTag and PutTag.
         "harness_support": crate::tags::harness_support_json(tag.harness_support.as_ref()),

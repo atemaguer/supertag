@@ -143,6 +143,7 @@ pub(crate) fn tag_from_row(row: &AnyRow) -> Result<Tag> {
         harness_support: None,
         permission_set_ids,
         context_set_ids,
+        resource_set_ids: serde_json::from_str(&row.try_get::<String, _>("resource_set_ids")?)?,
         name: row
             .try_get::<Option<String>, _>("name")?
             .unwrap_or_else(|| tag_id.clone()),
@@ -394,6 +395,10 @@ impl Store {
                 .context_sets
                 .as_ref()
                 .is_some_and(|sets| sets.ids != current.context_set_ids)
+            || input
+                .resource_sets
+                .as_ref()
+                .is_some_and(|sets| sets.ids != current.resource_set_ids)
         {
             return Err(StoreError::PermissionDenied);
         }
@@ -436,6 +441,7 @@ impl Store {
         input.home_team = None;
         input.permission_sets = None;
         input.context_sets = None;
+        input.resource_sets = None;
         let tag = Self::put_tag_in(&mut tx, input).await?;
         tx.commit().await?;
         Ok(tag)
@@ -570,6 +576,7 @@ async fn retire_unused_in(
     .bind(tag_id)
     .fetch_one(&mut **tx)
     .await?;
+    crate::resources::bind_in(tx, "Tag", tag_id, &[]).await?;
     crate::apply_sets::forget(tx, "Tag", tag_id).await?;
     crate::schedules::retire_tag_in(tx, tag_id, now_ms).await?;
     crate::memories::retire_reviews_in(tx, tag_id).await?;

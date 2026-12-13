@@ -85,15 +85,15 @@ Read these in order when you want the complete mental model:
 3. A [Project](guides/projects.md) is a desired outcome with a budget, a deadline, and a
    status. A Session is one Tag's thread of work, and a [Task](concepts/tasks.md) is one turn of
    it.
-4. A [Team](guides/teams.md) is a flat list of member Tags.
+4. A [Team](guides/teams.md) groups Tags and people and may sit under another Team.
 5. A Team's [Workstream](guides/workstreams.md) is its shared record of posts; every member can
    read it, and a post wakes nobody. A Tag's [Mailbox](guides/tag-messaging.md) is its inbox for
    messages from other Tags; Tags in one Team message each other without a grant.
 
-Two more resources separate knowledge from authority. A
-[Context Set](concepts/context-and-permissions.md) selects reusable knowledge that may be added to a
+A [Context Set](concepts/context-and-permissions.md) selects reusable knowledge that may be added to a
 Task. A [Permission Set](concepts/context-and-permissions.md) selects actions that the Task may
-perform.
+perform. A [Resource Set](reference/resource-sets.md) caps how much work can run at once or
+how much its Tags can consume from a shared budget.
 
 Once those ideas are clear, learn where the organization and its work run:
 
@@ -171,6 +171,7 @@ Choose the tool your team already uses:
 Use these pages when you are implementing an integration, protocol, or Control Plane component:
 
 - [Resource model](reference/resource-model.md) — public resources and their common shape
+- [Resource Sets](reference/resource-sets.md) — shared limits on starts, concurrent work, tokens and spend
 - [Identity and policy resolution](reference/iam.md) — identity, admission, permissions, and security rules
 - [Context resolution](reference/context-resolution.md) — how declared knowledge becomes harness input
 - [Project coordination reference](reference/coordination.md) — Project, Team, Mailbox, Workstream, budget, and completion rules

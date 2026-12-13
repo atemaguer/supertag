@@ -375,6 +375,28 @@ fn rule(path: &str) -> Option<Rule> {
                 named("ContextSet", &value.reference)
             }
         ),
+        ("PolicyCatalog", "PutResourceSet") => rule!(
+            "resource-set.put",
+            "ResourceSet",
+            PutResourceSetRequest,
+            |value| named(
+                "ResourceSet",
+                value
+                    .resource_set
+                    .as_ref()
+                    .map_or("", |set| set.set_id.as_str())
+            )
+        ),
+        ("PolicyCatalog", "DeleteResourceSet") => rule!(
+            "resource-set.delete",
+            "ResourceSet",
+            DeletePolicyResourceRequest,
+            |value| if value.dry_run {
+                Some(Target::Skip)
+            } else {
+                named("ResourceSet", &value.reference)
+            }
+        ),
         ("PolicyCatalog", "PutRole") => rule!("role.put", "Role", PutRoleRequest, |value| {
             named(
                 "Role",

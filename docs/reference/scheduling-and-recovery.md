@@ -19,6 +19,10 @@ a queued Task only to a host that:
 4. maps the Task's Workspace and any Workspace Volume it copies;
 5. is ready, not draining, and has a free slot for that harness.
 
+The Control Plane also checks [Resource Sets](resource-sets.md), shared limits on concurrent work,
+starts, tokens or spend. A Task that cannot reserve its share stays queued. Its placement
+explanation reports `resource-set` with the pool, amount in use and amount needed.
+
 A Session stays warm for 5 minutes on the Worker Host its last Task finished on. For its first
 2 seconds, a new Task of that Session is left for the warm host when that host can take it: it is
 waiting to claim and may run the Task, or, seen from another Control Plane replica, it is ready

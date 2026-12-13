@@ -15,7 +15,7 @@ the [organization](glossary.md#autonomous-organization) and its work; the
 manage and execute them.
 
 CLI resource commands name a kind in lowercase and singular, such as `tag`, `permission-set`,
-`context-set`, `role`, `surface-account`, `host`, `task`, `session`, `volume`, `workspace`,
+`context-set`, `resource-set`, `role`, `surface-account`, `host`, `task`, `session`, `volume`, `workspace`,
 `auth-key`, `operator-token`, and `project`; `supertag get` also accepts the plural. For
 example, `supertag get permission-set` lists [Permission Sets](#configuration-resources). The
 [CLI reference](cli.md#supertag-get) lists every kind. Manifest kinds retain
@@ -43,14 +43,15 @@ and [execution environments](glossary.md#execution-environment).
 
 - **Tag** — a persistent, proactive, multiplayer AI actor with its own identity,
   responsibilities, permissions, and work history. It holds [Roles](glossary.md#role), a [Mailbox](glossary.md#mailbox), and bindings
-  to eligible Worker Hosts, and may hold Permission Sets and Context Sets directly. You assign work to a Tag by name. Its configuration, open
+  to eligible Worker Hosts, and may hold Permission Sets, Context Sets and [Resource Sets](resource-sets.md) directly. You assign work to a Tag by name. Its configuration, open
   assignments, and results persist across model and harness sessions.
 - **Permission Set** — reusable authority to perform surface-backed actions, use harness/runtime tools, or call tools of MCP servers.
   A permission can carry `approvalRequired: true`, and `spec.approvers` lists the operators
   (`operator:<id>`) and [Users](#users) (`user:<name>`) that may decide. See [IAM approval](iam.md#approval).
+- **[Resource Set](resource-sets.md)** — shared limits on starts, concurrent work, tokens or spend.
 - **Context Set** — reusable knowledge and [Skills](glossary.md#skill) that may enter a Task.
 - **Role** — a reusable job description: a purpose, ordered responsibilities, instructions (how
-  the Tag works), what success looks like, Context Sets, and Permission Sets. A Tag can hold
+  the Tag works), what success looks like, Context Sets, Permission Sets and Resource Sets. A Tag can hold
   several. See [Role responsibilities](#role-responsibilities).
 - **Volume** — a named storage location, a directory or an S3 bucket prefix: a Workspace Volume
   whose data Tasks receive as copies, or an artifact Volume that holds artifact copies; see
@@ -66,14 +67,21 @@ and [execution environments](glossary.md#execution-environment).
   credential vault. `supertag setup surface` enrolls one interactively, and a SurfaceAccount
   manifest declares one; see [Declared Surface Accounts](#declared-surface-accounts).
 
-Roles, Permission Sets, and Context Sets are shared resources. A Tag lists the Roles it holds. A set
+Roles, Permission Sets, Context Sets and Resource Sets are shared resources. A Tag lists the Roles it holds.
+A Permission Set or Context Set
 can be activated directly at one of a Tag's locations when it is situational, referenced by a Role
 when it should apply to the work of every Tag in that job, or held by one Tag directly
 (`spec.permissionSets` and `spec.contextSets` on the Tag) when it should apply to all of that Tag's
 work. A Tag's work gets its own allowed actions, the sets it holds, the sets of its active Roles,
 and the sets its location activates. A set that a Tag holds or a Role references cannot be
-deleted. Team membership places the Tag in the organization; the Task
-gives it current direction. A Tag's Worker Host bindings define where its Tasks may run; the
+deleted.
+
+A Resource Set limits work across the whole organization or through `spec.resourceSets` on
+a Role, Tag or Team. Each distinct pool applies once, including pools from all parent Teams.
+The scheduler checks these limits when it offers work, even for Tasks already in the queue.
+See [Resource Sets](resource-sets.md) for an example and how to inspect usage.
+
+Team membership places the Tag in the organization. The Task gives it current direction. A Tag's Worker Host bindings define where its Tasks may run; the
 scheduler then chooses a compatible harness and model on one of those hosts. None of these resources becomes a separate actor.
 
 ## Operational resources
@@ -200,6 +208,7 @@ More Tag fields declare where its Tasks run, where the Tag works, and who may me
 | `spec.memory` | `true` or `false` | Whether the Tag keeps [Memory](coordination.md#memory): its harness's own memory and a daily review. Omitted keeps the current value; a new Tag keeps memory. |
 | `spec.volume` | A Volume ID, or `""` | Keeps the Tag's work beyond any one Worker Host: the capturing host's Worklet writes a copy of every capture there, and a capture fails when its copy cannot be written. Its Sessions' checkpoints live there too, so any host that reaches the Volume resumes them; see [Session checkpoints](control-plane.md#session-checkpoints). A file Volume places the Tag only on hosts that map it. Omitted keeps the current value. See [Keep every capture on a Volume](artifacts.md#keep-every-capture-on-a-volume). |
 | `spec.sponsor` | A User's name, or `""` | The Tag's named [Sponsor](#sponsors), the person accountable for it. `""` removes it. Omitted keeps the current value; a new Tag has none. Refused on a personal Tag. |
+| `spec.resourceSets` | List of Resource Set IDs | Direct limits in addition to those from Roles, Teams and the organization. Omit to keep them or use `[]` to detach them. See [Resource Sets](resource-sets.md). |
 | `spec.startRate` | `starts` (1 to 10,000) and `per` (`1m` to `7d`) | At most how many of the Tag's Task Attempts start per period; `starts: 0` removes it. Omitted keeps the current value; a new Tag has none. See [Start rates](scheduling-and-recovery.md#start-rates). |
 
 Where a Tag answers is a separate `SurfaceLocation` resource, a Tag **location**. It names the
@@ -226,7 +235,7 @@ Kubernetes: 1–63 lowercase ASCII letters, digits, and `-`, starting and ending
 digit. `10x`, `security-reviewer`, and a generated UUID are IDs. `Security Reviewer`,
 `release_manager`, and `app.v2` are not.
 
-The rule covers Tags, Roles, Permission Sets, Context Sets, Teams, Projects, Schedules, Triggers,
+The rule covers Tags, Roles, Permission Sets, Context Sets, Resource Sets, Teams, Projects, Schedules, Triggers,
 Workspaces, Workspace Credentials, Volumes, Surface Accounts, Tag locations, Worker Hosts, Auth
 Keys, and Operator Tokens. A manifest's `metadata.name` is the resource's ID. The Control Plane
 checks the rule whenever a resource is created or replaced, and whenever one names another, such
@@ -238,11 +247,11 @@ IDs that SuperTag or a provider assigns follow their own formats: Session IDs su
 `inbox:<tag>`, Task, Schedule, and operation IDs SuperTag generates, Slack and other provider IDs,
 and Gateway and client names.
 
-A display name is separate from the ID. Tags, Roles, Permission Sets, and Context Sets take an
+A display name is separate from the ID. Tags, Roles, Permission Sets, Context Sets and Resource Sets take an
 optional `spec.displayName`, and Teams take `spec.name`. A display name is up to 256 bytes of any
 text without control characters or surrounding whitespace. Omitted, it keeps its current value,
 and a new resource shows its ID. Clients show the display name. `supertag get` reads a Role,
-Permission Set, or Context Set by its ID or its display name.
+Permission Set, Context Set or Resource Set by its ID or its display name.
 
 ```yaml
 apiVersion: supertag/v1
@@ -1220,13 +1229,14 @@ fields. `supertag get surface-account NAME` returns the account as JSON.
 
 ## Deletion
 
-`supertag delete` removes a Team, Permission Set, Context Set, Volume, Workspace, Trigger, or
+`supertag delete` removes a Team, Permission Set, Context Set, Resource Set, Volume, Workspace, Trigger, or
 surface location. Tags and Roles are retired instead, and Projects and Schedules cancelled; none is
 erased. Deletion
 never erases history, and it refuses a resource that is still in use:
 
 | Resource | Refused while |
 | --- | --- |
+| Resource Set | It applies organization-wide or a live Role, Tag or Team lists it |
 | Permission Set, Context Set | A Role lists it, a Tag that is not retired holds it, or a surface location activates it |
 | Volume | Reserved or verified artifact copies depend on it, or a Tag names it as its `volume` |
 | Workspace | Given an out-of-date `--expected-revision` |
