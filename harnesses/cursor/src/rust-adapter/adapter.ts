@@ -5,11 +5,16 @@ import { ExecutionCleanupError } from "@supertag/worker-sdk";
 import {
   type AdapterBootstrap,
   COORDINATION_SERVER,
+  conflictReporter,
   createRemoteWorkspaceExecutor,
   fileScopeRefusal,
+  genericRecorder,
   harnessClient,
+  masccFromEnvironment,
+  masccSession,
   memoryContext,
   memoryFolder,
+  observedExecutor,
   type ProjectSignal,
   receipt,
   redact,
@@ -180,6 +185,21 @@ export async function runAdapter(
     );
     const { executor, home, nativeWorkspace, runtime, storeDirectory, workspace } = context;
     const workspaceMode = run.remoteWorkspace ? "remote" : "local";
+    // A checkout its Worklet attached to the operator's mascc: mascc hears of the turn's start
+    // and of each file and command tool call, before and after it runs, since every one of them
+    // runs here. What it answers joins the prompt or the tool's result; it decides no call.
+    const mascc = run.remoteWorkspace ? undefined : masccFromEnvironment(process.env);
+    const recorder =
+      mascc &&
+      genericRecorder(
+        mascc,
+        "Cursor",
+        { environment: process.env, signal: cancellation },
+        undefined,
+        conflictReporter(bridge.mailbox, cancellation),
+      );
+    // mascc keeps what it holds for the Session from one turn to the next.
+    const reported = { session: mascc ? masccSession(mascc) : run.attemptId, cwd: workspace };
     try {
       phase = "checkpoint restoration";
       const restored = restoreCheckpoint(run.checkpoint, task, workspaceMode);
@@ -200,6 +220,7 @@ export async function runAdapter(
           active: () => active,
         },
         "cursor",
+        recorder !== undefined,
       );
       let taskMcp: Awaited<ReturnType<typeof startTaskMcpHttp>> | undefined;
       try {
@@ -211,6 +232,13 @@ export async function runAdapter(
           active: () => active,
         });
         secrets.push(...taskMcp.secrets);
+        // What mascc holds for this Session reaches the model with the prompt.
+        const warnings = recorder
+          ? [
+              await recorder.event({ event: "start", ...reported }),
+              await recorder.event({ event: "prompt", ...reported }),
+            ]
+          : [];
         const prompt = [
           CURSOR_WORKER_POLICY,
           safeText(task.instructions, secrets),
@@ -235,6 +263,7 @@ export async function runAdapter(
                 (run.coordination?.mayReadTagSessions || run.coordination?.mayReadOwnSession) ??
                   false,
               ),
+          ...warnings.map((warning) => (warning ? safeText(warning, secrets) : "")),
           safeText(task.prompt, secrets),
         ]
           .filter(Boolean)
@@ -311,7 +340,7 @@ export async function runAdapter(
           },
           runtime,
           cancellation,
-          executor,
+          recorder ? observedExecutor(executor, recorder, reported) : executor,
         )) {
           cancellation.throwIfAborted();
           if (event.type === "cursor.session") {
@@ -362,6 +391,8 @@ export async function runAdapter(
         await settled();
         active = false;
         cancellation.throwIfAborted();
+        // The turn ended: mascc's natural break. Nothing it answers now can reach the model.
+        await recorder?.event({ event: "stop", ...reported });
         // A quiet turn may end without final text; its note becomes the result.
         const quiet = await coordination.quietNote();
         if (!agentId || (!result?.trim() && quiet === undefined))
@@ -403,6 +434,7 @@ export async function runAdapter(
         await coordination.close();
       }
     } finally {
+      recorder?.finish();
       await executor.dispose();
     }
   } catch (error) {

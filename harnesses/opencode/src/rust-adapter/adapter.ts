@@ -3,12 +3,16 @@ import { delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { ExecutionCleanupError } from "@supertag/worker-sdk";
 import {
   type AdapterBootstrap,
+  conflictReporter,
   FileScopeRules,
   fileScopeOf,
   fileScopeRefusal,
+  genericRecorder,
   type HarnessCompleteRequest,
   type HarnessRun,
   harnessClient,
+  masccFromEnvironment,
+  masccSession,
   memoryContext,
   memoryFolder,
   type RecapSource,
@@ -54,6 +58,7 @@ import {
   NATIVE_INSPECTION_TIMEOUT_MS,
 } from "./completion.js";
 import { startCoordination } from "./coordination.js";
+import { openCodeObserver } from "./mascc.js";
 import { stageOpenCodeSkills } from "./skills.js";
 import { verifyWorkspaceLinks } from "./workspace.js";
 
@@ -558,6 +563,8 @@ export async function runAdapter(
     Partial<Pick<HarnessCompleteRequest, "projectSignal">>;
   let active = true;
   let started = false;
+  // Reports how the turn's calls to mascc went, once: set when its checkout is attached to one.
+  let finishMascc: (() => void) | undefined;
   // Values a failure reason must not carry; filled as the run learns them.
   const secrets: string[] = [bootstrap.token];
   // Where the Worker asked for this Task Attempt's trace, if it keeps one, and what the trace
@@ -577,6 +584,32 @@ export async function runAdapter(
       configuration.environment ?? process.env,
       run.remoteWorkspace,
     );
+    // A checkout its Worklet attached to the operator's mascc: mascc hears of the turn's start,
+    // whose answer joins the prompt, and of each tool call OpenCode reports as ended.
+    const environment = configuration.environment ?? process.env;
+    const mascc = run.remoteWorkspace ? undefined : masccFromEnvironment(environment);
+    const recorder =
+      mascc &&
+      genericRecorder(
+        mascc,
+        "OpenCode",
+        { environment, signal: cancellation },
+        undefined,
+        conflictReporter(bridge.mailbox, cancellation),
+      );
+    finishMascc = recorder?.finish;
+    // mascc keeps what it holds for the Session from one turn to the next.
+    const reported = {
+      session: mascc ? masccSession(mascc) : run.attemptId,
+      cwd: environment["SUPERTAG_WORKSPACE_DIRECTORY"] ?? "",
+    };
+    const warnings = recorder
+      ? [
+          await recorder.event({ event: "start", ...reported }),
+          await recorder.event({ event: "prompt", ...reported }),
+        ]
+      : [];
+    const observer = recorder && openCodeObserver(recorder, reported);
     const native = await nativeRequest(
       task,
       model,
@@ -584,7 +617,12 @@ export async function runAdapter(
       run,
       [bootstrap.token],
       cancellation,
-      [memoryContext(run, memory ? "opencode" : undefined), memory?.context, tagPortfolio(run)]
+      [
+        memoryContext(run, memory ? "opencode" : undefined),
+        memory?.context,
+        tagPortfolio(run),
+        ...warnings,
+      ]
         .filter(Boolean)
         .join("\n\n"),
       (run.coordination?.mayReadTagSessions || run.coordination?.mayReadOwnSession) ?? false,
@@ -594,14 +632,19 @@ export async function runAdapter(
     );
     secrets.push(...native.secrets);
     traced.export = native.exportSession;
-    const coordination = await startCoordination(bridge, run, {
-      taskId: task.taskId,
-      tagId: task.tagId,
-      attemptId: run.attemptId,
-      secrets,
-      signal: cancellation,
-      active: () => active,
-    });
+    const coordination = await startCoordination(
+      bridge,
+      run,
+      {
+        taskId: task.taskId,
+        tagId: task.tagId,
+        attemptId: run.attemptId,
+        secrets,
+        signal: cancellation,
+        active: () => active,
+      },
+      recorder !== undefined,
+    );
     let workspace: Awaited<ReturnType<typeof startRemoteWorkspaceHttp>> | undefined;
     try {
       secrets.push(...coordinationSecrets(coordination.tools));
@@ -649,9 +692,12 @@ export async function runAdapter(
           active = false;
           return native.recoverCompletion(sessionId, signal);
         },
-        // Each event OpenCode emits goes to the Attempt's trace as it arrives.
-        traceDirectory
+        // Each event OpenCode emits goes to the Attempt's trace as it arrives, and each tool
+        // call it reports as ended to mascc.
+        traceDirectory || observer
           ? (line: string) => {
+              observer?.line(line);
+              if (!traceDirectory) return;
               const session = eventSession(line);
               if (session) traced.session ??= session;
               recordEvent(traceDirectory, redact(line, secrets));
@@ -693,6 +739,9 @@ export async function runAdapter(
       }
       active = false;
       cancellation.throwIfAborted();
+      // The turn ended: mascc's natural break, after everything the turn did.
+      await observer?.settled();
+      await recorder?.event({ event: "stop", ...reported }, { unheard: true });
       const result = parts.join("\n");
       // A quiet turn may end without final text; its note becomes the result.
       const quiet = await coordination.quietNote();
@@ -713,6 +762,7 @@ export async function runAdapter(
     const result = failureResult(error, signal.aborted, started, secrets);
     outcome = { succeeded: false, result, waitingApprovalIds: [] };
   }
+  finishMascc?.();
   if (traceDirectory && started) {
     // OpenCode has stopped, whatever the outcome. A turn never fails because its trace could
     // not be left.

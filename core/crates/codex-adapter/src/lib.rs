@@ -7,6 +7,7 @@ mod config;
 mod coordination;
 mod events;
 pub mod launcher;
+mod mascc;
 mod native_memory;
 mod notifications;
 mod pricing;
@@ -56,6 +57,9 @@ pub struct CodexOptions {
     pub allow_workspace_write: bool,
     /// The entry point supplies its environment; only explicit launch/auth keys are selected.
     pub environment: BTreeMap<OsString, OsString>,
+    /// The checkout as the operator's mascc knows it, when the Worker named it: the adapter then
+    /// tells mascc what the turn does.
+    pub mascc: Option<supertag_workspaces::mascc::hook::Attachment>,
 }
 
 /// The oldest Codex CLI whose app server this adapter speaks.
@@ -156,10 +160,20 @@ pub async fn run(options: CodexOptions, bootstrap: AdapterBootstrap) -> Result<(
         schedule: capabilities.may_schedule,
         close_sessions: capabilities.may_start_work_session || capabilities.may_close_work_session,
         quiet: capabilities.may_stay_quiet,
-        message_session: capabilities.may_message_session,
+        // A checkout attached to mascc: a conflict warning may name a Session at any point of the
+        // turn, so the tool is registered though no conflict is recorded yet.
+        message_session: capabilities.may_message_session || options.mascc.is_some(),
         report_project: questions::Reporting::new(&capabilities),
     };
     let reread = tools.tag_sessions.offered();
+    let observer = options.mascc.clone().map(|attachment| {
+        mascc::Observer::new(
+            attachment,
+            channel.clone(),
+            &bootstrap.token,
+            options.workspace.clone(),
+        )
+    });
     let mut questions = questions::Bridge::new(
         (channel, artifact_channel),
         &bootstrap.token,
@@ -169,6 +183,7 @@ pub async fn run(options: CodexOptions, bootstrap: AdapterBootstrap) -> Result<(
         tools,
         tools,
     );
+    questions.mascc = observer;
     let outcome = execute(
         &options,
         (&task, &attached.resolved_skills),

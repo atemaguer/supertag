@@ -1740,10 +1740,11 @@ skipped.
 
 [mascc](supertag-yaml.md#workspaces) is a separate tool an operator can run beside a local
 Workspace. It records what each Session reads and changes in the repository, and warns a turn
-when another Session's work touches its own. SuperTag passes those warnings to the turn. Only
-Claude Code reports to mascc, so only its turns are warned. A Session on any harness can be
-named in a warning, receive a message about one, and answer it: Codex, Claude Code, Cursor, and
-OpenCode all offer `message_session`.
+when another Session's work touches its own. SuperTag passes those warnings to the turn. Claude Code,
+Codex, Cursor, and OpenCode all report to mascc and all offer `message_session`. Claude Code,
+Codex, and Cursor turns read a warning as they work; an OpenCode turn reads the warnings mascc
+holds when it starts, and nothing more until its next turn
+([what each harness reports](supertag-yaml.md#workspaces)).
 
 A warning is text in the turn's context, beside the tool call it arrived with. It tells the Tag
 what the other Session changed; the Tag decides what to do about it. Most warnings need no

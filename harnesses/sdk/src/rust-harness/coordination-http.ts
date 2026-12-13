@@ -39,6 +39,11 @@ export async function startCoordinationHttp(
   run: HarnessRun,
   scope: CoordinationScope,
   questionOperationPrefix: string,
+  /**
+   * The adapter passes mascc's conflict warnings to the model while the turn runs, so the turn
+   * has `message_session` before any conflict is recorded.
+   */
+  conflictWarnings = false,
 ) {
   scope.signal.throwIfAborted();
   const ending = new AbortController();
@@ -62,7 +67,7 @@ export async function startCoordinationHttp(
       signal,
       secrets: [...scope.secrets, authorization, bearer],
     },
-    { questionOperationPrefix },
+    { questionOperationPrefix, conflictWarnings },
   );
   if (operations.length === 0)
     return {

@@ -245,6 +245,8 @@ pub(crate) struct Bridge {
     tools: Tools,
     current: Tools,
     coordination: coordination::Client,
+    /// The turn's reports to the operator's mascc, when its checkout is attached to one.
+    pub(crate) mascc: Option<crate::mascc::Observer>,
     tag_sessions: crate::tag_sessions::Client,
     schedules: crate::schedules::Client,
     calls: BTreeMap<String, (Arguments, Value)>,
@@ -281,6 +283,7 @@ impl Bridge {
             tag_sessions: crate::tag_sessions::Client::new(channel.clone()),
             schedules: crate::schedules::Client::new(channel.clone()),
             coordination: coordination::Client::new(channel),
+            mascc: None,
             calls: BTreeMap::new(),
             secrets: vec![],
             asked: false,
@@ -559,9 +562,7 @@ impl Bridge {
                     )
                     .await?
             }
-            Arguments::MessageSession(message)
-                if self.capabilities.may_message_session && !self.asked =>
-            {
+            Arguments::MessageSession(message) if self.current.message_session && !self.asked => {
                 self.coordination
                     .message_session(
                         message,

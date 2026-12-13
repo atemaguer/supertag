@@ -1489,6 +1489,7 @@ impl NativeFixture {
             model: Some("gpt-fixture-exact".into()),
             timeout: Duration::from_secs(5),
             allow_workspace_write: false,
+            mascc: None,
             environment: BTreeMap::from([
                 ("PATH".into(), "/usr/bin:/bin".into()),
                 ("HOME".into(), self.directory.path().as_os_str().to_owned()),
@@ -2307,6 +2308,193 @@ async fn code_mode_commands_run_only_with_web_fetch_and_fail_clearly_without_it(
             );
         }
     }
+    Ok(())
+}
+
+/// On a checkout attached to the operator's mascc, mascc hears the turn start and end and each
+/// command and file change as Codex starts and ends it. What it holds at the start joins the
+/// prompt; what it answers during the turn is given to the running turn as input, once.
+#[tokio::test]
+async fn an_attached_checkout_tells_mascc_what_codex_does_and_passes_its_answers_on() -> Result<()>
+{
+    use std::os::unix::fs::PermissionsExt as _;
+    let events = event_lines(&[
+        json!({"type":"thread.started","thread_id":"native-thread"}),
+        json!({"type":"turn.started"}),
+        json!({"type":"item.started","item":{"id":"run","type":"command_execution","command":"sed -n 1,40p src/a.rs","aggregated_output":"","status":"in_progress"}}),
+        json!({"type":"item.completed","item":{"id":"run","type":"command_execution","command":"sed -n 1,40p src/a.rs","aggregated_output":"fn a() {}","status":"completed"}}),
+        // Codex goes on only once it was given what mascc answered.
+        json!({"type":"await.steer"}),
+        json!({"type":"item.completed","item":{"id":"edit","type":"file_change","changes":[{"path":"src/a.rs","kind":"update"},{"path":"src/b.rs","kind":"add"}],"status":"completed"}}),
+        json!({"type":"item.completed","item":{"id":"answer","type":"agent_message","text":"Changed a() and added b."}}),
+        json!({"type":"turn.completed","usage":{"input_tokens":4,"cached_input_tokens":1,"output_tokens":3}}),
+    ]);
+    let fixture = NativeFixture::new(&events, "exit 0")?;
+    // A stand-in mascc: it keeps each event, and has something to say when the turn starts and
+    // when the command has ended, with a decision the adapter must not act on.
+    let root = fixture.directory.path().canonicalize()?;
+    let (mascc, log) = (root.join("mascc"), root.join("mascc.log"));
+    std::fs::write(
+        &mascc,
+        format!(
+            r#"#!/bin/sh
+event=$(cat)
+printf '%s|%s|%s\n' "$*" "$MASCC_TASK" "$event" >> '{log}'
+case "$event" in
+  *'"event":"prompt"'*) printf '{{"warnings": [], "context": "[mascc] held for this Session"}}' ;;
+  *'"event":"post"'*'"tool":"exec"'*|*'"tool":"exec"'*'"event":"post"'*)
+    printf '{{"warnings": [], "context": "[mascc] reviewer changed a()", "decision": "deny"}}' ;;
+  *) printf '{{"warnings": [], "context": ""}}' ;;
+esac
+"#,
+            log = log.display()
+        ),
+    )?;
+    std::fs::set_permissions(&mascc, std::fs::Permissions::from_mode(0o755))?;
+    let mut options = fixture.options();
+    options.allow_workspace_write = true;
+    options.mascc = Some(supertag_workspaces::mascc::hook::Attachment {
+        executable: mascc,
+        repository: root.clone(),
+        workspace: "ws-0123456789abcdef".into(),
+        agent: "Builder".into(),
+        task: "native-tag/native-session".into(),
+    });
+    let checkout = options.workspace.clone();
+    let server =
+        HarnessProcess::start(&["files:read", "files:write", "commands:execute", "web:fetch"])
+            .await?;
+    run(options, server.bootstrap.clone()).await?;
+    {
+        let observed = server.observed.lock().await;
+        let outcome = observed.outcome.as_ref().context("no native outcome")?;
+        assert!(outcome.succeeded, "{}", outcome.result);
+        assert_eq!(outcome.result, "Changed a() and added b.");
+    }
+    // Each event, in order, as mascc's harness-neutral input.
+    let told = std::fs::read_to_string(&log)?;
+    let told: Vec<Value> = told
+        .lines()
+        .map(|line| {
+            let mut parts = line.splitn(3, '|');
+            assert_eq!(parts.next(), Some("hook --agent generic"));
+            assert_eq!(parts.next(), Some("native-tag/native-session"));
+            serde_json::from_str(parts.next().unwrap()).unwrap()
+        })
+        .collect();
+    let cwd = checkout.to_string_lossy();
+    // One session per SuperTag Session, made from its key without a slash, and the harness
+    // by name.
+    let common = |event: &str| json!({"event": event, "session": "supertag-f60deb04994cecb6e1eac3626f866241", "harness": "Codex", "cwd": cwd});
+    let with = |event: &str, fields: Value| {
+        let mut value = common(event);
+        for (key, field) in fields.as_object().unwrap() {
+            value[key] = field.clone();
+        }
+        value
+    };
+    assert_eq!(
+        told,
+        [
+            common("start"),
+            common("prompt"),
+            with(
+                "pre",
+                json!({"call": "run", "tool": "exec", "name": "commandExecution", "command": "sed -n 1,40p src/a.rs"})
+            ),
+            with(
+                "post",
+                json!({"call": "run", "tool": "exec", "name": "commandExecution", "command": "sed -n 1,40p src/a.rs",
+                       "output": "fn a() {}", "ok": true})
+            ),
+            with(
+                "post",
+                json!({"call": "edit", "tool": "write", "name": "fileChange", "paths": ["src/a.rs", "src/b.rs"], "ok": true})
+            ),
+            common("stop"),
+        ]
+    );
+    // What mascc held at the start is in the prompt, before the Task.
+    let prompt = fixture.read("prompt")?;
+    let held = prompt
+        .find("[mascc] held for this Session")
+        .context("not in the prompt")?;
+    assert!(
+        held < prompt.find("Task:\n").context("no Task")?,
+        "{prompt}"
+    );
+    // What it answered once the command ended reached the running turn, once, as input.
+    let requests = fixture.read("requests.jsonl")?;
+    let steers: Vec<Value> = requests
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|request| request["method"] == "turn/steer")
+        .collect();
+    assert_eq!(steers.len(), 1, "{requests}");
+    assert_eq!(
+        steers[0]["params"]["input"][0]["text"],
+        "[mascc] reviewer changed a()"
+    );
+    // The turn has the tool a conflict would let it use, though none was recorded.
+    assert!(requests.contains("\"message_session\""), "{requests}");
+
+    // A checkout that is not attached tells nobody anything.
+    let plain = NativeFixture::new(
+        &events.replace("{\"type\":\"await.steer\"}\n", ""),
+        "exit 0",
+    )?;
+    let mut options = plain.options();
+    options.allow_workspace_write = true;
+    let server =
+        HarnessProcess::start(&["files:read", "files:write", "commands:execute", "web:fetch"])
+            .await?;
+    run(options, server.bootstrap.clone()).await?;
+    assert!(
+        server
+            .observed
+            .lock()
+            .await
+            .outcome
+            .as_ref()
+            .unwrap()
+            .succeeded
+    );
+    assert_eq!(std::fs::read_to_string(&log)?.lines().count(), 6);
+    assert!(!plain.read("requests.jsonl")?.contains("turn/steer"));
+    assert!(
+        !plain
+            .read("requests.jsonl")?
+            .contains("\"message_session\"")
+    );
+    // A mascc older than its generic hook fails every call: the turn runs as without it.
+    let older = NativeFixture::new(
+        &events.replace("{\"type\":\"await.steer\"}\n", ""),
+        "exit 0",
+    )?;
+    let failing = older.directory.path().join("mascc");
+    std::fs::write(
+        &failing,
+        "#!/bin/sh\necho 'mascc hook: unknown agent kind generic' >&2\nexit 1\n",
+    )?;
+    std::fs::set_permissions(&failing, std::fs::Permissions::from_mode(0o755))?;
+    let mut options = older.options();
+    options.allow_workspace_write = true;
+    options.mascc = Some(supertag_workspaces::mascc::hook::Attachment {
+        executable: failing,
+        repository: older.directory.path().canonicalize()?,
+        workspace: "ws-0123456789abcdef".into(),
+        agent: "Builder".into(),
+        task: "native-tag/native-session".into(),
+    });
+    let server =
+        HarnessProcess::start(&["files:read", "files:write", "commands:execute", "web:fetch"])
+            .await?;
+    run(options, server.bootstrap.clone()).await?;
+    let observed = server.observed.lock().await;
+    let outcome = observed.outcome.as_ref().context("no native outcome")?;
+    assert!(outcome.succeeded, "{}", outcome.result);
+    assert_eq!(outcome.result, "Changed a() and added b.");
+    assert!(!older.read("requests.jsonl")?.contains("turn/steer"));
     Ok(())
 }
 

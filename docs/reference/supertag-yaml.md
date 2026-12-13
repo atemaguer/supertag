@@ -514,16 +514,35 @@ relative path or one that is no executable file is refused. With it:
   their name, never their email address; a Task the machine's own operator
   (`operator:local`) asked for passes no name. The Worklet's flags are `--workspace-mascc ID=PATH` and
   `--workspace-mascc-target ID=BRANCH`.
-- Claude Code, when it runs in that checkout on the host, reports each tool call its permissions
-  allow, and the events around it, to `mascc hook`, with `MASCC_ANSWER=full` set. mascc's
-  answer may carry a warning about another Session's work, and the Tag sees that text beside
-  the tool call. Nothing else in the answer is used: mascc cannot allow or deny a tool call or
-  stop a turn, and a tool call the Tag's permissions deny never reaches it. A warning mascc marks
-  as a conflict also lets the Session message the Session it names; see
-  [Conflict warnings](coordination.md#conflict-warnings). Other harnesses report nothing and
-  are warned of nothing. The Worker Host's log gets one line for each Task Attempt with the
-  number of calls, how many failed, how many answers reached the Tag, how many warnings they
-  listed, how many conflicts SuperTag recorded, and how long the calls took.
+- A harness that runs in that checkout on the host reports what it does to `mascc hook`, with
+  `MASCC_ANSWER=full` set. Claude Code sends its own hook payloads (`mascc hook --agent
+  claude-code`); Codex, Cursor, and OpenCode send mascc's harness-neutral events (`mascc hook
+  --agent generic`). mascc's
+  answer may carry a warning about another Session's work. Nothing else in the answer is
+  used: mascc cannot allow or deny a tool call or stop a turn, and a tool call the Tag's
+  permissions deny never reaches it. A warning mascc marks as a conflict also lets the Session
+  message the Session it names; see [Conflict warnings](coordination.md#conflict-warnings).
+  What each harness reports, and when its Tag reads the answer, depends on what the harness
+  shows SuperTag:
+
+  | Harness | mascc hears | The Tag reads mascc's answer |
+  | --- | --- | --- |
+  | Claude Code | Each tool call before and after it runs, each batch of calls, the session's and the prompt's start | With the tool call, as it works |
+  | Cursor | The turn's start and end; each file read, write, search, and command before and after it runs. Its web searches and SuperTag's own tools are not reported | With the prompt, and with each tool's result as it works |
+  | Codex | The turn's start and end; each command and each file change when Codex starts it and when it ends. Codex reads files with commands, so a read is a command. A start is reported as Codex begins, not before | With the prompt, and as input to the running turn |
+  | OpenCode | The turn's start and end; each tool call once it has ended, and each model step's calls together. Nothing is reported before a call runs, so mascc records a write as the whole file: it finds an OpenCode Session's line-level conflicts when `supertag up` has it check, and at landing, not at the tool call | With the prompt only. An answer to a later event reaches nobody; a conflict in it is still recorded, and the Session's next turn is told of it |
+
+  Codex, Cursor, and OpenCode need a mascc that has the generic hook (`mascc hook --agent
+  generic`); Claude Code does not. With an older mascc their calls fail: the Worker Host's log
+  gets a line for each of a Task Attempt's first five failing calls and counts the rest, and
+  the Task Attempt runs as it would without mascc.
+
+  Codex, Cursor, and OpenCode report as one mascc session per Session, the same in every turn,
+  so a warning mascc holds when a turn ends reaches the Session's next turn. A harness in a sandbox
+  or on a remote Workspace reports nothing. The Worker Host's log gets
+  one line for each Task Attempt with the number of calls, how many failed, how many answers
+  reached the Tag, how many warnings they listed, how many conflicts SuperTag recorded, and how
+  long the calls took.
 - Deny and ask rules in the repository's mascc policy do not apply to Tags. A Tag's Permission
   Sets decide each tool call, and SuperTag drops a decision in mascc's answer. The log line
   counts them as `decisions_ignored=N`, so a count above zero means the policy has such rules

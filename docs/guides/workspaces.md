@@ -298,9 +298,13 @@ workspaces:
     mascc: /usr/local/bin/mascc
 ```
 
-With it set, a Tag that runs Claude Code sees mascc's warnings while it works. A warning is a
-few lines of text beside a tool call, such as "reviewer changed `charge()` in
-`src/billing.rs`, which you are editing". The Tag reads it and adjusts its own work.
+With it set, a Tag sees mascc's warnings while it works, on Claude Code, Codex, and Cursor. A
+warning is a few lines of text beside a tool call, such as "reviewer changed `charge()` in
+`src/billing.rs`, which you are editing". The Tag reads it and adjusts its own work. OpenCode
+shows SuperTag a tool call only once it has ended and takes nothing in while it works, so an
+OpenCode Tag reads mascc's warnings at the start of each turn. The
+[`workspaces` reference](../reference/supertag-yaml.md#workspaces) says what each harness
+reports.
 
 When mascc says two Sessions' changes conflict, such as both changing the same lines, the
 warned Tag also gets one more tool for that turn: it may message the other Session directly,

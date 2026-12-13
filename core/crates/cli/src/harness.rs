@@ -880,6 +880,10 @@ pub async fn run_codex(args: CodexAdapterArgs) -> Result<()> {
             timeout: Duration::from_secs(args.timeout_seconds),
             environment,
             allow_workspace_write: true,
+            // A checkout its Worklet attached to the operator's mascc, as the Worker named it.
+            mascc: supertag_workspaces::mascc::hook::Attachment::from_environment(|name| {
+                std::env::var_os(name)
+            }),
         },
         bootstrap,
     )

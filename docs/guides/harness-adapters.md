@@ -90,11 +90,55 @@ Projects. With `may_message_session`, a
 [conflict warning](../reference/coordination.md#conflict-warnings) lets the turn's Session
 message another: offer a `message_session` tool that calls `HarnessMailbox.MessageSession`;
 `delivery_note` lists the Sessions it reaches, and a message from one of them tells the turn to
-answer with that tool, as the built-in adapters all do. When it may schedule, `may_schedule` is set and `time_zone` names the
+answer with that tool, as the built-in adapters all do. On a local Workspace whose operator
+runs mascc beside it, the adapter can report its harness's work too; see
+[Report to mascc](#report-to-mascc). When it may schedule, `may_schedule` is set and `time_zone` names the
 zone a time without an offset is read in. When no person waits on the turn, `may_stay_quiet` is
 set: offer a `stay_quiet` tool, and when the agent calls it, `Complete` with `quiet` set so nothing
 is posted ([quiet results](../reference/coordination.md#quiet-results)). The messages are defined in
 [`runtime.proto`](../../proto/supertag/runtime/v2/runtime.proto) and its siblings.
+
+## Report to mascc
+
+[mascc](../reference/supertag-yaml.md#workspaces) is a separate tool an operator can run beside
+a local Workspace. It records what each Session reads and changes and warns one when another's
+work touches its own. When the Task's checkout is attached to it, the Worklet sets five
+variables on your adapter: `SUPERTAG_MASCC` (the executable), `SUPERTAG_MASCC_REPO`,
+`SUPERTAG_MASCC_WORKSPACE`, `SUPERTAG_MASCC_AGENT`, and `SUPERTAG_MASCC_TASK`. Without all of
+them, report nothing.
+
+Run `$SUPERTAG_MASCC hook --agent generic` once per event, in `$SUPERTAG_MASCC_REPO`, with one
+JSON object on standard input. Give it `PATH` and `HOME` from your adapter's environment, and
+`MASCC_REPO`, `MASCC_WORKSPACE`, `MASCC_AGENT`, and `MASCC_TASK` from the four variables, plus
+`MASCC_STRICT=1` and `MASCC_ANSWER=full`. Do not pass these variables on to your harness.
+
+```json
+{"event": "pre", "session": "my-harness-3f9c2a", "harness": "My Harness",
+ "cwd": "/path/to/checkout", "call": "c-4", "tool": "write", "name": "edit_file",
+ "paths": ["src/billing.rs"]}
+```
+
+- `session` is an ID you make from `$SUPERTAG_MASCC_TASK`, the same for every turn of the
+  Session: mascc keeps the warnings it holds for a session until that session next reports.
+  Give it no slash, such as a hash of the variable: mascc reads `A/B` as a subagent of session
+  `A`. `harness` names your harness as people call it.
+
+- `event` is `start` and `prompt` when the turn starts, `pre` before a tool call runs, `post`
+  after it, `batch` when the calls of one model response have all ended, and `stop` when the
+  turn ends. Send only the moments your harness really has; a `write` needs both `pre` and
+  `post` for mascc to tell which lines changed.
+- `tool` is `read` (with `paths`, and `lines` per path when known), `write` (`paths`), `exec`
+  (`command`, the shell text), `search` (`pattern`), or `other`. `ok: false` at `post` says the
+  call failed.
+- mascc answers with one JSON object: `context`, the text for the model, and `warnings`. Give
+  the model `context` where your harness takes extra text, and nothing else. Ignore `decision`:
+  the Task's Permission Sets decide every tool call, not mascc.
+- For each warning whose `severity` is `conflict` and whose `other.task` is `TAG_ID/SESSION_ID`,
+  call `HarnessMailbox.ReportSessionConflict` once with the two IDs, the warning's `id`, `path`,
+  `lines`, and `label`. When the answer says `recorded`, tell the model it may use
+  `message_session` with the `session` the answer names.
+- Give each call 10 seconds at most, and treat a failure, a timeout, or output that is no JSON
+  object as no answer: a turn never fails because of mascc.
 
 ## Write one in Python
 

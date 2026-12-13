@@ -10,9 +10,11 @@ export async function startCoordination(
   bridge: ReturnType<typeof harnessClient>,
   run: HarnessRun,
   scope: CoordinationScope,
+  /** mascc's conflict warnings reach this turn, so it has `message_session` from its start. */
+  conflictWarnings = false,
 ) {
   const { server, waitingApprovalIds, projectReport, quietNote, close } =
-    await startCoordinationHttp(bridge, run, scope, "opencode");
+    await startCoordinationHttp(bridge, run, scope, "opencode", conflictWarnings);
   return {
     tools: server
       ? [

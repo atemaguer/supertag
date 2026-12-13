@@ -12,6 +12,8 @@ use std::{os::unix::fs::PermissionsExt, path::Path, process::Stdio, time::Durati
 use anyhow::{Context, Result, bail, ensure};
 use tokio::process::Command;
 
+pub mod hook;
+
 /// The longest one mascc call may take.
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest workspace id accepted from mascc.
@@ -335,9 +337,21 @@ async fn run(command: Command, repository: &Path, limit: Duration) -> Result<Vec
 
 /// Runs one mascc command in `repository`, however it ends, within `limit`.
 async fn output(
+    command: Command,
+    repository: &Path,
+    limit: Duration,
+) -> Result<std::process::Output> {
+    fed(command, repository, limit, None, &[]).await
+}
+
+/// [`output`] for a command that reads `input` on standard input and takes `environment` beside
+/// `PATH` and `HOME`.
+pub(crate) async fn fed(
     mut command: Command,
     repository: &Path,
     limit: Duration,
+    input: Option<&[u8]>,
+    environment: &[(&str, &std::ffi::OsStr)],
 ) -> Result<std::process::Output> {
     command
         .current_dir(repository)
@@ -347,14 +361,32 @@ async fn output(
                 .into_iter()
                 .filter_map(|name| std::env::var_os(name).map(|value| (name, value))),
         )
-        .stdin(Stdio::null())
+        .envs(environment.iter().copied())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0)
         .kill_on_drop(true);
-    let child = command.spawn().context("mascc could not start")?;
+    let mut child = command.spawn().context("mascc could not start")?;
     let group = child.id().context("mascc's process has no ID")? as i32;
-    let Ok(output) = tokio::time::timeout(limit, child.wait_with_output()).await else {
+    let pipe = child.stdin.take();
+    let run = async {
+        // Written while mascc runs: an event longer than a pipe holds would never be read
+        // otherwise. A mascc that reads none of it is no failure of the write.
+        let write = async {
+            if let (Some(mut pipe), Some(input)) = (pipe, input) {
+                use tokio::io::AsyncWriteExt as _;
+                let _ = pipe.write_all(input).await;
+                let _ = pipe.shutdown().await;
+            }
+        };
+        tokio::join!(write, child.wait_with_output()).1
+    };
+    let Ok(output) = tokio::time::timeout(limit, run).await else {
         // SAFETY: the group is this mascc call's own process group, whose leader is not reaped.
         unsafe {
             libc::kill(-group, libc::SIGKILL);

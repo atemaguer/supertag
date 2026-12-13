@@ -129,17 +129,27 @@ def prepare_history():
             total.update(inputTokens=usage["input_tokens"], cachedInputTokens=usage["cached_input_tokens"], outputTokens=usage["output_tokens"])
             total["totalTokens"] = total["inputTokens"] + total["outputTokens"]
 
-def finish_events():
+# Where the scripted events go on after an `await.steer` event, once a `turn/steer` arrives.
+awaited_steer = None
+
+def finish_events(start=0):
+    global awaited_steer
     if not raw:
         os.execv("/bin/sh", ["/bin/sh", "-c", root.joinpath("tail").read_text()])
     completed = False
-    for event in events:
+    for index, event in enumerate(events):
+        if index < start:
+            continue
         if not isinstance(event, dict):
             print(event, flush=True)
             continue
         kind = event.get("type")
         if kind == "thread.started":
             continue
+        if kind == "await.steer":
+            # The turn stays active until the adapter gives it input.
+            awaited_steer = index + 1
+            return
         if kind == "turn.started":
             notify("turn/started", {"threadId": thread, "turn": {"id": turn, "status": "inProgress", "items": [], **({"model": event["model"]} if "model" in event else {})}})
         elif kind == "turn.completed":
@@ -268,6 +278,11 @@ for line in sys.stdin:
     elif method == "turn/steer":
         assert request["params"]["threadId"] == thread
         assert request["params"]["expectedTurnId"] == turn
+        if awaited_steer is not None:
+            resume, awaited_steer = awaited_steer, None
+            reply(request, {"turnId": turn})
+            finish_events(resume)
+            continue
         if budget_mode in ("advisory", "advisory-rejected"):
             if budget_mode == "advisory-rejected":
                 emit({"id": request["id"], "error": {"code": -32602, "message": "advisory rejected"}})

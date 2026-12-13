@@ -218,6 +218,8 @@ struct Stream {
     unpriced: bool,
     /// Unknown progress notifications already logged, so each is logged once.
     unknown_progress: std::collections::HashSet<String>,
+    /// The turn's reports to the operator's mascc, when its checkout is attached to one.
+    mascc: Option<crate::mascc::Observer>,
 }
 
 impl Stream {
@@ -256,6 +258,7 @@ impl Stream {
             commands_without_code_mode,
             unpriced,
             unknown_progress: Default::default(),
+            mascc: None,
         })
     }
 
@@ -530,6 +533,10 @@ impl Stream {
                     "Codex emitted events after its completed turn"
                 );
                 let mut item = params["item"].clone();
+                // mascc hears of a command or a file change as Codex starts and ends it.
+                if let Some(mascc) = self.mascc.as_mut() {
+                    mascc.item(method, &item).await;
+                }
                 match item["type"].as_str() {
                     Some(
                         "userMessage" | "reasoning" | "plan" | "contextCompaction" | "imageView"
@@ -917,6 +924,7 @@ pub(crate) async fn execute(
         configured_model,
     )?;
     stream.model(&response)?;
+    stream.mascc = questions.mascc.take();
     for notification in buffered.drain(..) {
         if respond_tool(&mut transport, &stream, questions, &notification).await? {
             continue;
@@ -953,6 +961,12 @@ pub(crate) async fn execute(
     if !recap.is_empty() {
         prompt.push_str(&format!("{recap}\n\n"));
     }
+    // What the operator's mascc holds for this Session reaches the model with the prompt.
+    if let Some(mascc) = stream.mascc.as_mut()
+        && let Some(warnings) = mascc.opening().await
+    {
+        prompt.push_str(&format!("{}\n\n", auth::redact(warnings, secrets)));
+    }
     prompt.push_str(&format!("Task:\n{}\n", task.prompt));
     let response = transport
         .call(
@@ -973,6 +987,9 @@ pub(crate) async fn execute(
     let mut finished_at = None;
     let mut advisory_sent = false;
     let mut advisory_id = None;
+    // What mascc answered during the turn is given to it as input, like the advisory: the
+    // requests' answers are awaited by nobody.
+    let mut mascc_steers: std::collections::HashSet<u64> = Default::default();
     let outcome=async {
         for notification in buffered.drain(..) {
             if !respond_tool(&mut transport, &stream, questions, &notification).await? {
@@ -992,6 +1009,15 @@ pub(crate) async fn execute(
                     "input":[{"type":"text","text":advisory}]
                 })).await.ok();
             }
+            if !stream.completed && taking.is_none() && pending.is_none()
+                && let Some(warnings) = stream.mascc.as_mut().and_then(crate::mascc::Observer::waiting)
+                && let Ok(id) = transport.send("turn/steer", json!({
+                    "threadId":stream.thread, "expectedTurnId":stream.turn,
+                    "input":[{"type":"text","text":auth::redact(warnings, secrets)}]
+                })).await
+            {
+                mascc_steers.insert(id);
+            }
             tokio::select! {
                 biased;
                 value=transport.output.recv()=>{
@@ -1005,6 +1031,9 @@ pub(crate) async fn execute(
                     } else {
                         if advisory_id.is_some() && value["id"].as_u64() == advisory_id {
                             advisory_id = None;
+                            continue;
+                        }
+                        if value["id"].as_u64().is_some_and(|id| mascc_steers.remove(&id)) {
                             continue;
                         }
                         let (id,input,_)=pending.as_ref().context("Codex returned an unexpected response identity")?;
@@ -1067,6 +1096,9 @@ pub(crate) async fn execute(
                     advisory_id = None;
                     continue;
                 }
+                if value["id"].as_u64().is_some_and(|id| mascc_steers.remove(&id)) {
+                    continue;
+                }
                 ensure!(value.get("id").is_none(),"Codex returned an unexpected response identity");
                 stream.notification(value,harness,token,secrets).await?;
             }
@@ -1101,6 +1133,13 @@ pub(crate) async fn execute(
         if let Some((_, input, _)) = &pending {
             let _ = settle(harness, token, input, LiveInputReceipt::Unknown).await;
         }
+    }
+    // The turn ended: mascc's natural break, and the record of how its calls went.
+    if let Some(mascc) = stream.mascc.as_mut() {
+        if outcome.is_ok() {
+            mascc.stop().await;
+        }
+        mascc.finish();
     }
     outcome?;
     stream.finish(questions.quiet_note().is_some())

@@ -108,17 +108,15 @@ impl MasccAttachment {
 }
 
 /// What tells the adapter of an Attempt to report its harness's tool calls to mascc: set only
-/// when the checkout is attached, the harness is Claude Code, whose adapter reports them, and the
-/// adapter runs in the checkout on this host rather than beside a sandbox that holds it.
+/// when the checkout is attached and the adapter runs in the checkout on this host rather than
+/// beside a sandbox that holds it. Every harness gets it: the built-in adapters report what
+/// their harness shows them, and a custom adapter may.
 pub(crate) fn mascc_adapter_environment(
     attached: Option<&MasccAttachment>,
-    harness: HarnessKind,
     runs_in_checkout: bool,
 ) -> Vec<(String, std::ffi::OsString)> {
     match attached {
-        Some(attached) if runs_in_checkout && harness == HarnessKind::ClaudeCode => {
-            attached.adapter_environment()
-        }
+        Some(attached) if runs_in_checkout => attached.adapter_environment(),
         _ => Vec::new(),
     }
 }
@@ -1668,24 +1666,14 @@ mod tests {
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
         );
         // Only Claude Code's adapter, running in an attached checkout on this host, gets them.
-        let told = |attached: Option<&MasccAttachment>, harness, runs_in_checkout| {
-            !mascc_adapter_environment(attached, harness, runs_in_checkout).is_empty()
-        };
+        // The adapter is told of the attachment when it runs in the checkout, whatever its
+        // harness, and never beside a sandbox that holds the checkout.
         assert_eq!(
-            mascc_adapter_environment(Some(&attached), HarnessKind::ClaudeCode, true),
+            mascc_adapter_environment(Some(&attached), true),
             attached.adapter_environment()
         );
-        assert!(!told(None, HarnessKind::ClaudeCode, true));
-        assert!(!told(Some(&attached), HarnessKind::ClaudeCode, false));
-        for harness in [
-            HarnessKind::Codex,
-            HarnessKind::Cursor,
-            HarnessKind::Opencode,
-            HarnessKind::OpenaiAgents,
-            HarnessKind::Unspecified,
-        ] {
-            assert!(!told(Some(&attached), harness, true));
-        }
+        assert!(mascc_adapter_environment(None, true).is_empty());
+        assert!(mascc_adapter_environment(Some(&attached), false).is_empty());
         // A merge follow-up's base is the target commit merged into its checkout; a Work
         // Session's first Task names its title; and a Task someone asked for names them, without
         // their address.
