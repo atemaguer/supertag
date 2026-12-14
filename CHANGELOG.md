@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Changed
+
+- A Task is now a **Run**, and a Task Attempt is an **Attempt**, everywhere: the protocol (a major version, so older clients and Worker Hosts are refused until upgraded), the CLI (`supertag run …`, `supertag get run`, `--run`), the SDKs, the desktop app and terminal UI, the docs and what Tags are told. The word Task is kept for the items of a Project's task list, which come next. Upgrading migrates the database (0161) and, the first time a Worklet starts, the Worker Host's saved state; a host file that still can't be read is set aside and its Attempt reclaimed. Drain Worker Hosts before upgrading when you can.
+
 ### Added
 
 - [Resource Sets](docs/reference/resource-sets.md) let Tags, Roles, Teams and the whole organization share execution limits and token or spending budgets. When a Task waits, `supertag placement explain` shows which limit blocked it, how much is available and how much it needs.
