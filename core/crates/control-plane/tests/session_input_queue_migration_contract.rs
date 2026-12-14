@@ -224,9 +224,9 @@ async fn contract(url: String) {
     let expected = vec![
         // The running turn: a person's message with no send receipt, bound by its claim.
         input(
-            "m122-run-run",
+            "m122-task-run",
             (conversation.0, conversation.1, 10, 2),
-            ("run\nrun", ALICE, ALICE),
+            ("task\nrun", ALICE, ALICE),
             (Some("run"), Some("run")),
         ),
         // Live inputs: each its follower's place; Accepted ones bound to the running Run.
@@ -266,68 +266,68 @@ async fn contract(url: String) {
         ),
         // Unfinished admitted Runs, by source.
         input(
-            "m122-run-q-message",
+            "m122-task-q-message",
             (conversation.0, conversation.1, 16, 2),
             ("conversation\noperator:alice\nsend-7", ALICE, ALICE),
             (Some("q-message"), None),
         ),
         input(
-            "m122-run-q-fire",
+            "m122-task-q-fire",
             ops(17, 5),
             ("schedule\ns1\n1000", ALICE, ""),
             (Some("q-fire"), None),
         ),
         input(
-            "m122-run-q-approval",
+            "m122-task-q-approval",
             ops(18, 7),
             ("approval\nrun", "tag:alpha", ""),
             (Some("q-approval"), None),
         ),
         input(
-            "m122-run-q-budget",
+            "m122-task-q-budget",
             ops(19, 8),
             ("approval-budget-stop\nrun", "tag:alpha", ""),
             (Some("q-budget"), None),
         ),
         input(
-            "m122-run-q-slack",
+            "m122-task-q-slack",
             ("alpha", "slack/1", 20, 2),
             ("surface\nacct\nev-slack", "connector:acct", ""),
             (Some("q-slack"), None),
         ),
         input(
-            "m122-run-q-github",
+            "m122-task-q-github",
             ("alpha", "gh/1", 21, 3),
             ("surface\ngh\nev-gh", "connector:gh", ""),
             (Some("q-github"), None),
         ),
         input(
-            "m122-run-q-request",
+            "m122-task-q-request",
             ops(22, 1),
             ("request\noperator:alice\nop-r", ALICE, ""),
             (Some("q-request"), None),
         ),
         // Claimed before (a redelivered Run back in the queue): bound to itself.
         input(
-            "m122-run-q-redelivered",
+            "m122-task-q-redelivered",
             ops(23, 1),
             ("request\noperator:alice\nop-x", ALICE, ""),
             (Some("q-redelivered"), Some("q-redelivered")),
         ),
         input(
-            "m122-run-q-notice",
+            "m122-task-q-notice",
             ("alpha", "project/o1", 26, 8),
             ("project\no1\nbudget", "project:o1", ""),
             (Some("q-notice"), None),
         ),
         input(
-            "m122-run-q-review",
+            "m122-task-q-review",
             ("alpha", "project/o1", 27, 7),
             ("project\no1\nreview/1", "project:o1", ""),
             (Some("q-review"), None),
         ),
         input(
-            "m122-run-q-home",
+            "m122-task-q-home",
             ("alpha", "project/o2", 28, 1),
             ("project-home\no2", "client:bob", ""),
             (Some("q-home"), None),
@@ -385,14 +385,14 @@ async fn contract(url: String) {
     assert_eq!(
         offers,
         [
-            offer("m122-run-run", None, 0),
+            offer("m122-task-run", None, 0),
             offer("i-pending", Some(1), 0),
             offer("i-accepted", Some(3), 0),
             offer("i-unknown", Some(5), 0),
             offer("i-retried", Some(8), 0),
             offer("i-joined", Some(3), 1),
-            offer("m122-run-q-message", None, 0),
-            offer("m122-run-q-slack", None, 0),
+            offer("m122-task-q-message", None, 0),
+            offer("m122-task-q-slack", None, 0),
         ]
     );
     let resolution: (String, String, i64, String, i64) = sqlx::query_as(
@@ -487,7 +487,7 @@ async fn contract(url: String) {
             (
                 "inbox-empty".into(),
                 5,
-                Some("inbox Run has no waiting messages".into())
+                Some("inbox Task has no waiting messages".into())
             ),
             ("inbox-wait".into(), 1, None),
         ]
@@ -530,7 +530,7 @@ async fn contract(url: String) {
         )
     );
     assert!(matches!(
-        store.get_input("m122-run-q-message").await,
+        store.get_input("m122-task-q-message").await,
         Err(supertag_control_plane::StoreError::NotFound(_))
     ));
     // A replayed recovery decision answers from the migrated receipt.
@@ -558,7 +558,7 @@ async fn contract(url: String) {
     let before = notices().await;
     sqlx::query(
         "UPDATE supertag_v2_session_inputs SET offer_run_id='run',offer_attempt_id='a1',
-            offer_state=1 WHERE input_id='m122-run-q-message'",
+            offer_state=1 WHERE input_id='m122-task-q-message'",
     )
     .execute(&pool)
     .await

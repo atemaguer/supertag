@@ -254,7 +254,7 @@ it.runIf(Boolean(native))(
                 id: callChild ? "probe-child" : "probe-question",
                 type: "function",
                 function: {
-                  name: callChild ? "run" : "supertag_ask",
+                  name: callChild ? "task" : "supertag_ask",
                   arguments: JSON.stringify(
                     callChild
                       ? {
@@ -333,7 +333,7 @@ it.runIf(Boolean(native))(
       expect(managerCalls).toBe(3);
       expect(childTools).toBeDefined();
       expect(childTools).not.toContain("supertag_ask");
-      expect(childTools).not.toContain("run");
+      expect(childTools).not.toContain("task");
       expect(question).toBe("Which synthetic choice?");
       expect(output).toEqual([finalText]);
       expect(completed).toMatchObject({

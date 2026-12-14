@@ -500,7 +500,7 @@ async fn upgrade_contract(url: &str) {
             .unwrap();
     }
     sqlx::query("INSERT INTO supertag_v2_tags(tag_id,instructions,allowed_actions,revision) VALUES('archived-writer','Old instructions','[]',1)").execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO supertag_v2_tasks(task_id,tag_id,session_id,prompt,instructions,allowed_actions,tag_revision,state,result,attempt_id,accepted_order) VALUES('archived-task','archived-writer','archived-session','Old prompt','Old instructions','[]',1,3,'Old result','archived-attempt',1)").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO supertag_v2_tasks(task_id,tag_id,session_id,prompt,instructions,allowed_actions,tag_revision,state,result,attempt_id,accepted_order) VALUES('archived-run','archived-writer','archived-session','Old prompt','Old instructions','[]',1,3,'Old result','archived-attempt',1)").execute(&pool).await.unwrap();
     let old = CapturedArtifact {
         summary: Some(ArtifactSummary {
             artifact_id: "archived-artifact".into(),
@@ -520,7 +520,7 @@ async fn upgrade_contract(url: &str) {
         }),
         ..Default::default()
     };
-    sqlx::query("INSERT INTO supertag_v2_artifact_captures(artifact_id,task_id,attempt_id,operation_id,request_digest,payload,committed_order) VALUES('archived-artifact','archived-task','archived-attempt','archived-op','archived-digest',$1,2)").bind(old.encode_to_vec()).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO supertag_v2_artifact_captures(artifact_id,task_id,attempt_id,operation_id,request_digest,payload,committed_order) VALUES('archived-artifact','archived-run','archived-attempt','archived-op','archived-digest',$1,2)").bind(old.encode_to_vec()).execute(&pool).await.unwrap();
     sqlx::query("UPDATE supertag_v2_write_order SET revision=2 WHERE singleton=1")
         .execute(&pool)
         .await

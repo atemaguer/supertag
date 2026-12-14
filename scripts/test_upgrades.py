@@ -138,11 +138,12 @@ class Upgrades(unittest.TestCase):
                 machine.run(old, "up")
                 try:
                     machine.run(old, "tag", "put", "lead", "--instructions", "Lead the work.")
+                    # Releases before the rename call a Run a Task.
                     run = json.loads(
                         machine.run(
-                            old, "run", "submit", "--tag", "lead", "--session", "upgrade", "Hello."
+                            old, "task", "submit", "--tag", "lead", "--session", "upgrade", "Hello."
                         )
-                    )["run_id"]
+                    )["task_id"]
                 finally:
                     machine.run(old, "down", "--force")
                 # This build starts on the older release's state and migrates it.

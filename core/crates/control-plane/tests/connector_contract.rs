@@ -74,7 +74,7 @@ async fn seed_previous_schema(url: &str) {
         .unwrap();
     sqlx::query("INSERT INTO supertag_v2_tags (tag_id, instructions, allowed_actions, revision) VALUES ('old-tag', 'Original instructions', '[\"files:read\"]', 1)")
         .execute(&mut connection).await.unwrap();
-    sqlx::query("INSERT INTO supertag_v2_tasks (task_id, tag_id, session_id, prompt, instructions, allowed_actions, tag_revision, state, result, accepted_order) VALUES ('old-task', 'old-tag', 'old-session', 'Old work', 'Original instructions', '[\"files:read\"]', 1, $1, 'Old result', 1)")
+    sqlx::query("INSERT INTO supertag_v2_tasks (task_id, tag_id, session_id, prompt, instructions, allowed_actions, tag_revision, state, result, accepted_order) VALUES ('old-run', 'old-tag', 'old-session', 'Old work', 'Original instructions', '[\"files:read\"]', 1, $1, 'Old result', 1)")
         .bind(RunState::Succeeded as i64).execute(&mut connection).await.unwrap();
     sqlx::query("UPDATE supertag_v2_write_order SET revision = 1 WHERE singleton = 1")
         .execute(&mut connection)

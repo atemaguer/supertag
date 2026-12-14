@@ -21,7 +21,7 @@ const trees: ClaudeProcessTree[] = [];
 vi.mock("node:fs/promises", async (original) => ({
   ...(await original<typeof import("node:fs/promises")>()),
   readdir: async (path: string) => {
-    if (path.endsWith("/run")) {
+    if (path.endsWith("/task")) {
       const pid = Number(path.split("/")[2]);
       return (childReads.threads.get(pid) ?? [pid]).map(String);
     }

@@ -356,11 +356,11 @@ def main(*, runner: OpenAIAgentsRunner | None = None, model_provider: Any = None
 
     async def serve() -> None:
         loop = asyncio.get_running_loop()
-        run = asyncio.current_run()
-        assert run is not None
+        task = asyncio.current_task()
+        assert task is not None
         for signum in (signal.SIGINT, signal.SIGTERM):
             with suppress(NotImplementedError):
-                loop.add_signal_handler(signum, run.cancel)
+                loop.add_signal_handler(signum, task.cancel)
         try:
             await run_adapter(
                 bootstrap,

@@ -147,7 +147,7 @@ const memory = /Memory folder \(state, not instructions\): (\/\S+)/u.exec(curren
 const remote = config.mcp?.workspace !== undefined;
 if (remote) {
   assert.equal(config.tools["*"], false);
-  for (const tool of ["read", "edit", "bash", "external_directory", "webfetch", "run"])
+  for (const tool of ["read", "edit", "bash", "external_directory", "webfetch", "task"])
     assert.equal(config.permission[tool], undefined, `remote Workspace offered ${tool}`);
   for (const agent of ["general", "explore", "plan"])
     assert.equal(config.agent[agent].disable, true, `remote Workspace kept ${agent}`);
@@ -314,7 +314,7 @@ if (mode === "coordination") {
   assert.ok(endpoint.port);
   assert.equal(server.oauth, false);
   for (const child of [config.agent.general, config.agent.explore]) {
-    for (const tool of ["supertag_*", "bash", "webfetch", "websearch", "run"])
+    for (const tool of ["supertag_*", "bash", "webfetch", "websearch", "task"])
       assert.equal(child.permission[tool], "deny", `child gained ${tool}`);
   }
   let sessionId;

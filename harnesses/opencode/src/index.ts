@@ -328,7 +328,7 @@ export function openCodePermissions(
     bash: allow("commands:execute"),
     webfetch: allow("web:fetch"),
     websearch: allow("web:search"),
-    run: "deny",
+    task: "deny",
     // Only the Worker Host's copies and the scope's directories are reachable outside the
     // worktree.
     external_directory: external.length
@@ -382,7 +382,7 @@ export function openCodeConfigurationEnvironment(
   };
   const permission: Record<string, unknown> = {
     ...admittedPermission,
-    run: { "*": "deny", general: "allow", explore: "allow" },
+    task: { "*": "deny", general: "allow", explore: "allow" },
   };
   const mcp: Record<string, unknown> = Object.create(null);
   const childToolDenials: Record<string, "deny"> = {};
@@ -408,7 +408,7 @@ export function openCodeConfigurationEnvironment(
     ...(tools.some(({ audience }) => audience === "manager")
       ? { bash: "deny", webfetch: "deny", websearch: "deny" }
       : {}),
-    run: "deny",
+    task: "deny",
   };
   const config = {
     $schema: "https://opencode.ai/config.json",

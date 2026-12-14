@@ -155,7 +155,7 @@ it("projects the admitted model, credentials and manager tools into a private na
         permission: {
           bash: "deny",
           webfetch: "deny",
-          run: "deny",
+          task: "deny",
           "supertag-coordination_*": "deny",
           "supertag_coordination_*": "deny",
         },

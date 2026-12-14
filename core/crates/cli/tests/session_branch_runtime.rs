@@ -992,15 +992,15 @@ esac
         .with_context(|| format!("the second Session never finished: {}", supervisor.logs()))??;
         fs::write(
             root.join("mascc.feed"),
-            r#"{"works": [{"run": "builder/second", "txn_id": 7, "gone": [], "warnings": [
+            r#"{"works": [{"task": "builder/second", "txn_id": 7, "gone": [], "warnings": [
                 {"id": "w-00000000000000b1", "severity": "conflict", "delivery": "interrupt",
                  "kind": "ww", "label": "changed the same code", "path": "workspace.txt",
                  "lines": [1, 1],
-                 "other": {"run": "builder/conversation", "state": "uncommitted"},
+                 "other": {"task": "builder/conversation", "state": "uncommitted"},
                  "text": "MASCC'S OWN WORDS"},
                 {"id": "w-00000000000000b2", "severity": "awareness", "delivery": "interrupt",
                  "label": "read before it changed", "path": "workspace.txt", "lines": null,
-                 "other": {"run": "builder/conversation", "state": "uncommitted"},
+                 "other": {"task": "builder/conversation", "state": "uncommitted"},
                  "text": "MASCC'S OWN WORDS"}]}], "cursor": "c1"}"#,
         )?;
         timeout(WAIT, async {

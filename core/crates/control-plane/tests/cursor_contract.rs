@@ -39,8 +39,8 @@ async fn version33(url: &str) -> i64 {
             .unwrap();
     }
     sqlx::raw_sql("INSERT INTO supertag_v2_tags (tag_id,instructions,allowed_actions,revision,harness_kind) VALUES ('existing','Frozen instructions','[]',1,4);
-    INSERT INTO supertag_v2_tasks (task_id,tag_id,session_id,prompt,instructions,allowed_actions,tag_revision,state,accepted_order,harness_kind,result) VALUES ('existing-task','existing','old-session','Old prompt','Frozen instructions','[]',1,3,1,4,'Saved result');
-    INSERT INTO supertag_v2_claims (principal,operation_id,task_id,attempt_id,lease_token,harness_kind) VALUES ('host:old-host','old-claim','existing-task','old-attempt','old-lease',4);
+    INSERT INTO supertag_v2_tasks (task_id,tag_id,session_id,prompt,instructions,allowed_actions,tag_revision,state,accepted_order,harness_kind,result) VALUES ('existing-run','existing','old-session','Old prompt','Frozen instructions','[]',1,3,1,4,'Saved result');
+    INSERT INTO supertag_v2_claims (principal,operation_id,task_id,attempt_id,lease_token,harness_kind) VALUES ('host:old-host','old-claim','existing-run','old-attempt','old-lease',4);
     INSERT INTO supertag_v2_hosts (host_id,token_digest,all_tags,generation,enrolled_at_ms) VALUES ('old-host','synthetic-digest',1,1,1900000000000);
     INSERT INTO supertag_v2_host_readiness (host_id,generation,sequence,request_digest,capacity,available_slots,readiness,reason,harness_kind,workspace_ids,last_seen_at_ms,presence_expires_at_ms) VALUES ('old-host',1,1,'old-report',1,1,1,0,4,'[]',1900000000000,1900000030000);
     UPDATE supertag_v2_write_order SET revision=1 WHERE singleton=1;").execute(&mut *tx).await.unwrap();

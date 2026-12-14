@@ -629,7 +629,7 @@ async fn previous_schema(url: &str) {
             .unwrap();
     }
     sqlx::query("INSERT INTO supertag_v2_tags (tag_id,instructions,allowed_actions,revision) VALUES ('pre-policy','Current policy','[]',1)").execute(&mut *tx).await.unwrap();
-    sqlx::query("INSERT INTO supertag_v2_tasks (task_id,tag_id,session_id,prompt,instructions,allowed_actions,tag_revision,state,accepted_order) VALUES ('pre-policy-task','pre-policy','old-session','Old work','Accepted before the catalog','[]',1,$1,1)").bind(RunState::Queued as i64).execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO supertag_v2_tasks (task_id,tag_id,session_id,prompt,instructions,allowed_actions,tag_revision,state,accepted_order) VALUES ('pre-policy-run','pre-policy','old-session','Old work','Accepted before the catalog','[]',1,$1,1)").bind(RunState::Queued as i64).execute(&mut *tx).await.unwrap();
     sqlx::query("UPDATE supertag_v2_write_order SET revision=1")
         .execute(&mut *tx)
         .await

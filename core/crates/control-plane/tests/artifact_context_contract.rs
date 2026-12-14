@@ -169,7 +169,7 @@ async fn seed_pre_context_schema(url: &str) {
             .unwrap();
     }
     sqlx::query("INSERT INTO supertag_v2_tags(tag_id,instructions,allowed_actions,revision) VALUES('pre-context','preserved','[]',3)").execute(&mut connection).await.unwrap();
-    sqlx::query("INSERT INTO supertag_v2_tasks(task_id,tag_id,session_id,prompt,instructions,allowed_actions,tag_revision,state,result,accepted_order) VALUES('pre-context-task','pre-context','history','old work','preserved','[]',3,3,'old result',1)").execute(&mut connection).await.unwrap();
+    sqlx::query("INSERT INTO supertag_v2_tasks(task_id,tag_id,session_id,prompt,instructions,allowed_actions,tag_revision,state,result,accepted_order) VALUES('pre-context-run','pre-context','history','old work','preserved','[]',3,3,'old result',1)").execute(&mut connection).await.unwrap();
     sqlx::query("UPDATE supertag_v2_write_order SET revision=1 WHERE singleton=1")
         .execute(&mut connection)
         .await

@@ -12,7 +12,7 @@ const proc = vi.hoisted(() => ({
 vi.mock("node:fs/promises", async (original) => ({
   ...(await original<typeof import("node:fs/promises")>()),
   readdir: async (path: string) =>
-    path.endsWith("/run") ? [path.split("/")[2]] : proc.absent ? ["10"] : ["10", "11"],
+    path.endsWith("/task") ? [path.split("/")[2]] : proc.absent ? ["10"] : ["10", "11"],
   readFile: async (path: string) => {
     if ((path.startsWith("/fake-proc/11/") && !proc.visible) || proc.hiddenSelf)
       throw Object.assign(new Error("refused"), { code: "EACCES" });
