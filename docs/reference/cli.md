@@ -34,6 +34,7 @@ Commands:
   role-assignment   Assign Roles to Tags and deactivate assignments
   permission-set    Define reusable Permission Sets and apply them at surface locations
   context-set       Define reusable Context Sets and apply them at surface locations
+  resource-set      Define shared resource limits and inspect usage
   surface-account   Record verified connector accounts for surface policy
   surface-location  Bind a connector account's locations to a Tag and its policy
   host              Enroll, drain, resume, bind, and revoke Worker Hosts, and rotate their credentials
@@ -1197,7 +1198,7 @@ Create or replace a Role from a JSON specification. Retire one by putting it wit
 Usage: supertag role put [OPTIONS] <FILE>
 
 Arguments:
-  <FILE>  
+  <FILE>  JSON specification to read
 
 Options:
       --expected-revision <EXPECTED_REVISION>
@@ -1308,7 +1309,7 @@ Create or replace the set from a JSON specification
 Usage: supertag permission-set put [OPTIONS] <FILE>
 
 Arguments:
-  <FILE>  
+  <FILE>  JSON specification to read
 
 Options:
       --expected-revision <EXPECTED_REVISION>
@@ -1427,7 +1428,7 @@ Create or replace the set from a JSON specification
 Usage: supertag context-set put [OPTIONS] <FILE>
 
 Arguments:
-  <FILE>  
+  <FILE>  JSON specification to read
 
 Options:
       --expected-revision <EXPECTED_REVISION>
@@ -1512,6 +1513,73 @@ Options:
           State directory with supertag.yaml and the file credential vault. Defaults to SUPERTAG_STATE_DIR, then ~/.supertag
   -f, --file <FILE>
           Services file to record the surface in. Defaults to STATE_DIRECTORY/supertag.yaml
+  -h, --help
+          Print help
+```
+
+## `supertag resource-set`
+
+```text
+Define shared resource limits and inspect usage
+
+Usage: supertag resource-set [OPTIONS] <COMMAND>
+
+Commands:
+  put    Create or replace one shared Resource Set from a JSON specification
+  usage  Inspect current balances and the history of reservations and charges
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag resource-set put`
+
+```text
+Create or replace one shared Resource Set from a JSON specification
+
+Usage: supertag resource-set put [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>  JSON specification to read
+
+Options:
+      --expected-revision <EXPECTED_REVISION>
+          The revision you last read. If given, the change is refused when the resource has changed since
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --operation-id <OPERATION_ID>
+          Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag resource-set usage`
+
+```text
+Inspect current balances and the history of reservations and charges
+
+Usage: supertag resource-set usage [OPTIONS] <SET_ID>
+
+Arguments:
+  <SET_ID>  Stable Resource Set ID, including a deleted set
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --limit <LIMIT>
+          Most ledger entries to return on one page [default: 20]
+      --cursor <CURSOR>
+          Continue from the cursor the previous page returned [default: ""]
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
   -h, --help
           Print help
 ```
@@ -2222,6 +2290,8 @@ Options:
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --member-user <USER>
           Member User, by name. Repeat for each. Membership lists the User with the Team and grants nothing else
+      --resource-set <SET>
+          Resource Set shared by this Team and the Teams below it. Repeat for each or use none to clear
       --lead <LEAD>
           The Team's lead: user:NAME, or tag:ID for one of its member Tags. The lead coordinates and holds no authority over the other members; a User who leads answers for the member Tags that name no other Sponsor
       --parent <TEAM>
@@ -2253,6 +2323,8 @@ Options:
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --member-user <USER>
           Replace the member Users with these, by name. Repeat for each; none leaves the Team with no member Users
+      --resource-set <SET>
+          Resource Set shared by this Team and the Teams below it. Repeat for each or use none to clear
       --lead <LEAD>
           Name the lead: user:NAME, or tag:ID for one of the member Tags. none removes it
       --parent <TEAM>
@@ -3165,6 +3237,8 @@ Options:
           A Permission Set the Tag holds itself, by ID or name: it applies to all the Tag's work, as if a Role it holds named it. Repeat for each; the list replaces the Tag's own Permission Sets, and none removes them. Omit to keep them as they are
       --context-set <SET>
           A Context Set the Tag holds itself, by ID or name, as --permission-set describes
+      --resource-set <SET>
+          A shared Resource Set, by ID or name. Repeat to replace all direct bindings or use none to clear
       --require-workstream-approval
           Require approval before this Tag posts to a Team Workstream
       --workstream-approver <WORKSTREAM_APPROVER>
@@ -4014,6 +4088,7 @@ Commands:
   role              Read a Role by ID or name, or list Roles [alias: roles]
   permission-set    Read a Permission Set by ID or name, or list Permission Sets [alias: permission-sets]
   context-set       Read a Context Set by ID or name, or list Context Sets [alias: context-sets]
+  resource-set      Read a Resource Set by ID or name, or list Resource Sets [alias: resource-sets]
   volume            Read one Volume, or list registered Volumes [alias: volumes]
   volume-copy       Read one recorded artifact copy, or list them newest first, optionally for one Volume [alias: volume-copies]
   workspace-volume  Read one Workspace data Volume [alias: workspace-volumes]
@@ -4305,6 +4380,29 @@ Usage: supertag get context-set [OPTIONS] [ID]
 
 Arguments:
   [ID]  Context Set ID or name. Omit to list
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --limit <LIMIT>
+          Most entries to return on one page [default: 20]
+      --cursor <CURSOR>
+          Continue from the cursor the previous page returned [default: ""]
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag get resource-set`
+
+```text
+Read a Resource Set by ID or name, or list Resource Sets
+
+Usage: supertag get resource-set [OPTIONS] [ID]
+
+Arguments:
+  [ID]  Resource Set ID or name. Omit to list
 
 Options:
       --gateway <URL|NAME>
@@ -4899,7 +4997,7 @@ Describe one resource in readable text
 Usage: supertag describe [OPTIONS] <KIND> <ID>
 
 Arguments:
-  <KIND>  The kind of resource. Only kinds read by ID can be described [possible values: tag, task, project, team, host, gateway, client, session, role, permission-set, context-set, volume, volume-copy, workspace-volume, workspace, auth-key, user, operator-token, artifact, landing, reply, input, surface-account, surface-location, approval, question, schedule, trigger, memory]
+  <KIND>  The kind of resource. Only kinds read by ID can be described [possible values: tag, task, project, team, host, gateway, client, session, role, permission-set, context-set, resource-set, volume, volume-copy, workspace-volume, workspace, auth-key, user, operator-token, artifact, landing, reply, input, surface-account, surface-location, approval, question, schedule, trigger, memory]
   <ID>    The resource's ID or name
 
 Options:
@@ -4924,6 +5022,7 @@ Commands:
   team              Delete a Team and its Workstream after its Projects close [alias: teams]
   permission-set    Delete an unused Permission Set [alias: permission-sets]
   context-set       Delete an unused Context Set [alias: context-sets]
+  resource-set      Delete an unused Resource Set [alias: resource-sets]
   volume            Remove a Volume's metadata when no reserved or verified copies depend on it [alias: volumes]
   workspace         Delete a remote Workspace at its exact revision [alias: workspaces]
   surface-location  Remove a location's policy and stop new work on its connector alias [alias: surface-locations]
@@ -4998,6 +5097,31 @@ Usage: supertag delete context-set [OPTIONS] --expected-revision <EXPECTED_REVIS
 
 Arguments:
   <ID>  Context Set ID or name
+
+Options:
+      --expected-revision <EXPECTED_REVISION>
+          The revision you last read. The change is refused when the resource has changed since
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --operation-id <OPERATION_ID>
+          Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --dry-run
+          Check the deletion and show what it would remove, without deleting anything
+  -h, --help
+          Print help
+```
+
+## `supertag delete resource-set`
+
+```text
+Delete an unused Resource Set
+
+Usage: supertag delete resource-set [OPTIONS] --expected-revision <EXPECTED_REVISION> <ID>
+
+Arguments:
+  <ID>  Resource Set ID or name
 
 Options:
       --expected-revision <EXPECTED_REVISION>

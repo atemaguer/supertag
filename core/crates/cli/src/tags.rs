@@ -56,6 +56,9 @@ pub struct PutArgs {
     /// A Context Set the Tag holds itself, by ID or name, as --permission-set describes.
     #[arg(long = "context-set", value_name = "SET")]
     context_sets: Vec<String>,
+    /// A shared Resource Set, by ID or name. Repeat to replace all direct bindings or use none to clear.
+    #[arg(long = "resource-set", value_name = "SET")]
+    resource_sets: Vec<String>,
     /// Require approval before this Tag posts to a Team Workstream.
     #[arg(long)]
     require_workstream_approval: bool,
@@ -336,6 +339,9 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
         command => command,
     };
     let (channel, token) = connect_operator(connection).await?;
+    if matches!(&command, TagCommand::Put(args) if !args.resource_sets.is_empty()) {
+        crate::policy::require_resource_sets(&channel, &token).await?;
+    }
     let mut operator = client(channel);
     let output = match command {
         TagCommand::Update(_) => unreachable!("handled above"),
@@ -347,6 +353,7 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                 mut allow,
                 permission_sets,
                 context_sets,
+                resource_sets,
                 require_workstream_approval,
                 workstream_approver,
                 require_mailbox_approval,
@@ -437,6 +444,7 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                         home_team,
                         permission_sets: set_references(permission_sets),
                         context_sets: set_references(context_sets),
+                        resource_sets: set_references(resource_sets),
                     },
                     &token,
                 )?)
@@ -459,6 +467,7 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
                 "home_team": (!tag.home_team.is_empty()).then_some(&tag.home_team),
                 "permission_set_ids": tag.permission_set_ids,
                 "context_set_ids": tag.context_set_ids,
+                "resource_set_ids": tag.resource_set_ids,
                 "harness_support": harness_support_json(tag.harness_support.as_ref()),
             })
         }

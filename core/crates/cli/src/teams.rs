@@ -23,6 +23,9 @@ pub enum TeamCommand {
         /// grants nothing else.
         #[arg(long, value_name = "USER")]
         member_user: Vec<String>,
+        /// Resource Set shared by this Team and the Teams below it. Repeat for each or use none to clear.
+        #[arg(long = "resource-set", value_name = "SET")]
+        resource_sets: Vec<String>,
         /// The Team's lead: user:NAME, or tag:ID for one of its member Tags. The lead coordinates
         /// and holds no authority over the other members; a User who leads answers for the
         /// member Tags that name no other Sponsor.
@@ -49,6 +52,9 @@ pub enum TeamCommand {
         /// with no member Users.
         #[arg(long, value_name = "USER")]
         member_user: Vec<String>,
+        /// Resource Set shared by this Team and the Teams below it. Repeat for each or use none to clear.
+        #[arg(long = "resource-set", value_name = "SET")]
+        resource_sets: Vec<String>,
         /// Name the lead: user:NAME, or tag:ID for one of the member Tags. none removes it.
         #[arg(long, value_name = "LEAD")]
         lead: Option<String>,
@@ -192,6 +198,10 @@ pub(crate) async fn delete(
 
 pub async fn run(connection: Connection, command: TeamCommand) -> Result<()> {
     let (channel, token) = connect_operator(connection).await?;
+    if matches!(&command, TeamCommand::Create {resource_sets, ..} | TeamCommand::Update {resource_sets, ..} if !resource_sets.is_empty())
+    {
+        crate::policy::require_resource_sets(&channel, &token).await?;
+    }
     let mut client = client(channel);
     let output = match command {
         TeamCommand::Create {
@@ -199,6 +209,7 @@ pub async fn run(connection: Connection, command: TeamCommand) -> Result<()> {
             name,
             member,
             member_user,
+            resource_sets,
             lead,
             parent,
             operation_id,
@@ -213,6 +224,7 @@ pub async fn run(connection: Connection, command: TeamCommand) -> Result<()> {
                 parent: parent.unwrap_or_default(),
                 lead: lead.unwrap_or_default(),
                 member_users: member_user,
+                resource_set_ids: listed(resource_sets),
             };
             team_json(
                 client
@@ -226,6 +238,7 @@ pub async fn run(connection: Connection, command: TeamCommand) -> Result<()> {
             name,
             member,
             member_user,
+            resource_sets,
             lead,
             parent,
             expected_revision,
@@ -235,9 +248,10 @@ pub async fn run(connection: Connection, command: TeamCommand) -> Result<()> {
                 name.is_some()
                     || !member.is_empty()
                     || !member_user.is_empty()
+                    || !resource_sets.is_empty()
                     || lead.is_some()
                     || parent.is_some(),
-                "set at least one of --name, --member, --member-user, --lead, or --parent"
+                "set at least one of --name, --member, --member-user, --resource-set, --lead, or --parent"
             );
             let mut input = UpdateTeamRequest {
                 wake_limits: None,
@@ -247,6 +261,9 @@ pub async fn run(connection: Connection, command: TeamCommand) -> Result<()> {
                 name,
                 members: (!member.is_empty()).then(|| TeamMembers {
                     tag_ids: listed(member),
+                }),
+                resource_sets: (!resource_sets.is_empty()).then(|| PolicySetReferences {
+                    ids: listed(resource_sets),
                 }),
                 member_users: (!member_user.is_empty()).then(|| TeamUsers {
                     names: listed(member_user),
@@ -328,6 +345,7 @@ async fn get(
 fn unchanged_fields(request: &UpdateTeamRequest, before: &Team, current: &Team) -> bool {
     (request.name.is_none() || before.name == current.name)
         && (request.members.is_none() || before.member_tag_ids == current.member_tag_ids)
+        && (request.resource_sets.is_none() || before.resource_set_ids == current.resource_set_ids)
         && (request.member_users.is_none() || before.member_users == current.member_users)
         && (request.lead.is_none() || before.lead == current.lead)
         && (request.parent.is_none() || before.parent == current.parent)
@@ -360,6 +378,7 @@ pub(crate) fn team_json(team: Team) -> Value {
         "name": team.name,
         "member_tag_ids": team.member_tag_ids,
         "member_users": team.member_users,
+        "resource_set_ids": team.resource_set_ids,
         "lead": (!team.lead.is_empty()).then_some(&team.lead),
         "parent": (!team.parent.is_empty()).then_some(&team.parent),
         // Each absent limit is the default: 3 mutual wakes per Task, 20 per Tag and 60 per

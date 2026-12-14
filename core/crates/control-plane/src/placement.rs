@@ -753,6 +753,15 @@ impl Store {
             });
             carried.push(labels);
         }
+        let resources = if task.state() == TaskState::Queued {
+            Some(
+                crate::resources::ClaimCheck::default()
+                    .allocation_in(&mut transaction, &task.tag_id, now)
+                    .await?,
+            )
+        } else {
+            None
+        };
         let held = if task.state() == TaskState::Queued {
             crate::start_rates::held_until_in(&mut transaction, &task, now).await?
         } else {
@@ -812,6 +821,8 @@ impl Store {
             } else {
                 requirement
             }
+        } else if let Some(crate::resources::Allocation::Waiting(reason)) = resources {
+            ("resource-set".to_owned(), reason.explain())
         } else if let Some((rate, next)) = held {
             (
                 "start-rate".to_owned(),

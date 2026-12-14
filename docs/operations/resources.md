@@ -2,7 +2,7 @@
 
 Read, watch, declare, and delete the resources that make up your organization in a **Control
 Plane**, the service that stores it and schedules its work. Tags are persistent, proactive, multiplayer AI actors with
-their own identities, responsibilities, permissions, and work histories; Roles, Permission Sets, Context Sets, Teams,
+their own identities, responsibilities, permissions, and work histories; Roles, Permission Sets, Context Sets, [Resource Sets](../reference/resource-sets.md), Teams,
 Projects, Surface Accounts, and Workspaces shape what they do. See the
 [resource model](../reference/resource-model.md) for every kind and the
 [glossary](../reference/glossary.md) for terms.
@@ -151,10 +151,11 @@ a network scope is in [Network scopes](../reference/iam.md#network-scopes).
 | Kind | Declares |
 | --- | --- |
 | `PermissionSet` | Allowed actions: `target` (`runtime`, `surface`, or `mcp`), `action`, and optionally `resource`, `reference`, `surfaceAccountId`, `scope`, and `approvalRequired`; `paths`, `exclude`, and `additionalDirectories` on `files:write` and `files:read`; `hosts`, `methods`, `paths`, and `credential` on `web:fetch`; and the set's `approvers` |
+| `ResourceSet` | [Shared limits](../reference/resource-sets.md) in `resources`, and optionally `organization` to apply them to every Tag |
 | `ContextSet` | Knowledge items a Task may receive, each with an `itemKey`, `type`, `version`, and `config`, and optionally `required` |
-| `Role` | `purpose`, `responsibilities` (plain text, or `text` with `standing` and `id`), `instructions`, `success`, `permissionSets`, `contextSets`, and `execution`; see [Role responsibilities](../reference/resource-model.md#role-responsibilities) |
-| `Tag` | `roles`, `permissionSets` and `contextSets` (the sets the Tag holds itself, outside any Role), `instructions`, `allowedActions`, `execution`, `workspace`, `runsOn`, `acceptsMessagesFrom`, `lead`, `maxWorkSessions`, `workSessionHarness`, `memory`, `startRate`, `volume`, and `sponsor` |
-| `Team` | `members` (Tags), `memberUsers` (Users), `lead` (`user:NAME`, or `tag:ID` for a member Tag; `""` removes it), `parent` (the ID of the Team above; `""` moves it to the top), and `wakeLimits` (`mutualPerTask`, `perTagPerHour`, `perProjectPerHour`, each 0–1,000); see [Teams](../reference/coordination.md#teams) and [Wake limits](../guides/tag-messaging.md#wake-limits). A Team is applied after the Team it names as its parent. A Tag's home Team is set with `supertag tag put --home-team`, not in a manifest |
+| `Role` | `purpose`, `responsibilities` (plain text, or `text` with `standing` and `id`), `instructions`, `success`, `permissionSets`, `contextSets`, `resourceSets`, and `execution`; see [Role responsibilities](../reference/resource-model.md#role-responsibilities) |
+| `Tag` | `roles`, `permissionSets`, `contextSets` and `resourceSets` (the sets the Tag holds itself, outside any Role), `instructions`, `allowedActions`, `execution`, `workspace`, `runsOn`, `acceptsMessagesFrom`, `lead`, `maxWorkSessions`, `workSessionHarness`, `memory`, `startRate`, `volume`, and `sponsor` |
+| `Team` | `resourceSets` for this Team and its descendants, `members` (Tags), `memberUsers` (Users), `lead` (`user:NAME`, or `tag:ID` for a member Tag; `""` removes it), `parent` (the ID of the Team above; `""` moves it to the top), and `wakeLimits` (`mutualPerTask`, `perTagPerHour`, `perProjectPerHour`, each 0–1,000); see [Teams](../reference/coordination.md#teams) and [Wake limits](../guides/tag-messaging.md#wake-limits). A Team is applied after the Team it names as its parent. A Tag's home Team is set with `supertag tag put --home-team`, not in a manifest |
 | `Project` | An outcome; see [Declare Projects](#declare-projects) |
 | `Schedule` | A recurring wake-up of a Tag: `tag`, `every`, `note`, and optionally `timeZone`; see [Declared Schedules](../reference/resource-model.md#declared-schedules) |
 | `Trigger` | Another system wakes a Tag with a signed event: `tag`, `secret` (`{file: PATH}`), `prompt`, and optionally `session`, `dedupe`, `filter`, and `enabled`; see [Wake a Tag from another system](../guides/triggers.md) |
@@ -247,6 +248,8 @@ Some changes have their own commands, which suit one-off edits:
 | --- | --- |
 | Create or replace a Tag | `supertag tag put TAG --instructions TEXT` |
 | Retire a Tag and keep its history | `supertag tag retire TAG` |
+| Create or replace a Resource Set from JSON | `supertag resource-set put FILE` |
+| Inspect shared usage and reservations | `supertag resource-set usage SET_ID` |
 | Create or replace a Role, Permission Set, or Context Set from JSON | `supertag role put FILE`, `supertag permission-set put FILE`, `supertag context-set put FILE` |
 | Assign a Role | `supertag role-assignment create` |
 | Give one Tag a Permission Set or Context Set for all its work, without a Role | `supertag tag put TAG --instructions TEXT --permission-set SET --context-set SET` |
@@ -268,7 +271,7 @@ supertag delete team core --dry-run
 supertag delete team core
 ```
 
-`delete` handles Teams, Permission Sets, Context Sets, Volumes, Workspaces, and surface
+`delete` handles Teams, Permission Sets, Context Sets, Resource Sets, Volumes, Workspaces, and surface
 locations. It refuses a resource still in use, such as a Permission Set a Role uses. Retire a Tag with `tag retire`, and a Role by putting it with `status: retired`.
 
 `--dry-run` makes every check the deletion makes and deletes nothing. It prints the deletion as

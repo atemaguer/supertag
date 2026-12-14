@@ -46,6 +46,7 @@ mod projects;
 mod remote_workspaces;
 mod replies;
 pub mod reply_progress;
+mod resources;
 mod review_artifacts;
 mod schedules;
 mod session_inputs;
@@ -80,7 +81,7 @@ pub use audit_sink::AuditSink;
 pub use operator_access::{AuditRecord, OPERATOR_TOKEN_LIFETIME_MS, OperatorAuthentication};
 pub use policy::{
     compose_execution, normalize_manifest_context, normalize_manifest_permission,
-    normalize_manifest_role, normalize_tag_execution,
+    normalize_manifest_resource, normalize_manifest_role, normalize_tag_execution,
 };
 pub use projects::validate_manifest_project;
 pub use remote_workspaces::validate_manifest_workspace;
@@ -1387,6 +1388,7 @@ mod tests {
             home_team: None,
             permission_sets: None,
             context_sets: None,
+            resource_sets: None,
         };
         assert_eq!(
             cp.put_tag(Request::new(tag.clone()))

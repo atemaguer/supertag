@@ -612,7 +612,7 @@ On every `supertag up`, SuperTag waits for the Control Plane to become healthy, 
 listed resource that is missing. It deletes nothing, and changes an existing resource in only two
 ways, both additive:
 
-- An existing Role gains each Permission Set and Context Set its manifest lists that it lacks.
+- An existing Role gains each Permission Set, Context Set and [Resource Set](resource-sets.md) its manifest lists that it lacks.
   This is how a later `supertag init` gives an existing lead Role the `skills` Context Set. A Set
   you remove from the Role by hand comes back on the next `up` while the file still lists it, so
   remove it from the file too.

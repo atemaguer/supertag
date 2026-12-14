@@ -82,6 +82,8 @@ whole system rather than another first-class resource.
   git delivery uses to read and push a remote Workspace. Its secret stays in the Control Plane machine's
   credential vault. See [Workspace Credentials](resource-model.md#workspace-credentials).
 - <a id="skill"></a>**Skill** — a reusable package of instructions and supporting files: a directory with a `SKILL.md`. A Worker Host offers its user's, the Task repository's, and any configured catalog's; Context Sets select which a Task loads. See [Skills](context-resolution.md#skills).
+- <a id="resource-set"></a>**Resource Set** — shared limits on concurrent work, starts, tokens or spend.
+  See [Resource Sets](resource-sets.md).
 - <a id="context-set"></a>**Context Set** — reusable knowledge, Skills, or captured [artifact](#artifact) selections that may be added to a Task. See
   [Context and permissions](../concepts/context-and-permissions.md).
 - <a id="permission-set"></a>**Permission Set** — actions that a Task is allowed to perform through external tools or its

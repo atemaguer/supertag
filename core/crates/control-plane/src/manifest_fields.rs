@@ -15,11 +15,12 @@ use crate::{
     store::{Result, invalid},
 };
 
-const KINDS: [&str; 11] = [
+const KINDS: [&str; 12] = [
     "SurfaceAccount",
     "Volume",
     "Workspace",
     "ContextSet",
+    "ResourceSet",
     "PermissionSet",
     "Role",
     "Tag",

@@ -147,7 +147,7 @@ name in `supertag audit`.
 | `Teams` | Teams and their Workstream posts |
 | `Mailbox` | Messages between Tags and Mailbox grants |
 | `LiveInputs` | Messages to a running Task, and resolving an uncertain delivery |
-| `PolicyCatalog`, `SurfacePolicyCatalog` | Roles, Permission Sets, Context Sets, Role assignments, Surface Accounts, and surface locations |
+| `PolicyCatalog`, `SurfacePolicyCatalog` | Roles, Permission Sets, Context Sets, [Resource Sets and usage](resource-sets.md#operator-api), Role assignments, Surface Accounts, and surface locations |
 | `ManifestRelationships` | Server-side apply of manifests and apply sets |
 | `Placement` | A Tag's required labels, and why a Task waits |
 | `AuthKeys`, `Enrollments` | Auth Keys, enrollment, and credential rotation |
@@ -174,6 +174,7 @@ rather than guessing from a deployment's address or release. `supertag get serve
 | `host-tag-bindings` | `Operator.BindHostTags` and `UnbindHostTags`, and each Worker Host's bindings in `GetHost` and `ListHosts` |
 | `organization-directory` | `Operator.GetOrganization` |
 | `report-turn-close` | A report turn closing the Work Session it reports |
+| `resource-sets` | Operator-managed shared limits, Tag, Role and Team bindings, and `GetResourceUsage` |
 | `role-responsibilities` | A Role's `responsibilities` and `success`, and a Project per standing responsibility for each Tag that holds the Role |
 | `tag-policy-sets` | Permission Sets and Context Sets a Tag holds itself: `PutTagRequest.permission_sets` and `context_sets`, and `Tag.permission_set_ids` and `context_set_ids` |
 | `tag-sponsors` | A Sponsor on shared Tags |

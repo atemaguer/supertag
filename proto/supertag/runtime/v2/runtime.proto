@@ -2091,6 +2091,8 @@ message PutTagRequest {
   optional PolicySetReferences permission_sets = 7800;
   // The Context Sets the Tag holds itself, outside any Role, as `permission_sets` describes.
   optional PolicySetReferences context_sets = 7801;
+  // Omission preserves current bindings. An empty list detaches them.
+  optional PolicySetReferences resource_sets = 7802;
 }
 
 // Permission Sets or Context Sets, by ID or name.
@@ -2158,6 +2160,7 @@ message Tag {
   // PutTagRequest.permission_sets). The Sets of its active Roles apply too.
   repeated string permission_set_ids = 7800;
   repeated string context_set_ids = 7801;
+  repeated string resource_set_ids = 7802;
   // What the Tag's harness supports and which of its settings it cannot honor, computed when the
   // Tag is read with GetTag or returned by PutTag. Unset for a Tag without a harness.
   HarnessSupport harness_support = 7900;
@@ -4026,6 +4029,7 @@ message Team {
   // The Users who are members, by name. Membership lists a User in the directory and grants
   // nothing else.
   repeated string member_users = 12;
+  repeated string resource_set_ids = 13;
 }
 
 message CreateTeamRequest {
@@ -4045,6 +4049,7 @@ message CreateTeamRequest {
   string lead = 8;
   // At most 100 Users who were not removed, by name.
   repeated string member_users = 9;
+  repeated string resource_set_ids = 10;
 }
 
 message GetTeamRequest {
@@ -4091,6 +4096,7 @@ message UpdateTeamRequest {
   optional string lead = 10;
   // When present, replaces the member Users.
   TeamUsers member_users = 11;
+  PolicySetReferences resource_sets = 12;
 }
 
 message DeleteTeamRequest {

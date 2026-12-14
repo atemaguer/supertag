@@ -435,6 +435,24 @@ async fn exercise(url: &str) {
         .await
         .unwrap();
     assert!(cleared.workspace.is_none());
+    // A personal Tag's owner cannot change operator resource limits.
+    assert!(matches!(
+        store
+            .put_tag_as(
+                "user:alice",
+                PutTagRequest {
+                    tag_id: "alice".into(),
+                    instructions: "Keep my notes short".into(),
+                    harness_kind: HarnessKind::Codex.into(),
+                    resource_sets: Some(PolicySetReferences {
+                        ids: vec!["anything".into()]
+                    }),
+                    ..Default::default()
+                }
+            )
+            .await,
+        Err(StoreError::PermissionDenied)
+    ));
     // The Sets a Tag holds itself are an operator's grant too.
     assert!(matches!(
         store

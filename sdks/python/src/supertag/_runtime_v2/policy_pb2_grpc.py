@@ -75,6 +75,31 @@ class PolicyCatalogStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.DeletePolicyResourceRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.DeletePolicyResourceResponse.FromString,
                 _registered_method=True)
+        self.PutResourceSet = channel.unary_unary(
+                '/supertag.runtime.v2.PolicyCatalog/PutResourceSet',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.PutResourceSetRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.ResourceSet.FromString,
+                _registered_method=True)
+        self.GetResourceSet = channel.unary_unary(
+                '/supertag.runtime.v2.PolicyCatalog/GetResourceSet',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.GetPolicyResourceRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.ResourceSet.FromString,
+                _registered_method=True)
+        self.ListResourceSets = channel.unary_unary(
+                '/supertag.runtime.v2.PolicyCatalog/ListResourceSets',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.ListPolicyResourcesRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.ListResourceSetsResponse.FromString,
+                _registered_method=True)
+        self.DeleteResourceSet = channel.unary_unary(
+                '/supertag.runtime.v2.PolicyCatalog/DeleteResourceSet',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.DeletePolicyResourceRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.DeletePolicyResourceResponse.FromString,
+                _registered_method=True)
+        self.GetResourceUsage = channel.unary_unary(
+                '/supertag.runtime.v2.PolicyCatalog/GetResourceUsage',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.GetResourceUsageRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.ResourceUsage.FromString,
+                _registered_method=True)
         self.PutRole = channel.unary_unary(
                 '/supertag.runtime.v2.PolicyCatalog/PutRole',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.PutRoleRequest.SerializeToString,
@@ -159,6 +184,36 @@ class PolicyCatalogServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def PutResourceSet(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetResourceSet(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListResourceSets(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DeleteResourceSet(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetResourceUsage(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def PutRole(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -237,6 +292,31 @@ def add_PolicyCatalogServicer_to_server(servicer, server):
                     servicer.DeleteContextSet,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.DeletePolicyResourceRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.DeletePolicyResourceResponse.SerializeToString,
+            ),
+            'PutResourceSet': grpc.unary_unary_rpc_method_handler(
+                    servicer.PutResourceSet,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.PutResourceSetRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.ResourceSet.SerializeToString,
+            ),
+            'GetResourceSet': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetResourceSet,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.GetPolicyResourceRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.ResourceSet.SerializeToString,
+            ),
+            'ListResourceSets': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListResourceSets,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.ListPolicyResourcesRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.ListResourceSetsResponse.SerializeToString,
+            ),
+            'DeleteResourceSet': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeleteResourceSet,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.DeletePolicyResourceRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.DeletePolicyResourceResponse.SerializeToString,
+            ),
+            'GetResourceUsage': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetResourceUsage,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.GetResourceUsageRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_policy__pb2.ResourceUsage.SerializeToString,
             ),
             'PutRole': grpc.unary_unary_rpc_method_handler(
                     servicer.PutRole,
@@ -486,6 +566,141 @@ class PolicyCatalog:
             '/supertag.runtime.v2.PolicyCatalog/DeleteContextSet',
             supertag_dot_runtime_dot_v2_dot_policy__pb2.DeletePolicyResourceRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_policy__pb2.DeletePolicyResourceResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PutResourceSet(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.PolicyCatalog/PutResourceSet',
+            supertag_dot_runtime_dot_v2_dot_policy__pb2.PutResourceSetRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_policy__pb2.ResourceSet.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetResourceSet(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.PolicyCatalog/GetResourceSet',
+            supertag_dot_runtime_dot_v2_dot_policy__pb2.GetPolicyResourceRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_policy__pb2.ResourceSet.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListResourceSets(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.PolicyCatalog/ListResourceSets',
+            supertag_dot_runtime_dot_v2_dot_policy__pb2.ListPolicyResourcesRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_policy__pb2.ListResourceSetsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeleteResourceSet(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.PolicyCatalog/DeleteResourceSet',
+            supertag_dot_runtime_dot_v2_dot_policy__pb2.DeletePolicyResourceRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_policy__pb2.DeletePolicyResourceResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetResourceUsage(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.PolicyCatalog/GetResourceUsage',
+            supertag_dot_runtime_dot_v2_dot_policy__pb2.GetResourceUsageRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_policy__pb2.ResourceUsage.FromString,
             options,
             channel_credentials,
             insecure,

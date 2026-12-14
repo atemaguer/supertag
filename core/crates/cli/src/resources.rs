@@ -52,6 +52,8 @@ pub enum Kind {
     PermissionSet,
     #[value(alias = "context-sets")]
     ContextSet,
+    #[value(alias = "resource-sets")]
+    ResourceSet,
     #[value(alias = "volumes")]
     Volume,
     #[value(alias = "volume-copies")]
@@ -187,6 +189,13 @@ pub(crate) const KINDS: &[KindSpec] = &[
         "context-set",
         "context-sets",
         "Context Set",
+        LIST_DELETE,
+    ),
+    kind(
+        Kind::ResourceSet,
+        "resource-set",
+        "resource-sets",
+        "Resource Set",
         LIST_DELETE,
     ),
     kind(Kind::Volume, "volume", "volumes", "Volume", LIST_DELETE),
@@ -393,6 +402,14 @@ pub enum GetCommand {
     #[command(visible_alias = "context-sets")]
     ContextSet {
         /// Context Set ID or name. Omit to list.
+        id: Option<String>,
+        #[command(flatten)]
+        list: policy::ListArgs,
+    },
+    /// Read a Resource Set by ID or name, or list Resource Sets.
+    #[command(visible_alias = "resource-sets")]
+    ResourceSet {
+        /// Resource Set ID or name. Omit to list.
         id: Option<String>,
         #[command(flatten)]
         list: policy::ListArgs,
@@ -615,6 +632,14 @@ pub enum DeleteCommand {
         #[command(flatten)]
         args: policy::DeleteArgs,
     },
+    /// Delete an unused Resource Set.
+    #[command(visible_alias = "resource-sets")]
+    ResourceSet {
+        /// Resource Set ID or name.
+        id: String,
+        #[command(flatten)]
+        args: policy::DeleteArgs,
+    },
     /// Remove a Volume's metadata when no reserved or verified copies depend on it.
     #[command(visible_alias = "volumes")]
     Volume {
@@ -742,6 +767,10 @@ pub async fn get(connection: Connection, command: GetCommand) -> Result<()> {
         GetCommand::ContextSet { id: Some(id), .. } => (Kind::ContextSet, id),
         GetCommand::ContextSet { id: None, list } => {
             return print(policy::list(connection, policy::Kind::ContextSet, list)).await;
+        }
+        GetCommand::ResourceSet { id: Some(id), .. } => (Kind::ResourceSet, id),
+        GetCommand::ResourceSet { id: None, list } => {
+            return print(policy::list(connection, policy::Kind::ResourceSet, list)).await;
         }
         GetCommand::Volume { id: Some(id), .. } => (Kind::Volume, id),
         GetCommand::Volume { id: None, list } => {
@@ -880,6 +909,7 @@ async fn fetch(channel: ProtocolChannel, token: &str, kind: Kind, id: String) ->
         Kind::Role => policy::fetch(channel, token, policy::Kind::Role, id).await,
         Kind::PermissionSet => policy::fetch(channel, token, policy::Kind::PermissionSet, id).await,
         Kind::ContextSet => policy::fetch(channel, token, policy::Kind::ContextSet, id).await,
+        Kind::ResourceSet => policy::fetch(channel, token, policy::Kind::ResourceSet, id).await,
         Kind::Volume => volumes::fetch(channel, token, id).await,
         Kind::VolumeCopy => volumes::fetch_copy(channel, token, id).await,
         Kind::WorkspaceVolume => workspace_mounts::fetch(channel, token, id).await,
@@ -982,6 +1012,7 @@ pub async fn delete(connection: Connection, command: DeleteCommand) -> Result<()
         DeleteCommand::Team { id, args } => (format!("Team/{id}"), args.dry_run),
         DeleteCommand::PermissionSet { id, args } => (format!("PermissionSet/{id}"), args.dry_run),
         DeleteCommand::ContextSet { id, args } => (format!("ContextSet/{id}"), args.dry_run),
+        DeleteCommand::ResourceSet { id, args } => (format!("ResourceSet/{id}"), args.dry_run),
         DeleteCommand::Volume { id, args } => (format!("Volume/{id}"), args.dry_run),
         DeleteCommand::Workspace { id, args } => (format!("Workspace/{id}"), args.dry_run),
         DeleteCommand::SurfaceLocation { id, args } => {
@@ -1005,6 +1036,9 @@ pub async fn delete(connection: Connection, command: DeleteCommand) -> Result<()
             }
             DeleteCommand::ContextSet { id, args } => {
                 policy::delete(connection, policy::Kind::ContextSet, id, args).await
+            }
+            DeleteCommand::ResourceSet { id, args } => {
+                policy::delete(connection, policy::Kind::ResourceSet, id, args).await
             }
             DeleteCommand::Volume { id, args } => volumes::delete(connection, id, args).await,
             DeleteCommand::Workspace { id, args } => {

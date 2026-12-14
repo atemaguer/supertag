@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// Prunable kinds, in removal order: dependents before what they use.
-const KINDS: [&str; 10] = [
+const KINDS: [&str; 11] = [
     "Trigger",
     "Schedule",
     "SurfaceLocation",
@@ -31,6 +31,7 @@ const KINDS: [&str; 10] = [
     "Role",
     "PermissionSet",
     "ContextSet",
+    "ResourceSet",
     "Workspace",
     "Volume",
 ];
@@ -66,7 +67,7 @@ async fn revision(tx: &mut Transaction<'_, Any>, kind: &str, id: &str) -> Result
             Ok(revision.map(|value| value as u64))
         }
         "Tag" => crate::tags::active_revision_in(tx, id).await,
-        "Role" | "PermissionSet" | "ContextSet" => {
+        "Role" | "PermissionSet" | "ContextSet" | "ResourceSet" => {
             crate::policy::policy_revision_in(tx, kind, id).await
         }
         "Workspace" => crate::remote_workspaces::revision_in(tx, id).await,
@@ -99,6 +100,7 @@ async fn remove(
         "Tag" => crate::tags::retire_in(tx, id, expected, now_ms, apply_set).await,
         "Role" => crate::policy::retire_role_in(tx, id, expected).await,
         "PermissionSet" => crate::policy::delete_permission_set_in(tx, id, expected).await,
+        "ResourceSet" => crate::policy::delete_resource_set_in(tx, id, expected).await,
         "ContextSet" => crate::policy::delete_context_set_in(tx, id, expected).await,
         "Workspace" => crate::remote_workspaces::delete_in(tx, id, expected).await,
         "Volume" => crate::artifact_volumes::delete_in(tx, id, expected).await,

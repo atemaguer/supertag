@@ -151,6 +151,7 @@ macro_rules! manifest_normalizer {
 manifest_normalizer!(normalize_manifest_context, ContextSet);
 manifest_normalizer!(normalize_manifest_permission, PermissionSet);
 manifest_normalizer!(normalize_manifest_role, Role);
+manifest_normalizer!(normalize_manifest_resource, ResourceSet);
 macro_rules! resource_fields {
     ($ty:ty,$table:literal,$key:ident,$kind:literal,$label:literal) => {
         const TABLE: &'static str = $table;
@@ -516,9 +517,28 @@ fn validate_context(item: &PolicyContextItem, config: &mut serde_json::Value) ->
     }
     Ok(())
 }
+impl Resource for ResourceSet {
+    resource_fields!(
+        ResourceSet,
+        "supertag_v2_resource_sets",
+        set_id,
+        "resource-set",
+        "Resource Set ID"
+    );
+    fn normalize(&mut self, _: Option<&Self>) -> Result<()> {
+        self.name = display_name(&self.name, "Resource Set display name")?;
+        crate::resources::normalize(&mut self.resources)
+    }
+}
 impl Resource for Role {
     resource_fields!(Role, "supertag_v2_roles", role_id, "role", "Role ID");
-    fn normalize(&mut self, _prior: Option<&Self>) -> Result<()> {
+    fn normalize(&mut self, prior: Option<&Self>) -> Result<()> {
+        if self.resource_sets.is_none() {
+            self.resource_sets = prior.and_then(|role| role.resource_sets.clone());
+        }
+        if let Some(sets) = &mut self.resource_sets {
+            sets.ids = references(&sets.ids)?;
+        }
         self.name = bounded(&self.name, "Role display name", 100, false)?;
         name("Role display name", &self.name)?;
         self.purpose = bounded(&self.purpose, "Role purpose", 1000, false)?;
@@ -714,39 +734,52 @@ async fn delete_policy_in<M: Resource>(
     tx: &mut Transaction<'_, Any>,
     reference: &str,
     expected_revision: u64,
-    references: &str,
-    locations: &str,
 ) -> Result<()> {
     let value = resource::<M>(tx, reference).await?;
     if expected_revision != value.revision() {
         return Err(StoreError::Conflict("policy revision changed".into()));
     }
-    let reference: Option<String> = sqlx::query_scalar(&format!(
-        "SELECT role_id FROM {references} WHERE set_id=$1 LIMIT 1"
-    ))
-    .bind(value.id())
-    .fetch_optional(&mut **tx)
-    .await?;
-    if reference.is_some() {
-        return Err(StoreError::FailedPrecondition(
-            "policy Set is still referenced by a Role".into(),
-        ));
-    }
-    if let Some(tag) = tag_holding_in::<M>(tx, value.id()).await? {
-        return Err(StoreError::FailedPrecondition(format!(
-            "policy Set is still held by Tag {tag}"
-        )));
-    }
-    let location: Option<String> = sqlx::query_scalar(&format!(
-        "SELECT location_id FROM {locations} WHERE set_id=$1 LIMIT 1"
-    ))
-    .bind(value.id())
-    .fetch_optional(&mut **tx)
-    .await?;
-    if location.is_some() {
-        return Err(StoreError::FailedPrecondition(
-            "policy Set is still referenced by a Surface location".into(),
-        ));
+    if M::APPLY_KIND == "ResourceSet" {
+        crate::resources::require_unbound_in(tx, value.id()).await?;
+    } else {
+        let (references, locations) = match M::APPLY_KIND {
+            "ContextSet" => (
+                "supertag_v2_role_context_sets",
+                "supertag_v2_surface_location_context_sets",
+            ),
+            "PermissionSet" => (
+                "supertag_v2_role_permission_sets",
+                "supertag_v2_surface_location_permission_sets",
+            ),
+            _ => return Err(invalid("unknown Set kind")),
+        };
+        let reference: Option<String> = sqlx::query_scalar(&format!(
+            "SELECT role_id FROM {references} WHERE set_id=$1 LIMIT 1"
+        ))
+        .bind(value.id())
+        .fetch_optional(&mut **tx)
+        .await?;
+        if reference.is_some() {
+            return Err(StoreError::FailedPrecondition(
+                "policy Set is still referenced by a Role".into(),
+            ));
+        }
+        if let Some(tag) = tag_holding_in::<M>(tx, value.id()).await? {
+            return Err(StoreError::FailedPrecondition(format!(
+                "policy Set is still held by Tag {tag}"
+            )));
+        }
+        let location: Option<String> = sqlx::query_scalar(&format!(
+            "SELECT location_id FROM {locations} WHERE set_id=$1 LIMIT 1"
+        ))
+        .bind(value.id())
+        .fetch_optional(&mut **tx)
+        .await?;
+        if location.is_some() {
+            return Err(StoreError::FailedPrecondition(
+                "policy Set is still referenced by a Surface location".into(),
+            ));
+        }
     }
     sqlx::query(&format!("DELETE FROM {} WHERE {}=$1", M::TABLE, M::KEY))
         .bind(value.id())
@@ -760,14 +793,7 @@ pub(crate) async fn delete_permission_set_in(
     reference: &str,
     expected_revision: u64,
 ) -> Result<()> {
-    delete_policy_in::<PermissionSet>(
-        tx,
-        reference,
-        expected_revision,
-        "supertag_v2_role_permission_sets",
-        "supertag_v2_surface_location_permission_sets",
-    )
-    .await
+    delete_policy_in::<PermissionSet>(tx, reference, expected_revision).await
 }
 
 pub(crate) async fn delete_context_set_in(
@@ -775,22 +801,23 @@ pub(crate) async fn delete_context_set_in(
     reference: &str,
     expected_revision: u64,
 ) -> Result<()> {
-    delete_policy_in::<ContextSet>(
-        tx,
-        reference,
-        expected_revision,
-        "supertag_v2_role_context_sets",
-        "supertag_v2_surface_location_context_sets",
-    )
-    .await
+    delete_policy_in::<ContextSet>(tx, reference, expected_revision).await
+}
+
+pub(crate) async fn delete_resource_set_in(
+    tx: &mut Transaction<'_, Any>,
+    reference: &str,
+    expected_revision: u64,
+) -> Result<()> {
+    delete_policy_in::<ResourceSet>(tx, reference, expected_revision).await
 }
 
 /// The `supertag_v2_tags` column that lists the Sets of this kind a Tag holds itself.
 fn tag_column<M: Resource>() -> &'static str {
-    if M::APPLY_KIND == "ContextSet" {
-        "context_set_ids"
-    } else {
-        "permission_set_ids"
+    match M::APPLY_KIND {
+        "ContextSet" => "context_set_ids",
+        "ResourceSet" => "resource_set_ids",
+        _ => "permission_set_ids",
     }
 }
 
@@ -934,6 +961,9 @@ pub(crate) async fn policy_revision_in(
         "ContextSet" => optional_resource::<ContextSet>(tx, reference)
             .await?
             .map(|value| value.revision),
+        "ResourceSet" => optional_resource::<ResourceSet>(tx, reference)
+            .await?
+            .map(|value| value.revision),
         "Role" => optional_resource::<Role>(tx, reference)
             .await?
             .filter(|value| value.status == RoleStatus::Active as i32)
@@ -983,6 +1013,7 @@ pub(crate) async fn retire_role_in(
         .bind(&value.role_id)
         .execute(&mut **tx)
         .await?;
+    crate::resources::bind_in(tx, "Role", &value.role_id, &[]).await?;
     crate::apply_sets::forget(tx, "Role", &value.role_id).await
 }
 
@@ -994,6 +1025,20 @@ async fn resource<M: Resource>(tx: &mut Transaction<'_, Any>, reference: &str) -
     optional_resource(tx, reference)
         .await?
         .ok_or_else(|| StoreError::NotFound(format!("{} was not found", M::KIND)))
+}
+pub(crate) async fn resource_ids_in(
+    tx: &mut Transaction<'_, Any>,
+    references: &[String],
+) -> Result<Vec<String>> {
+    if references.len() > 64 {
+        return Err(invalid("at most 64 Resource Sets may be attached"));
+    }
+    let mut ids = BTreeSet::new();
+    for reference in references {
+        name("Resource Set reference", reference)?;
+        ids.insert(resource::<ResourceSet>(tx, reference).await?.set_id);
+    }
+    Ok(ids.into_iter().collect())
 }
 async fn prepare_resource<M: Resource>(
     tx: &mut Transaction<'_, Any>,
@@ -1220,6 +1265,38 @@ impl Store {
         tx.commit().await?;
         Ok(value)
     }
+    pub async fn put_resource_set(
+        &self,
+        principal: &str,
+        input: &PutResourceSetRequest,
+    ) -> Result<ResourceSet> {
+        operator(principal)?;
+        name("operation ID", &input.operation_id)?;
+        let hash = digest("put-resource", input);
+        let (mut tx, _) = self.write().await?;
+        if let Some(value) = replay(&mut tx, principal, &input.operation_id, &hash).await? {
+            return Ok(value);
+        }
+        let value = prepare_resource(
+            &mut tx,
+            input
+                .resource_set
+                .clone()
+                .ok_or_else(|| invalid("Resource Set is required"))?,
+            input.expected_revision,
+        )
+        .await?;
+        save_resource(&mut tx, &value).await?;
+        let global = if value.organization {
+            std::slice::from_ref(&value.set_id)
+        } else {
+            &[]
+        };
+        crate::resources::bind_in(&mut tx, "Organization", &value.set_id, global).await?;
+        receipt(&mut tx, principal, &input.operation_id, &hash, &value).await?;
+        tx.commit().await?;
+        Ok(value)
+    }
     pub async fn put_role(&self, principal: &str, input: &PutRoleRequest) -> Result<Role> {
         operator(principal)?;
         name("operation ID", &input.operation_id)?;
@@ -1247,6 +1324,20 @@ impl Store {
             contexts.insert(resource::<ContextSet>(&mut tx, id).await?.set_id);
         }
         value.context_set_ids = contexts.into_iter().collect();
+        if let Some(sets) = &mut value.resource_sets {
+            sets.ids = resource_ids_in(&mut tx, &sets.ids).await?;
+        }
+        let active = value
+            .resource_sets
+            .as_ref()
+            .filter(|_| value.status() == RoleStatus::Active);
+        crate::resources::bind_in(
+            &mut tx,
+            "Role",
+            &value.role_id,
+            active.map_or(&[], |sets| sets.ids.as_slice()),
+        )
+        .await?;
         sqlx::query("INSERT INTO supertag_v2_roles (role_id,name,revision,status,payload) VALUES ($1,$2,$3,$4,$5) ON CONFLICT(role_id) DO UPDATE SET name=excluded.name,revision=excluded.revision,status=excluded.status,payload=excluded.payload").bind(&value.role_id).bind(&value.name).bind(value.revision as i64).bind(value.status as i64).bind(value.encode_to_vec()).execute(&mut *tx).await?;
         for table in [
             "supertag_v2_role_permission_sets",
@@ -1300,6 +1391,11 @@ impl Store {
         name("policy reference", reference)?;
         resource(&mut self.pool.begin().await?, reference).await
     }
+    pub async fn get_resource_set(&self, principal: &str, reference: &str) -> Result<ResourceSet> {
+        operator(principal)?;
+        name("policy reference", reference)?;
+        resource(&mut self.pool.begin().await?, reference).await
+    }
     pub async fn get_role(&self, principal: &str, reference: &str) -> Result<Role> {
         operator(principal)?;
         name("policy reference", reference)?;
@@ -1329,6 +1425,18 @@ impl Store {
             next_cursor,
         })
     }
+    pub async fn list_resource_sets(
+        &self,
+        principal: &str,
+        input: &ListPolicyResourcesRequest,
+    ) -> Result<ListResourceSetsResponse> {
+        operator(principal)?;
+        let (resource_sets, next_cursor) = list(&mut self.pool.begin().await?, input).await?;
+        Ok(ListResourceSetsResponse {
+            resource_sets,
+            next_cursor,
+        })
+    }
     pub async fn list_roles(
         &self,
         principal: &str,
@@ -1343,33 +1451,26 @@ impl Store {
         principal: &str,
         input: &DeletePolicyResourceRequest,
     ) -> Result<DeletePolicyResourceResponse> {
-        self.delete_policy::<PermissionSet>(
-            principal,
-            input,
-            "supertag_v2_role_permission_sets",
-            "supertag_v2_surface_location_permission_sets",
-        )
-        .await
+        self.delete_policy::<PermissionSet>(principal, input).await
     }
     pub async fn delete_context_set(
         &self,
         principal: &str,
         input: &DeletePolicyResourceRequest,
     ) -> Result<DeletePolicyResourceResponse> {
-        self.delete_policy::<ContextSet>(
-            principal,
-            input,
-            "supertag_v2_role_context_sets",
-            "supertag_v2_surface_location_context_sets",
-        )
-        .await
+        self.delete_policy::<ContextSet>(principal, input).await
+    }
+    pub async fn delete_resource_set(
+        &self,
+        principal: &str,
+        input: &DeletePolicyResourceRequest,
+    ) -> Result<DeletePolicyResourceResponse> {
+        self.delete_policy::<ResourceSet>(principal, input).await
     }
     async fn delete_policy<M: Resource>(
         &self,
         principal: &str,
         input: &DeletePolicyResourceRequest,
-        references: &str,
-        locations: &str,
     ) -> Result<DeletePolicyResourceResponse> {
         operator(principal)?;
         name("operation ID", &input.operation_id)?;
@@ -1381,14 +1482,7 @@ impl Store {
         {
             return Ok(value);
         }
-        delete_policy_in::<M>(
-            &mut tx,
-            &input.reference,
-            input.expected_revision,
-            references,
-            locations,
-        )
-        .await?;
+        delete_policy_in::<M>(&mut tx, &input.reference, input.expected_revision).await?;
         let response = DeletePolicyResourceResponse { deleted: true };
         if input.dry_run {
             // A dry run makes every check the deletion makes, then rolls it back unrecorded.
@@ -2382,6 +2476,62 @@ impl policy_catalog_server::PolicyCatalog for ControlPlane {
                 .await?,
         ))
     }
+    async fn put_resource_set(
+        &self,
+        request: Request<PutResourceSetRequest>,
+    ) -> std::result::Result<Response<ResourceSet>, Status> {
+        let principal = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .put_resource_set(&principal, request.get_ref())
+                .await?,
+        ))
+    }
+    async fn get_resource_set(
+        &self,
+        request: Request<GetPolicyResourceRequest>,
+    ) -> std::result::Result<Response<ResourceSet>, Status> {
+        let principal = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .get_resource_set(&principal, &request.get_ref().reference)
+                .await?,
+        ))
+    }
+    async fn list_resource_sets(
+        &self,
+        request: Request<ListPolicyResourcesRequest>,
+    ) -> std::result::Result<Response<ListResourceSetsResponse>, Status> {
+        let principal = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .list_resource_sets(&principal, request.get_ref())
+                .await?,
+        ))
+    }
+    async fn delete_resource_set(
+        &self,
+        request: Request<DeletePolicyResourceRequest>,
+    ) -> std::result::Result<Response<DeletePolicyResourceResponse>, Status> {
+        let principal = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .delete_resource_set(&principal, request.get_ref())
+                .await?,
+        ))
+    }
+    async fn get_resource_usage(
+        &self,
+        request: Request<GetResourceUsageRequest>,
+    ) -> std::result::Result<Response<ResourceUsage>, Status> {
+        let principal = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .get_resource_usage(&principal, request.get_ref())
+                .await?,
+        ))
+    }
+
     async fn put_role(
         &self,
         request: Request<PutRoleRequest>,

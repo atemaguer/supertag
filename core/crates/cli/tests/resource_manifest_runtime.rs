@@ -513,7 +513,152 @@ spec: {purpose: Observe releases.}
     role_composition(root, &gateway).await?;
     resume_apply_set(root, &gateway).await?;
     project_settings(root, &gateway).await?;
+    resource_sets(root, &gateway).await?;
     plane.kill().await?;
+    Ok(())
+}
+
+async fn resource_sets(root: &Path, gateway: &str) -> Result<()> {
+    let file = root.join("limits.yaml");
+    let path = file.to_str().unwrap();
+    let yaml = r#"apiVersion: supertag/v1
+kind: Team
+metadata: {name: testers}
+spec: {members: [tester], resourceSets: [checks]}
+---
+apiVersion: supertag/v1
+kind: Tag
+metadata: {name: tester}
+spec: {instructions: Test, roles: [testing], resourceSets: [checks]}
+---
+apiVersion: supertag/v1
+kind: Role
+metadata: {name: testing}
+spec: {purpose: Test, resourceSets: [checks]}
+---
+apiVersion: supertag/v1
+kind: ResourceSet
+metadata: {name: checks}
+spec:
+  resources:
+    - {resource: execution.concurrent, unit: count, limit: 2}
+    - {resource: tokens.total, unit: tokens, period: daily, limit: 1000, reserve: 100}
+"#;
+    std::fs::write(&file, yaml.replace("reserve: 100", "reserve: 0"))?;
+    assert!(
+        command(gateway, &["diff", "-f", path], false)
+            .await?
+            .contains("reserve")
+    );
+    std::fs::write(&file, yaml)?;
+    let preview = command(gateway, &["diff", "-f", path], true).await?;
+    assert!(preview.contains("create ResourceSet/checks"), "{preview}");
+    command(gateway, &["get", "resource-set", "checks"], false).await?;
+    command(gateway, &["apply", "-f", path], true).await?;
+    let noop = command(gateway, &["diff", "-f", path], true).await?;
+    assert!(noop.contains("No changes."), "{noop}");
+    for (kind, id) in [("tag", "tester"), ("role", "testing"), ("team", "testers")] {
+        let object: Value =
+            serde_json::from_str(&command(gateway, &["get", kind, id], true).await?)?;
+        assert_eq!(object["resource_set_ids"][0], "checks", "{object}");
+    }
+    let list: Value =
+        serde_json::from_str(&command(gateway, &["get", "resource-sets"], true).await?)?;
+    assert_eq!(list["resource_sets"][0]["revision"], 1);
+    let report: Value = serde_json::from_str(
+        &command(
+            gateway,
+            &["resource-set", "usage", "checks", "--limit", "1"],
+            true,
+        )
+        .await?,
+    )?;
+    assert_eq!(report["balances"][0]["held"], 0);
+    let delete = [
+        "delete",
+        "resource-set",
+        "checks",
+        "--expected-revision",
+        "1",
+    ];
+    assert!(
+        command(gateway, &delete, false)
+            .await?
+            .contains("still attached")
+    );
+    std::fs::write(
+        &file,
+        yaml.replace("resourceSets: [checks]", "resourceSets: []"),
+    )?;
+    command(gateway, &["apply", "-f", path], true).await?;
+    command(gateway, &delete, true).await?;
+    command(gateway, &["get", "resource-set", "checks"], false).await?;
+
+    // The imperative path must round-trip bindings too, including omission and clearing.
+    let json = root.join("pool.json");
+    std::fs::write(
+        &json,
+        r#"{"setId":"checks","resources":[{"resource":"execution.starts","unit":"count","limit":5,"period":"daily"}]}"#,
+    )?;
+    let created: Value = serde_json::from_str(
+        &command(
+            gateway,
+            &["resource-set", "put", json.to_str().unwrap()],
+            true,
+        )
+        .await?,
+    )?;
+    assert_eq!(created["revision"], 2);
+    let team = ["team", "create", "builds", "--resource-set", "checks"];
+    let tag = [
+        "tag",
+        "put",
+        "runner",
+        "--instructions",
+        "Run",
+        "--resource-set",
+        "checks",
+    ];
+    for args in [
+        team.as_slice(),
+        tag.as_slice(),
+        &["team", "update", "builds", "--name", "Builders"],
+        &tag[..5],
+    ] {
+        let result: Value = serde_json::from_str(&command(gateway, args, true).await?)?;
+        assert_eq!(result["resource_set_ids"][0], "checks", "{result}");
+    }
+    for args in [
+        ["team", "update", "builds", "--resource-set", "none"].as_slice(),
+        &[
+            "tag",
+            "put",
+            "runner",
+            "--instructions",
+            "Run",
+            "--resource-set",
+            "none",
+        ],
+    ] {
+        let result: Value = serde_json::from_str(&command(gateway, args, true).await?)?;
+        assert_eq!(
+            result["resource_set_ids"],
+            serde_json::json!([]),
+            "{result}"
+        );
+    }
+    command(
+        gateway,
+        &[
+            "delete",
+            "resource-set",
+            "checks",
+            "--expected-revision",
+            "2",
+        ],
+        true,
+    )
+    .await?;
     Ok(())
 }
 

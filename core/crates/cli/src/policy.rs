@@ -14,6 +14,7 @@ use crate::{Connection, connect_operator, request, surface_setup};
 pub enum Kind {
     PermissionSet,
     ContextSet,
+    ResourceSet,
     Role,
 }
 
@@ -34,6 +35,59 @@ pub enum SetCommand {
     Activate(surface_setup::ActivationArgs),
     /// Stop applying the set at a surface location.
     Deactivate(surface_setup::ActivationArgs),
+}
+
+#[derive(Subcommand)]
+pub enum ResourceCommand {
+    /// Create or replace one shared Resource Set from a JSON specification.
+    Put(PutArgs),
+    /// Inspect current balances and the history of reservations and charges.
+    Usage {
+        /// Stable Resource Set ID, including a deleted set.
+        set_id: String,
+        /// Most ledger entries to return on one page.
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+        /// Continue from the cursor the previous page returned.
+        #[arg(long, default_value = "")]
+        cursor: String,
+    },
+}
+
+pub async fn run_resource(connection: Connection, command: ResourceCommand) -> Result<()> {
+    let (set_id, limit, cursor) = match command {
+        ResourceCommand::Put(args) => return put(connection, Kind::ResourceSet, args).await,
+        ResourceCommand::Usage {
+            set_id,
+            limit,
+            cursor,
+        } => (set_id, limit, cursor),
+    };
+    let (channel, token) = connect_operator(connection).await?;
+    let report = client(channel)
+        .get_resource_usage(request(
+            GetResourceUsageRequest {
+                set_id: set_id.clone(),
+                limit,
+                cursor,
+            },
+            &token,
+        )?)
+        .await?
+        .into_inner();
+    let balances = report.balances.into_iter().map(|b| json!({
+        "rule": b.rule.map(limit_json), "used": b.used, "held": b.held, "resets_at_ms": b.resets_at_ms,
+    })).collect::<Vec<_>>();
+    let entries = report.entries.into_iter().map(|e| json!({
+        "revision":e.revision, "rule":e.rule.map(limit_json), "tag_id":e.tag_id,
+        "task_id":e.task_id, "attempt_id":e.attempt_id, "recorded_at_ms":e.recorded_at_ms,
+        "blocked_by":e.blocked_by.map(|b| json!({"used":b.used,"held":b.held,"resets_at_ms":b.resets_at_ms})),
+        "active":e.active, "used":e.used, "held":e.held, "observed":e.observed, "estimated":e.estimated,
+    })).collect::<Vec<_>>();
+    crate::terminal::print_json(&json!({
+        "set_id":set_id, "balances":balances, "entries":entries, "next_cursor":report.next_cursor
+    }))?;
+    Ok(())
 }
 
 /// `supertag role-assignment VERB`.
@@ -61,6 +115,7 @@ pub enum AssignmentCommand {
 
 #[derive(Args)]
 pub struct PutArgs {
+    /// JSON specification to read.
     file: PathBuf,
     /// The revision you last read. If given, the change is refused when the resource has changed since.
     #[arg(long)]
@@ -224,6 +279,60 @@ impl From<ContextSpec> for ContextSet {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct ResourceSpec {
+    #[serde(default)]
+    pub(crate) set_id: String,
+    pub(crate) display_name: Option<String>,
+    #[serde(default)]
+    organization: bool,
+    resources: Vec<LimitSpec>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LimitSpec {
+    resource: String,
+    unit: String,
+    limit: u64,
+    #[serde(default)]
+    period: String,
+    #[serde(default)]
+    reserve: u64,
+}
+
+impl From<ResourceSpec> for ResourceSet {
+    fn from(spec: ResourceSpec) -> Self {
+        Self {
+            set_id: spec.set_id,
+            name: spec.display_name.unwrap_or_default(),
+            organization: spec.organization,
+            resources: spec
+                .resources
+                .into_iter()
+                .map(|limit| ResourceLimit {
+                    resource: limit.resource,
+                    unit: limit.unit,
+                    period: limit.period,
+                    limit: limit.limit,
+                    reserve: limit.reserve,
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+}
+
+fn limit_json(rule: ResourceLimit) -> Value {
+    json!({"resource":rule.resource, "unit":rule.unit, "limit":rule.limit, "period":rule.period, "reserve":rule.reserve})
+}
+
+fn resource_json(set: ResourceSet) -> Value {
+    json!({"set_id":set.set_id, "name":set.name, "revision":set.revision, "organization":set.organization,
+        "resources":set.resources.into_iter().map(limit_json).collect::<Vec<_>>()})
+}
+
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum RoleState {
@@ -254,6 +363,7 @@ pub(crate) struct RoleSpec {
     permission_set_ids: Vec<String>,
     #[serde(default, rename = "contextSets")]
     context_set_ids: Vec<String>,
+    resource_sets: Option<Vec<String>>,
     #[serde(default)]
     status: RoleState,
     execution: Option<ExecutionSpec>,
@@ -324,6 +434,7 @@ impl From<RoleSpec> for Role {
             success: spec.success,
             permission_set_ids: spec.permission_set_ids,
             context_set_ids: spec.context_set_ids,
+            resource_sets: spec.resource_sets.map(|ids| ResourceSetReferences { ids }),
             status: match spec.status {
                 RoleState::Active => RoleStatus::Active,
                 RoleState::Retired => RoleStatus::Retired,
@@ -378,6 +489,22 @@ fn client(channel: ProtocolChannel) -> policy_catalog_client::PolicyCatalogClien
         .max_encoding_message_size(MAX_MESSAGE_BYTES)
 }
 
+/// An older Gateway can drop a new field on an existing RPC. Verify that both it and
+/// the Control Plane speak the new catalog methods before writing an attachment.
+pub(crate) async fn require_resource_sets(channel: &ProtocolChannel, token: &str) -> Result<()> {
+    client(channel.clone())
+        .list_resource_sets(request(
+            ListPolicyResourcesRequest {
+                limit: 1,
+                cursor: String::new(),
+            },
+            token,
+        )?)
+        .await
+        .context("Resource Sets require a Gateway and Control Plane with Resource Set support")?;
+    Ok(())
+}
+
 /// A catalog resource by ID or name.
 pub(crate) async fn fetch(
     channel: ProtocolChannel,
@@ -392,6 +519,7 @@ pub(crate) async fn fetch(
             permission_json(client.get_permission_set(input).await?.into_inner())
         }
         Kind::ContextSet => context_json(client.get_context_set(input).await?.into_inner())?,
+        Kind::ResourceSet => resource_json(client.get_resource_set(input).await?.into_inner()),
         Kind::Role => role_json(client.get_role(input).await?.into_inner()),
     })
 }
@@ -415,6 +543,10 @@ pub(crate) async fn list(connection: Connection, kind: Kind, args: ListArgs) -> 
             let page = client.list_context_sets(input).await?.into_inner();
             json!({ "context_sets": page.context_sets.into_iter().map(context_json).collect::<Result<Vec<_>>>()?, "next_cursor":page.next_cursor })
         }
+        Kind::ResourceSet => {
+            let page = client.list_resource_sets(input).await?.into_inner();
+            json!({ "resource_sets": page.resource_sets.into_iter().map(resource_json).collect::<Vec<_>>(), "next_cursor":page.next_cursor })
+        }
         Kind::Role => {
             let page = client.list_roles(input).await?.into_inner();
             json!({ "roles": page.roles.into_iter().map(role_json).collect::<Vec<_>>(), "next_cursor":page.next_cursor })
@@ -422,7 +554,7 @@ pub(crate) async fn list(connection: Connection, kind: Kind, args: ListArgs) -> 
     })
 }
 
-/// Deletes an unused Permission Set or Context Set. Roles are retired, not deleted.
+/// Deletes an unused Permission Set, Context Set or Resource Set.
 pub(crate) async fn delete(
     connection: Connection,
     kind: Kind,
@@ -443,6 +575,7 @@ pub(crate) async fn delete(
     let deleted = match kind {
         Kind::PermissionSet => client.delete_permission_set(input).await?,
         Kind::ContextSet => client.delete_context_set(input).await?,
+        Kind::ResourceSet => client.delete_resource_set(input).await?,
         Kind::Role => bail!("Retire a Role by replacing its specification with status retired"),
     }
     .into_inner()
@@ -450,10 +583,10 @@ pub(crate) async fn delete(
     Ok(json!({ "deleted": deleted }))
 }
 
-/// `supertag role put`, `permission-set put`, and `context-set put`.
+/// Create or replace a Role or a set from its JSON specification.
 pub async fn put(connection: Connection, kind: Kind, args: PutArgs) -> Result<()> {
     let (channel, token) = connect_operator(connection).await?;
-    let mut client = client(channel);
+    let mut client = client(channel.clone());
     let operation_id = operation_id(args.operation_id);
     let expected_revision = args.expected_revision;
     let output = match kind {
@@ -483,19 +616,38 @@ pub async fn put(connection: Connection, kind: Kind, args: PutArgs) -> Result<()
                 .await?
                 .into_inner(),
         )?,
-        Kind::Role => role_json(
+        Kind::ResourceSet => resource_json(
             client
-                .put_role(request(
-                    PutRoleRequest {
+                .put_resource_set(request(
+                    PutResourceSetRequest {
                         operation_id,
                         expected_revision,
-                        role: Some(spec::<RoleSpec>(&args.file)?.into()),
+                        resource_set: Some(spec::<ResourceSpec>(&args.file)?.into()),
                     },
                     &token,
                 )?)
                 .await?
                 .into_inner(),
         ),
+        Kind::Role => {
+            let role = spec::<RoleSpec>(&args.file)?;
+            if role.resource_sets.is_some() {
+                require_resource_sets(&channel, &token).await?;
+            }
+            role_json(
+                client
+                    .put_role(request(
+                        PutRoleRequest {
+                            operation_id,
+                            expected_revision,
+                            role: Some(role.into()),
+                        },
+                        &token,
+                    )?)
+                    .await?
+                    .into_inner(),
+            )
+        }
     };
     crate::terminal::print_json(&output)?;
     Ok(())
@@ -642,6 +794,7 @@ pub(crate) fn role_json(role: Role) -> Value {
         "role_id":role.role_id, "name":role.name, "purpose":role.purpose,
         "responsibilities":role.responsibilities.iter().map(|item| json!({"id":item.id, "text":item.text, "standing":item.standing})).collect::<Vec<_>>(),
         "instructions":role.instructions, "success":role.success,
+        "resource_set_ids":role.resource_sets.as_ref().map(|r| r.ids.as_slice()).unwrap_or_default(),
         "permission_set_ids":role.permission_set_ids, "context_set_ids":role.context_set_ids,
         "status":role.status().as_str_name().trim_start_matches("ROLE_STATUS_").to_ascii_lowercase(), "revision":role.revision,
         "execution":role.execution.map(|execution| json!({ "harness":execution.harness, "models":execution.models, "efforts":execution.efforts})),

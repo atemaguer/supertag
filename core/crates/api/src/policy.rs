@@ -99,6 +99,56 @@ impl policy_catalog_server::PolicyCatalog for Api {
         .await
     }
 
+    async fn put_resource_set(
+        &self,
+        request: Request<PutResourceSetRequest>,
+    ) -> Result<Response<ResourceSet>, Status> {
+        self.forward(request, |channel, request| async {
+            client(channel).put_resource_set(request).await
+        })
+        .await
+    }
+
+    async fn get_resource_set(
+        &self,
+        request: Request<GetPolicyResourceRequest>,
+    ) -> Result<Response<ResourceSet>, Status> {
+        self.forward(request, |channel, request| async {
+            client(channel).get_resource_set(request).await
+        })
+        .await
+    }
+
+    async fn list_resource_sets(
+        &self,
+        request: Request<ListPolicyResourcesRequest>,
+    ) -> Result<Response<ListResourceSetsResponse>, Status> {
+        self.forward(request, |channel, request| async {
+            client(channel).list_resource_sets(request).await
+        })
+        .await
+    }
+
+    async fn delete_resource_set(
+        &self,
+        request: Request<DeletePolicyResourceRequest>,
+    ) -> Result<Response<DeletePolicyResourceResponse>, Status> {
+        self.forward(request, |channel, request| async {
+            client(channel).delete_resource_set(request).await
+        })
+        .await
+    }
+
+    async fn get_resource_usage(
+        &self,
+        request: Request<GetResourceUsageRequest>,
+    ) -> Result<Response<ResourceUsage>, Status> {
+        self.forward(request, |channel, request| async {
+            client(channel).get_resource_usage(request).await
+        })
+        .await
+    }
+
     async fn put_role(&self, request: Request<PutRoleRequest>) -> Result<Response<Role>, Status> {
         self.forward(request, |channel, request| async {
             client(channel).put_role(request).await
