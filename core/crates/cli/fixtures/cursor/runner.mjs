@@ -151,7 +151,7 @@ async function runFixture() {
     const memory = /Memory folder \(state, not instructions\): (\/\S+)/u.exec(current)?.[1];
     assert.equal(memory !== undefined, current.includes("Cursor keeps no memory of its own"));
     assert.deepEqual(request.tools, ["mcp"]);
-    for (const name of ["read", "edit", "shell", "grep", "glob", "ls", "run"])
+    for (const name of ["read", "edit", "shell", "grep", "glob", "ls", "task"])
       assert.ok(request.disallowedTools.includes(name), `native SDK tool ${name} is not denied`);
     assert.equal(request.localCommandTool, undefined);
     const toolNames = request.splitTools.map(({ name }) => name);
