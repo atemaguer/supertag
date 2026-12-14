@@ -7,11 +7,14 @@
 //! - A check follow-up, whose prompt holds a `<check-failure>`, appends `fixed` to
 //!   `workspace.txt` and answers with the failure's last line; it fails when the file has a line
 //!   `crash`.
-//! - A conflict notice, whose prompt opens with `This is SuperTag's notice`, changes nothing and
-//!   answers with the prompt, so a test can read what the Session was told.
+//! - A conflict notice, whose prompt opens with `This is SuperTag's notice`, or a message from
+//!   another Session, whose prompt holds a `<session-message`, changes nothing and answers with
+//!   the prompt, so a test can read what the Session was told.
 //! - `mascc-edit: PATH FROM-TO TEXT` reads lines FROM through TO of PATH and replaces each with
 //!   `TEXT N`, reporting both calls to the mascc the checkout is attached to; `mascc-probe`
-//!   reports a turn's start alone. Each answers with what mascc said, as JSON.
+//!   reports a turn's start alone. Each reports the conflicts mascc names to the Control Plane,
+//!   as an adapter does, messages each Session a recorded conflict names, and answers with what
+//!   mascc and the Control Plane said, as JSON.
 //! - Anything else, such as a Work Session's report, changes nothing.
 //!
 //! With `--journey-environment=DIR`, each turn first writes the environment it received to
@@ -20,7 +23,8 @@ use anyhow::{Context, Result, ensure};
 use supertag_protocol::{
     authenticated_request,
     v2::{
-        AdapterBootstrap, HarnessAttempt, HarnessStartWorkSessionRequest, Run,
+        AdapterBootstrap, HarnessAttempt, HarnessStartWorkSessionRequest, MessageSessionRequest,
+        ReportSessionConflictRequest, Run, harness_mailbox_client::HarnessMailboxClient,
         harness_work_sessions_client::HarnessWorkSessionsClient,
     },
 };
@@ -105,10 +109,10 @@ pub async fn exercise(
         return Ok(format!("Fixed what the check reported: {reported}"));
     }
     if let Some(rest) = directive(&run.prompt, "mascc-edit: ") {
-        return mascc_edit(rest).await;
+        return mascc_edit(bootstrap, run, rest).await;
     }
     if directive(&run.prompt, "mascc-probe").is_some() {
-        let mut turn = MasccTurn::start().await?;
+        let mut turn = MasccTurn::start(bootstrap, run).await?;
         turn.finish();
         return turn.answer();
     }
@@ -161,7 +165,9 @@ pub async fn exercise(
             resolved.join(", ")
         ));
     }
-    if run.prompt.starts_with("This is SuperTag's notice") {
+    if run.prompt.starts_with("This is SuperTag's notice")
+        || run.prompt.contains("<session-message ")
+    {
         return Ok(run.prompt.clone());
     }
     Ok("Noted".into())
@@ -170,27 +176,43 @@ pub async fn exercise(
 /// A turn that reports to the mascc the Worklet attached its checkout to, as an adapter does
 /// (`mascc hook --agent generic`), and answers with what mascc said: a JSON object with
 /// `attached`, every `context` mascc answered, and the `conflicts` it named, as `TAG/SESSION`.
+/// Each conflict is reported to the Control Plane, as the adapters do; `recorded` lists the
+/// Sessions it recorded a conflict with, `messaged` each `{session, run_id}` this turn sent a
+/// message to with `message_session`, and `refused` what the Control Plane refused.
 struct MasccTurn {
     recorder: Option<supertag_workspaces::mascc::hook::Recorder>,
     checkout: std::path::PathBuf,
+    mailbox: HarnessMailboxClient<tonic::transport::Channel>,
+    token: String,
+    run_id: String,
     contexts: Vec<String>,
     conflicts: Vec<String>,
+    recorded: Vec<String>,
+    messaged: Vec<serde_json::Value>,
+    refused: Vec<String>,
     calls: u32,
 }
 
 impl MasccTurn {
-    async fn start() -> Result<Self> {
+    async fn start(bootstrap: &AdapterBootstrap, run: &Run) -> Result<Self> {
         use supertag_workspaces::mascc::hook::{Attachment, Recorder};
         let checkout = std::env::var_os(supertag_worker_host::WORKSPACE_DIRECTORY)
             .map(std::path::PathBuf::from)
             .context("prepared workspace was not supplied")?;
         let recorder =
             Attachment::from_environment(|name| std::env::var_os(name)).map(Recorder::new);
+        let mailbox = HarnessMailboxClient::connect(bootstrap.endpoint.clone()).await?;
         let mut turn = Self {
             recorder,
             checkout,
+            mailbox,
+            token: bootstrap.token.clone(),
+            run_id: run.run_id.clone(),
             contexts: Vec::new(),
             conflicts: Vec::new(),
+            recorded: Vec::new(),
+            messaged: Vec::new(),
+            refused: Vec::new(),
             calls: 0,
         };
         turn.report("start", Default::default()).await;
@@ -212,12 +234,63 @@ impl MasccTurn {
         );
         let heard = recorder.event(&event, &|line| eprintln!("{line}")).await;
         self.contexts.extend(heard.context);
-        self.conflicts.extend(
-            heard
-                .conflicts
-                .into_iter()
-                .map(|conflict| format!("{}/{}", conflict.tag_id, conflict.session_id)),
+        for conflict in heard.conflicts {
+            self.conflicts
+                .push(format!("{}/{}", conflict.tag_id, conflict.session_id));
+            if let Err(error) = self.record(&conflict).await {
+                self.refused.push(format!("{error:#}"));
+            }
+        }
+    }
+
+    /// Reports `conflict` to the Control Plane, as an adapter does, and messages the Session
+    /// it records, once per Session.
+    async fn record(
+        &mut self,
+        conflict: &supertag_workspaces::mascc::hook::Conflict,
+    ) -> Result<()> {
+        let request = ReportSessionConflictRequest {
+            other_tag_id: conflict.tag_id.clone(),
+            other_session_id: conflict.session_id.clone(),
+            warning_id: conflict.id.clone(),
+            path: conflict.path.clone(),
+            first_line: conflict.lines.map(|(first, _)| first),
+            last_line: conflict.lines.map(|(_, last)| last),
+            label: conflict.label.clone(),
+        };
+        let response = self
+            .mailbox
+            .report_session_conflict(authenticated_request(request, &self.token, None)?)
+            .await?
+            .into_inner();
+        ensure!(
+            response.recorded && !response.session.is_empty(),
+            "the conflict with {}/{} was not recorded",
+            conflict.tag_id,
+            conflict.session_id
         );
+        if self.recorded.contains(&response.session) {
+            return Ok(());
+        }
+        self.recorded.push(response.session.clone());
+        let message = MessageSessionRequest {
+            operation_id: format!("journey-{}-{}", self.run_id, self.recorded.len()),
+            session: response.session.clone(),
+            text: format!(
+                "Both of us changed {}; which version keeps the lines?",
+                conflict.path
+            ),
+        };
+        let sent = self
+            .mailbox
+            .message_session(authenticated_request(message, &self.token, None)?)
+            .await?
+            .into_inner();
+        self.messaged.push(serde_json::json!({
+            "session": response.session,
+            "run_id": sent.run_id,
+        }));
+        Ok(())
     }
 
     /// Reports one tool call, before and after `action` does it.
@@ -258,6 +331,9 @@ impl MasccTurn {
             "attached": self.recorder.is_some(),
             "context": self.contexts,
             "conflicts": self.conflicts,
+            "recorded": self.recorded,
+            "messaged": self.messaged,
+            "refused": self.refused,
         })
         .to_string())
     }
@@ -265,7 +341,7 @@ impl MasccTurn {
 
 /// `mascc-edit: PATH FROM-TO TEXT`: reads lines FROM through TO of PATH in the checkout, then
 /// replaces each with `TEXT N`, reporting both calls to mascc.
-async fn mascc_edit(rest: &str) -> Result<String> {
+async fn mascc_edit(bootstrap: &AdapterBootstrap, run: &Run, rest: &str) -> Result<String> {
     let mut words = rest.trim().splitn(3, ' ');
     let (Some(path), Some(range), Some(text)) = (words.next(), words.next(), words.next()) else {
         anyhow::bail!("mascc-edit: PATH FROM-TO TEXT");
@@ -277,7 +353,7 @@ async fn mascc_edit(rest: &str) -> Result<String> {
     let (from, to) = range.split_once('-').context("FROM-TO")?;
     let (from, to): (u32, u32) = (from.parse()?, to.parse()?);
     ensure!(1 <= from && from <= to, "FROM-TO is a range of lines");
-    let mut turn = MasccTurn::start().await?;
+    let mut turn = MasccTurn::start(bootstrap, run).await?;
     let file = turn.checkout.join(path);
     turn.call("read", path, (from, to), || Ok(())).await?;
     turn.call("write", path, (from, to), || {
